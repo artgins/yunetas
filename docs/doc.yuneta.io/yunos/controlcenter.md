@@ -630,6 +630,35 @@ uuid as hostname. `write-tty` went to every agent that matched, to all of
 them without `agent_id`. And `drop-agent` dropped every agent whose uuid or
 hostname matched.
 
+(controlcenter-node-lost)=
+### A node that is lost (`timeout_node_lost`)
+
+When the agent of an accepted node is not connected for 10 minutes, the control
+center says the alert `node_lost` (7.38.0+). The agent of the node where the control
+center runs [lists it and sends its email](#yuneta-agent-alerts):
+
+```bash
+# in the node of the control center
+ycommand -c 'list-alerts'
+# "yuno": "controlcenter^cc1", "kind": "alert", "why": "node_lost", "id": "11111111-...",
+# "detail": "the agent of the node 'web-01' is not connected since 2026-12-25T11:00:53.0+0100"
+```
+
+The alert is over when the agent of the node connects, and when somebody refuses the
+node. After a start of the control center, the time counts from that start for the
+nodes that connected some day. If a node does not exist any more, refuse it:
+
+```bash
+ycommand -c 'command-yuno id=<cc> service=controlcenter command=refuse-node node_id=11111111-...'
+```
+
+The attribute `timeout_node_lost` has the time in seconds. With `0`, no node
+is lost:
+
+```bash
+ycommand -c 'command-yuno id=<cc> service=__yuno__ command=write-attr gobj_name=controlcenter attribute=timeout_node_lost value=1800'
+```
+
 ## Reaching nodes through the control center (ycommand)
 
 The control center exposes two gates (defined in its realm config, not in the
@@ -1519,6 +1548,7 @@ Key attributes of `C_CONTROLCENTER`:
 
 | Attribute | Purpose |
 |-----------|---------|
+| `timeout_node_lost` | Seconds without the agent of an accepted node to say [`node_lost`](#controlcenter-node-lost) (600, `0` never) |
 | `drops_warning_window` | Milliseconds of the window of a capped warning (60000) |
 | `timeout` | Period of the rate tick, ms (1000): `rxMsgsec`/`txMsgsec` and their maxima |
 

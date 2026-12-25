@@ -421,6 +421,7 @@ PRIVATE char variable_config[]= "\
                             'list-yunos',                           \n\
                             'list-yunos-instances',                 \n\
                             'check-yunos',                          \n\
+                            'list-alerts',                          \n\
                             'stats-yuno',                           \n\
                             'watch-yuno-stats',                     \n\
                             'authzs-yuno',                          \n\

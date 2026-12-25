@@ -506,6 +506,14 @@ PRIVATE json_t *sent_to_node(hgobj gobj, const char *agent_id, hgobj agent_srv);
 PRIVATE BOOL is_from_agent_side(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE void say_pending_drops(hgobj gobj, const char *when, BOOL only_ended);
 PRIVATE void arm_drops_timer(hgobj gobj);
+PRIVATE BOOL node_is_accepted(hgobj gobj, json_t *node);
+PRIVATE void note_lost_node(hgobj gobj, const char *node_id, const char *hostname);
+PRIVATE void restart_time_of_lost_nodes(hgobj gobj);
+PRIVATE void note_nodes_not_connected(hgobj gobj);
+PRIVATE void forget_lost_node(hgobj gobj, const char *node_id);
+PRIVATE void forget_lost_nodes(hgobj gobj);
+PRIVATE void say_lost_nodes(hgobj gobj);
+PRIVATE void arm_lost_nodes_timer(hgobj gobj);
 PRIVATE void update_rates(hgobj gobj);
 PRIVATE void start_rates_tick(hgobj gobj);
 PRIVATE int check_drops_warning_window(hgobj gobj);
@@ -676,6 +684,7 @@ SDATA (DTP_INTEGER,     "operator_assertion_lifetime",SDF_RD,"60",      "Seconds
 SDATA (DTP_INTEGER,     "client_max_tx_queue",SDF_WR,           "8192",     "Most messages a web client may have waiting to be sent when this yuno relays an agent's answer or stream to it (a console's output above all): over it the client is dropped, with a warning. 0: no bound"),
 SDATA (DTP_INTEGER,     "client_max_tx_bytes",SDF_WR,           "33554432", "Most bytes a web client may have waiting to be sent when this yuno relays an agent's answer or stream to it: over it the client is dropped, with a warning (the one of client_max_tx_queue). A message is a frame of any size: an answer of an agent can be up to 512 MB (the largest block of memory of this yuno), so the messages alone do not bound the memory. 32 MB, many times the usual answer, and with one answer of the most on top a client that does not read holds some 544 MB of the 4 GB of this yuno. 0: no bound"),
 SDATA (DTP_INTEGER,     "drops_warning_window",SDF_WR,          "60000",    "Milliseconds of a capped warning's window (dropped streams, unrouted PTY and answers, injected agent events): one warning per window, the rest counted and said when it ends"),
+SDATA (DTP_INTEGER,     "timeout_node_lost",SDF_WR|SDF_PERSIST, "600",      "Seconds without the agent of an accepted node to say the alert node_lost (EV_YUNO_ALERT: the agent of this node lists it and mails it). 0: never"),
 SDATA (DTP_BOOLEAN,     "drops_timer_armed",SDF_RD,             "0",        "A capped warning has a count to say when its window ends"),
 
 SDATA (DTP_INTEGER,     "timeout",          SDF_WR,             "1000",     "Period of the rate tick, ms: txMsgsec/rxMsgsec and their maxima are computed on it"),
@@ -775,6 +784,10 @@ typedef struct _PRIVATE_DATA {
 
     json_int_t connections;         // number given to the last web client connection
 
+    json_t *lost_nodes;             // node uuid -> {hostname, until (msectimer), said}: accepted, its agent not connected
+    hgobj lost_nodes_timer;         // the nearest `until` not said
+    BOOL lost_nodes_timer_armed;
+
     jwk_set_t *assertion_key_set;   // operator_assertion_key, while running
     const jwk_item_t *assertion_key;
 } PRIVATE_DATA;
@@ -810,6 +823,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->evicted = json_object();
     priv->evicted_ring = json_array();
     priv->refused_knocks = json_object();
+    priv->lost_nodes = json_object();
+    priv->lost_nodes_timer = gobj_create_pure_child("lost_nodes_timer", C_TIMER, 0, gobj);
     priv->enrollment_timer = gobj_create_pure_child("enrollment_timer", C_TIMER, 0, gobj);
     priv->rates_timer = gobj_create_pure_child("rates_timer", C_TIMER0, 0, gobj);
     priv->drops_timer = gobj_create_pure_child("drops_timer", C_TIMER, 0, gobj);
@@ -859,6 +874,10 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
             arm_drops_timer(gobj);  // the windows that are open now end with the new value
         }
     END_EQ_SET_PRIV()
+
+    if(strcmp(path, "timeout_node_lost")==0 && gobj_is_playing(gobj)) {
+        restart_time_of_lost_nodes(gobj);
+    }
 
     /*
      *  `stats=__reset__` writes the defaults of the SDF_RSTATS attrs: the
@@ -915,6 +934,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->evicted_ring)
     JSON_DECREF(priv->refused_knocks)
     JSON_DECREF(priv->enrollment)
+    JSON_DECREF(priv->lost_nodes)
 }
 
 /***************************************************************************
@@ -1126,6 +1146,8 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->drops_timer_armed = FALSE;
     gobj_write_bool_attr(gobj, "drops_timer_armed", FALSE);
     clear_timeout(priv->enrollment_timer);
+    clear_timeout(priv->lost_nodes_timer);
+    priv->lost_nodes_timer_armed = FALSE;
     clear_timeout0(priv->rates_timer);
     if(gobj_is_running(priv->rates_timer)) {
         gobj_stop(priv->rates_timer);
@@ -1285,6 +1307,7 @@ PRIVATE int mt_play(hgobj gobj)
         }
     }
 
+    note_nodes_not_connected(gobj);
     start_rates_tick(gobj);
     return 0;
 }
@@ -1326,6 +1349,7 @@ PRIVATE int mt_pause(hgobj gobj)
         }
         gobj_stop_tree(priv->gobj_input_side);
     }
+    forget_lost_nodes(gobj);    // nobody looks at the nodes in pause
 
     /*---------------------------------------*
      *      Close treedb controlcenter
@@ -2606,6 +2630,9 @@ PRIVATE json_t *cmd_refuse_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     json_t *comment = NULL;
     json_t *written = decide_node(gobj, node_id, "refused", "", NULL, NULL, kw, src, &comment);
+    if(written) {
+        forget_lost_node(gobj, node_id);
+    }
     return msg_iev_build_response(
         gobj,
         written? 0 : -1,
@@ -6201,6 +6228,184 @@ PRIVATE void arm_drops_timer(hgobj gobj)
     gobj_write_bool_attr(gobj, "drops_timer_armed", TRUE);
 }
 
+/***************************************************************************
+ *  By its key, or without key
+ ***************************************************************************/
+PRIVATE BOOL node_is_accepted(hgobj gobj, json_t *node)
+{
+    const char *state = kw_get_str(gobj, node, "state", "", 0);
+    return strcmp(state, "accepted")==0 || strcmp(state, "accepted_without_key")==0;
+}
+
+/***************************************************************************
+ *  A node without its agent. Whether it is accepted, and has no other agent
+ *  connected, is looked at when its time ends (say_lost_nodes()).
+ ***************************************************************************/
+PRIVATE void note_lost_node(hgobj gobj, const char *node_id, const char *hostname)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t timeout = gobj_read_integer_attr(gobj, "timeout_node_lost");
+    if(timeout <= 0 || empty_string(node_id) || json_object_get(priv->lost_nodes, node_id)) {
+        return;
+    }
+    json_object_set_new(priv->lost_nodes, node_id, json_pack("{s:s, s:I, s:I, s:b}",
+        "hostname", hostname,
+        "since", (json_int_t)time(NULL),
+        "until", (json_int_t)start_msectimer(timeout * 1000),
+        "said", 0
+    ));
+}
+
+/***************************************************************************
+ *  At the start no agent is connected: a node that connected some day and
+ *  does not come back is lost too
+ ***************************************************************************/
+PRIVATE void note_nodes_not_connected(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_treedb_controlcenter) {
+        return;     // Error already logged
+    }
+    json_t *jn_nodes = gobj_list_nodes(priv->gobj_treedb_controlcenter, "nodes", 0, 0, gobj);
+    size_t idx; json_t *jn_node;
+    json_array_foreach(jn_nodes, idx, jn_node) {
+        if(node_is_accepted(gobj, jn_node) && kw_get_int(gobj, jn_node, "last_seen", 0, KW_WILD_NUMBER) > 0) {
+            note_lost_node(gobj,
+                kw_get_str(gobj, jn_node, "id", "", KW_REQUIRED),
+                kw_get_str(gobj, jn_node, "hostname", "", 0)
+            );
+        }
+    }
+    JSON_DECREF(jn_nodes)
+    arm_lost_nodes_timer(gobj);
+}
+
+/***************************************************************************
+ *  Its agent is back, or the node is not accepted any more
+ ***************************************************************************/
+PRIVATE void forget_lost_node(hgobj gobj, const char *node_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_lost = json_object_get(priv->lost_nodes, node_id);
+    if(!jn_lost) {
+        return;
+    }
+    if(json_is_true(json_object_get(jn_lost, "said"))) {
+        gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+            "alert", 0,
+            "why", "node_lost",
+            "id", node_id
+        ), gobj);
+    }
+    json_object_del(priv->lost_nodes, node_id);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void forget_lost_nodes(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->lost_nodes_timer);
+    priv->lost_nodes_timer_armed = FALSE;
+    const char *node_id; json_t *jn_lost; void *n;
+    json_object_foreach_safe(priv->lost_nodes, n, node_id, jn_lost) {
+        forget_lost_node(gobj, node_id);
+    }
+}
+
+/***************************************************************************
+ *  timeout_node_lost is another: the nodes not said wait the new time from
+ *  now, and with 0 nobody is lost
+ ***************************************************************************/
+PRIVATE void restart_time_of_lost_nodes(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t timeout = gobj_read_integer_attr(gobj, "timeout_node_lost");
+    if(timeout <= 0) {
+        forget_lost_nodes(gobj);
+        return;
+    }
+    const char *node_id; json_t *jn_lost;
+    json_object_foreach(priv->lost_nodes, node_id, jn_lost) {
+        json_object_set_new(jn_lost, "until", json_integer((json_int_t)start_msectimer(timeout * 1000)));
+    }
+    arm_lost_nodes_timer(gobj);
+}
+
+/***************************************************************************
+ *  The nodes whose time ended: an alert for each one accepted
+ ***************************************************************************/
+PRIVATE void say_lost_nodes(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *channels = agent_channels_by_uuid(gobj);
+    const char *node_id; json_t *jn_lost; void *n;
+    json_object_foreach_safe(priv->lost_nodes, n, node_id, jn_lost) {
+        if(json_is_true(json_object_get(jn_lost, "said")) ||
+                !test_msectimer((uint64_t)json_integer_value(json_object_get(jn_lost, "until")))) {
+            continue;
+        }
+        json_t *jn_node = gobj_get_node(
+            priv->gobj_treedb_controlcenter,
+            "nodes",
+            json_pack("{s:s}", "id", node_id),
+            0,
+            gobj
+        );
+        BOOL lost = jn_node && node_is_accepted(gobj, jn_node) && !json_object_get(channels, node_id);
+        JSON_DECREF(jn_node)
+        if(!lost) {
+            json_object_del(priv->lost_nodes, node_id);     // not accepted, or a twin of its uuid is connected
+            continue;
+        }
+        char since[90];
+        t2timestamp(since, sizeof(since), (time_t)kw_get_int(gobj, jn_lost, "since", 0, KW_REQUIRED), TRUE);
+        json_object_set_new(jn_lost, "said", json_true());
+        gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
+            "alert", 1,
+            "why", "node_lost",
+            "id", node_id,
+            "detail", json_sprintf("the agent of the node '%s' is not connected since %s",
+                kw_get_str(gobj, jn_lost, "hostname", "", 0), since)
+        ), gobj);
+    }
+    JSON_DECREF(channels)
+    arm_lost_nodes_timer(gobj);
+}
+
+/***************************************************************************
+ *  The timer of the first node whose time ends. One that comes back does not
+ *  move it: it finds nothing to say, and is armed for the next.
+ ***************************************************************************/
+PRIVATE void arm_lost_nodes_timer(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t first = 0;
+    const char *node_id; json_t *jn_lost;
+    json_object_foreach(priv->lost_nodes, node_id, jn_lost) {
+        json_int_t until = json_integer_value(json_object_get(jn_lost, "until"));
+        if(!json_is_true(json_object_get(jn_lost, "said")) && (!first || until < first)) {
+            first = until;
+        }
+    }
+    if(!first) {
+        clear_timeout(priv->lost_nodes_timer);
+        priv->lost_nodes_timer_armed = FALSE;
+        return;
+    }
+    json_int_t left = first - (json_int_t)start_msectimer(0);
+    set_timeout(priv->lost_nodes_timer, MAX(left, 1));
+    priv->lost_nodes_timer_armed = TRUE;
+}
+
 
 
 
@@ -6241,7 +6446,18 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             KW_DECREF(kw);
             return 0;   // refused, its channel dropped: it is no agent of this yuno
         }
-        report_twin_agents(gobj, json_object_get(kw, "identity_card"));
+        json_t *identity_card = json_object_get(kw, "identity_card");
+        report_twin_agents(gobj, identity_card);
+
+        const char *node_id = card_str(identity_card, "id");
+        forget_lost_node(gobj, node_id);
+        hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
+        if(channel_gobj) {
+            gobj_write_user_data(channel_gobj, "node", json_pack("{s:s, s:s}",
+                "id", node_id,
+                "hostname", card_host(identity_card)
+            ));
+        }
     }
 
     KW_DECREF(kw);
@@ -6314,6 +6530,18 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_write_user_data(channel_gobj, "console_requests", json_object());
         gobj_write_user_data(channel_gobj, "watch_requests", json_object());
         gobj_write_user_data(channel_gobj, "node_refused", json_false());
+
+        json_t *jn_node = gobj_read_user_data(channel_gobj, "node");
+        if(json_object_size(jn_node) > 0) {
+            note_lost_node(gobj,
+                kw_get_str(gobj, jn_node, "id", "", 0),
+                kw_get_str(gobj, jn_node, "hostname", "", 0)
+            );
+            if(!priv->lost_nodes_timer_armed) {
+                arm_lost_nodes_timer(gobj);     // armed: the time of this one ends after
+            }
+            gobj_write_user_data(channel_gobj, "node", json_object());
+        }
     }
 
     /*
@@ -6804,6 +7032,13 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_write_bool_attr(gobj, "drops_timer_armed", FALSE);
         say_pending_drops(gobj, "its window ended", TRUE);
         arm_drops_timer(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    if(src == priv->lost_nodes_timer) {
+        priv->lost_nodes_timer_armed = FALSE;
+        say_lost_nodes(gobj);
         KW_DECREF(kw);
         return 0;
     }

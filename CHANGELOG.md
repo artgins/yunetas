@@ -46,6 +46,25 @@
   `install-binary` and `update-binary` keep the object in a new column `build`
   of `list-binaries`. C API:
   [`yuneta_build_facts()`](https://doc.yuneta.io/runtime-entry-point#yuneta_build_facts).
+- **An email when something fails: `alert_to` of the agent.** The agent sends an
+  email when a yuno ends and the agent did not stop it, and when a yuno says
+  that it is degraded or says an alert. It sends another one when that is
+  over. What starts or ends in 30 seconds goes in one email. The emails go
+  through the yuno `emailsender` of the node. The default is empty, and then
+  there is no email:
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_to value=ops@example.com'
+  ycommand -c 'list-alerts'
+  ```
+
+  The new command `list-alerts` says what there is now, with an email or
+  without one. The role `agent-read` has it. `check-yunos` has the field `alerts`.
+- **A yuno says its alerts (`EV_YUNO_ALERT`)**: the yuno works, and somebody has to
+  look at something. `C_YUNO` says `disk_low` (`disk_alert_percent`, 10) and
+  `certificate_expires` (`cert_warn_days`, 7). The control center says
+  `node_lost` when the agent of an accepted node is not connected for 10
+  minutes (`timeout_node_lost`).
 - **The agent does not stop a busy yuno.** `kill-yuno`, `disable-yuno`,
   `activate-snap` and `deactivate-snap` refuse at once and name the busy yunos.
   `ignore_busy=1` goes on. A yuno that says nothing is not busy, so nothing changes for the yunos of
@@ -54,6 +73,12 @@
   ```bash
   ycommand -c 'deactivate-snap ignore_busy=1'
   ```
+
+### Fixed
+
+- **`send-email` of `emailsender` answers `-1` when the email is not queued**, for
+  example because the yuno does not play. Up to 7.37.2 it answered that the
+  email was in the queue, and the email was lost.
 
 ## v7.37.2 (2026-12-25)
 

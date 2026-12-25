@@ -272,7 +272,7 @@ action" (alert) from "here is the action" (reload).
 | Attr | Default | Purpose |
 |---|---|---|
 | `timeout_cert_check` | `3600` | Seconds between expiry scans (0 disables) |
-| `cert_warn_days` | `7` | Warning threshold |
+| `cert_warn_days` | `7` | Warning threshold, and since 7.38.0 the start of the alert [`certificate_expires`](#c_yuno_alerts) |
 | `cert_critical_days` | `2` | Critical threshold |
 
 ### Yuno commands

@@ -33,6 +33,7 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_busy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_health(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_tell_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_end_child(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_block_loop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -64,6 +65,14 @@ SDATAPM (DTP_STRING,    "why",          0,              "",         "Short code"
 SDATAPM (DTP_STRING,    "detail",       0,              "",         "Text"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_tell_alert[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_BOOLEAN,   "is_alert",     0,              "0",        "An alert, or not any more"),
+SDATAPM (DTP_STRING,    "why",          0,              "",         "Short code"),
+SDATAPM (DTP_STRING,    "about",        0,              "",         "Id of the alert"),
+SDATAPM (DTP_STRING,    "detail",       0,              "",         "Text"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_block_loop[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_INTEGER,   "seconds",      0,              "0",        "Seconds"),
@@ -78,6 +87,7 @@ SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
 SDATACM (DTP_SCHEMA,    "tell-busy",        0,                  pm_tell_busy,   cmd_tell_busy,  "Tell the yuno that it is busy, or that it is over"),
 SDATACM (DTP_SCHEMA,    "tell-health",      0,                  pm_tell_health, cmd_tell_health,"Tell the yuno its health"),
+SDATACM (DTP_SCHEMA,    "tell-alert",       0,                  pm_tell_alert,  cmd_tell_alert, "Tell the yuno an alert, or that it is over"),
 SDATACM (DTP_SCHEMA,    "end-child",        0,                  0,              cmd_end_child,  "Destroy the child, whatever it said"),
 SDATACM (DTP_SCHEMA,    "block-loop",       0,                  pm_block_loop,  cmd_block_loop, "Block the event loop, after the answer"),
 SDATA_END()
@@ -295,6 +305,20 @@ PRIVATE json_t *cmd_tell_health(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     int ret = gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
         "health", kw_get_str(gobj, kw, "is_health", "", 0),
         "why", kw_get_str(gobj, kw, "why", "", 0),
+        "detail", kw_get_str(gobj, kw, "detail", "", 0)
+    ), gobj);
+    return msg_iev_build_response(gobj, ret, 0, 0, 0, kw);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_tell_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    int ret = gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:s}",
+        "alert", kw_get_bool(gobj, kw, "is_alert", 0, 0),
+        "why", kw_get_str(gobj, kw, "why", "", 0),
+        "id", kw_get_str(gobj, kw, "about", "", 0),
         "detail", kw_get_str(gobj, kw, "detail", "", 0)
     ), gobj);
     return msg_iev_build_response(gobj, ret, 0, 0, 0, kw);

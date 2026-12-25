@@ -121,12 +121,18 @@ GOBJ_DECLARE_EVENT(EV_SEND_COMMAND_ANSWER);
  *                      {"busy": false}
  *      EV_YUNO_HEALTH  {"health": "degraded", "why": "db_down", "detail": "..."}
  *                      {"health": "ok"}
+ *      EV_YUNO_ALERT   {"alert": true, "why": "disk_low", "id": "", "detail": "..."}
+ *                      {"alert": false, "why": "disk_low", "id": ""}
+ *                      The yuno works, and somebody has to look at something. A
+ *                      gobj has one alert for each (why, id).
  *  and what the yuno then tells its agent (public in C_AGENT), when it changes:
  *      EV_YUNO_STATUS  {"busy", "busy_why", "busy_detail", "busy_since",
- *                       "health", "health_why", "health_detail", "health_since"}
+ *                       "health", "health_why", "health_detail", "health_since",
+ *                       "alerts": [{"gobj", "why", "id", "detail", "since"}]}
  */
 GOBJ_DECLARE_EVENT(EV_YUNO_BUSY);
 GOBJ_DECLARE_EVENT(EV_YUNO_HEALTH);
+GOBJ_DECLARE_EVENT(EV_YUNO_ALERT);
 GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
 
 /***************************************************

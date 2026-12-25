@@ -642,8 +642,20 @@ PRIVATE json_t *cmd_send_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         }
 
     }
-    gobj_send_event(gobj, EV_SEND_EMAIL, kw_send, gobj);
-
+    if(gobj_send_event(gobj, EV_SEND_EMAIL, kw_send, gobj) < 0) {
+        // Error already logged
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: Email NOT queued: %s.",
+                gobj_yuno_role_plus_name(),
+                gobj_is_playing(gobj)? "the queue does not take it" : "the yuno does not play, its queue is closed"
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     /*
      *  Inform
@@ -1765,10 +1777,14 @@ PRIVATE int ac_enqueue_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj
     /*
      *  Enqueue the message
      */
-    enqueue_message(
+    if(!enqueue_message(
         gobj,
         kw  // not owned
-    );
+    )) {
+        // Error already logged
+        KW_DECREF(kw);
+        return -1;
+    }
 
     if(gobj_in_this_state(gobj, ST_IDLE)) {
         tira_dela_cola(gobj);

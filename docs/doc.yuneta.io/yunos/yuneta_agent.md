@@ -2255,6 +2255,7 @@ The answer gives a summary and a row for each yuno:
             "health_why": "",
             "health_detail": "",
             "health_since": 0,
+            "alerts": [],
             "verdict": "restarted"
         }
     ]
@@ -2281,10 +2282,88 @@ The fields `busy*` and `health*` (7.38.0+) are what the yuno says of itself
 ([how a yuno says it](#c_yuno_status)). `health` is empty when nobody said it:
 the yuno does not run, or it was built with an SDK older than 7.38.0. Such a
 yuno is never busy for the agent. The two times are epoch, in whole seconds, and
-0 when there is no work or no fault.
+0 when there is no work or no fault. `alerts` (7.38.0+) has the
+[alerts of the yuno](#c_yuno_alerts). They do not change the verdict.
 
 The wait and the logs are not facts of the agent. The caller waits as long as
 its deploy needs, and asks the logcenter for the errors of that time.
+
+(yuneta-agent-alerts)=
+## The alerts of the node and their email (`list-alerts`, `alert_to`)
+
+The agent knows what somebody has to look at in its node (7.38.0+):
+
+```bash
+# what there is now
+ycommand -c 'list-alerts'
+# an email when each alert starts, and when it is over
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_to value=ops@example.com'
+```
+
+```json
+[
+    {
+        "gobj": "C_YUNO^one",
+        "why": "disk_low",
+        "id": "",
+        "detail": "less than 10% free in the filesystem of /yuneta, of 1832 GB",
+        "since": 1798192710,
+        "yuno_id": "7601",
+        "yuno": "builder^one",
+        "kind": "alert",
+        "mailed": true
+    }
+]
+```
+
+An alert has one of three kinds:
+
+| `kind` | It starts | It is over |
+|---|---|---|
+| `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. | The yuno connects again, for example because its watcher launched it. |
+| `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
+| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `node_lost`. | It says that the alert is over. |
+
+The three are over too when the agent stops the yuno (`kill-yuno`,
+`deactivate-snap`), and when somebody disables or deletes it. The agent says its own
+faults with an empty `yuno_id`.
+
+The email goes through the yuno `emailsender` of the node, and its sender is
+the `from` of that yuno. `alert_to` takes a list of addresses with commas. Three
+attributes of the service `agent` control it:
+
+| Attribute | Default | Use |
+|---|---|---|
+| `alert_to` | empty | Destination of the emails. With no value there is no email, and `list-alerts` works. |
+| `alert_delay` | `30000` | Milliseconds from an alert to its email. What starts or ends in that time goes in the same email. |
+| `alert_min_period` | `600000` | Minimum milliseconds between two emails. |
+
+```text
+Subject: web-01: 1 alerts started, 2 over
+
+Node web-01
+
+Started, and over now:
+- builder^one: down (link_closed): the yuno ended or lost its link, and the agent did not stop it
+  since 2026-12-25 10:54:53 +0100, over 2026-12-25 10:54:55 +0100
+
+Over:
+- builder^one, gate^two: alert (disk_low): less than 10% free in the filesystem of /yuneta, of 1832 GB
+  since 2026-12-25 10:54:49 +0100, over 2026-12-25 10:54:55 +0100
+
+Alerts now: 0. To see them: ycommand -c 'list-alerts'
+```
+
+What to know:
+
+- When no `emailsender` plays in the node, the agent logs one ERROR and keeps
+  the alerts. The email goes when an `emailsender` plays.
+- The table is in memory. After a restart of the agent, the alerts that last
+  are said again, with a new email.
+- A node that is off sends no email. The control center says it, with the alert
+  [`node_lost`](#controlcenter-node-lost) in the node of the control center.
+- A yuno that never connected has no alert. `check-yunos` says it, with the
+  verdict `not running`.
 
 (yuneta-agent-busy)=
 ## A busy yuno is not stopped (`ignore_busy`)

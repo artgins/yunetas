@@ -774,18 +774,20 @@ out of this file with the release that has it.
       (`__timeranger2__.encrypted`), and that is the other way.
     - To decide: how the agent refuses `activate-snap` when a binary is too old
       for a store. The agent does not know today which stores a yuno opens.
-- **A warning when something fails.** A yuno says its health since 7.38.0
-  (`EV_YUNO_HEALTH`), and its watcher says when its loop is blocked. Two parts:
-    - **The longest turn of the loop, with its gclass.** Measured on 2026-12-25,
-      and not done because of its price: the clock in each turn costs from 1 to
-      1.6% of the raw loop (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO`
-      says how late a tick came, and it has no price.
-    - **The warning.** Today `logcenter` sends a periodic summary and
-      `C_QIOGATE` sends an email about its own queue. Nothing says at once that
-      a yuno or a node fell. Proposed: the agent adds what it knows (the disk,
-      the certificates that expire, a yuno that its watcher launched again), and
-      the control center adds a node lost for more than N minutes. One email at
-      the start of a fault and one at its end, through `emailsender`.
+- **The longest turn of the loop, with its gclass.** Measured on 2026-12-25, and
+  not done because of its price: the clock in each turn costs from 1 to 1.6% of
+  the raw loop (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO` says
+  how late a tick came, and it has no price.
+- **`gobj_find_gobj()` does not find the yuno by its full name.** It answers
+  NULL for `C_YUNO^<name>`, because `gobj_search_path()` returns a child or
+  nothing. It finds the yuno only as `__yuno__`. To decide: return the gobj when
+  the path is its own.
+- **An alert for a yuno that never connects.** `list-alerts` of the agent
+  (7.38.0) says a yuno that ended. It does not say one that the agent launched
+  and that crashes before it connects, for example after a boot. `check-yunos`
+  says it, with `not running`. The agent has the time of each launch
+  (`launching_yunos`). It needs a time longer than the load of a large store,
+  or a slow start sends two emails.
 - **A copy of a live store, and then a replica on another node.** The live data
   of a store has no copy out of its disk. `archive_sender` ships only the files
   that retention purged. `export-db` gives the state of a treedb and not its

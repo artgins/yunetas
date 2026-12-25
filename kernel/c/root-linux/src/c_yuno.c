@@ -137,6 +137,7 @@ PRIVATE void publish_stats_tick(hgobj gobj);
 PRIVATE json_t *cmd_reload_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_cert_expiry_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE int check_cert_expiry(hgobj gobj);
+PRIVATE void say_disk_low(hgobj gobj);
 PRIVATE int cb_walk_reload_certs(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE int cb_walk_cert_expiry(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE json_t *cmd_view_gclass(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -401,6 +402,7 @@ SDATA_END()
  *  the same "next tick" -- this only has to be > 0 to arm the timer.
  */
 #define MUST_DIE_GRACE_MS   200
+#define FIRST_CERT_CHECK    10      // seconds from the start to the first look at the certificates
 
 PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE const char *a_read_attrs[] = {"read-attrs", 0};
@@ -557,6 +559,8 @@ SDATA (DTP_STRING,  "health",           SDF_RD|SDF_STATS,"ok",          "ok, or 
 SDATA (DTP_STRING,  "health_why",       SDF_RD|SDF_STATS,"",            "Short code of the fault of a degraded yuno"),
 SDATA (DTP_STRING,  "health_detail",    SDF_RD|SDF_STATS,"",            "Text of the fault of a degraded yuno"),
 SDATA (DTP_INTEGER, "health_since",     SDF_RD|SDF_STATS,"0",           "Time (epoch, seconds) of the start of that fault, 0 when ok"),
+SDATA (DTP_LIST,    "alerts",           SDF_RD,         "[]",           "What somebody has to look at in a yuno that works: [{gobj, why, id, detail, since}], said by its gobjs (EV_YUNO_ALERT)"),
+SDATA (DTP_INTEGER, "disk_alert_percent",SDF_WR|SDF_PERSIST,"10",       "An alert disk_low while disk_min_free_percent is below it, until 2 points above it. 0: no alert"),
 
 SDATA (DTP_LIST,    "tags",             SDF_RD,         "[]",           "tags"),
 SDATA (DTP_LIST,    "required_services",SDF_RD,         "[]",           "Required services. Format: 'public_service_name[.yuno_name]'. TODO add alternative parameter: dict (jn_filter)"),
@@ -661,6 +665,10 @@ typedef struct _PRIVATE_DATA {
 
     json_t *busy_gobjs;         // {gobj_full_name: {gobj, why, detail, since}}, the first said first
     json_t *degraded_gobjs;     // the same, of EV_YUNO_HEALTH
+    json_t *alert_gobjs;        // the same, of EV_YUNO_ALERT: {"gobj_full_name`why`id": ...}
+    json_int_t disk_alert_percent;
+    BOOL disk_alert_said;
+    BOOL status_to_tell;        // its alerts changed: EV_YUNO_STATUS in the next tick
 } PRIVATE_DATA;
 
 
@@ -878,6 +886,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->publications = json_object();
     priv->busy_gobjs = json_object();
     priv->degraded_gobjs = json_object();
+    priv->alert_gobjs = json_object();
 
     char role_plus_name[NAME_MAX];
     if(empty_string(gobj_yuno_name())) {
@@ -1028,6 +1037,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(timeout_restart,       gobj_read_integer_attr)
     SET_PRIV(timeout_cert_check,    gobj_read_integer_attr)
     SET_PRIV(cert_warn_days,        gobj_read_integer_attr)
+    SET_PRIV(disk_alert_percent,    gobj_read_integer_attr)
     SET_PRIV(cert_critical_days,    gobj_read_integer_attr)
     SET_PRIV(limit_open_files,      gobj_read_integer_attr)
 }
@@ -1060,6 +1070,7 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
             priv->t_cert_check = 0;
         }
     ELIF_EQ_SET_PRIV(cert_warn_days,     gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(disk_alert_percent, gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(cert_critical_days, gobj_read_integer_attr)
     END_EQ_SET_PRIV()
 }
@@ -1092,7 +1103,10 @@ PRIVATE int mt_start(hgobj gobj)
         priv->t_restart = start_sectimer(priv->timeout_restart);
     }
     if(priv->timeout_cert_check > 0) {
-        priv->t_cert_check = start_msectimer(priv->timeout_cert_check * 1000);
+        /*
+         *  The first look soon: a yuno that starts again says again its alert
+         */
+        priv->t_cert_check = start_msectimer(MIN(priv->timeout_cert_check, FIRST_CERT_CHECK) * 1000);
     }
 
     yev_start_event(priv->yev_signal);
@@ -1131,6 +1145,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->publications)
     JSON_DECREF(priv->busy_gobjs)
     JSON_DECREF(priv->degraded_gobjs)
+    JSON_DECREF(priv->alert_gobjs)
 }
 
 /***************************************************************************
@@ -2102,6 +2117,11 @@ PRIVATE json_t *cmd_reload_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         &ko,
         report
     );
+
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(priv->timeout_cert_check > 0) {
+        check_cert_expiry(gobj);    // the alert of a renewed certificate is over now
+    }
 
     json_t *jn_data = json_pack("{s:i, s:i, s:o}",
         "reloaded", ok,
@@ -6775,6 +6795,7 @@ PRIVATE int check_cert_expiry(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_t *jn_seen = json_object();    // the listeners with a certificate that expires
     json_t *report = json_array();
     int min_days = 999999;
 
@@ -6815,10 +6836,71 @@ PRIVATE int check_cert_expiry(hgobj gobj)
                 NULL
             );
         }
+        if(priv->cert_warn_days > 0 && days <= priv->cert_warn_days) {
+            char date[32] = "";
+            time_t t = (time_t)not_after;
+            struct tm tm;
+            if(gmtime_r(&t, &tm)) {
+                strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", &tm);
+            }
+            json_object_set_new(jn_seen, gobj_name, json_true());
+            gobj_send_event(gobj, EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
+                "alert", 1,
+                "why", "certificate_expires",
+                "id", gobj_name,
+                "detail", json_sprintf("the certificate %s expires on %s", subject, date)
+            ), gobj);
+        }
     }
 
+    /*
+     *  Over: a certificate renewed, or a listener that is not there any more
+     */
+    json_t *jn_alerts = json_incref(gobj_read_json_attr(gobj, "alerts"));
+    json_t *jn_alert;
+    json_array_foreach(jn_alerts, idx, jn_alert) {
+        const char *id = kw_get_str(gobj, jn_alert, "id", "", 0);
+        if(strcmp(kw_get_str(gobj, jn_alert, "why", "", 0), "certificate_expires")==0 &&
+                strcmp(kw_get_str(gobj, jn_alert, "gobj", "", 0), gobj_full_name(gobj))==0 &&
+                !json_object_get(jn_seen, id)) {
+            gobj_send_event(gobj, EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+                "alert", 0,
+                "why", "certificate_expires",
+                "id", id
+            ), gobj);
+        }
+    }
+    JSON_DECREF(jn_alerts)
+
+    JSON_DECREF(jn_seen)
     JSON_DECREF(report);
     return 0;
+}
+
+/***************************************************************************
+ *  The alert of a disk with little room, on its transitions. It is over 2
+ *  points above the limit, so a disk that moves around it is said once.
+ ***************************************************************************/
+PRIVATE void say_disk_low(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t limit = priv->disk_alert_percent;
+    json_int_t percent = gobj_read_integer_attr(gobj, "disk_min_free_percent");
+    BOOL low = limit > 0 && percent < (priv->disk_alert_said? limit + 2 : limit);
+    if(low == priv->disk_alert_said) {
+        return;
+    }
+    priv->disk_alert_said = low;
+    gobj_send_event(gobj, EV_YUNO_ALERT, json_pack("{s:b, s:s, s:o}",
+        "alert", low,
+        "why", "disk_low",
+        "detail", json_sprintf("less than %d%% free in the filesystem of %s, of %d GB",
+            (int)limit,
+            gobj_read_str_attr(gobj, "disk_min_free_path"),
+            (int)gobj_read_integer_attr(gobj, "disk_min_free_size_gigas")
+        )
+    ), gobj);
 }
 
 /***************************************************************************
@@ -6839,7 +6921,7 @@ PRIVATE const char *said_text(json_t *jn_first, const char *key)    // "" with n
  *  Write in the attributes what the gobjs of the yuno said, and publish it
  *  (EV_YUNO_STATUS, the link to the agent sends it) when it changed
  ***************************************************************************/
-PRIVATE void update_yuno_status(hgobj gobj)
+PRIVATE void update_yuno_status(hgobj gobj, BOOL tell)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -6855,6 +6937,18 @@ PRIVATE void update_yuno_status(hgobj gobj)
         "health_detail", said_text(jn_degraded, "detail"),
         "health_since", json_integer_value(json_object_get(jn_degraded, "since"))
     );
+    json_t *jn_alerts = json_array();
+    const char *key; json_t *jn_alert;
+    json_object_foreach(priv->alert_gobjs, key, jn_alert) {
+        json_array_append_new(jn_alerts, json_pack("{s:s, s:s, s:s, s:s, s:I}",
+            "gobj", said_text(jn_alert, "full_name"),
+            "why", said_text(jn_alert, "why"),
+            "id", said_text(jn_alert, "id"),
+            "detail", said_text(jn_alert, "detail"),
+            "since", json_integer_value(json_object_get(jn_alert, "since"))
+        ));
+    }
+    json_object_set_new(kw_status, "alerts", jn_alerts);
 
     BOOL changed = FALSE;
     const char *attr; json_t *jn_value;
@@ -6871,6 +6965,32 @@ PRIVATE void update_yuno_status(hgobj gobj)
     }
     gobj_write_attrs(gobj, json_incref(kw_status), -1, gobj);
 
+    priv->status_to_tell = !tell;
+    if(tell) {
+        gobj_publish_event(gobj, EV_YUNO_STATUS, kw_status);
+    } else {
+        KW_DECREF(kw_status)
+    }
+}
+
+/***************************************************************************
+ *  The status that changed only in its alerts, once in each tick: a control
+ *  center that loses its network says one alert for each of its nodes, and
+ *  the status has the whole list
+ ***************************************************************************/
+PRIVATE void tell_yuno_status(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->status_to_tell = FALSE;
+    const char *attrs[] = {
+        "busy", "busy_why", "busy_detail", "busy_since",
+        "health", "health_why", "health_detail", "health_since", "alerts", 0
+    };
+    json_t *kw_status = json_object();
+    for(int i = 0; attrs[i]; i++) {
+        json_object_set(kw_status, attrs[i], gobj_read_attr(gobj, attrs[i], gobj));
+    }
     gobj_publish_event(gobj, EV_YUNO_STATUS, kw_status);
 }
 
@@ -6883,31 +7003,35 @@ PRIVATE void forget_status_of_gone_gobjs(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     BOOL gone = FALSE;
-    json_t *jn_lists[2] = {priv->busy_gobjs, priv->degraded_gobjs};
-    for(int i = 0; i < 2; i++) {
-        const char *full_name; json_t *jn_said; void *n;
-        json_object_foreach_safe(jn_lists[i], n, full_name, jn_said) {
+    json_t *jn_lists[3] = {priv->busy_gobjs, priv->degraded_gobjs, priv->alert_gobjs};
+    const char *msgs[3] = {
+        "a gobj ended without saying that its work is over: not busy any more",
+        "a gobj ended without saying that its fault is over: not degraded any more",
+        "a gobj ended without saying that its alert is over: no alert any more"
+    };
+    for(int i = 0; i < 3; i++) {
+        const char *key; json_t *jn_said; void *n;
+        json_object_foreach_safe(jn_lists[i], n, key, jn_said) {
+            const char *full_name = said_text(jn_said, "full_name");
             hgobj src = (hgobj)(size_t)json_integer_value(json_object_get(jn_said, "gobj"));
-            if(gobj_find_gobj(full_name) == src) {
-                continue;
+            if(src == gobj || gobj_find_gobj(full_name) == src) {
+                continue;   // gobj_find_gobj() does not find the yuno by its full name
             }
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_OPERATIONAL,
-                "msg",          "%s", i==0?
-                    "a gobj ended without saying that its work is over: not busy any more" :
-                    "a gobj ended without saying that its fault is over: not degraded any more",
+                "msg",          "%s", msgs[i],
                 "gobj_gone",    "%s", full_name,
                 "why",          "%s", kw_get_str(gobj, jn_said, "why", "", 0),
                 "detail",       "%s", kw_get_str(gobj, jn_said, "detail", "", 0),
                 NULL
             );
-            json_object_del(jn_lists[i], full_name);
+            json_object_del(jn_lists[i], key);
             gone = TRUE;
         }
     }
     if(gone) {
-        update_yuno_status(gobj);
+        update_yuno_status(gobj, TRUE);
     }
 }
 
@@ -6919,29 +7043,33 @@ PRIVATE void forget_status_of_gone_gobjs(hgobj gobj)
 PRIVATE void note_said(
     hgobj gobj,
     json_t *jn_said,    // not owned
+    const char *key,
     BOOL on,
     json_t *kw,         // not owned
     hgobj src
 )
 {
-    const char *full_name = gobj_full_name(src);
-    json_t *jn_before = json_object_get(jn_said, full_name);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_before = json_object_get(jn_said, key);
     if(!on) {
         if(jn_before) {
-            json_object_del(jn_said, full_name);
+            json_object_del(jn_said, key);
         }
     } else {
         time_t now;
         time(&now);
-        json_object_set_new(jn_said, full_name, json_pack("{s:I, s:s, s:s, s:I}",
+        json_object_set_new(jn_said, key, json_pack("{s:I, s:s, s:s, s:s, s:s, s:I}",
             "gobj", (json_int_t)(uintptr_t)src,
+            "full_name", gobj_full_name(src),
             "why", kw_get_str(gobj, kw, "why", "", 0),
+            "id", kw_get_str(gobj, kw, "id", "", 0),
             "detail", kw_get_str(gobj, kw, "detail", "", 0),
             "since", jn_before?
                 json_integer_value(json_object_get(jn_before, "since")) : (json_int_t)now
         ));
     }
-    update_yuno_status(gobj);
+    update_yuno_status(gobj, jn_said != priv->alert_gobjs);
 }
 
 
@@ -7037,8 +7165,14 @@ PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgob
         publish_stats_tick(gobj);
     }
 
-    if(json_object_size(priv->busy_gobjs) > 0 || json_object_size(priv->degraded_gobjs) > 0) {
+    if(json_object_size(priv->busy_gobjs) > 0 ||
+            json_object_size(priv->degraded_gobjs) > 0 ||
+            json_object_size(priv->alert_gobjs) > 0) {
         forget_status_of_gone_gobjs(gobj);
+    }
+    say_disk_low(gobj);
+    if(priv->status_to_tell) {
+        tell_yuno_status(gobj);
     }
 
     if(priv->timeout_cert_check > 0 && test_msectimer(priv->t_cert_check)) {
@@ -7062,7 +7196,9 @@ PRIVATE int ac_yuno_busy(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    note_said(gobj, priv->busy_gobjs, kw_get_bool(gobj, kw, "busy", 0, KW_REQUIRED), kw, src);
+    note_said(
+        gobj, priv->busy_gobjs, gobj_full_name(src), kw_get_bool(gobj, kw, "busy", 0, KW_REQUIRED), kw, src
+    );
 
     KW_DECREF(kw)
     return 0;
@@ -7092,8 +7228,66 @@ PRIVATE int ac_yuno_health(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         return -1;
     }
 
-    note_said(gobj, priv->degraded_gobjs, degraded, kw, src);
+    note_said(gobj, priv->degraded_gobjs, gobj_full_name(src), degraded, kw, src);
 
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The yuno works, and somebody has to look at something (a disk with little
+ *  room, a certificate that expires), or not any more:
+ *      {"alert": true, "why": "disk_low", "id": "", "detail": "..."}
+ *      {"alert": false, "why": "disk_low", "id": ""}
+ *  A gobj has one alert for each (why, id).
+ ***************************************************************************/
+PRIVATE int ac_yuno_alert(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL on = kw_get_bool(gobj, kw, "alert", 0, KW_REQUIRED);
+    const char *why = kw_get_str(gobj, kw, "why", "", KW_REQUIRED);
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+
+    json_t *jn_key = json_sprintf("%s`%s`%s", gobj_full_name(src), why, id);
+    const char *key = json_string_value(jn_key);
+    if(!key) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "why or id of an alert is not UTF-8",
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+        KW_DECREF(kw)
+        return -1;
+    }
+    BOOL before = json_object_get(priv->alert_gobjs, key)? TRUE : FALSE;
+    if(on && !before) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Alert: somebody has to look at it",
+            "why",          "%s", why,
+            "id",           "%s", id,
+            "detail",       "%s", kw_get_str(gobj, kw, "detail", "", 0),
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+    } else if(!on && before) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Alert over",
+            "why",          "%s", why,
+            "id",           "%s", id,
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+    }
+    note_said(gobj, priv->alert_gobjs, key, on, kw, src);
+
+    JSON_DECREF(jn_key)
     KW_DECREF(kw)
     return 0;
 }
@@ -7168,6 +7362,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT_PERIODIC,       ac_timeout_periodic,    0},
         {EV_YUNO_BUSY,              ac_yuno_busy,           0},
         {EV_YUNO_HEALTH,            ac_yuno_health,         0},
+        {EV_YUNO_ALERT,             ac_yuno_alert,          0},
         {EV_STOPPED,                ac_stopped,             0},
         {0,0,0}
     };
@@ -7181,6 +7376,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_STATUS,            EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_YUNO_BUSY,              0},     // of a gobj of this yuno, never of a peer
         {EV_YUNO_HEALTH,            0},     // the same
+        {EV_YUNO_ALERT,             0},     // the same
         {EV_STOPPED,                0},
         {0, 0}
     };

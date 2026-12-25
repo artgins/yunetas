@@ -495,6 +495,11 @@ still reported and fails the test.
     answer had no `data`. The only place for a client to learn which node
     a hostname names was the text lines of `list-agents`, where a node
     writes its own role.
+61. The alert `node_lost` of the yuno. Five accepted nodes leave, with
+    `timeout_node_lost` 1. One connects again in time and one is refused in
+    time. The other three are said, each with its uuid and its hostname. Then
+    one connects, one is refused, and the third is over when the control center
+    pauses.
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match
 all of them. The control center refuses a pattern that does not compile, one

@@ -128,6 +128,7 @@ PRIVATE int drops_of(hgobj peer);
 PRIVATE void close_session(hgobj channel);
 PRIVATE hgobj wire_of(hgobj channel);
 PRIVATE int test_accept_without_key(hgobj gobj, hgobj client);
+PRIVATE int check_lost_nodes(hgobj gobj, const char *expected, const char *what);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -190,6 +191,7 @@ typedef struct _PRIVATE_DATA {
     hgobj agent_channel;    // the agent's channel in __input_side__
     hgobj agent_wire;       // below its C_IEVENT_SRV: what is sent to the agent
 
+    hgobj node_back;        // case 61: the session of the node that comes back in time
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
     int result;
@@ -5201,6 +5203,7 @@ PRIVATE int test_stop_outside_shutdown(hgobj gobj)
         ret += fail(gobj, "a tick measured the messages before the pause", "");
     }
     gobj_pause(priv->cc);
+    ret += check_lost_nodes(gobj, "", "61: the pause ends the alerts");
     if(gobj_read_integer_attr(priv->cc, "txMsgsec") != 0 ||
             gobj_read_integer_attr(priv->cc, "rxMsgsec") != 0) {
         ret += fail(gobj, "the rates read 0 while paused", "");
@@ -5704,6 +5707,95 @@ PRIVATE int test_drops_counted_again(hgobj gobj)
 }
 
 /***************************************************************************
+ *  61. The alert node_lost of the yuno: an accepted node whose agent is not
+ *      connected for timeout_node_lost seconds. Phase 3: five nodes leave,
+ *      with timeout_node_lost 1. One comes back in time; one is refused in
+ *      time; three are said. Phase 4, past that time: the first comes back
+ *      and the second is refused, and their alerts are over. The third is
+ *      over with the pause (phase 5).
+ ***************************************************************************/
+#define LOST_NODES 5
+
+PRIVATE const struct {
+    const char *uuid;
+    const char *host;
+    const char *key;
+} lost_nodes[LOST_NODES] = {
+    {"uuid-lost-1", "host-lost-1", "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"},
+    {"uuid-lost-2", "host-lost-2", "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a"},
+    {"uuid-lost-3", "host-lost-3", "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"},
+    {"uuid-lost-4", "host-lost-4", "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a"},
+    {"uuid-lost-5", "host-lost-5", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"}
+};
+
+PRIVATE hgobj open_lost_node(hgobj gobj, int n, const char *name)
+{
+    return open_key_login(gobj, name, lost_nodes[n].uuid, lost_nodes[n].host, lost_nodes[n].key);
+}
+
+/*  The ids of the alerts node_lost of the yuno, joined by a space  */
+PRIVATE int check_lost_nodes(hgobj gobj, const char *expected, const char *what)
+{
+    char ids[NAME_MAX] = "";
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(gobj_read_json_attr(gobj_yuno(), "alerts"), idx, jn_alert) {
+        if(strcmp(kw_get_str(gobj, jn_alert, "why", "", 0), "node_lost")==0) {
+            size_t len = strlen(ids);
+            snprintf(ids + len, sizeof(ids) - len, "%s%s", len? " ":"", kw_get_str(gobj, jn_alert, "id", "", 0));
+            if(!strstr(kw_get_str(gobj, jn_alert, "detail", "", 0), "'host-lost-")) {
+                return fail(gobj, what, "the alert does not name the host");
+            }
+        }
+    }
+    return strcmp(ids, expected)==0? 0 : fail(gobj, what, ids);
+}
+
+PRIVATE int refuse_node(hgobj gobj, const char *uuid)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *kw = client_kw(gobj_name(priv->client1));
+    json_object_set_new(kw, "node_id", json_string(uuid));
+    return check_response(gobj, gobj_command(priv->cc, "refuse-node", kw, priv->client1),
+        0, "refused", "61: refuse-node");
+}
+
+PRIVATE int test_nodes_leave(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 0);     // the nodes of the cases before
+    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 1);
+    for(int i = 0; i < LOST_NODES; i++) {
+        ret += accept_node_with(gobj, priv->client1, lost_nodes[i].uuid, lost_nodes[i].key,
+            0, "accepted", "61: accept-node");
+        hgobj channel = open_lost_node(gobj, i, lost_nodes[i].host);
+        agent_channel_closes(gobj, channel);
+        close_session(channel);
+    }
+    priv->node_back = open_lost_node(gobj, 3, "lost-4-back");
+    ret += refuse_node(gobj, "uuid-lost-5");
+    ret += check_lost_nodes(gobj, "", "61: no alert before its time");
+    return ret;
+}
+
+PRIVATE int test_nodes_lost(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    ret += check_lost_nodes(gobj, "uuid-lost-1 uuid-lost-2 uuid-lost-3", "61: the nodes that did not come back");
+    hgobj channel = open_lost_node(gobj, 0, "lost-1-back");
+    ret += check_lost_nodes(gobj, "uuid-lost-2 uuid-lost-3", "61: a node that comes back");
+    ret += refuse_node(gobj, "uuid-lost-2");
+    ret += check_lost_nodes(gobj, "uuid-lost-3", "61: a node refused");
+    close_session(channel);
+    close_session(priv->node_back);
+    return ret;
+}
+
+/***************************************************************************
  *  Phase 3, once the drops timer fired again: the 3 were said by it (dropped=3, the expected logs,
  *  before the PASSED), and it is not left armed.
  ***************************************************************************/
@@ -5790,12 +5882,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             return 0;
         case 3:
             priv->result += test_drops_timer_said(gobj);
+            priv->result += test_nodes_leave(gobj);
             priv->result += test_rates_traffic(gobj);
             set_timeout(priv->timer, 2*RATES_TICK_MS + 500);    // past two ticks
             KW_DECREF(kw)
             return 0;
         case 4:
             priv->result += test_rates_read(gobj);
+            priv->result += test_nodes_lost(gobj);
             priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);  // a tick with the 3 messages
             set_timeout(priv->timer, 100);
             KW_DECREF(kw)

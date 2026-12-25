@@ -33,6 +33,7 @@
 #include "file_content.h"
 #include "find_new_yunos.h"
 #include "node_certs.h"
+#include "node_alerts.h"
 #include "node_ports.h"
 #include "webserver.h"
 #include "node_sample.h"
@@ -185,6 +186,15 @@ PRIVATE void send_stop_before_kill(json_t *jn_pids);
 PRIVATE const char *highest_release(hgobj gobj, json_t *instances, const char *primary_release);
 PRIVATE BOOL yuno_is_busy(hgobj gobj, const char *yuno_id);
 PRIVATE void add_busy_yuno(hgobj gobj, json_t *jn_busy, json_t *yuno);
+PRIVATE json_t *status_text(json_t *kw, const char *key);
+PRIVATE json_t *status_alerts(json_t *kw);
+PRIVATE void alerts_from_status(hgobj gobj, const char *yuno_id, const char *yuno, json_t *jn_status);
+PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id);
+PRIVATE void yuno_is_down(hgobj gobj, json_t *yuno, BOOL down);
+PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno);
+PRIVATE void end_alerts_of_gone_yunos(hgobj gobj);
+PRIVATE void arm_alerts_email(hgobj gobj);
+PRIVATE void send_alerts_email(hgobj gobj);
 PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
 PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
 PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
@@ -493,6 +503,7 @@ PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
 
 PRIVATE json_t *cmd_top_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_alerts(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_find_new_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_create_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1419,6 +1430,7 @@ SDATACM2 (DTP_SCHEMA,   "view-yuno-config", SDF_AUTHZ_X,        a_view_yuno_conf
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRunning yunos\n-------------"),
 SDATACM2 (DTP_SCHEMA,   "check-yunos",      SDF_AUTHZ_X,        0,                  pm_check_yunos, cmd_check_yunos,"Check that a deploy went well: per yuno, the expected release against the running one, running and playing against must_play, and the restarts by its watcher; a verdict per yuno and a summary"),
+SDATACM2 (DTP_SCHEMA,   "list-alerts",      SDF_AUTHZ_X,        0,                  0,              cmd_list_alerts,"What somebody has to look at in this node: a yuno that ended and the agent did not stop it, a yuno degraded, and the alerts of the yunos (a disk with little room, a certificate that expires). With alert_to, an email says the start and the end of each one"),
 SDATACM2 (DTP_SCHEMA,   "run-yuno",         SDF_AUTHZ_X,        0,                  pm_run_yuno,    cmd_run_yuno,   "Run yuno"),
 SDATACM2 (DTP_SCHEMA,   "kill-yuno",        SDF_AUTHZ_X,        0,                  pm_kill_yuno,   cmd_kill_yuno,  "Kill yuno"),
 SDATACM2 (DTP_SCHEMA,   "crash-yuno",       SDF_AUTHZ_X,        0,                  pm_crash_yuno,  cmd_crash_yuno, "Crash a running yuno on purpose, for a test of faults: a signal to its process (SEGV by default, KILL, ABRT), and its watcher launches it again (permission crash-yuno)"),
@@ -1488,6 +1500,9 @@ SDATA (DTP_INTEGER,     "watch_min_period", SDF_WR,             "1000",         
 SDATA (DTP_INTEGER,     "watch_ttl",        SDF_WR,             "60000",        "Milliseconds a watch-yuno-stats lives unless asked again (a requester behind a control center is never seen leaving). 0 = until stop or its channel closes"),
 SDATA (DTP_INTEGER,     "timeout_expiration",SDF_WR,            "30000",        "Expiration timeout for commands"),
 SDATA (DTP_INTEGER,     "timeout_orderly_stop",SDF_WR|SDF_PERSIST,"0",          "Milliseconds that a yuno has to end by itself when the agent stops it: its watcher and it get a SIGQUIT, and a SIGKILL when they live this long after it. For the yunos that activate-snap, deactivate-snap and disable-yuno stop, and for kill-yuno. 0: the first three send the SIGKILL at once, and kill-yuno never sends it (with no force=1)"),
+SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             "Destination of the emails with the alerts of the node (list-alerts), sent through the yuno emailsender of this node. Empty: no emails"),
+SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
+SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
@@ -1608,10 +1623,20 @@ typedef struct _PRIVATE_DATA {
     /*
      *  What each running yuno says of itself (EV_YUNO_STATUS): {yuno_id:
      *  {busy, busy_why, busy_detail, busy_since, health, health_why,
-     *  health_detail, health_since}}. In memory; a yuno older than 7.38.0
+     *  health_detail, health_since, alerts}}. In memory; a yuno older than 7.38.0
      *  says nothing and is not here: not busy, and its health not known
      */
     json_t *yunos_status;
+
+    /*
+     *  What somebody has to look at in the node (node_alerts.h), and its email
+     */
+    json_t *node_alerts;
+    json_t *stopped_yunos;          // {yuno_id: true}: signalled by the agent, until its next card
+    hgobj alerts_timer;
+    BOOL alerts_email_armed;
+    BOOL alerts_email_failed;       // said: no emailsender takes it
+    uint64_t t_alerts_email;        // msectimer: no email before
 
     /*
      *  The job of check-binaries, one at a time: the binaries to hash, the
@@ -1734,6 +1759,12 @@ PRIVATE void mt_create(hgobj gobj)
      *---------------------------------------*/
     priv->orderly_stop_timer = gobj_create_pure_child("orderly_stop", C_TIMER, 0, gobj);
     priv->orderly_stops = json_array();
+
+    /*---------------------------------------*
+     *      The email of the alerts of the
+     *      node (child, dispatched by src)
+     *---------------------------------------*/
+    priv->alerts_timer = gobj_create_pure_child("alerts", C_TIMER, 0, gobj);
 
     /*---------------------------------------*
      *      Check if already running
@@ -1896,6 +1927,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->launching_yunos = json_object();
     priv->yuno_opens = json_object();
     priv->yunos_status = json_object();
+    priv->node_alerts = json_object();
+    priv->stopped_yunos = json_object();
     priv->check_binaries_fd = -1;
 
     /*
@@ -1926,6 +1959,9 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 {
      PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+     if(strcmp(path, "alert_to")==0 && gobj_is_running(gobj)) {
+        arm_alerts_email(gobj);     // the alerts that last already
+     }
      IF_EQ_SET_PRIV(timeout_expiration,         gobj_read_integer_attr)
      ELIF_EQ_SET_PRIV(cert_sync_enabled,        gobj_read_bool_attr)
         if(gobj_is_running(gobj)) {
@@ -1958,6 +1994,8 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->launching_yunos);
     JSON_DECREF(priv->yuno_opens);
     JSON_DECREF(priv->yunos_status);
+    JSON_DECREF(priv->node_alerts);
+    JSON_DECREF(priv->stopped_yunos);
     if(priv->check_binaries_fd >= 0) {
         close(priv->check_binaries_fd);
         priv->check_binaries_fd = -1;
@@ -1994,6 +2032,16 @@ PRIVATE int mt_start(hgobj gobj)
      *-----------------------------*/
     priv->gobj_authz =  gobj_find_service("authz", TRUE);
     gobj_subscribe_event(priv->gobj_authz, 0, 0, gobj);
+    gobj_subscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
+    json_t *kw_status = json_pack("{s:O, s:O, s:O, s:O, s:O}",
+        "health", gobj_read_attr(gobj_yuno(), "health", gobj),
+        "health_why", gobj_read_attr(gobj_yuno(), "health_why", gobj),
+        "health_detail", gobj_read_attr(gobj_yuno(), "health_detail", gobj),
+        "health_since", gobj_read_attr(gobj_yuno(), "health_since", gobj),
+        "alerts", gobj_read_attr(gobj_yuno(), "alerts", gobj)
+    );
+    alerts_from_status(gobj, "", gobj_yuno_role_plus_name(), kw_status);
+    JSON_DECREF(kw_status)
 
     /*----------------------------------------*
      *  Start controlcenter if it has owner
@@ -2101,6 +2149,9 @@ PRIVATE int mt_stop(hgobj gobj)
     }
     clear_timeout(priv->restart_wait_timer);
     clear_timeout(priv->orderly_stop_timer);
+    clear_timeout(priv->alerts_timer);
+    priv->alerts_email_armed = FALSE;
+    gobj_unsubscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
     json_object_clear(priv->watches);
     watch_rearm_timer(gobj);
     gobj_unsubscribe_event(priv->gobj_authz, 0, 0, gobj);
@@ -6464,6 +6515,7 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             "health_since", (json_int_t)0,
             "verdict", verdict
         );
+        json_object_set_new(jn_row, "alerts", json_array());
         if(jn_status) {
             json_object_update(jn_row, jn_status);
         }
@@ -6490,6 +6542,38 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             gobj_yuno_role_plus_name(), (int)checked, all_ok? "all ok" : "NOT all ok",
             restarting? ", a restart of the node goes on" : ""
         ),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  What somebody has to look at in the node (node_alerts.h), the first that
+ *  started first
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_alerts(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    end_alerts_of_gone_yunos(gobj);
+
+    json_t *jn_data = json_array();
+    const char *key; json_t *row;
+    json_object_foreach(priv->node_alerts, key, row) {
+        if(json_integer_value(json_object_get(row, "until")) > 0) {
+            continue;   // over: it is here for its email
+        }
+        json_t *jn_row = json_deep_copy(row);
+        json_object_del(jn_row, "until");
+        json_object_del(jn_row, "times");
+        json_array_append_new(jn_data, jn_row);
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d alerts", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data)),
         0,
         jn_data, // owned
         kw  // owned
@@ -18081,6 +18165,274 @@ PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno)
 }
 
 /***************************************************************************
+ *  The alerts of a status (EV_YUNO_STATUS), with its texts cut as the others
+ ***************************************************************************/
+#define YUNO_ALERTS_MAX 1000    // a control center has one for each node lost
+
+PRIVATE json_t *status_alerts(json_t *kw)
+{
+    json_t *jn_alerts = json_array();
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(json_object_get(kw, "alerts"), idx, jn_alert) {
+        if(idx >= YUNO_ALERTS_MAX) {
+            gobj_log_warning(0, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "A yuno says too many alerts, the rest are left out",
+                "alerts",       "%d", (int)json_array_size(json_object_get(kw, "alerts")),
+                "max",          "%d", YUNO_ALERTS_MAX,
+                NULL
+            );
+            break;
+        }
+        json_array_append_new(jn_alerts, json_pack("{s:o, s:o, s:o, s:o, s:I}",
+            "gobj", status_text(jn_alert, "gobj"),
+            "why", status_text(jn_alert, "why"),
+            "id", status_text(jn_alert, "id"),
+            "detail", status_text(jn_alert, "detail"),
+            "since", json_integer_value(json_object_get(jn_alert, "since"))
+        ));
+    }
+    return jn_alerts;
+}
+
+/***************************************************************************
+ *  The row of an alert of a yuno, and its key in the table of the node
+ ***************************************************************************/
+PRIVATE void start_alert(
+    hgobj gobj,
+    json_t *jn_key,     // owned
+    const char *yuno_id,
+    const char *yuno,
+    const char *kind,
+    json_t *jn_said     // owned: gobj, why, id, detail, since
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_set_new(jn_said, "yuno_id", json_string(yuno_id));
+    json_object_set_new(jn_said, "yuno", json_string(yuno));
+    json_object_set_new(jn_said, "kind", json_string(kind));
+    node_alert_on(priv->node_alerts, json_string_value(jn_key), jn_said);
+    JSON_DECREF(jn_key)
+}
+
+/***************************************************************************
+ *  What a yuno says now: degraded or not, and its alerts. Those that it
+ *  does not say any more are over.
+ ***************************************************************************/
+PRIVATE void alerts_from_status(hgobj gobj, const char *yuno_id, const char *yuno, json_t *jn_status)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_now = json_object();     // {key: true}
+    if(strcmp(kw_get_str(gobj, jn_status, "health", "", 0), "degraded")==0) {
+        json_t *jn_key = json_sprintf("%s`degraded", yuno_id);
+        json_object_set_new(jn_now, json_string_value(jn_key), json_true());
+        start_alert(gobj, jn_key, yuno_id, yuno, "degraded", json_pack("{s:s, s:s, s:s, s:s, s:I}",
+            "gobj", "",
+            "why", kw_get_str(gobj, jn_status, "health_why", "", 0),
+            "id", "",
+            "detail", kw_get_str(gobj, jn_status, "health_detail", "", 0),
+            "since", (json_int_t)kw_get_int(gobj, jn_status, "health_since", 0, 0)
+        ));
+    }
+
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(json_object_get(jn_status, "alerts"), idx, jn_alert) {
+        json_t *jn_key = json_sprintf("%s`alert`%s`%s`%s", yuno_id,
+            kw_get_str(gobj, jn_alert, "gobj", "", 0),
+            kw_get_str(gobj, jn_alert, "why", "", 0),
+            kw_get_str(gobj, jn_alert, "id", "", 0)
+        );
+        json_object_set_new(jn_now, json_string_value(jn_key), json_true());
+        start_alert(gobj, jn_key, yuno_id, yuno, "alert", json_deep_copy(jn_alert));
+    }
+
+    const char *key; json_t *row;
+    json_object_foreach(priv->node_alerts, key, row) {
+        if(strcmp(kw_get_str(gobj, row, "yuno_id", "", 0), yuno_id)==0 &&
+                strcmp(kw_get_str(gobj, row, "kind", "", 0), "down")!=0 &&
+                !json_object_get(jn_now, key)) {
+            node_alert_off(priv->node_alerts, key);
+        }
+    }
+    JSON_DECREF(jn_now)
+
+    arm_alerts_email(gobj);
+}
+
+/***************************************************************************
+ *  The agent stopped the yuno: nothing of it to look at
+ ***************************************************************************/
+PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *key; json_t *row;
+    json_object_foreach(priv->node_alerts, key, row) {
+        if(strcmp(kw_get_str(gobj, row, "yuno_id", "", 0), yuno_id)==0) {
+            node_alert_off(priv->node_alerts, key);
+        }
+    }
+    arm_alerts_email(gobj);
+}
+
+/***************************************************************************
+ *  A yuno ended (or its link with the agent did) and the agent did not stop
+ *  it, or it is back (its watcher launched it again). Back in the time of alert_delay, one email says both.
+ ***************************************************************************/
+PRIVATE void yuno_is_down(hgobj gobj, json_t *yuno, BOOL down)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *yuno_id = kw_get_str(gobj, yuno, "id", "", KW_REQUIRED);
+    json_t *jn_key = json_sprintf("%s`down", yuno_id);
+    if(down) {
+        char name[NAME_MAX];
+        build_role_plus_name(gobj, name, sizeof(name), yuno);
+        start_alert(gobj, json_incref(jn_key), yuno_id, name, "down", json_pack("{s:s, s:s, s:s, s:s}",
+            "gobj", "",
+            "why", "link_closed",
+            "id", "",
+            "detail", "the yuno ended or lost its link, and the agent did not stop it"
+        ));
+    } else {
+        node_alert_off(priv->node_alerts, json_string_value(jn_key));
+    }
+    JSON_DECREF(jn_key)
+    arm_alerts_email(gobj);
+}
+
+/***************************************************************************
+ *  A yuno plays: when it is an emailsender, the email that nobody took goes.
+ *  Not before: an emailsender opens its queue when it plays.
+ ***************************************************************************/
+PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(strcmp(kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED), "emailsender")==0) {
+        priv->alerts_email_failed = FALSE;
+        arm_alerts_email(gobj);
+    }
+}
+
+/***************************************************************************
+ *  A yuno deleted or disabled has nothing to look at
+ ***************************************************************************/
+PRIVATE void end_alerts_of_gone_yunos(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *key; json_t *row;
+    json_object_foreach(priv->node_alerts, key, row) {
+        const char *yuno_id = kw_get_str(gobj, row, "yuno_id", "", 0);
+        if(empty_string(yuno_id)) {
+            continue;   // the agent's own
+        }
+        json_t *iter = gobj_list_nodes(
+            priv->resource,
+            "yunos",
+            json_pack("{s:s, s:b}", "id", yuno_id, "yuno_disabled", 0),
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            gobj
+        );
+        if(json_array_size(iter)==0) {
+            node_alert_off(priv->node_alerts, key);
+        }
+        JSON_DECREF(iter)
+    }
+}
+
+/***************************************************************************
+ *  The email of the alerts goes `alert_delay` after the first change that no
+ *  email said, and `alert_min_period` after the last email.
+ ***************************************************************************/
+PRIVATE void arm_alerts_email(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(gobj_read_str_attr(gobj, "alert_to"))) {
+        node_alerts_drop_ended(priv->node_alerts);
+        return;
+    }
+    if(priv->alerts_email_armed || priv->alerts_email_failed || !node_alerts_to_mail(priv->node_alerts)) {
+        return;
+    }
+    json_int_t delay = gobj_read_integer_attr(gobj, "alert_delay");
+    if(priv->t_alerts_email && !test_msectimer(priv->t_alerts_email)) {
+        json_int_t left = (json_int_t)(priv->t_alerts_email - time_in_milliseconds_monotonic());
+        delay = MAX(delay, left);
+    }
+    priv->alerts_email_armed = TRUE;
+    set_timeout(priv->alerts_timer, delay > 0? delay : 1);
+}
+
+/***************************************************************************
+ *  By the yuno emailsender of this node, as `command-yuno` asks it. With
+ *  none that takes it, an ERROR, and it goes when one connects.
+ ***************************************************************************/
+PRIVATE void send_alerts_email(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->alerts_email_armed = FALSE;
+    end_alerts_of_gone_yunos(gobj);
+
+    const char *to = gobj_read_str_attr(gobj, "alert_to");
+    if(empty_string(to) || !node_alerts_to_mail(priv->node_alerts)) {
+        return;     // nobody to say it, or nothing to say, any more
+    }
+    json_t *jn_email = node_alerts_email(priv->node_alerts, get_hostname());
+    if(!jn_email) {
+        return;     // Error already logged
+    }
+
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        json_pack("{s:s, s:b, s:b, s:b}",
+            "yuno_role", "emailsender", "yuno_running", 1, "yuno_playing", 1, "yuno_disabled", 0
+        ),
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    BOOL sent = FALSE;
+    size_t idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        json_t *kw_email = json_pack("{s:s, s:s, s:O, s:O}",
+            "service", "emailsender",
+            "to", to,
+            "subject", json_object_get(jn_email, "subject"),
+            "body", json_object_get(jn_email, "body")
+        );
+        if(command_to_yuno(gobj, yuno, "send-email", kw_email, gobj) >= 0) {
+            sent = TRUE;
+            break;
+        }
+    }
+    JSON_DECREF(iter)
+
+    if(!sent) {
+        priv->alerts_email_failed = TRUE;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "The email of the alerts is not sent: no yuno emailsender plays in this node",
+            "alert_to",     "%s", to,
+            "subject",      "%s", kw_get_str(gobj, jn_email, "subject", "", 0),
+            NULL
+        );
+        JSON_DECREF(jn_email)
+        return;
+    }
+    JSON_DECREF(jn_email)
+    node_alerts_mailed(priv->node_alerts);
+    priv->t_alerts_email = start_msectimer(gobj_read_integer_attr(gobj, "alert_min_period"));
+}
+
+/***************************************************************************
  *  TRUE if `pid` is in `jn_pids` (find_living_yuno_pids()): a process of
  *  that yuno. Never a pid of 1 or less: -1 is every process of the user.
  ***************************************************************************/
@@ -18810,6 +19162,8 @@ PRIVATE int run_yuno(
  ***************************************************************************/
 PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     /*
      *  Get some yuno data
      */
@@ -18929,6 +19283,11 @@ PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
             );
             ret = -1;
         }
+    }
+
+    if(ret == 0) {
+        json_object_set_new(priv->stopped_yunos, yuno_id, json_true());
+        end_alerts_of_yuno(gobj, yuno_id);
     }
 
     if(orderly && ret == 0 && !yuno_was_gone) {
@@ -22467,6 +22826,13 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(src == gobj_yuno()) {
+        // The agent's own yuno: it has no link to an agent
+        alerts_from_status(gobj, "", gobj_yuno_role_plus_name(), kw);
+        KW_DECREF(kw)
+        return 0;
+    }
+
     hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
     json_t *jn_yuno_id = channel_gobj? gobj_read_user_data(channel_gobj, "__yuno__") : NULL;
     if(json_is_string(jn_yuno_id) && empty_string(json_string_value(jn_yuno_id))) {
@@ -22485,8 +22851,8 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
             json_string_value(json_object_get(kw, "health")) : "",
         "degraded"
     )==0;
-    json_object_set_new(priv->yunos_status, yuno_id, json_pack(
-        "{s:b, s:o, s:o, s:I, s:s, s:o, s:o, s:I}",
+    json_t *jn_status = json_pack(
+        "{s:b, s:o, s:o, s:I, s:s, s:o, s:o, s:I, s:o}",
         "busy", json_is_true(json_object_get(kw, "busy"))? 1:0,
         "busy_why", status_text(kw, "busy_why"),
         "busy_detail", status_text(kw, "busy_detail"),
@@ -22494,8 +22860,24 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         "health", degraded? "degraded" : "ok",
         "health_why", status_text(kw, "health_why"),
         "health_detail", status_text(kw, "health_detail"),
-        "health_since", json_integer_value(json_object_get(kw, "health_since"))
-    ));
+        "health_since", json_integer_value(json_object_get(kw, "health_since")),
+        "alerts", status_alerts(kw)
+    );
+    json_object_set_new(priv->yunos_status, yuno_id, jn_status);
+
+    json_t *yuno = gobj_get_node(
+        priv->resource,
+        "yunos",
+        json_pack("{s:s}", "id", yuno_id),
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    if(yuno) {
+        char name[NAME_MAX];
+        build_role_plus_name(gobj, name, sizeof(name), yuno);
+        alerts_from_status(gobj, yuno_id, name, jn_status);
+        JSON_DECREF(yuno)
+    }
 
     KW_DECREF(kw)
     return 0;
@@ -22544,6 +22926,7 @@ PRIVATE int ac_play_yuno_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     int action_return = kw_get_int(gobj, kw, "result", -1, 0);
     if(action_return == 0) {
         json_object_set_new(yuno, "yuno_playing", json_true());
+        retry_alerts_email(gobj, yuno);
 
         // volatil: memory only -- saved, a lifecycle write would put this release over a newer one
         json_decref(
@@ -22952,12 +23335,17 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  It's open: yuno_running below is now the authoritative mark.
      */
     json_object_del(priv->yunos_status, yuno_id);   // it says its own after this open
+    json_object_del(priv->stopped_yunos, yuno_id);
+    yuno_is_down(gobj, yuno, FALSE);
     BOOL launched_by_agent = json_object_get(priv->launching_yunos, yuno_id)? TRUE : FALSE;
     json_object_del(priv->launching_yunos, yuno_id);
 
     json_object_set_new(yuno, "yuno_startdate", json_string(yuno_startdate));
     json_object_set_new(yuno, "yuno_running", json_true());
     json_object_set_new(yuno, "yuno_playing", playing?json_true():json_false());
+    if(playing) {
+        retry_alerts_email(gobj, yuno);
+    }
     /*
      *  The pids of the card are the peer's word, and kill-yuno signals them:
      *  only a process of this yuno is recorded (up to 7.30.17 any pid was,
@@ -23170,6 +23558,9 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     );
 
     json_object_del(priv->yunos_status, SDATA_GET_ID(yuno));
+    if(!json_object_get(priv->stopped_yunos, SDATA_GET_ID(yuno))) {
+        yuno_is_down(gobj, yuno, TRUE);
+    }
     json_object_set_new(yuno, "yuno_running", json_false());
     json_object_set_new(yuno, "yuno_playing", json_false());
     json_object_set_new(yuno, "yuno_pid", json_integer(0));
@@ -23843,6 +24234,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->orderly_stop_timer) {
         orderly_stop_deadline(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->alerts_timer) {
+        send_alerts_email(gobj);
         KW_DECREF(kw);
         return 0;
     }

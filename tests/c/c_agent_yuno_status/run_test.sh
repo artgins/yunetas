@@ -83,6 +83,7 @@ unshare -rmn --pid --fork --mount-proc bash -c "
 #
 #   Check
 #
+ERROR_LINE='^[^{]*ERROR[^{]*: [{]'     # the agent logs to its stdout with colors
 cat "$WORK/client.rc" 2>/dev/null
 failed=0
 fail() {
@@ -97,7 +98,7 @@ cat "$WORK/agent2.log" >> "$WORK/agent.log"
 n=$(grep -ac "a gobj ended without saying that its work is over: not busy any more" "$WORK/yuno.log")
 [ "$n" = "1" ] || fail "$n WARNINGs of a gobj that ended busy, expected 1"
 grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "memory not free at the end of the agent or of the yuno"
-n=$(grep -a "^ERROR" "$WORK/agent.log" | grep -avc 'agent_secure_port')
+n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
 [ "$n" = "0" ] || fail "$n ERRORs in the log of the agent"
 expect() {      # <times> <message in the log of the yuno>
     n=$(grep -a "^ERROR" "$WORK/yuno.log" | grep -ac "\"msg\": \"$2\"")

@@ -34,6 +34,7 @@ pushes as its `cpu` kind, read once a second (`timeout_stats`):
 | `mem_node_total_mb`, `mem_node_available_percent` | Memory of the node, and the percent of it still available (`MemAvailable`). A ramdisk takes its size from here. |
 | `busy`, `busy_why`, `busy_detail`, `busy_since` | The yuno does a work that a stop loses (see [below](#c_yuno_status)). Since 7.38.0. |
 | `health`, `health_why`, `health_detail`, `health_since` | `ok` or `degraded` (see [below](#c_yuno_status)). Since 7.38.0. |
+| `alerts` | What somebody has to look at in a yuno that works: a list of `{gobj, why, id, detail, since}` (see [below](#c_yuno_alerts)). Since 7.38.0. |
 | `disk_size_in_gigas`, `disk_free_percent` | Size and free percent of `/yuneta`. |
 | `disk_min_free_percent`, `disk_min_free_path`, `disk_min_free_size_gigas` | The FULLEST filesystem the yuno writes to: `/yuneta` and the store of each of its `C_TRANGER`s (a queue on a ramdisk, a store on another disk). Its free percent, a path of the yuno on it, its size. Since 7.28.4. |
 
@@ -105,6 +106,51 @@ The yuno tells its agent only when something changes (`EV_YUNO_STATUS`, on the
 link that it has with the agent), and also each time that link opens. So an
 agent that starts again knows it when the yuno connects. An agent
 older than 7.38.0 gets nothing.
+
+(c_yuno_alerts)=
+### Alerts of a yuno: what somebody has to look at
+
+An alert (7.38.0+) says that the yuno does its work, and that a person has to
+look at something before it is a fault. For example, a disk has little room.
+The agent [lists the alerts of its node and sends an email](#yuneta-agent-alerts)
+when each one starts and when it is over.
+
+Any gobj of the yuno says it, with an event to the yuno:
+
+```c
+gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:s}",
+    "alert", 1,
+    "why", "node_lost",                 // a short code, for a program
+    "id", node_id,                      // what it is about, "" when `why` is sufficient
+    "detail", "the agent of the node 'web-01' is not connected"
+), gobj);
+/* ... the node connects again */
+gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+    "alert", 0,
+    "why", "node_lost",
+    "id", node_id
+), gobj);
+```
+
+A gobj has one alert for each pair of `why` and `id`. The yuno logs a WARNING
+when an alert starts and an INFO when it is over. When a gobj ends with an
+alert, the yuno forgets the alert in the next second. The agent knows a change
+of the alerts in the next second too, and all the changes of that second go in one
+message. Yunos with the same
+`why` and the same `detail` share a line of the email. So do not write in
+`detail` a figure that changes.
+
+These are the alerts of the SDK:
+
+| Who | `why` | `id` | The alert |
+|-----|-------|------|-----------|
+| `C_YUNO` | `disk_low` | | The fullest filesystem of the yuno has less than `disk_alert_percent` of free room (default 10, `0` for no alert). It is over 2 points above that limit. |
+| `C_YUNO` | `certificate_expires` | The listener | A certificate expires in `cert_warn_days` days or less (default 7). It is over when `reload-certs` loads the renewed one. |
+| `C_CONTROLCENTER` | `node_lost` | The uuid of the node | The agent of an accepted node is not connected for `timeout_node_lost` seconds (default 600). |
+
+```bash
+ycommand -c 'command-yuno id=7601 service=__yuno__ command=write-attr gobj_name=one attribute=disk_alert_percent value=5'
+```
 
 (c_yuno_publish_stats)=
 ### Publishing its stats (`publish-stats`)
