@@ -2061,7 +2061,6 @@ agents (a root nginx is reloaded by its unit and by the certbot hook).
 `list-webserver-backups` is in `agent-read`. The others are in
 `agent-deploy`.
 
-(yuneta-agent-check-binaries)=
 (yuneta-agent-binary-build)=
 ## How a binary was built (`build`)
 
@@ -2095,6 +2094,7 @@ that runs, use its command `print-role`:
 ycommand -c 'command-yuno id=<id> service=__yuno__ command=print-role'
 ```
 
+(yuneta-agent-check-binaries)=
 ## The bytes of a binary (`sha256`, `check-binaries`)
 
 `install-binary` and `update-binary` record the sha256 of the bytes they got,
