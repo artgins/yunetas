@@ -56,6 +56,11 @@ changes `agent22` and the packages. No library changes, so a yuno compiled with
 
 - **The package of the agent has no benchmarks.** The `.deb` of amd64 goes from
   480 MB to about 365 MB, and a node has 470 MB more of free disk.
+
+### Changed behavior of the agents
+
+Update a staging node first, and then the others.
+
 - **`build-package` builds each registered project apart.** A project that
   does not build is in `projects_failed`, with its reason (`build-failed` or
   `no-directory`), and the job ends `done` with its package. Up to 7.37.1 the
