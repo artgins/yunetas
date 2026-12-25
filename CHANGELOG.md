@@ -24,6 +24,14 @@
 - **timeranger2**: `tranger2_set_store_opened_callback()` says each store that the process opens
   as its master, and `tranger2_is_encrypted_store()` says if the store of a directory encrypts.
 
+### Fixed
+
+- **timeranger2: the list of a copy, `files.jsonl`, was a file that every user of the node can
+  write** (mode 0666, since 7.39.0). Now its mode is 0660, as the one of the manifest. The
+  directory of the copy has the permissions of the directory of the store. So other users
+  reached the list only when that directory lets them in. The lists of the copies that are there keep their mode. To
+  change it: `chmod o-w <copy_directory>/*/*/files.jsonl`.
+
 ## v7.40.0 (2026-12-25)
 
 A connection that closes does not lose its last bytes any more, and a peer that does not

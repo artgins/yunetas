@@ -881,7 +881,7 @@ PRIVATE void begin_walk(tranger2_copy_t *job)
             mkdir(job->work, st.st_mode & 07777) < 0 ||
             mkdir(job->tree, st.st_mode & 07777) < 0 ||
             tr2_join_path(path, sizeof(path), job->work, COPY_WALK_LIST) < 0 ||
-            !(job->walk_list = fopen(path, "we"))) {
+            !(job->walk_list = open_file_to_write(path, 0660))) {
         copy_failed(job, "Cannot copy the store, the directory of the copy cannot be made", job->work, errno);
         return;
     }
@@ -963,7 +963,7 @@ PRIVATE void end_rounds(tranger2_copy_t *job)
     );
 
     if(tr2_join_path(path, sizeof(path), job->work, COPY_LIST) < 0 ||
-            !(job->list = fopen(path, "we"))) {
+            !(job->list = open_file_to_write(path, 0660))) {
         copy_failed(job, "Cannot copy the store, its list cannot be written", COPY_LIST, errno);
         return;
     }

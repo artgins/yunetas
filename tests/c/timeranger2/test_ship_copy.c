@@ -1471,6 +1471,8 @@ PRIVATE int test_listing(BOOL with_loop)
         "test \"$(cd kept/dir/%s/store && find . | LC_ALL=C sort | tr '\\n' ' ')\" = '. ./a ./a\"b ./a/b ./a/b/one ./empty ./two ./zero ' && "
         "cmp origin/a/b/one kept/dir/%s/store/a/b/one && test -z \"$(ls -A copies/dir | grep -v ^%s$)\"",
         ids[0], ids[0], ids[0]), 0);
+    result += expect_int("16. nobody else can write in the list", in_root(
+        "test -s copies/dir/%s/files.jsonl && test -z \"$(find copies/dir -type f -perm /002)\"", ids[0]), 0);
 
     /*
      *  Another version, with only what is new

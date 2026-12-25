@@ -865,6 +865,8 @@ PRIVATE int test_program(void)
     result += expect_int("9. --check", in_root(
         TR2RESTORE_BIN " --check copies/store/[0-9]* 2>said >manifest && grep -q 'a good copy' said && "
         "grep -q '\"copy_id\"' manifest && test ! -e restored"), 0);
+    result += expect_int("9. nobody else can write in the copy", in_root(
+        "test -s \"$(ls copies/store/[0-9]*/files.jsonl)\" && test -z \"$(find copies -type f -perm /002)\""), 0);
     result += expect_int("9. the restore", in_root(
         TR2RESTORE_BIN " copies/store/[0-9]* restored >/dev/null 2>&1 && diff -r reference restored"), 0);
     result += expect_int("9. the modes", in_root(

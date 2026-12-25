@@ -239,7 +239,7 @@ PRIVATE tr2_ship_t begin_walk(tr2_listing_t *listing)
     if(tr2_join_path(listing->work, sizeof(listing->work), listing->base, work_name) < 0 ||
             mkdir(listing->work, 02770) < 0 ||
             tr2_join_path(path, sizeof(path), listing->work, COPY_LIST) < 0 ||
-            !(listing->list = fopen(path, "we"))) {
+            !(listing->list = open_file_to_write(path, 0660))) {
         return listing_failed(listing, "its list cannot be written", listing->work, errno);
     }
 
