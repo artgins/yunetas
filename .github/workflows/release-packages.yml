@@ -109,6 +109,13 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Trust the checkout
+        # The checkout belongs to another user than the root of the container,
+        # and git refuses such a repository ("dubious ownership"). The build
+        # asks git for the commit that each binary says in --print-role
+        # (tools/cmake/build_facts.cmake): the binaries of 7.38.0 say none.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Install Python tooling (the yunetas CLI, kconfiglib with it)
         run: |
           # Container runs as root and is throwaway, so install into the system
@@ -164,6 +171,20 @@ jobs:
           HOST=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
           echo "Payload archives built against glibc ${STAMPED} (container glibc ${HOST})"
           test "${STAMPED}" = "${HOST}"
+
+      - name: Report the commit this payload says it is built from
+        shell: bash
+        run: |
+          HEAD=$(git rev-parse HEAD)
+          read -r STAMPED STATE < outputs/lib/yuneta_sdk_commit.stamp
+          echo "HEAD ${HEAD}, archives ${STAMPED} ${STATE}"
+          if [ "${STATE}" != "clean" ]; then
+              echo "::warning::The build changed files of the repository"
+              git status --porcelain --untracked-files=no
+          fi
+          test "${STAMPED}" = "${HEAD}"
+          # Not with --print-role: a yuno does not run as the root of the container
+          grep -qaF "${HEAD}" outputs/yunos/logcenter
 
       - name: Build AMD64 .deb
         shell: bash
@@ -277,6 +298,13 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Trust the checkout
+        # The checkout belongs to another user than the root of the container,
+        # and git refuses such a repository ("dubious ownership"). The build
+        # asks git for the commit that each binary says in --print-role
+        # (tools/cmake/build_facts.cmake): the binaries of 7.38.0 say none.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Install Python tooling (the yunetas CLI, kconfiglib with it)
         run: |
           # Container runs as root and is throwaway, so a plain pip install
@@ -320,6 +348,20 @@ jobs:
           HOST=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
           echo "Payload archives built against glibc ${STAMPED} (container glibc ${HOST})"
           test "${STAMPED}" = "${HOST}"
+
+      - name: Report the commit this payload says it is built from
+        shell: bash
+        run: |
+          HEAD=$(git rev-parse HEAD)
+          read -r STAMPED STATE < outputs/lib/yuneta_sdk_commit.stamp
+          echo "HEAD ${HEAD}, archives ${STAMPED} ${STATE}"
+          if [ "${STATE}" != "clean" ]; then
+              echo "::warning::The build changed files of the repository"
+              git status --porcelain --untracked-files=no
+          fi
+          test "${STAMPED}" = "${HEAD}"
+          # Not with --print-role: a yuno does not run as the root of the container
+          grep -qaF "${HEAD}" outputs/yunos/logcenter
 
       - name: Build x86_64 .rpm
         shell: bash

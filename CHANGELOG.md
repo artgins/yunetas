@@ -1,5 +1,30 @@
 # **Changelog**
 
+## v7.38.1 (2026-12-25)
+
+This release corrects the packages of 7.38.0. The code of the SDK is the same, so a
+yuno compiled with 7.38.0 does not have to be compiled again.
+
+### Before you use it
+
+- **Who has to act.** Who installs the `.deb` or the `.rpm`: go to 7.38.1, not to
+  7.38.0. Who builds from source has nothing to do.
+- **Read the section of 7.38.0.** It has the new functions and two changes in the
+  behavior of the agents.
+
+### Fixed
+
+- **The binaries of the packages say the commit of the SDK.** In the packages of
+  7.38.0, `sdk_commit` and `project_commit` of `--print-role` are empty. A project
+  compiled in a node with that package says no `sdk_commit` either. The workflow made
+  the packages in a container where `git` refused the repository (*"dubious
+  ownership"*). Now the repository is trusted there, and the workflow stops when a
+  binary does not say its commit:
+
+  ```bash
+  /yuneta/development/yunetas/outputs/yunos/logcenter --print-role | grep sdk_commit
+  ```
+
 ## v7.38.0 (2026-12-25)
 
 A yuno now says to its agent what only the yuno knows: that it is busy, that it

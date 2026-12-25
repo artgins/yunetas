@@ -313,6 +313,6 @@ figures are in [Performance](../performance.md).
 - The attributes: [`C_TRANGER`](#c-tranger-keys-file).
 - The commands of the keys: [the agent](#yuneta-agent-store-keys).
 - The design and its limits:
-  [`DESIGN-encryption-at-rest.md`](https://github.com/artgins/yunetas/blob/7.38.0/kernel/c/timeranger2/DESIGN-encryption-at-rest.md)
+  [`DESIGN-encryption-at-rest.md`](https://github.com/artgins/yunetas/blob/7.38.1/kernel/c/timeranger2/DESIGN-encryption-at-rest.md)
   and
-  [`DESIGN-compression.md`](https://github.com/artgins/yunetas/blob/7.38.0/kernel/c/timeranger2/DESIGN-compression.md).
+  [`DESIGN-compression.md`](https://github.com/artgins/yunetas/blob/7.38.1/kernel/c/timeranger2/DESIGN-compression.md).

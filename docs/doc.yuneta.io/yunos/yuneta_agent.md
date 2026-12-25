@@ -2087,8 +2087,9 @@ ycommand -c 'list-binaries-instances id=logcenter'
 }
 ```
 
-The object is empty in a binary made with an SDK before 7.38.0. To ask a yuno
-that runs, use its command `print-role`:
+The object is empty in a binary made with an SDK before 7.38.0. The binaries of the
+packages of 7.38.0 have it with no commit. To ask a yuno that runs, use its command
+`print-role`:
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=__yuno__ command=print-role'

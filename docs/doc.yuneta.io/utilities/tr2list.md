@@ -191,4 +191,4 @@ is missing, it is not the one of the store, or the record is of a group and
 
 - [`tr2keys`](tr2keys.md), [`tr2search`](tr2search.md) — keys-only / content search.
 - [timeranger2 + treedb crash course](../../../yunos/c/yuno_agent/YUNO_TREEDB.md).
-- [`utils/c/tr2list/README.md`](https://github.com/artgins/yunetas/blob/7.38.0/utils/c/tr2list/README.md).
+- [`utils/c/tr2list/README.md`](https://github.com/artgins/yunetas/blob/7.38.1/utils/c/tr2list/README.md).
