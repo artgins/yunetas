@@ -728,11 +728,8 @@ out of this file with the release that has it.
     - The email names the node of the alert.
 - **A replica that is live, in another machine.** Since 7.41.0 the copies of the stores go to
   another machine (`archive_sender`, `archive_keeper`). A replica that follows its master is the next
-  step. `replicate-node` and `upgrade-node` answer *"not implemented"*. A follower reads
-  hard links of its master and hears it with inotify, so the two need the same
-  filesystem. A yuno of the other machine reads the records after the last `g_rowid` that
-  it has, and then follows the master. The master gives both things today: `get-page` and
-  `open-rt` of `C_TRANGER`. There is one master. A store with several masters is not a
+  step: `kernel/c/timeranger2/DESIGN-live-replica.md`. `replicate-node` and `upgrade-node` answer
+  *"not implemented"*. There is one master. A store with several masters is not a
   target of Yuneta (`philosophy/typed_graph_model.md`).
 - **The way back of a copy with no SSH, and the client certificates of the nodes.** A sealed node
   has no SSH, so today nobody can bring a copy to it. And somebody makes the certificate of each

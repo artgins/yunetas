@@ -899,8 +899,10 @@ failures. Tests: `tests/c/timeranger2/test_store_copy.c` and
   `C_TRANGER`, or `tranger2_compress_key_files()`).
 - [`DESIGN-store-copy.md`](DESIGN-store-copy.md): a coherent copy of a store
   that works, and its restore (implemented, off by default: `copy_directory` of
-  `C_TRANGER`, or `tranger2_open_copy()`). The send of a copy to another machine
-  is not written yet (§7).
+  `C_TRANGER`, or `tranger2_open_copy()`), and its shipping to another machine
+  (implemented, §7: `archive_sender` and `archive_keeper`).
+- [`DESIGN-live-replica.md`](DESIGN-live-replica.md): a second store, in another
+  machine, that follows the first one (a design, not implemented).
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
   once a second. Measured: the batch append and the buffer are not
   implemented, the sync is (§9).
