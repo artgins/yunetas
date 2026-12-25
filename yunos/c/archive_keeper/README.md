@@ -4,7 +4,8 @@
 `archive_sender`s (`yunos/c/archive_sender/`) ship with the `native`
 transport. It runs on the backup machine. Each channel is one sender, and each
 sender has at most one batch in flight. The README of archive_sender describes
-the frames.
+the frames. With SDK 7.41.0 and later, it also keeps the copies of the stores of
+other nodes: see [The copies of the stores](#archive-keeper-copies) below.
 
 To run it, give it a `backup_directory`, the `allowed_nodes`, and a TLS
 listener that asks the senders for a certificate of the CA of the nodes. The
@@ -110,7 +111,8 @@ A frame whose header is not a json object drops the channel.
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `backup_directory` | — | Absolute. Created if it is not there |
+| `backup_directory` | — | Absolute. Created if it is not there. Empty, with a `copies_directory`: the keeper takes no batch |
+| `copies_directory` | — | Absolute. Where the [copies of the stores](#archive-keeper-copies) go. Empty: the keeper takes no copy |
 | `allowed_nodes` | `[]` | The node names whose batches the keeper takes. `["*"]` takes any node. Required: if it is empty, the yuno does not start (ERROR) |
 | `input_service` | `__input_side__` | The `C_IOGATE` whose channels are the senders |
 | `max_files` | 100000 | The most files that a batch can declare. The first archive of an hourly topic holds two files per hour (`.json` and `.md2`): 100000 is more than five years. Each file in flight costs the keeper some hundreds of bytes of memory |
@@ -223,20 +225,153 @@ openssl x509 -req -in node-b.csr -CA nodes_ca.pem -CAkey nodes_ca.key -CAcreates
 
 Even so, put the port of the keeper where only the nodes can reach it.
 
+(archive-keeper-copies)=
+## The copies of the stores
+
+A `C_COPY_SENDER` of another node (see the README of archive_sender) sends the copies
+of its stores, and of other directories. The keeper takes them when it has a
+`copies_directory` (7.41.0+). The senders connect to the same port, with the same
+certificates, and `allowed_nodes` applies to them too.
+
+```json
+{
+    "global": {
+        "archive_keeper.copies_directory": "/backups/copies",
+        "archive_keeper.allowed_nodes": ["node-b"],
+        "archive_keeper.expected_copies": {
+            "node-b": {"treedb_myapp": 30, "tr_readings": 30, "binaries": 30}
+        }
+    }
+}
+```
+
+A keeper that takes only copies leaves `backup_directory` empty. If it takes both, the
+two directories must not be the same one.
+
+### Where the copies go
+
+```
+<copies_directory>/<node>/<name>/
+    store.json              the store, or the directory, that this is the copy of
+    <copy_id>/              one copy, whole
+        store/              the files
+        files.jsonl         their list
+        manifest.json
+        arrival.json        when it arrived
+        check.json          the result of its last check
+    .part-<copy_id>/        one that arrives
+```
+
+- `<copy_id>` is the time of the copy in its node, in seconds of UTC.
+- **Each copy is complete.** A file that did not change is a hard link to the one of the
+  copy before. Thus three copies of a store of 10 GB can take little more than 10 GB.
+- **Never write in a file of a copy.** The same file is in several copies.
+- A name with no `.` is a whole copy. The keeper gives the name only when all the files
+  arrived with their sha256, and are on the disk.
+- A copy that did not end stays, and the next copy uses the files that it has.
+- After a new copy is whole, the keeper removes the oldest ones over `copies_kept`. A copy that
+  arrived in the last `min_kept_days` stays. Thus a node that somebody else controls cannot
+  remove its good copies with many new ones in an hour. If you want more days to see that a node is
+  bad, make the number larger.
+- The keeper refuses a copy with a time that is more than one hour after its own clock.
+
+### `list-copies`
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-copies'
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-copies copy_node=node-b copy_name=treedb_myapp'
+```
+
+It gives one row for each copy, and one row for each source of `expected_copies` that
+never came:
+
+| Field | |
+|---|---|
+| `node`, `node_uuid` | The node, and its uuid |
+| `name`, `kind`, `origin` | The database or the name of the directory, `store` or `directory`, and its path in the node |
+| `copy_id`, `t` | The copy, and its time in the node |
+| `state` | `whole`, `arriving`, or `missing`: it is expected and it never came |
+| `files`, `bytes` | The size of the copy |
+| `bytes_new` | The bytes that came by the network for it. The other ones are links |
+| `files_here`, `bytes_here` | With `arriving`: what is here now |
+| `arrived_t`, `path` | When it was whole, and its directory |
+| `encrypted`, `min_read_version` | The store has encrypted records, and the oldest SDK that can read it |
+| `expected_hours`, `late` | The hours of `expected_copies`, and if the newest copy is older than them |
+| `check`, `checked_t` | `""`: never read again. `checking`, `ok` or `damaged`, and when |
+| `damaged_files`, `damaged` | How many files are damaged, and the paths of the first 20 |
+
+### `check-copy` and `delete-copy`
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-copy copy_node=node-b copy_name=treedb_myapp'
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy copy_node=node-b copy_name=treedb_myapp copy_id=1798201046'
+```
+
+- `check-copy` reads all the files of a copy again, in the background, and compares each
+  one with the sha256 that it had when it arrived. With no `copy_id`, it takes the newest
+  copy. The result is in `list-copies`.
+- The keeper does this check alone each `check_days` for the newest copy of each source.
+  The reason is that the copies share their files: a file that the disk damaged is damaged
+  in all of them.
+- The next copy brings a damaged file again.
+- `delete-copy` removes one copy, also one that arrives. The other copies keep their
+  files. If the node still has that copy as its newest one, it sends the copy again when
+  its yuno starts.
+
+### The alerts
+
+| `why` | `id` | The alert |
+|---|---|---|
+| `copy_late` | `<node>/<name>` | The newest copy is older than the hours of `expected_copies`, or none came. If the machine of the node dies, only the keeper can say it |
+| `copy_damaged` | `<node>/<name>/<copy_id>` | A check found damaged files. It is over when the copy goes away |
+| `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk free. It is over when a copy of that source is whole |
+
+### How to restore
+
+The directory of a copy is the one that `tr2restore` reads:
+
+```bash
+tr2restore --check /backups/copies/node-b/treedb_myapp/1798201046
+tr2restore /backups/copies/node-b/treedb_myapp/1798201046 /yuneta/store/myapp/treedb_myapp
+```
+
+To restore on another machine, send the directory of the copy there with `rsync -a`, and
+run `tr2restore` there. For a plain directory, copy the files of `<copy_id>/store/` with
+`cp -a`. Do not link them and do not move them.
+
+### The attributes of the copies
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `copies_directory` | — | Absolute. Created if it is not there. Empty: the keeper takes no copy |
+| `copies_kept` | 3 | The copies that it keeps of each source. 0: all of them. Use 2 or more when a store names records of another one |
+| `min_kept_days` | 2 | The days, since a copy arrived, that `copies_kept` does not remove it. 0: none |
+| `min_free_percent` | 10 | The percent of the disk that must be free after a copy |
+| `expected_copies` | `{}` | `{"<node>": {"<name>": <hours>}}`. The alert `copy_late` needs it |
+| `check_days` | 30 | The days between two checks of the newest copy of each source. 0: never |
+
+`stale_session_timeout` applies to the copies too. If two channels bring the same source,
+the keeper refuses the second one, unless the first one sent nothing for that time.
+
 ## Commands and stats
 
 | Command | Does |
 |---|---|
 | `list-sessions` | The batches that the keeper receives, one per channel, with what each file has |
+| `list-copies` | [The copies of the stores](#archive-keeper-copies) |
+| `check-copy` | Read a copy again |
+| `delete-copy` | Remove a copy |
 
 Stats: `batches_stored`, `bytes_stored`, `batches_already` (offered and already
-here), `batches_refused` (batches, not frames: once per batch refused).
+here), `batches_refused` (batches, not frames: once per batch refused). For the
+copies: `copies_stored`, `copies_refused` and `copies_bytes_received`.
 
-Traces: `batches` and `frames`, as in archive_sender.
+Traces: `batches` and `frames`, as in archive_sender. The trace level `copies` is of the
+gclass `C_COPY_KEEPER`.
 
 ## Tests
 
-`tests/c/archive_shipping/` has two tests:
+`tests/c/archive_shipping/` has three tests:
 
 - `test1` runs the two yunos end to end (see the README of archive_sender).
 - `test2` runs the keeper against a fake sender that writes the frames by
@@ -248,3 +383,5 @@ Traces: `batches` and `frames`, as in archive_sender.
   the second link a batch in flight on the first, and stores it with the
   bytes of the first. If a link goes silent, the other link takes over its
   batch.
+- `test3` runs the keeper with a `C_COPY_SENDER` (see the README of archive_sender),
+  and with frames of copies that it writes by hand.

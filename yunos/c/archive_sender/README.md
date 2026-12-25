@@ -2,7 +2,9 @@
 
 `archive_sender` ships the batches of a timeranger2 archive to a backup, and
 then removes them. An archive is a directory where retention keeps the files
-that it purges.
+that it purges. With SDK 7.41.0 and later, it also sends the copies of the
+stores of the node, and other directories, to another machine: see
+[The copies of the stores](#archive-sender-copies) below.
 
 To use it:
 
@@ -146,7 +148,7 @@ it before it happens.
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `archive_directory` | — | Absolute. The `archive_directory` given to `tranger2_archive_key_files()` |
+| `archive_directory` | — | Absolute. The `archive_directory` given to `tranger2_archive_key_files()`. Empty, in a yuno that has a `C_COPY_SENDER`: the yuno sends only copies |
 | `transport` | `native` | `native` or `rsync` |
 | `node_name` | the host name | The first directory of the batches of this node in the backup. native: the `cn` (or a DNS name) of the client certificate of the node |
 | `output_service` | `__output_side__` | native: the `C_IOGATE` to the keeper |
@@ -264,6 +266,190 @@ and `frames` (each frame to and from the keeper):
 ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-gclass-trace gclass=C_ARCHIVE_SENDER set=1 level=batches'
 ```
 
+(archive-sender-copies)=
+## The copies of the stores
+
+A `C_TRANGER` with a `copy_directory` makes copies of its store on the disk of
+the store. `C_COPY_SENDER` sends the newest copy of each store to an
+`archive_keeper` on another machine (7.41.0+). It is a second service of this
+yuno, and it has its own link to the keeper.
+
+To use it:
+
+1. Give each store of the node a `copy_directory` and a `copy_at`. Run
+   `ycommand -c 'list-stores no_copy=1'` to see the stores that have no copy.
+2. On the other machine, set `copies_directory` in the `archive_keeper` (see its
+   README).
+3. Add the services `copy_sender` and `__copy_side__` to the configuration of
+   this yuno.
+4. Run `list-sources` to see what the keeper has, and what is still to go.
+
+```json
+{
+    "services": [
+        {
+            "name": "copy_sender",
+            "gclass": "C_COPY_SENDER",
+            "autostart": true,
+            "autoplay": true,
+            "kw": {
+                "node_name": "node-b",
+                "copy_directories": ["/yuneta/store/copies"],
+                "stores": [
+                    {"name": "tr_readings", "after": "treedb_myapp"}
+                ],
+                "directories": [
+                    {"name": "binaries", "path": "/yuneta/store/myapp/binaries",
+                     "after": "treedb_myapp", "exclude": ["*.part"]},
+                    {"name": "reports", "path": "/yuneta/store/myapp/reports", "at": "04:30"}
+                ]
+            }
+        },
+        {
+            "name": "__copy_side__",
+            "gclass": "C_IOGATE",
+            "autostart": false,
+            "autoplay": false,
+            "children": [
+                {
+                    "name": "copy_output",
+                    "gclass": "C_CHANNEL",
+                    "children": [
+                        {
+                            "name": "copy_output",
+                            "gclass": "C_PROT_TCP4H",
+                            "children": [
+                                {
+                                    "name": "copy_output",
+                                    "gclass": "C_TCP",
+                                    "kw": {
+                                        "url": "tcps://backup.example.com:1999",
+                                        "crypto": {
+                                            "ssl_verify_mode": "required",
+                                            "ssl_use_system_ca": true,
+                                            "ssl_certificate": "/yuneta/store/certs/node-b.crt",
+                                            "ssl_certificate_key": "/yuneta/store/certs/private/node-b.key"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}
+```
+
+A yuno that has no archive leaves `archive_sender.archive_directory` empty. It
+then sends only the copies.
+
+### What it sends
+
+- **Each store that has copies in `copy_directories`.** The sender finds them. You
+  do not write their names in the configuration.
+- **Each directory of `directories`.** A directory that is not a store, for
+  example the binaries that a node keeps. The keeper has versions of it.
+- Only the newest copy goes, one source at a time. The keeper asks for the files
+  that it does not have. A store with 10 GB that changed 5 MB sends those 5 MB.
+- The sender does not remove or change a copy of the node.
+
+The yuno remembers nothing on the disk of what the keeper has. When it starts, it
+offers the newest copy of each source, and a keeper that has it says so.
+
+### When a copy goes
+
+| Source | A copy goes |
+|---|---|
+| A store | When its `C_TRANGER` ends a copy. The yuno watches `<copy_directory>/.ready/` |
+| A directory with `after` | When the keeper has a new copy of that store |
+| A directory with `at` | Each day at that local time |
+
+A source that failed goes again after `retry_period` seconds. The time is two times
+longer after each failure, up to one hour. The other sources go on.
+
+A link that closes is not a failure. What arrived stays in the keeper, and the rest
+goes when the link opens. After a cut, the sender repeats at most some megabytes
+(`window`).
+
+### The order between two sources
+
+The records of a store can name things that are in another place. Then a
+restore needs both, and the order of the two copies is important:
+
+- **The records name files of a directory.** Give the directory `after` with the name
+  of the store. The sender makes the list of the directory only when the keeper has
+  the copy of the store. Thus each file that the copy names is in the keeper too.
+- **The records name records of another store.** The store that is named needs the
+  later copy. Set its `copy_at` some minutes after the other one, and write the two
+  names in `stores`. The sender gives a WARNING when the order is not that one. It
+  sends the copy all the same.
+
+### A plain directory
+
+- `exclude` has patterns of names, for example `*.part`. A pattern applies to the name
+  of a file or of a directory, not to its path.
+- The sender does not follow symbolic links, and it does not send them. It gives a
+  WARNING with their number.
+- If a file changes while it goes, the sender makes a new list and starts a new
+  version. The files that arrived are not sent again.
+- The lists are in `<lists_directory>/<name>/`, by default the directory
+  `copy_lists` of the realm of the yuno.
+
+### When something fails
+
+The alert `copy_not_shipped` starts when a source has a copy that waits for more than
+`copy_alert_after` seconds (one day by default). It is over when the keeper has the
+newest copy. `list-alerts` of the agent shows it, and the agent sends an email if it
+has `alert_to`.
+
+### `list-sources`
+
+```bash
+ycommand -c 'command-yuno id=<id> service=copy_sender command=list-sources'
+```
+
+It gives one row for each source:
+
+| Field | |
+|---|---|
+| `name`, `kind`, `origin`, `after` | The source, `store` or `directory`, its path, and the store that goes before |
+| `state` | `stored`: the keeper has the newest copy. `sending`. `waiting`: for the link, for its turn, or for the store of `after`. `failed`: see `cause`. `no-copy`: there is no copy |
+| `newest_copy_id`, `newest_t` | The newest copy in this node |
+| `stored_copy_id`, `stored_t` | The last copy that the keeper said that it has, since the yuno started |
+| `sending_copy_id`, `sending_since_t` | The copy that goes now, and since when |
+| `files`, `bytes` | The size of the copy that goes now |
+| `files_left`, `bytes_left` | The part of it that the keeper does not have |
+| `since_t` | Since when a copy waits. 0: no copy waits |
+| `cause` | Why the newest copy is not in the keeper |
+
+The times are seconds of UTC, and 0 is no value. `rescan` looks for new copies, and
+sends now the ones that failed.
+
+### The attributes of `C_COPY_SENDER`
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `copy_directories` | `[]` | The `copy_directory` of the `C_TRANGER` of the node. Absolute, and they must exist |
+| `stores` | `[]` | Only for a store that another store names: `[{"name", "after"}]` |
+| `directories` | `[]` | `[{"name", "path", "after" or "at", "exclude"}]` |
+| `lists_directory` | `copy_lists` of the realm | Where the lists of `directories` are |
+| `node_name` | the host name | As in `C_ARCHIVE_SENDER`: a name of the client certificate |
+| `output_service` | `__copy_side__` | The `C_IOGATE` to the keeper. Not the one of the batches |
+| `chunk_size` | 262144 | Bytes of a file in one frame |
+| `window` | 8388608 | Bytes sent and not yet acknowledged |
+| `retry_period` | 60 | Seconds before the first new try. Writable |
+| `copy_alert_after` | 86400 | Seconds that a copy waits before the alert. 0: no alert. Writable |
+
+Its stats are `sources`, `sources_waiting`, `copies_stored`, `copies_failed` and
+`bytes_sent`. Its trace levels are `copies` and `frames`.
+
+**Why a link of its own.** The first copy of a store can take hours. If the batches of
+an archive wait behind it, `max_archive_bytes` removes the oldest ones.
+
+The design, with the frames, is `kernel/c/timeranger2/DESIGN-store-copy.md` §7.
+
 ## Tests
 
 `tests/c/archive_shipping/` runs both transports in one process: a native
@@ -277,3 +463,13 @@ directory. It tests these cases:
   keeps the planted one. The sender keeps its own.
 - A batch dropped over `max_archive_bytes`.
 - What arrives is whole, and nothing is left in the archives.
+
+`test3` runs `C_COPY_SENDER` and an `archive_keeper` in one process, with a store and a
+directory that goes after it:
+
+- The first copies, with cuts of the link, and a new copy of the store that removes the
+  one that goes.
+- A new copy sends only what changed, and a yuno that starts again sends nothing.
+- A file damaged in the keeper comes again with the next copy.
+- The alerts of the two sides.
+- Frames written by hand, that a real sender never sends.

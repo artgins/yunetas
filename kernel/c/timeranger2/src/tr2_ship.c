@@ -80,6 +80,7 @@
 #define MAX_DIRS            5000        // to sync, in memory
 #define TAIL_MIN            (64*1024)   // a file shorter than this comes whole again
 #define DAMAGED_SAID        20
+#define CLOCKS_APART_S      (60*60)     // between the clock of a node and the one of the keeper
 #define KEPT_MODE_DIR       02770
 #define KEPT_MODE_FILE      0660
 
@@ -1041,6 +1042,11 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
         snprintf(why, TR2_SHIP_WHY_SIZE, "its list has no size, or no sha256");
         return NULL;
     }
+    if(atoll(copy_id) > (long long)time_in_seconds() + CLOCKS_APART_S) {
+        // It would be the newest one, and never late, until that time comes
+        snprintf(why, TR2_SHIP_WHY_SIZE, "its time, %s, has not come here: look at the clocks of the two machines", copy_id);
+        return NULL;
+    }
     json_t *jn_manifest = take_manifest(json_object_get(jn_begin, "manifest"), database, copy_id);
     if(!jn_manifest) {
         snprintf(why, TR2_SHIP_WHY_SIZE, "its manifest is not the one of a copy");
@@ -1798,6 +1804,23 @@ PRIVATE tr2_ship_t name_kept_copy(tr2_arriving_t *arriving)
 }
 
 /***************************************************************************
+ *  A copy that arrived in the last days. The time is the one of this machine:
+ *  the one of its name is the word of a node, and a node that sends a copy
+ *  behind another must not empty its own history
+ ***************************************************************************/
+PRIVATE BOOL arrived_lately(const char *base, const char *copy_id, int days)
+{
+    char path[PATH_MAX];
+    if(days <= 0 || snprintf(path, sizeof(path), "%s/%s/" ARRIVAL_FILE, base, copy_id) >= (int)sizeof(path)) {
+        return FALSE;
+    }
+    json_t *jn_arrival = tr2_read_json_file(path);
+    json_int_t arrived_t = json_integer_value(json_object_get(jn_arrival, "arrived_t"));
+    JSON_DECREF(jn_arrival)
+    return arrived_t + (json_int_t)days*24*60*60 > (json_int_t)time_in_seconds()? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The copies too many: they are few, and each one is a rename()
  ***************************************************************************/
 PRIVATE void retire_kept_copies(tr2_arriving_t *arriving)
@@ -1809,7 +1832,8 @@ PRIVATE void retire_kept_copies(tr2_arriving_t *arriving)
     int seen = 0;
     for(size_t i = json_array_size(jn_names); i > 0; i--) {
         const char *name = json_string_value(json_array_get(jn_names, i - 1));
-        if(tr2_is_copy(arriving->base, name) && ++seen > arriving->cfg.copies_kept) {
+        if(tr2_is_copy(arriving->base, name) && ++seen > arriving->cfg.copies_kept &&
+                !arrived_lately(arriving->base, name, arriving->cfg.min_kept_days)) {
             tr2_retire_copy(arriving->gobj, arriving->base, name);  // Error already logged
         }
     }

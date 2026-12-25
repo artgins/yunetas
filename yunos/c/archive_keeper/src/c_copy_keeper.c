@@ -170,6 +170,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_STRING,  "copies_directory", SDF_RD,             "",         "Absolute directory of the copies: <copies_directory>/<node>/<name>/<copy_id>/"),
 SDATA (DTP_INTEGER, "copies_kept",      SDF_RD,             "3",        "Copies kept of each source"),
+SDATA (DTP_INTEGER, "min_kept_days",    SDF_RD,             "2",        "Days, since it arrived, that a copy stays over copies_kept"),
 SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent of the disk that a copy must leave free"),
 SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "{\"<node>\": {\"<name>\": <hours>}}: the newest copy of a source must not be older"),
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of a source is read again"),
@@ -207,6 +208,7 @@ typedef struct _PRIVATE_DATA {
     hgobj timer0;                   // the rest of the background work
     const char *copies_directory;
     json_int_t copies_kept;
+    json_int_t min_kept_days;
     json_int_t min_free_percent;
     json_int_t check_days;
     json_int_t stale_session_timeout;
@@ -268,6 +270,7 @@ PRIVATE void mt_create(hgobj gobj)
      */
     SET_PRIV(copies_directory,      gobj_read_str_attr)
     SET_PRIV(copies_kept,           gobj_read_integer_attr)
+    SET_PRIV(min_kept_days,         gobj_read_integer_attr)
     SET_PRIV(min_free_percent,      gobj_read_integer_attr)
     SET_PRIV(check_days,            gobj_read_integer_attr)
     SET_PRIV(stale_session_timeout, gobj_read_integer_attr)
@@ -1142,6 +1145,7 @@ PRIVATE void on_begin(
     tr2_arriving_cfg_t cfg = {
         .yev_loop = yuno_event_loop(),
         .copies_kept = (int)priv->copies_kept,
+        .min_kept_days = (int)priv->min_kept_days,
         .min_free_percent = (int)priv->min_free_percent,
         .window = ASK_WINDOW,
         .wake = wake_receiving,

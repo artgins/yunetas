@@ -570,7 +570,9 @@ If the record must not be in any place, delete the copies that are older than th
 
 **It is a copy on the same disk.** It protects from a mistake (a key that
 somebody deleted, a new release that wrote bad records), not from a disk that
-dies. For that, send the directory of the copy to another machine.
+dies. For that, send the copies to another machine with the yunos
+[`archive_sender`](#archive-sender-copies) and [`archive_keeper`](#archive-keeper-copies)
+(7.41.0+).
 
 **To restore a copy**, stop the yuno, move the store away, and use
 [`tr2restore`](#util-tr2restore):

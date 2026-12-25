@@ -1,7 +1,7 @@
 # archive_shipping tests
 
 Tests the yunos `archive_sender` and `archive_keeper`, which ship the archive of
-`tranger2_archive_key_files()` to a backup.
+`tranger2_archive_key_files()` to a backup, and the copies of the stores (`test3`).
 
 ## test1: the two yunos, end to end
 
@@ -103,10 +103,32 @@ A refused batch leaves nothing in the backup, neither the batch nor its copy
 aside. At the end the keeper counts 7 refused, 3 stored, 1 already here.
 Without the check of the sha256 in the `end`, this test fails.
 
+## test3: the copies of the stores
+
+`main_test3.c` + `c_test3.c`: a store (`C_TRANGER` with a `copy_directory`), a plain
+directory, a `C_COPY_SENDER` and an `archive_keeper` in one yuno, over
+`tcp://127.0.0.1:7785`. The driver (`C_TEST3`) compares each copy that arrives with
+the one of the node.
+
+- The first copy of the store, with cuts of the link. A new copy with `copies_kept` 1 removes
+  the one that goes, and the new one goes.
+- The plain directory goes after the copy of its store.
+- A sender that starts again sends nothing, because the keeper has the newest copies.
+- A file damaged by hand in the keeper: `check-copy` finds it, the alert starts, and the next
+  copy brings the file again.
+- A source that is expected and never came has the alert `copy_late`.
+- `delete-copy`, also of a copy that arrives.
+- A keeper with no room: it refuses the copy, nothing of it stays, and the two sides have
+  their alert.
+- An `archive_sender` with no `archive_directory` runs, and sends only copies.
+- Two raw links to the port 7786, with frames written by hand: a node that is not
+  allowed, names that are not good, data that nobody asked for, a second channel with the same source,
+  and a silent channel that loses it.
+
 ## Run
 
 ```bash
-ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # test1 and test2
+ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the three tests
 ```
 
 The rsync part needs `/usr/bin/rsync` 3.2.3 or later (for `--mkpath`), and the

@@ -1175,10 +1175,30 @@ PRIVATE int test_lists(void)
 
     link.cut_after = 0;
     cfg.copies_kept = 1;
+    cfg.min_kept_days = 2;
     make_copy("1006");
-    result += expect_int("10. only one", ship_of("db", "1006", NULL, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("10. one behind another", ship_of("db", "1006", NULL, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("10. the ones of these days stay",
+        in_root("test \"$(ls -A kept/db | sort | tr '\\n' ' ')\" = '1001 1003 1004 1006 77777 store.json '"), 0);
+    in_root("sed -i 's/\"arrived_t\": *[0-9]*/\"arrived_t\": 1700000000/' kept/db/1001/arrival.json kept/db/1003/arrival.json");
+    make_copy("1007");
+    result += expect_int("10. later", ship_of("db", "1007", NULL, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("10. the ones of before those days go",
+        in_root("test \"$(ls -A kept/db | sort | tr '\\n' ' ')\" = '1004 1006 1007 77777 store.json '"), 0);
+
+    char future[32];
+    snprintf(future, sizeof(future), "%lld", (long long)time_in_seconds() + 2*60*60);
+    make_copy(future);
+    result += expect_int("10. of a time that has not come", ship_of("db", future, NULL, &cfg, &link), TR2_SHIP_FAILED);
+    result += expect_int("10. its cause", strstr(link.why, "has not come here")? TRUE: FALSE, TRUE);
+    result += expect_int("10. nothing of it",
+        in_root("test \"$(ls -A kept/db | sort | tr '\\n' ' ')\" = '1004 1006 1007 77777 store.json '"), 0);
+
+    cfg.min_kept_days = 0;
+    make_copy("1008");
+    result += expect_int("10. only one", ship_of("db", "1008", NULL, &cfg, &link), TR2_SHIP_DONE);
     result += expect_int("10. only one is there",
-        in_root("test \"$(ls -A kept/db | sort | tr '\\n' ' ')\" = '1006 77777 store.json '"), 0);
+        in_root("test \"$(ls -A kept/db | sort | tr '\\n' ' ')\" = '1008 77777 store.json '"), 0);
     end_ship(&link);
     result += test_json(NULL);
     return result;

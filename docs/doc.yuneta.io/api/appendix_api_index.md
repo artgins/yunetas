@@ -1899,7 +1899,7 @@ it by hand, run the script.
 
 106. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
 
-### `tr2_copy.h` — 7 functions
+### `tr2_copy.h` — 25 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_copy.h`
 
@@ -1916,6 +1916,42 @@ it by hand, run the script.
 6. **`tr2_md2_can_be_cut`** — `PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)`
 
 7. **`tr2_revive_tranger`** — `PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger)`
+
+8. **`tr2_join_path`** — `PUBLIC int tr2_join_path(char *bf, size_t bfsize, const char *root, const char *rel)`
+
+9. **`tr2_mtime_of`** — `PUBLIC json_int_t tr2_mtime_of(const struct stat *st)`
+
+10. **`tr2_path_is_inside`** — `PUBLIC BOOL tr2_path_is_inside(const char *rel)`
+
+11. **`tr2_path_is_deep`** — `PUBLIC BOOL tr2_path_is_deep(const char *rel)`
+
+12. **`tr2_open_inside`** — `PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st)`
+
+13. **`tr2_walk_enter`** — `PUBLIC int tr2_walk_enter(tree_walk_t *walk)`
+
+14. **`tr2_walk_stat`** — `PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st)`
+
+15. **`tr2_walk_next`** — `PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk)`
+
+16. **`tr2_walk_close`** — `PUBLIC void tr2_walk_close(tree_walk_t *walk)`
+
+17. **`tr2_write_list_line`** — `PUBLIC int tr2_write_list_line(FILE *file, const char *path, json_int_t size, json_int_t mtime)`
+
+18. **`tr2_read_list_line`** — `PUBLIC int tr2_read_list_line( FILE *file, char *line, json_t **pjn_line, const char **ppath, json_int_t *psize, json_int_t *pmtime )`
+
+19. **`tr2_write_json_file`** — `PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync)`
+
+20. **`tr2_read_json_file`** — `PUBLIC json_t *tr2_read_json_file(const char *path)`
+
+21. **`tr2_is_copy_id`** — `PUBLIC BOOL tr2_is_copy_id(const char *name)`
+
+22. **`tr2_is_copy`** — `PUBLIC BOOL tr2_is_copy(const char *base, const char *name)`
+
+23. **`tr2_list_copy_names`** — `PUBLIC json_t *tr2_list_copy_names(const char *base)`
+
+24. **`tr2_retire_copy`** — `PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id)`
+
+25. **`tr2_remove_unit`** — `PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes)`
 
 ### `tr2_secret.h` — 7 functions
 
@@ -1934,6 +1970,68 @@ it by hand, run the script.
 6. **`tr2_secret_json_dumps`** — `PUBLIC char *tr2_secret_json_dumps(json_t *jn, size_t flags)`
 
 7. **`tr2_secret_wipe_cipher_stack`** — `PUBLIC void tr2_secret_wipe_cipher_stack(void)`
+
+### `tr2_ship.h` — 29 functions
+
+**Source:** `kernel/c/timeranger2/src/tr2_ship.h`
+
+1. [**`tr2_newest_copy`**](timeranger2/tr2_ship.md#tr2_newest_copy) — `PUBLIC json_t *tr2_newest_copy(const char *base)`
+
+2. [**`tr2_open_listing`**](timeranger2/tr2_ship.md#tr2_open_listing) — `PUBLIC tr2_listing_t *tr2_open_listing(hgobj gobj, const tr2_listing_cfg_t *cfg)`
+
+3. [**`tr2_listing_step`**](timeranger2/tr2_ship.md#tr2_listing_step) — `PUBLIC tr2_ship_t tr2_listing_step(tr2_listing_t *listing, int max_ms)`
+
+4. [**`tr2_listing_why`**](timeranger2/tr2_ship.md#tr2_listing_why) — `PUBLIC const char *tr2_listing_why(tr2_listing_t *listing)`
+
+5. [**`tr2_listing_report`**](timeranger2/tr2_ship.md#tr2_listing_report) — `PUBLIC json_t *tr2_listing_report(tr2_listing_t *listing)`
+
+6. [**`tr2_close_listing`**](timeranger2/tr2_ship.md#tr2_close_listing) — `PUBLIC void tr2_close_listing(tr2_listing_t *listing)`
+
+7. [**`tr2_open_outgoing`**](timeranger2/tr2_ship.md#tr2_open_outgoing) — `PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *tree)`
+
+8. [**`tr2_close_outgoing`**](timeranger2/tr2_ship.md#tr2_close_outgoing) — `PUBLIC void tr2_close_outgoing(tr2_outgoing_t *out)`
+
+9. [**`tr2_outgoing_step`**](timeranger2/tr2_ship.md#tr2_outgoing_step) — `PUBLIC tr2_ship_t tr2_outgoing_step(tr2_outgoing_t *out, int max_ms)`
+
+10. [**`tr2_outgoing_begin`**](timeranger2/tr2_ship.md#tr2_outgoing_begin) — `PUBLIC json_t *tr2_outgoing_begin(tr2_outgoing_t *out)`
+
+11. [**`tr2_outgoing_want`**](timeranger2/tr2_ship.md#tr2_outgoing_want) — `PUBLIC int tr2_outgoing_want(tr2_outgoing_t *out, json_t *kw)`
+
+12. [**`tr2_outgoing_read`**](timeranger2/tr2_ship.md#tr2_outgoing_read) — `PUBLIC tr2_ship_t tr2_outgoing_read( tr2_outgoing_t *out, char *bf, size_t bfsize, int max_ms, tr2_chunk_t *chunk )`
+
+13. [**`tr2_outgoing_why`**](timeranger2/tr2_ship.md#tr2_outgoing_why) — `PUBLIC const char *tr2_outgoing_why(tr2_outgoing_t *out)`
+
+14. [**`tr2_open_arriving`**](timeranger2/tr2_ship.md#tr2_open_arriving) — `PUBLIC tr2_arriving_t *tr2_open_arriving( hgobj gobj, const char *node_directory, json_t *jn_begin, const tr2_arriving_cfg_t *cfg, char *why, BOOL *own_fault )`
+
+15. [**`tr2_close_arriving`**](timeranger2/tr2_ship.md#tr2_close_arriving) — `PUBLIC void tr2_close_arriving(tr2_arriving_t *arriving)`
+
+16. [**`tr2_arriving_step`**](timeranger2/tr2_ship.md#tr2_arriving_step) — `PUBLIC tr2_ship_t tr2_arriving_step(tr2_arriving_t *arriving, int max_ms)`
+
+17. [**`tr2_arriving_want`**](timeranger2/tr2_ship.md#tr2_arriving_want) — `PUBLIC json_t *tr2_arriving_want(tr2_arriving_t *arriving)`
+
+18. [**`tr2_arriving_data`**](timeranger2/tr2_ship.md#tr2_arriving_data) — `PUBLIC int tr2_arriving_data( tr2_arriving_t *arriving, json_t *kw, const char *data, size_t size )`
+
+19. [**`tr2_arriving_why`**](timeranger2/tr2_ship.md#tr2_arriving_why) — `PUBLIC const char *tr2_arriving_why(tr2_arriving_t *arriving, BOOL *own_fault, BOOL *no_space)`
+
+20. [**`tr2_arriving_report`**](timeranger2/tr2_ship.md#tr2_arriving_report) — `PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving)`
+
+21. [**`tr2_list_kept_copies`**](timeranger2/tr2_ship.md#tr2_list_kept_copies) — `PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory)`
+
+22. [**`tr2_delete_kept_copy`**](timeranger2/tr2_ship.md#tr2_delete_kept_copy) — `PUBLIC int tr2_delete_kept_copy( hgobj gobj, const char *node_directory, const char *name, const char *copy_id )`
+
+23. [**`tr2_open_removal`**](timeranger2/tr2_ship.md#tr2_open_removal) — `PUBLIC tr2_removal_t *tr2_open_removal(hgobj gobj, const char *node_directory, const char *name)`
+
+24. [**`tr2_removal_step`**](timeranger2/tr2_ship.md#tr2_removal_step) — `PUBLIC tr2_ship_t tr2_removal_step(tr2_removal_t *removal, int max_ms)`
+
+25. [**`tr2_close_removal`**](timeranger2/tr2_ship.md#tr2_close_removal) — `PUBLIC void tr2_close_removal(tr2_removal_t *removal)`
+
+26. [**`tr2_open_check`**](timeranger2/tr2_ship.md#tr2_open_check) — `PUBLIC tr2_check_t *tr2_open_check(hgobj gobj, const char *copy_path)`
+
+27. [**`tr2_check_step`**](timeranger2/tr2_ship.md#tr2_check_step) — `PUBLIC tr2_ship_t tr2_check_step(tr2_check_t *check, int max_ms)`
+
+28. [**`tr2_check_report`**](timeranger2/tr2_ship.md#tr2_check_report) — `PUBLIC json_t *tr2_check_report(tr2_check_t *check)`
+
+29. [**`tr2_close_check`**](timeranger2/tr2_ship.md#tr2_close_check) — `PUBLIC void tr2_close_check(tr2_check_t *check)`
 
 ### `tr2_stats.h` — 9 functions
 
@@ -2231,7 +2329,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 261 functions**
+**Total: 308 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2672,7 +2770,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1168 functions** sorted alphabetically with their source header.
+All **1215 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3517,13 +3615,54 @@ All **1168 functions** sorted alphabetically with their source header.
 | [**`topic_desc_fkey_names`**](timeranger2/treedb.md#topic_desc_fkey_names) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`topic_desc_hook_names`**](timeranger2/treedb.md#topic_desc_hook_names) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`total_ram_in_kb`**](helpers/misc.md#total_ram_in_kb) | `helpers.h` | gobj-c (Core Framework) |
+| [**`tr2_arriving_data`**](timeranger2/tr2_ship.md#tr2_arriving_data) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_arriving_report`**](timeranger2/tr2_ship.md#tr2_arriving_report) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_arriving_step`**](timeranger2/tr2_ship.md#tr2_arriving_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_arriving_want`**](timeranger2/tr2_ship.md#tr2_arriving_want) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_arriving_why`**](timeranger2/tr2_ship.md#tr2_arriving_why) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_check_report`**](timeranger2/tr2_ship.md#tr2_check_report) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_check_step`**](timeranger2/tr2_ship.md#tr2_check_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_close_arriving`**](timeranger2/tr2_ship.md#tr2_close_arriving) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_close_check`**](timeranger2/tr2_ship.md#tr2_close_check) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_close_listing`**](timeranger2/tr2_ship.md#tr2_close_listing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_close_outgoing`**](timeranger2/tr2_ship.md#tr2_close_outgoing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_close_removal`**](timeranger2/tr2_ship.md#tr2_close_removal) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | **`tr2_close_wr_files`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_note`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_note_replaced`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_store_closed`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_delete_kept_copy`**](timeranger2/tr2_ship.md#tr2_delete_kept_copy) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_is_copy`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_is_copy_id`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_copy_tree`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_join_path`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_list_copy_names`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_list_kept_copies`**](timeranger2/tr2_ship.md#tr2_list_kept_copies) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_listing_report`**](timeranger2/tr2_ship.md#tr2_listing_report) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_listing_step`**](timeranger2/tr2_ship.md#tr2_listing_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_listing_why`**](timeranger2/tr2_ship.md#tr2_listing_why) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | **`tr2_md2_can_be_cut`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_mtime_of`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_newest_copy`**](timeranger2/tr2_ship.md#tr2_newest_copy) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_open_arriving`**](timeranger2/tr2_ship.md#tr2_open_arriving) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_open_check`**](timeranger2/tr2_ship.md#tr2_open_check) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_open_inside`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_open_listing`**](timeranger2/tr2_ship.md#tr2_open_listing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_open_outgoing`**](timeranger2/tr2_ship.md#tr2_open_outgoing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_open_removal`**](timeranger2/tr2_ship.md#tr2_open_removal) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_outgoing_begin`**](timeranger2/tr2_ship.md#tr2_outgoing_begin) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_outgoing_read`**](timeranger2/tr2_ship.md#tr2_outgoing_read) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_outgoing_step`**](timeranger2/tr2_ship.md#tr2_outgoing_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_outgoing_want`**](timeranger2/tr2_ship.md#tr2_outgoing_want) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_outgoing_why`**](timeranger2/tr2_ship.md#tr2_outgoing_why) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_path_is_deep`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_path_is_inside`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_read_json_file`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_read_list_line`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_removal_step`**](timeranger2/tr2_ship.md#tr2_removal_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_remove_unit`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_replace_store_json`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
+| **`tr2_retire_copy`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_revive_tranger`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_free`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_json_dumps`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
@@ -3543,6 +3682,12 @@ All **1168 functions** sorted alphabetically with their source header.
 | **`tr2_touch_file`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_touch_parent`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_touch_path`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
+| **`tr2_walk_close`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_walk_enter`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_walk_next`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_walk_stat`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_write_json_file`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_write_list_line`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | [**`trace_inter_event`**](runtime/msg_ievent.md#trace_inter_event) | `msg_ievent.h` | root-linux (Runtime GClasses) |
 | [**`trace_inter_event2`**](runtime/msg_ievent.md#trace_inter_event2) | `msg_ievent.h` | root-linux (Runtime GClasses) |
 | [**`trace_machine`**](logging/trace.md#trace_machine) | `gobj.h` | gobj-c (Core Framework) |

@@ -373,13 +373,14 @@ PRIVATE hgobj create_keeper(hgobj gobj, const char *name, const char *node, cons
 
     char copies[PATH_MAX];
     build_path(copies, sizeof(copies), priv->base, directory, NULL);
-    return gobj_create_service(name, C_ARCHIVE_KEEPER, json_pack("{s:s, s:[s], s:s, s:b, s:i, s:i, s:i, s:{s:{s:i, s:i}}}",
+    return gobj_create_service(name, C_ARCHIVE_KEEPER, json_pack("{s:s, s:[s], s:s, s:b, s:i, s:i, s:i, s:i, s:{s:{s:i, s:i}}}",
         "copies_directory", copies,
         "allowed_nodes", node,
         "input_service", input_service,
         "require_client_certificate", 0,
         "stale_session_timeout", STALE_MS,
         "copies_kept", 2,
+        "min_kept_days", 0,
         "min_free_percent", free_percent,
         "expected_copies",
             "test_node",

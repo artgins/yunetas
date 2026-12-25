@@ -111,6 +111,7 @@ HEADER_TO_LANDINGS: dict[Path, list[str]] = {
     KERNEL / "timeranger2/src/tr_msg2db.h":   ["api/timeranger2/tr_msg2db.md"],
     KERNEL / "timeranger2/src/tr_queue.h":    ["api/timeranger2/tr_queue.md"],
     KERNEL / "timeranger2/src/tr2_stats.h":   ["api/timeranger2/tr2_stats.md"],
+    KERNEL / "timeranger2/src/tr2_ship.h":    ["api/timeranger2/tr2_ship.md"],
     KERNEL / "timeranger2/src/tr_treedb.h":   ["api/timeranger2/treedb.md"],
 
     # ---- runtime (root-linux): entry point, services, environment ----

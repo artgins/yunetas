@@ -184,7 +184,7 @@ tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
   another disk. If another user can change a directory above one of them, look at where it goes
   before you restore as root.
 
-## 7. Shipping it (designed, not written yet)
+## 7. Shipping it
 
 The copy of §3 is in the disk of the store. This section takes it to another machine.
 `archive_sender` and `archive_keeper` do it, over the same frames (`C_PROT_TCP4H`, mutual TLS) as
@@ -196,10 +196,13 @@ the same as in the last copy.
 - **`C_COPY_SENDER`**, a second service of `archive_sender`, with a link of its own
   (`output_service`). The first copy of a store can take hours. A batch cannot wait behind it on
   the same link: `max_archive_bytes` removes the oldest ones that wait.
-- **`C_COPY_RECEIVER`**, a child of `C_ARCHIVE_KEEPER` for each copy that arrives. The keeper looks
-  at the node and at its certificate, as for a batch, and gives the frames of the copy to its child.
+- **`C_COPY_KEEPER`**, a child of `C_ARCHIVE_KEEPER`, with all the copies. The keeper looks
+  at the node and at its certificate, as for a batch, and gives the frames of the copies to its child.
+  Each copy that arrives has a slice of the work in each turn of the loop.
 - The layout and its rules (the list, the links, the names) stay in `timeranger2`, in
-  `tr2_copy.c`. The two gclasses have the frames, the timers and the answers.
+  `tr2_ship.h`. The two gclasses have the frames, the timers and the answers.
+- A yuno can do one of the two works alone: an empty `archive_directory` in the sender, or an empty
+  `backup_directory` in the keeper, leave only the copies.
 - **One `archive_sender` for a node.** Its `C_COPY_SENDER` has a list of sources: the directories of
   copies, each one with one store or more, and the plain directories (§7.6). They go one after
   another by the same link. `stores` is only for a store that names another one (§7.7):
@@ -249,7 +252,8 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 | `copy-begin` | sender | `node`, `node_uuid`, `copy` (`<database>/<copy_id>`), `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
 | `copy-want` | keeper | `copy`, `lines`: ranges of lines of `files.jsonl`, `[[from, to], ...]`, ascending. Line 0 is `files.jsonl` itself | the `copy-data` of each line, in that order |
 | `copy-want` | keeper | `copy`, `line`, `have`, `have_sha256`: one file that grew (§7.4), the bytes of it that the keeper has, and their hash | the `copy-data` of that line, from `offset` `have` if the hash is the same, or from 0 |
-| `copy-data` | sender | `copy`, `line`, `offset`, then NUL and the bytes. The last frame of a file has its `sha256` | `copy-ack` with the bytes, or `copy-refused` |
+| `copy-data` | sender | `copy`, `line`, `offset`, then NUL and the bytes. The last frame of a file has its `sha256` | `copy-ack`, or `copy-refused` |
+| `copy-ack` | keeper | `copy`, `bytes` and `frames`: what came since the `copy-begin`. `files_here`, `bytes_here`: what is there of the copy, with the links | |
 | `copy-stored` | keeper | `copy` | |
 | `copy-refused` | keeper | `copy`, `msg` | tried again after `retry_period` |
 
@@ -258,12 +262,15 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
  "list_sha256": "9f2c...", "manifest": {"database": "tr_tracks", "copy_id": "1798201046", "files": 41233}}
 {"cmd": "copy-want", "copy": "tr_tracks/1798201046", "lines": [[0, 0]]}
 {"cmd": "copy-want", "copy": "tr_tracks/1798201046", "lines": [[17, 17], [230, 233]]}
+{"cmd": "copy-ack", "copy": "tr_tracks/1798201046", "bytes": 7812034, "frames": 912, "files_here": 38011, "bytes_here": 918273645}
 ```
 
 - **The keeper asks, the sender obeys.** So neither has the list in memory: the keeper reads its
   file of the list while it works, and the sender reads its own one forward.
-- **The window is in bytes**, not in frames. Most of the files of a store are small. With few
-  frames in flight, the copy waits for the network and not for the disk.
+- **The window is in bytes** (`window`, 8 MB), not in frames. Most of the files of a store are small. With few
+  frames in flight, the copy waits for the network and not for the disk. There are 1000 frames at most.
+- While the keeper only links, no frame goes to it. It sends a `copy-ack` each second, so the sender can say
+  what is left.
 - **Several `copy-want` can be waiting**, so the sender always has work.
 
 ### 7.4 What the keeper does
@@ -271,8 +278,11 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 ```
 <copies_directory>/<node>/<database>/
     store.json
-    .part-<copy_id>/        the one that arrives
+    .part-<copy_id>/        the one that arrives, with arriving.json: its manifest, for the list
     <copy_id>/              store/, files.jsonl, manifest.json, as in §3
+        arrival.json        when it was whole here, and what came by the network
+        check.json          the result of its last check
+<copies_directory>/.sources.json    since when each source is known, and when it was checked
 ```
 
 1. It asks for the list, and compares it with `list_sha256`.
@@ -283,7 +293,8 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
    is the mark of a file that is whole and in the disk.** So a link that closes, or a power cut, loses the
    files that were on their way and no other one.
 4. No line is left: `fsync()` of the directories, the manifest, `rename()` to `<copy_id>`,
-   `fsync()` of its directory. Then the copies over `copies_kept` go, and `copy-stored`.
+   `fsync()` of its directory. Then the copies over `copies_kept` go (not the ones of the last days, §7.5),
+   and `copy-stored`.
 
 - `fsync()` goes through the event loop (`yev_create_fsync_event()`), some at a time, so a disk that is
   slow does not stop the other channels.
@@ -309,6 +320,11 @@ database that is one plain name, a `copy_id` of digits, and paths inside the tre
 node with a database of the same name: the second one is refused (`store.json`), as in §3. A path with more
 than 30 directories is refused too: the removal of a copy walks 32, and nobody could remove that one. The
 list of a copy that is refused for what the list says does not stay in the disk.
+
+**A node must not empty its own history.** Who controls a node can send bad copies, and `copies_kept` of
+them are enough to remove the good ones. So a copy stays `min_kept_days` (2 by default) since it arrived, by
+the clock of the keeper, also over `copies_kept`. And a `copy_id` that is more than one hour after that clock is
+refused. If the keeper takes it, it is the newest one, and never `late`, until that time comes.
 
 A copy that leaves less than `min_free_percent` of the disk of the keeper is refused, and the keeper has
 the alert `copies_disk_low`. It looks at the room before it asks for the list, when it ends the list (it knows
@@ -461,6 +477,7 @@ source of `expected_copies` that has none:
 
 ```bash
 ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper command=list-copies'
+ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper command=list-copies copy_node=node-b copy_name=tr_tracks'
 ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper command=check-copy copy_node=node-b copy_name=tr_tracks'
 ```
 
@@ -468,13 +485,15 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
   it arrived (`user.sha256`, an extended attribute: it goes with the file, so the links have it too). With no
   `copy_id` it takes the newest copy. It answers at once and works in the background, one copy at a time and in
   slices. The result is in `list-copies`.
-- **`check_days`** does it alone: the newest copy of each source is read again when its last check is older than
-  those days (30 by default, 0 never). **Why:** with hard links, a file that the disk damaged is
+- **`check_days`** does it alone: the newest copy of each source is read again when the last check of the source is
+  older than those days (30 by default, 0 never). The time is of the source and not of the copy, because a copy
+  with its check does not stay as long as those days. **Why:** with hard links, a file that the disk damaged is
   damaged in all the copies, and nobody sees it until the restore.
 - A damaged file raises the alert `copy_damaged`, and loses its `user.sha256`. So the next copy does
   not link it: it asks for the file again. The result stays in `check.json`, next to the manifest.
 - **`delete-copy copy_node=<node> copy_name=<name> copy_id=<id>`** takes a copy out, also one that is
-  arriving (§7.4).
+  arriving (§7.4). If it is the newest one of its origin, it comes again when the sender starts again: delete it
+  there too.
 - The names of the parameters have `copy_` because `command-yuno` takes a parameter with the name of a field
   of the yuno as a filter.
 
@@ -483,11 +502,11 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
 | Field | |
 |---|---|
 | `name`, `kind`, `origin`, `after` | The source, `store` or `directory`, where it is, and the one that goes before |
-| `state` | `stored`, `sending`, `waiting` (for the link, or for its turn), `failed`, or `no-copy` |
+| `state` | `stored`, `sending`, `waiting` (for the link, for its turn, or a directory for its store), `failed`, or `no-copy` |
 | `newest_copy_id`, `newest_t` | The newest copy in this node |
-| `stored_copy_id`, `stored_t` | The last copy that the keeper said it has, since this yuno started |
+| `stored_copy_id`, `stored_t` | The last copy that the keeper said that it has, since this yuno started |
 | `sending_copy_id`, `sending_since_t` | The copy that is on its way, and since when |
-| `files`, `bytes`, `files_left`, `bytes_left` | What the keeper asked for of it, and what is left |
+| `files`, `bytes`, `files_left`, `bytes_left` | The ones of its manifest, and the part that the keeper does not have |
 | `since_t` | Since when the newest copy waits. 0: it does not |
 | `cause` | Why it is not in the keeper: the last refusal, or the link that is closed |
 

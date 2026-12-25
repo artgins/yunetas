@@ -2428,7 +2428,7 @@ An alert has one of three kinds:
 |---|---|---|
 | `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. | The yuno connects again, for example because its watcher launched it. |
 | `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
-| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`. | It says that the alert is over. |
+| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`. | It says that the alert is over. |
 
 The three are over too when the agent stops the yuno (`kill-yuno`,
 `deactivate-snap`), and when somebody disables or deletes it. The agent says its own

@@ -7,7 +7,7 @@
  *          See DESIGN-store-copy.md, section 7.
  *
  *          No frame, no link and no timer is here: C_COPY_SENDER and
- *          C_COPY_RECEIVER have them. Each job works in slices of `max_ms`.
+ *          C_COPY_KEEPER have them. Each job works in slices of `max_ms`.
  *
  *          A copy is named "<database>/<copy_id>". The lines of its list
  *          (files.jsonl) are counted from 1, and line 0 is the list itself.
@@ -131,6 +131,7 @@ typedef struct tr2_arriving_s tr2_arriving_t;
 typedef struct {
     yev_loop_h yev_loop;        // NULL: what goes to the disk blocks (syncfs())
     int copies_kept;            // 0: all of them
+    int min_kept_days;          // since it arrived: until then copies_kept does not remove it
     int min_free_percent;       // of the disk, after the copy
     json_int_t window;          // bytes asked for and not received
     tr2_ship_wake_t wake;       // the disk has something: call tr2_arriving_step()

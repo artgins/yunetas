@@ -777,8 +777,9 @@ PRIVATE void look_at_source(hgobj gobj, const char *base, json_t *jn_source)
         json_object_set_new(jn_source, "since_t", json_integer(0));
         say_not_shipped(gobj, jn_source, FALSE);
     } else if(number_of(jn_source, "since_t") == 0 && !json_is_true(json_object_get(jn_source, "misconfigured"))) {
+        json_int_t now = (json_int_t)time_in_seconds();
         json_object_set_new(jn_source, "since_t",
-            json_integer(list? (json_int_t)time_in_seconds(): (json_int_t)atoll(copy_id)));
+            json_integer(list? now: MIN((json_int_t)atoll(copy_id), now)));     // a clock that was set back
     }
     JSON_DECREF(jn_newest)
 }

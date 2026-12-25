@@ -23,6 +23,27 @@
   its code.
 - **timeranger2**: `tranger2_set_store_opened_callback()` says each store that the process opens
   as its master, and `tranger2_is_encrypted_store()` says if the store of a directory encrypts.
+- **The copies of the stores go to another machine.** `archive_sender` has a second service,
+  `C_COPY_SENDER`, that sends the newest copy of each store of its node. `archive_keeper`
+  keeps the copies when it has a `copies_directory`:
+
+    ```bash
+    ycommand -c 'command-yuno id=<sender> service=copy_sender command=list-sources'
+    ycommand -c 'command-yuno id=<keeper> service=archive_keeper command=list-copies'
+    ```
+
+    - Only the files that changed go. In the keeper each copy is complete, and a file that did not
+      change is a hard link to the one of the copy before.
+    - `directories` sends versions of a plain directory too, for example the binaries that
+      a node keeps, after the copy of the store that names them or at a time of the day.
+    - The keeper reads the newest copies again each 30 days (`check_days`), and `check-copy` does it
+      now. A damaged file comes again with the next copy.
+    - The new alerts are `copy_not_shipped`, `copy_late`, `copy_damaged` and `copies_disk_low`.
+    - `tr2restore` restores from the directory of a copy in the keeper.
+    - An `archive_sender` with no `archive_directory` and an `archive_keeper` with no
+      `backup_directory` take only copies. The configurations of today do not change.
+- **timeranger2**: `tr2_ship.h`, the functions of the two sides of that shipping. They have no
+  network in them.
 
 ### Fixed
 
