@@ -383,9 +383,10 @@ of them (`*`: all the ones of the node), and does all or nothing:
 6. If one of them cannot go back, the list stays, and the promotion is cut in the middle. The replicas of the node are `failed`, with the
    cause, and the keeper goes on with the list by itself: each time that it opens one of them, 10 minutes later at most, and at its start. Then the promotion
    ends, or it is undone as in step 5. The same is done with a mark that cannot be made when all the stores are in their places.
-   What is left of a replica is removed only when its store is in its place: the same directory that was moved, by its inode. If it is not there, somebody
-   moved it, and it can be in the directory of the replica. Then nothing is removed, with a WARNING. If the store is again exactly where the
-   replica had it, the promotion waits, and its cause says what to do.
+   The list has the names of the files that the keeper had beside each store: its logs, and its files in the tree. After the promotion only those files are
+   removed. What appears later in the directory of the replica stays there, with a WARNING, because it can be the store that somebody moved back. No
+   look at the place of the store can replace this rule: a directory can be there with the same inode and have no store. If the store is
+   again exactly where the replica had it, and its place is empty, the promotion waits, and its cause says what to do.
 7. While a list is in the disk, the keeper promotes and deletes no other replica of the node. Another promotion writes its list over the first one, and
    the stores of the first one stay in the middle. The two commands go on with the list before anything else.
 

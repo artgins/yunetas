@@ -16,7 +16,8 @@
  *          middle goes on at the next start with the list, and each step can be done two
  *          times. With .promotion.json a rename that fails takes all of them back. With
  *          .promotion.moved only the marks are left, and no store is moved: its yuno can
- *          be using it.
+ *          be using it. The list has the names of the files that the keeper had beside each
+ *          store, and only those are removed: a person can move a store back at any moment.
  *
  *          The calls block: some renames, and an fsync() of each directory.
  *
@@ -504,17 +505,7 @@ PRIVATE int say_all_moved(const char *node_directory)
 }
 
 /***************************************************************************
- *  The store that was moved, and not another one that came after it
- ***************************************************************************/
-PRIVATE BOOL is_store_in_its_place(json_t *jn_row)
-{
-    struct stat st;
-    json_int_t inode = json_integer_value(json_object_get(jn_row, "inode"));
-    return (lstat(text_of(jn_row, "promoted_path"), &st) == 0 && (inode == 0 || (json_int_t)st.st_ino == inode))? TRUE: FALSE;
-}
-
-/***************************************************************************
- *  What is in the directory of a promoted replica, but its marks: [name], yours. NULL: nobody can see it
+ *  What is in the directory of a replica, but its marks: [name], yours. NULL: nobody can see it, with errno
  ***************************************************************************/
 PRIVATE json_t *files_left_in(const char *base)
 {
@@ -536,52 +527,115 @@ PRIVATE json_t *files_left_in(const char *base)
 }
 
 /***************************************************************************
- *  What the keeper had to make the replica: its logs, and the trees that were not it. The
- *  directories get the names that tr2_open_removal() removes. With the store out of its place
- *  nothing goes: somebody can have put it there
+ *  What the keeper had to make the replica: its logs, and the files beside its store. Its names
+ *  in the directory of the replica, yours. NULL: nobody can see it, with errno
  ***************************************************************************/
-PRIVATE void retire_the_rest(hgobj gobj, const char *node_directory, json_t *jn_row)
+PRIVATE json_t *files_of_keeper(const char *base, const char *store)
 {
-    char base[PATH_MAX];
+    char tree[PATH_MAX];
+    char parent[PATH_MAX];
+    struct stat st;
+    struct stat st_base;
+    if(parent_of(store, tree, sizeof(tree)) < 0 || parent_of(tree, parent, sizeof(parent)) < 0 ||
+            stat(parent, &st) < 0 || stat(base, &st_base) < 0) {
+        return NULL;
+    }
+    if(st.st_ino != st_base.st_ino || st.st_dev != st_base.st_dev) {
+        errno = EINVAL;     // not <base>/<tree>/<store>: the store can be one of the names
+        return NULL;
+    }
+    json_t *jn_names = files_left_in(base);
+    json_t *jn_beside = jn_names? files_left_in(tree): NULL;
+    json_t *jn_files = jn_beside? json_array(): NULL;
+    const char *tree_name = strrchr(tree, '/') + 1;
+    int idx; json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        const char *name = json_string_value(jn_name);
+        if(strcmp(name, tree_name) != 0 && strcmp(name, PROMOTED_NEW_FILE) != 0) {
+            json_array_append(jn_files, jn_name);
+        }
+    }
+    json_array_foreach(jn_beside, idx, jn_name) {
+        const char *name = json_string_value(jn_name);
+        if(strcmp(name, strrchr(store, '/') + 1) != 0) {
+            json_array_append_new(jn_files, json_sprintf("%s/%s", tree_name, name));
+        }
+    }
+    int err = errno;
+    JSON_DECREF(jn_names)
+    JSON_DECREF(jn_beside)
+    errno = err;
+    return jn_files;
+}
+
+PRIVATE void log_not_taken_out(hgobj gobj, const char *base, const char *entry)
+{
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "Cannot take out what is left of a promoted replica: it keeps its disk",
+        "directory",    "%s", base,
+        "entry",        "%s", entry,
+        "errno",        "%d", errno,
+        "serrno",       "%s", strerror(errno),
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  Take out the files of the keeper, by their names in the list of the renames, and nothing more:
+ *  what came later can be the store, that somebody moved back. The directories get the names that
+ *  tr2_open_removal() removes
+ ***************************************************************************/
+PRIVATE void retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row)
+{
     char from[PATH_MAX];
     char to[PATH_MAX];
     char old[NAME_MAX + 1];
-    json_t *jn_names = tr2_join_path(base, sizeof(base), node_directory, text_of(jn_row, "name")) == 0?
-        files_left_in(base): NULL;
-    if(json_array_size(jn_names) > 0 && !is_store_in_its_place(jn_row)) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "The store of a promoted replica is not in its place: what is left of its replica is not removed",
-            "directory",    "%s", base,
-            "promoted_path","%s", text_of(jn_row, "promoted_path"),
-            NULL
-        );
-        JSON_DECREF(jn_names)
-        return;
-    }
+    struct stat st;
     int idx; json_t *jn_name;
-    json_array_foreach(jn_names, idx, jn_name) {
+    json_array_foreach(json_object_get(jn_row, "keeper_files"), idx, jn_name) {
         const char *file = json_string_value(jn_name);
         int ret = tr2_join_path(from, sizeof(from), base, file);
-        if(ret == 0 && !is_directory(from)) {
+        if(ret == 0 && lstat(from, &st) < 0) {
+            ret = errno == ENOENT || errno == ENOTDIR? 0: -1;       // an older try did it
+        } else if(ret == 0 && !S_ISDIR(st.st_mode)) {
             ret = unlink(from);
         } else if(ret == 0) {
             snprintf(old, sizeof(old), OLD_PREFIX "promoted-%.200s", file);
+            for(char *p = strchr(old, '/'); p; p = strchr(p, '/')) {
+                *p = '-';
+            }
             ret = tr2_join_path(to, sizeof(to), base, old) < 0? -1: rename(from, to);
         }
         if(ret < 0) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot take out what is left of a promoted replica: it keeps its disk",
-                "directory",    "%s", base,
-                "entry",        "%s", file,
-                "errno",        "%d", errno,
-                "serrno",       "%s", strerror(errno),
-                NULL
-            );
+            log_not_taken_out(gobj, base, file? file: "");
         }
+    }
+    if(parent_of(text_of(jn_row, "path"), from, sizeof(from)) == 0 && strcmp(from, base) != 0 &&
+            rmdir(from) < 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST) {
+        log_not_taken_out(gobj, base, from);
+    }
+}
+
+/***************************************************************************
+ *  The promotion is done all the same: its store can be here, and somebody has to look at it
+ ***************************************************************************/
+PRIVATE void say_what_is_left(hgobj gobj, const char *base, json_t *jn_row)
+{
+    json_t *jn_names = files_left_in(base);
+    if(!jn_names) {
+        log_not_taken_out(gobj, base, "");
+    } else if(json_array_size(jn_names) > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The directory of a promoted replica has files that its keeper did not make: they stay",
+            "directory",    "%s", base,
+            "entry",        "%s", json_string_value(json_array_get(jn_names, 0)),
+            "promoted_path","%s", text_of(jn_row, "promoted_path"),
+            NULL
+        );
     }
     JSON_DECREF(jn_names)
 }
@@ -662,27 +716,24 @@ PRIVATE promotion_t do_promotion(
         const char *name = text_of(jn_row, "name");
         const char *path = text_of(jn_row, "path");
         const char *promoted_path = text_of(jn_row, "promoted_path");
+        char base[PATH_MAX];
         char from[PATH_MAX];
         char to[PATH_MAX];
         struct stat st;
-        BOOL has_paths = (file_of(from, sizeof(from), node_directory, name, PROMOTED_NEW_FILE) == 0 &&
-            file_of(to, sizeof(to), node_directory, name, PROMOTED_FILE) == 0)? TRUE: FALSE;
-        int there = is_store_in_its_place(jn_row)? 0: is_there(path);
-        if(there != 0) {
-            if(there < 0) {
-                say_why(why, "nobody can see if a store is in the directory of its replica again", path, errno);
-            } else if(is_there(promoted_path) != 0) {
-                say_why(why, "a store is in the directory of its replica again, and its place has another one: "
-                    "leave only the good one, in its place", promoted_path, 0);
-            } else {
-                say_why(why, "a store is in the directory of its replica again: move it to its place", promoted_path, 0);
-            }
+        BOOL has_paths = (tr2_join_path(base, sizeof(base), node_directory, name) == 0 &&
+            tr2_join_path(from, sizeof(from), base, PROMOTED_NEW_FILE) == 0 &&
+            tr2_join_path(to, sizeof(to), base, PROMOTED_FILE) == 0)? TRUE: FALSE;
+        if(is_there(path) == 1 && is_there(promoted_path) == 0) {
+            say_why(why, "a store is in the directory of its replica again: move it to its place", promoted_path, 0);
             log_failed(gobj, "A promoted store is not in its place: its promotion does not go on", node_directory, why);
             failed++;
             continue;
         }
+        if(has_paths) {
+            retire_files_of_keeper(gobj, base, jn_row);     // before the mark, that takes it to the disk too
+        }
         if(has_paths && lstat(to, &st) == 0) {
-            retire_the_rest(gobj, node_directory, jn_row);  // Error already logged
+            say_what_is_left(gobj, base, jn_row);
             continue;
         }
         if(!has_paths || rename_for_ever(from, to) < 0) {
@@ -702,7 +753,7 @@ PRIVATE promotion_t do_promotion(
             failed++;
             continue;
         }
-        retire_the_rest(gobj, node_directory, jn_row);      // Error already logged
+        say_what_is_left(gobj, base, jn_row);
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,
@@ -749,7 +800,6 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
     json_t *jn_renames = json_array();
     json_array_foreach(jn_replicas, idx, jn_row) {
         const char *name = text_of(jn_row, "name");
-        struct stat st = {0};
         json_t *jn_promoted = json_pack("{s:s, s:I, s:s, s:O?, s:O?, s:O?, s:O?}",
             "promoted_path", text_of(jn_row, "promoted_path"),
             "promoted_t", now,
@@ -765,14 +815,16 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
             ret = say_why(why, "it cannot be written where the replica is", path, errno);
         }
         JSON_DECREF(jn_promoted)
-        if(ret == 0 && lstat(text_of(jn_row, "path"), &st) < 0) {
-            ret = say_why(why, "its files cannot be looked at", text_of(jn_row, "path"), errno);
+        json_t *jn_files = tr2_join_path(path, sizeof(path), node_directory, name) < 0? NULL:
+            files_of_keeper(path, text_of(jn_row, "path"));
+        if(ret == 0 && !jn_files) {
+            ret = say_why(why, "its directory cannot be read", path, errno);
         }
-        json_array_append_new(jn_renames, json_pack("{s:s, s:s, s:s, s:I}",
+        json_array_append_new(jn_renames, json_pack("{s:s, s:s, s:s, s:o}",
             "name", name,
             "path", text_of(jn_row, "path"),
             "promoted_path", text_of(jn_row, "promoted_path"),
-            "inode", (json_int_t)st.st_ino      // a rename does not change it
+            "keeper_files", jn_files? jn_files: json_array()
         ));
     }
     json_t *jn_promotion = json_pack("{s:I, s:O}", "t", now, "replicas", jn_renames);

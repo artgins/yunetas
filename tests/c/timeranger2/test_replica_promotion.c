@@ -47,7 +47,7 @@
 #define CANNOT_GO_BACK  "A replica cannot go back to its place: its promotion goes on by itself"
 #define SOMEBODY_TOOK   "The files of a replica are not in its place, nor where it goes: somebody took them"
 #define NOT_IN_PLACE    "A promoted store is not in its place: its promotion does not go on"
-#define NOT_REMOVED     "The store of a promoted replica is not in its place: what is left of its replica is not removed"
+#define THEY_STAY       "The directory of a promoted replica has files that its keeper did not make: they stay"
 #define NO_MARK         "The mark of a promoted replica cannot be made: it is tried again"
 #define NOT_DELETED     "Cannot delete a replica"
 #define CUT_IN_THE_MIDDLE "it is cut in the middle, and it goes on by itself: "
@@ -276,6 +276,51 @@ PRIVATE int nothing_is_left(const char *what)
         "test -z \"$(ls kept/node/*/promoted.new 2>/dev/null)\""), 0);
 }
 
+/***************************************************************************
+ *  What a person, or its yuno, does with the store of "two" when it is in its place, and its promotion
+ *  did not end: none of them loses the store
+ ***************************************************************************/
+PRIVATE const struct {
+    const char *what;
+    const char *command;
+    BOOL stays;             // the directory of the replica has something that its keeper did not make
+    int stores;             // how many there are in the end
+} moves[] = {
+    {"nobody touched it", "true",
+        FALSE, 1},
+    {"a copy of it is in its replica", "mkdir -p kept/node/two/tree-2 && cp -a place/two kept/node/two/tree-2/store",
+        TRUE, 2},
+    {"it is in another tree of its replica", "mkdir kept/node/two/tree-9 && mv place/two kept/node/two/tree-9/store",
+        TRUE, 1},
+    {"it is in its replica with its new name", "mkdir -p kept/node/two/tree-2 && mv place/two kept/node/two/tree-2/",
+        TRUE, 1},
+    {"it is in its replica as a tree", "rm -rf kept/node/two/tree-2 && mv place/two kept/node/two/tree-2",
+        TRUE, 1},
+    {"it is in its replica, and its yuno made another one", "mkdir -p kept/node/two/tree-2 && "
+        "mv place/two kept/node/two/tree-2/store && mkdir place/two",
+        TRUE, 1},
+    {"only what it has went back", "mkdir -p kept/node/two/tree-2/store && mv place/two/* kept/node/two/tree-2/store/",
+        TRUE, 1},
+    {"its directory was made again", "mkdir -p kept/node/two/tree-2 && cp -a place/two kept/node/two/tree-2/ && "
+        "rm -r place/two && mkdir place/two",
+        TRUE, 1},
+    {"its yuno moved it", "mv place/two place/other",
+        FALSE, 1},
+};
+
+PRIVATE int stores_of_two(void)     // in any place
+{
+    return in_root("exit $(find kept new place other -path '*/tracks/keys/K1/2000-01-01.json' | xargs grep -lx two | wc -l)");
+}
+
+PRIVATE void remove_what_is_out(const char *name)    // as the keeper does
+{
+    tr2_removal_t *removal = tr2_open_removal(0, path_node, name);
+    while(removal && tr2_removal_step(removal, 100) == TR2_SHIP_BUSY) {
+    }
+    tr2_close_removal(removal);
+}
+
 /***************************************************************
  *              Cases
  ***************************************************************/
@@ -447,8 +492,6 @@ PRIVATE int test_each_crash(void)
     for(int i = 1; i <= all; i++) {
         snprintf(command, sizeof(command), "rm -rf kept new place; cp -a crash/%d/* .", i);
         in_root(command);
-        in_root("for f in kept/node/.promotion.json kept/node/.promotion.moved; do "
-            "test ! -e $f || sed -i 's/\"inode\": *[0-9]*/\"inode\": 0/' $f; done");    // a copy has other ones
         before += has_list()? 0: 1;
         snprintf(command, sizeof(command), "3. a crash before the call %d", i);
         result += go_on(command);
@@ -457,6 +500,32 @@ PRIVATE int test_each_crash(void)
     printf("  %d calls, %d with no list of renames in the disk\n", all, before);
     result += expect_int("3. there are many", all > 40 && before > 5 && before < all - 20, 1);
     JSON_DECREF(jn_rows)
+    result += test_json(NULL);
+
+    /*
+     *  And somebody moves a store before the next start
+     */
+    set_expected_results("3. a crash, and then a person", NULL, NULL, NULL, 1);
+    int moved = 0;
+    for(int i = 1; i <= all; i++) {
+        for(size_t m = 0; m < ARRAY_SIZE(moves); m++) {
+            snprintf(command, sizeof(command), "rm -rf kept new place other; mkdir other; cp -a crash/%d/* .", i);
+            in_root(command);
+            if(in_root("test -d place/two/tracks && test -e kept/node/.promotion.moved") != 0) {
+                break;      // it did not get there
+            }
+            moved++;
+            snprintf(command, sizeof(command), "3. a crash before the call %d, and then: %s", i, moves[m].what);
+            result += expect_int(command, in_root(moves[m].command), 0);
+            result += expect_int(command, tr2_go_on_with_promotion(0, path_node, NULL, why), 1);
+            result += expect_int(command, promoted(), N_REPLICAS);
+            result += expect_int(command, with_files_left(), moves[m].stays? 1: 0);
+            remove_what_is_out("two");
+            result += expect_int(command, stores_of_two(), moves[m].stores);
+        }
+    }
+    printf("  %d times somebody moved it\n", moved);
+    result += expect_int("3. there are many moves", moved > 100, 1);
     result += test_json(NULL);
     return result;
 }
@@ -543,10 +612,10 @@ PRIVATE int test_no_mark(void)
     result += test_json(NULL);
 
     set_expected_results("5. no mark at all",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", NO_MARK, "msg", NO_MARK, "msg", NO_MARK,
             "msg", NO_MARK, "msg", NO_MARK, "msg", NO_MARK, "msg", CANNOT_GO_ON,
-            "msg", NOT_REMOVED, "msg", PROMOTED, "msg", PROMOTED, "msg", PROMOTED),
+            "msg", PROMOTED, "msg", PROMOTED, "msg", PROMOTED),
         NULL, NULL, 1);
     make_replicas();
     jn_rows = rows_to_promote();
@@ -566,12 +635,11 @@ PRIVATE int test_no_mark(void)
     result += test_json(NULL);
 
     /*
-     *  What is left of a promoted replica is removed, so not with its store in it
+     *  Two stores are where they were before the promotion, and their places have nothing
      */
     set_expected_results("5. somebody took two stores back to their replicas",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", PROMOTED, "msg", NO_MARK, "msg", PROMOTED,
-            "msg", NOT_IN_PLACE, "msg", NOT_IN_PLACE, "msg", CANNOT_GO_ON,
             "msg", NOT_IN_PLACE, "msg", NOT_IN_PLACE, "msg", CANNOT_GO_ON,
             "msg", PROMOTED),
         NULL, NULL, 1);
@@ -580,17 +648,13 @@ PRIVATE int test_no_mark(void)
     no_rename = "/two/promoted.json";
     result += expect_int("5. once more, in their place", tr2_promote_replicas(0, path_node, jn_rows, why), 0);
     no_rename = NULL;
-    result += expect_int("5. two go back", in_root("mv place/two kept/node/two/tree-2/store && "
+    result += expect_int("5. two go back", in_root("mkdir kept/node/two/tree-2 && mv place/two kept/node/two/tree-2/store && "
         "mkdir kept/node/one/tree-1 && mv new/a/one kept/node/one/tree-1/store"), 0);
     result += expect_int("5. it does not go on", tr2_go_on_with_promotion(0, path_node, NULL, why), -1);
     result += expect_int("5. what to do", strncmp(why,
         "a store is in the directory of its replica again: move it to its place: ", 72), 0);
     result += expect_int("5. nobody removes them",
         in_root("test -d kept/node/two/tree-2/store/tracks && test -d kept/node/one/tree-1/store/tracks"), 0);
-    no_look = "/two/tree-2/store";
-    result += expect_int("5. nobody can see it", tr2_go_on_with_promotion(0, path_node, NULL, why), -1);
-    result += expect_int("5. it says that", strncmp(why, "nobody can see if a store is in the directory of its replica again: ", 68), 0);
-    no_look = NULL;
     result += expect_int("5. two has no mark", in_root("test ! -e kept/node/two/promoted.json"), 0);
     result += expect_int("5. they go to their places", in_root("mv kept/node/two/tree-2/store place/two && "
         "mv kept/node/one/tree-1/store new/a/one && rmdir kept/node/one/tree-1"), 0);
@@ -600,42 +664,14 @@ PRIVATE int test_no_mark(void)
     JSON_DECREF(jn_rows)
     result += test_json(NULL);
 
-    static const struct {
-        const char *what;
-        const char *command;        // when "two" is in its place and has no mark
-        const char *cause;          // NULL: it goes on
-        BOOL not_removed;
-        const char *check;
-    } cases[] = {
-        {"nobody touched it", "true", NULL, FALSE,
-            "test -d place/two/tracks && test ! -e kept/node/two/tree-2"},
-        {"a copy of it is in its replica", "cp -a place/two kept/node/two/tree-2/store", NULL, FALSE,
-            "test -d place/two/tracks && test ! -e kept/node/two/tree-2"},
-        {"it is in another tree of its replica", "mkdir kept/node/two/tree-9 && mv place/two kept/node/two/tree-9/store", NULL, TRUE,
-            "test ! -e place/two && test -d kept/node/two/tree-9/store/tracks"},
-        {"it is in its replica with its new name", "mv place/two kept/node/two/tree-2/", NULL, TRUE,
-            "test ! -e place/two && test -d kept/node/two/tree-2/two/tracks"},
-        {"the same, and its yuno made another one", "mv place/two kept/node/two/tree-2/ && mkdir place/two", NULL, TRUE,
-            "test -d kept/node/two/tree-2/two/tracks"},
-        {"it is in its replica, and its yuno made another one", "mv place/two kept/node/two/tree-2/store && mkdir place/two",
-            "a store is in the directory of its replica again, and its place has another one: leave only the good one, in its place: ",
-            FALSE, "test -d kept/node/two/tree-2/store/tracks"},
-        {"its yuno moved it", "mv place/two place/other", NULL, TRUE,
-            "test -d place/other/tracks && test -d kept/node/two/tree-2"},
-    };
-    for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+    for(size_t i = 0; i < ARRAY_SIZE(moves); i++) {
         char title[200];
-        snprintf(title, sizeof(title), "5. in its place with no mark: %s", cases[i].what);
+        snprintf(title, sizeof(title), "5. in its place with no mark: %s", moves[i].what);
         json_t *jn_logs = json_pack("[{s:s}, {s:s}, {s:s}]", "msg", PROMOTED, "msg", NO_MARK, "msg", PROMOTED);
-        if(cases[i].cause) {
-            json_array_append_new(jn_logs, json_pack("{s:s}", "msg", NOT_IN_PLACE));
-            json_array_append_new(jn_logs, json_pack("{s:s}", "msg", CANNOT_GO_ON));
-        } else {
-            if(cases[i].not_removed) {
-                json_array_append_new(jn_logs, json_pack("{s:s}", "msg", NOT_REMOVED));
-            }
-            json_array_append_new(jn_logs, json_pack("{s:s}", "msg", PROMOTED));
+        if(moves[i].stays) {
+            json_array_append_new(jn_logs, json_pack("{s:s}", "msg", THEY_STAY));
         }
+        json_array_append_new(jn_logs, json_pack("{s:s}", "msg", PROMOTED));
         set_expected_results(title, jn_logs, NULL, NULL, 1);
         make_replicas();
         jn_rows = rows_to_promote();
@@ -643,19 +679,16 @@ PRIVATE int test_no_mark(void)
         result += expect_int("5. it is in its place", tr2_promote_replicas(0, path_node, jn_rows, why), 0);
         result += expect_int("5. what is missing", strncmp(why, "the stores are in their places, but ", 36), 0);
         no_rename = NULL;
-        result += expect_int(cases[i].command, in_root(cases[i].command), 0);
-        result += expect_int("5. does it go on", tr2_go_on_with_promotion(0, path_node, NULL, why), cases[i].cause? -1: 1);
-        result += expect_int(why, strncmp(why, cases[i].cause? cases[i].cause: "", cases[i].cause? strlen(cases[i].cause): 1), 0);
+        result += expect_int(moves[i].command, in_root(moves[i].command), 0);
+        result += expect_int("5. it goes on", tr2_go_on_with_promotion(0, path_node, NULL, why), 1);
+        result += expect_int(why, why[0], 0);
         json_t *jn_promoted = tr2_promoted_replica(path_node, "two");
-        result += expect_int("5. is it promoted", jn_promoted? 1: 0, cases[i].cause? 0: 1);
+        result += expect_int("5. it is promoted", jn_promoted? 1: 0, 1);
         result += expect_int("5. does its directory have more", json_is_true(json_object_get(jn_promoted, "files_left"))? 1: 0,
-            cases[i].not_removed? 1: 0);
+            moves[i].stays? 1: 0);
         JSON_DECREF(jn_promoted)
-        tr2_removal_t *removal = tr2_open_removal(0, path_node, "two");     // as the keeper does
-        while(removal && tr2_removal_step(removal, 100) == TR2_SHIP_BUSY) {
-        }
-        tr2_close_removal(removal);
-        result += expect_int(cases[i].check, in_root(cases[i].check), 0);
+        remove_what_is_out("two");
+        result += expect_int("5. the store is there", stores_of_two(), moves[i].stores);
         JSON_DECREF(jn_rows)
         result += test_json(NULL);
     }

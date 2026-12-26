@@ -158,12 +158,13 @@ A promotion has two parts. In the first one the stores go to their places. If on
 ones that an older try left there. In the second one each replica gets its mark. From then on no store moves again, because its yuno can
 be using it. Only the marks are tried again.
 
-After the mark, the function removes what is left of the replica. It does that only when the store is in its place: the same directory that was moved,
-by its inode. If somebody moved the store before that, there are two cases:
+The function also removes the files that the keeper had beside the store. Their names are in the list of the promotion, and the function removes nothing
+more. If somebody moved the store before that, the store is not lost:
 
-- The store is again exactly where the replica had it. The function returns -1, and `why` begins with *"a store is in the directory of its
-  replica again"*. It names the directory where the store must go.
-- The store is in another place. The promotion ends, and the function returns 1. It removes nothing of the replica, and logs a WARNING.
+- The store is again exactly where the replica had it, and its place is empty. The function returns -1, and `why` begins with *"a store is in the
+  directory of its replica again"*. It names the directory where the store must go.
+- The store is in another part of the directory of the replica. The promotion ends, and the function returns 1. The store stays there, and the function
+  logs a WARNING. `files_left` of [`tr2_promoted_replica()`](#tr2_promoted_replica) is `true`.
 
 **Example**
 

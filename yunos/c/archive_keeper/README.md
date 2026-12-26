@@ -569,11 +569,11 @@ minutes at most. To try it at once, run the same `promote-replica` again. The pr
 Do not use `delete-replica` to try it again. It ends the promotion too, and then it forgets that the replica was promoted.
 
 If the `cause` says that *"a store is in the directory of its replica again"*, somebody moved a store back while its promotion was in the middle.
-The keeper removes nothing of that replica. Move the store to the directory that the `cause` names, and the promotion ends. If the `cause` says that
-the place has another store, look at the two. Move away the one that is not good, and leave the good one in its place.
+The keeper removes nothing of that replica. Move the store to the directory that the `cause` names, and the promotion ends.
 
-The log can have the WARNING *"The store of a promoted replica is not in its place: what is left of its replica is not removed"*. The promotion
-ended, and somebody moved the store before that. Look for the store in the directory of its replica too.
+The log can have the WARNING *"The directory of a promoted replica has files that its keeper did not make: they stay"*. The promotion
+ended, and `entry` is the first of those files. If somebody moved the store back before that, the files can be the store. Look at them before you
+use `delete-replica`, that needs `force=1` then.
 
 Do not start the yuno before the `state` is `promoted`. While the promotion is in the middle, the keeper promotes and deletes no other replica of that node.
 

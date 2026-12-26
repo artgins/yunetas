@@ -286,6 +286,20 @@ PRIVATE BOOL in_base(hgobj gobj, const char *format, ...)
 }
 
 /***************************************************************************
+ *  What tr2_promote_replicas() writes before its renames. `rows` is "<name> <directory in second/> ..."
+ ***************************************************************************/
+PRIVATE BOOL cut_promotion(hgobj gobj, const char *list, const char *rows)
+{
+    return in_base(gobj, "cd kept/test_node && set -- %s && r= && while [ $# -gt 0 ]; do "
+        "echo '{}' > $1/promoted.new && t=$(cd $1 && echo tree-*) && "
+        "k=$(cd $1 && { ls -A | grep -v -e '^tree-' -e '^store.json$' -e '^promoted' -e '^[.]old-'; "
+            "ls -d $t/* | grep -v '/store$'; } | sed 's/.*/\"&\"/' | paste -sd,) && "
+        "r=\"$r${r:+, }{\\\"name\\\": \\\"$1\\\", \\\"path\\\": \\\"$PWD/$1/$t/store\\\", "
+            "\\\"promoted_path\\\": \\\"$PWD/../../second/$2\\\", \\\"keeper_files\\\": [$k]}\" && "
+        "shift 2; done && echo \"{\\\"replicas\\\": [$r]}\" > %s", rows, list);
+}
+
+/***************************************************************************
  *  A command of a service: its data (yours), and the result
  ***************************************************************************/
 PRIVATE json_t *command(hgobj service, const char *cmd, json_t *kw, int *result)
@@ -1029,9 +1043,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 "6. nothing is deleted while a promotion did not end");
             promote_only(gobj, FIRST_NODE, "db1", FALSE, -1, "6. nor promoted");
             promote_only(gobj, FIRST_NODE, "db1", TRUE, -1, "6. nor with dry");
-            check(in_base(gobj, "cd kept/test_node && echo '{}' > db3/promoted.new && "
-                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db3\\\", \\\"path\\\": \\\"$(echo $PWD/db3/tree-*/store)\\\", "
-                "\\\"promoted_path\\\": \\\"$PWD/../../second/db3\\\"}]}\" > .promotion.json"), "6. a good list");
+            check(cut_promotion(gobj, ".promotion.json", "db3 db3"), "6. a good list");
             jn_rows = promote(gobj, FIRST_NODE, "db3,db9", FALSE, -1, "6. one ended, and the other one is not there");
             check(json_array_size(jn_rows) == 1 && row_says(json_incref(json_array_get(jn_rows, 0)), "name", "db9"),
                 "6. the one that ended is not refused");
@@ -1050,9 +1062,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             gobj_pause(priv->sender);       // with no link nobody else asks to open them
             gobj_pause(priv->keeper);
-            check(in_base(gobj, "cd kept/test_node && mkdir ../../second/ended3 && chmod 0 db1 db2 && echo '{}' > db3/promoted.new && "
-                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db3\\\", \\\"path\\\": \\\"$PWD/db3/moved\\\", "
-                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended3\\\"}]}\" > .promotion.moved"), "6. a list that stays");
+            check(cut_promotion(gobj, ".promotion.moved", "db3 ended3") && in_base(gobj, "cd kept/test_node && "
+                "mv db3/tree-*/store ../../second/ended3 && chmod 0 db1 db2"), "6. a list that stays");
             in_base(gobj, "cp kept/test_node/.promotion.moved list");
             gobj_play(priv->keeper);
             check(row_says(kept_row(gobj, FIRST_NODE, "db3"), "state", "promoted"), "6. its mark is made");
@@ -1071,12 +1082,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             check(unlinks_refused == STORES, "6. one time by the command, one by each closed replica, and no more");
             no_unlink = NULL;
-            check(in_base(gobj, "cd kept/test_node && rm .promotion.moved && chmod 02770 db1 db2 && "
-                "echo '{}' > db1/promoted.new && echo '{}' > db2/promoted.new && "
-                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db1\\\", \\\"path\\\": \\\"$(echo $PWD/db1/tree-*/store)\\\", "
-                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended1\\\"}, "
-                "{\\\"name\\\": \\\"db2\\\", \\\"path\\\": \\\"$(echo $PWD/db2/tree-*/store)\\\", "
-                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended2\\\"}]}\" > .promotion.json"), "6. one more list");
+            check(in_base(gobj, "cd kept/test_node && rm .promotion.moved && chmod 02770 db1 db2") &&
+                cut_promotion(gobj, ".promotion.json", "db1 ended1 db2 ended2"), "6. one more list");
             check(delete_replica(gobj, "db1", FALSE) == 0 && in_base(gobj, "test ! -e kept/test_node/db1"),
                 "6. the promotion ended before: it is not the only good data");
             check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "state", "promoted"), "6. the other one of its list");
@@ -1105,9 +1112,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "promotion_cause", ""), "6. nothing to say of another one");
             check(row_begins(kept_row(gobj, FIRST_NODE, "db2"), "cause",
                 "nobody can see if it was promoted: "), "6. one that nobody can see");
-            check(in_base(gobj, "rmdir second/taken && chmod 02770 kept/test_node/db2 && cd kept/test_node && echo '{}' > db2/promoted.new && "
-                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db2\\\", \\\"path\\\": \\\"$(echo $PWD/db2/tree-*/store)\\\", "
-                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended4\\\"}]}\" > .promotion.json"), "6. it can be seen again");
+            check(in_base(gobj, "rmdir second/taken && chmod 02770 kept/test_node/db2") &&
+                cut_promotion(gobj, ".promotion.json", "db2 ended4"), "6. it can be seen again");
             promote_only(gobj, FIRST_NODE, "db2", FALSE, 0, "6. the same command again ends its promotion");
             check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "state", "promoted"), "6. it is promoted too");
             gobj_pause(priv->sender);
