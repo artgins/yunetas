@@ -1,5 +1,31 @@
 # **Changelog**
 
+## Unreleased
+
+What the test suite of 7.42.0 found in three nodes with older kernels (Debian 12, Debian 13 and Rocky 9).
+
+### Fixed
+
+- **`delete-replica` failed when it deleted two replicas in the same millisecond**, with *"Cannot delete a replica"* and
+  `Directory not empty`. The two took the same temporary name. The replica stayed as it was, and a second try deleted it.
+- **A check of a live replica began before its keeper knew what it had**, if the keeper stopped when a new base took
+  the place of the replica, and somebody asked for the check before the first step of the next start. The log then had the ERROR *"The check of a
+  replica cannot go on"*. Now the check waits, as it does while a base arrives.
+- **A listener in a container of an older kernel logged that `net.core.somaxconn` was too small.** A kernel as 6.1, or the one of RHEL 9,
+  does not show that value in a network namespace of a user. Now the log has a WARNING, that says that the value cannot be read.
+- **A build out of a git repository gave a CMake warning when git does not speak English.** The build facts read the error of
+  `git` in English, and now they ask for it in English.
+- **The hint of `io_uring_queue_init_params() FAILED` was wrong with `memlock` unlimited.** It said that the limit was exhausted. Now it
+  says that the memory of the kernel is fragmented, and what to do.
+
+### Tests
+
+- `test_store_replica directed` did not end on an xfs disk. It made a file of 8 exabytes to see the error, and xfs can have such a
+  file. The limit is now of the process.
+- `test_ship_copy` needed the order of `ls` in the C locale. `c_tcp/test15` had times too short for a machine with load.
+  `test_store_replica check` needed a kernel with fine times of the files. `archive_shipping/test3` damaged a file with one byte that,
+  one of each 256 times, was already that one.
+
 ## v7.42.0 (2026-12-26)
 
 A second machine can keep a live replica of a store, one or two seconds behind the first one, and

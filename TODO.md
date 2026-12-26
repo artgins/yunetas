@@ -120,6 +120,17 @@ Severity in parentheses where one was assigned.
   marker names. Closing it means marking each listed read with its published
   list, or as data.
 
+- **`delete-realm` that ends well leaves an ERROR in the log of the agent** (said by the deploy center with 7.42.0,
+  2026-12-26, not reproduced here): `treedb_get_instance()`, *"Secondary key not found in topic"*, topic `realms`, with an
+  empty `pkey2_name`. The topic has no secondary key, and somebody asks for it. The realm is deleted.
+- **`delete-yuno` with an active snap leaves two ERRORs** (the same report): *"kw must be list or dict"* and *"node not
+  found"*, for a yuno whose id is not in the snap. To see it: `shoot-snap`, `activate-snap`, `create-yuno` with a new id, and `delete-yuno
+  id=<id> yuno_release=<release>`. The yuno is deleted.
+- **A round of a live replica can have a file with a size that its disk cannot hold.** Its bytes are a hole, so the
+  room of the disk is not a limit. On xfs the file can have 8 exabytes, and on ext4 16 terabytes. Then the check of
+  that replica reads it for years, and the checks of the other replicas wait for it. No real store has such a file: only a node with a
+  damaged disk, or a hostile one, says it. Proposed: the keeper refuses a file larger than its file system.
+
 ### Projects (code outside this repo)
 
 Moved to the TODO of each project on 2026-10-02: `msg2db_id_incomplete()` in
@@ -865,6 +876,12 @@ out of this file with the release that has it.
   without `IN_DELETE` (the root keeps it: the key-delete signal is a
   `.d<seq>.<key>` directory made and removed there); needs a per-level mask in `fs_watcher`, and `C_FS` still
   wants file deletes.
+
+### The agent and its snaps
+
+- **What is here now and is not in a snap** (asked by the deploy center, 2026-12-26). `activate-snap` does not
+  remove the yunos with a new id that were created after the snap. The deploy center deletes them one by one before it
+  goes back. Proposed: a command that lists them, and a parameter that deletes them.
 
 ### archive_keeper and archive_sender
 
