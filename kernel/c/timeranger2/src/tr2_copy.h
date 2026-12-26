@@ -94,6 +94,14 @@ PUBLIC void tr2_copy_store_closed(json_t *tranger);
 PUBLIC BOOL tr2_is_copy_tree(const char *directory);
 
 /*
+ *  Of a path from the store. Neither a copy nor a journal has it: the signals
+ *  to the followers (disks/) and a key that is being deleted, or a file that is
+ *  not whole yet (it is renamed when it is)
+ */
+PUBLIC BOOL tr2_is_never_copied(const char *rel);
+PUBLIC BOOL tr2_is_unfinished_file(const char *rel);
+
+/*
  *  Implemented in timeranger2.c: close the files open to write of every
  *  topic, so the next write of each one opens it, and that is noted
  */

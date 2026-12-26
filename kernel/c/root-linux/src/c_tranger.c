@@ -240,6 +240,16 @@ command-yuno id=1911 service=tranger command=copy-store
 command-yuno id=1911 service=tranger command=list-copies
 command-yuno id=1911 service=tranger command=delete-copy copy_id=1798201046
 
+The journal of the store (DESIGN-live-replica.md of timeranger2): which files
+changed, in rounds, for archive_sender to keep a replica in another machine.
+Attributes journal_directory (configuration, never a parameter; empty: none),
+journal_period and journal_max_bytes. The first write after a round starts the
+C_TIMER0 that ends the next one, so a store that nobody writes has no timer.
+A journal that fails raises the alert "journal_failed", the store goes on, and
+another journal begins in JOURNAL_RETRY_MS:
+
+command-yuno id=1911 service=tranger command=journal-info
+
 A master watches the `disks/` directory of EACH topic it opens, to feed the
 realtime readers of other processes (rt_by_disk followers: a replica yuno,
 `tr2list --follow`): one inotify instance per open topic, of the yuno's user
@@ -274,6 +284,7 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #include <helpers.h>
 #include <command_parser.h>
 #include <timeranger2.h>
+#include <tr2_journal.h>
 #include <tr_treedb.h>
 
 #include "msg_ievent.h"
@@ -335,6 +346,14 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #define COPY_FIRST_MS           (10*1000)       /* the look at copy_at, after the start */
 #define COPY_LOOK_MS            (60*60*1000)    /* copy_at is a time of the wall clock, and that clock can be set */
 #define COPY_RETRY_MS           (59*60*1000)    /* after a copy that failed: over at the next look */
+
+/*
+ *  The journal of the store (journal_directory)
+ */
+#define JOURNAL_SLICE_MS        5               /* of the list of the files of the store */
+#define JOURNAL_REST_MS         5
+#define JOURNAL_RETRY_MS        (10*60*1000)    /* after a journal that failed */
+#define JOURNAL_PERIOD_MIN_MS   100
 
 /*
  *  The cost of a peer's rkey regex (match_topic_keys())
@@ -428,6 +447,7 @@ PRIVATE json_t *cmd_expand_key_files(hgobj gobj, const char *cmd, json_t *kw, hg
 PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_retention_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_copy_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_journal_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL archive);
@@ -454,6 +474,8 @@ PRIVATE int start_store_sync(hgobj gobj);
 PRIVATE BOOL days_of_topic_ok(json_t *jn_days);
 PRIVATE void start_compress_timer(hgobj gobj, int ms);
 PRIVATE void start_copy_timer(hgobj gobj, int ms);
+PRIVATE void open_journal(hgobj gobj);
+PRIVATE void end_journal(hgobj gobj, BOOL timer_too);
 PRIVATE int parse_copy_at(const char *copy_at);
 PRIVATE void end_copy(hgobj gobj, BOOL timer_too);
 PRIVATE void stop_compress(hgobj gobj);
@@ -815,10 +837,11 @@ SDATACM2 (DTP_SCHEMA,   "compress-info",    SDF_AUTHZ_X,    0,      0,          
 SDATACM2 (DTP_SCHEMA,   "retention-info",   SDF_AUTHZ_X,    0,      0,                  cmd_retention_info, "The retention of the old files (keep_days): the days of each topic, the work that is on, and the last report of each topic (permission 'read')"),
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
-SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nCopies of the store\n-------------------"),
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nCopies and journal of the store\n-------------------------------"),
 SDATACM2 (DTP_SCHEMA,   "list-copies",      SDF_AUTHZ_X,    0,      0,                  cmd_list_copies,    "The copies of the store, the one that is on, how the last one ended, and the time of the next one (permission 'read')"),
 SDATACM2 (DTP_SCHEMA,   "copy-store",       SDF_AUTHZ_X,    0,      0,                  cmd_copy_store,     "Make a coherent copy of the whole store in the copy_directory attribute, with hard links and in the background, while the yuno works: follow it with list-copies. To restore one: the program tr2restore. Master-only, permission 'write'"),
 SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,    0,      pm_delete_copy,     cmd_delete_copy,    "Delete a copy of the store (permission 'delete')"),
+SDATACM2 (DTP_SCHEMA,   "journal-info",     SDF_AUTHZ_X,    0,      0,                  cmd_journal_info,   "The journal of the store (journal_directory), for its replica in another machine: its epoch, its last round and the instant of it, the round where the list of the files is whole (base_round, -1: not yet), and the last failure (permission 'read')"),
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
 SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nRecords\n-------"),
@@ -856,6 +879,9 @@ SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
 SDATA (DTP_STRING,      "copy_directory",   SDF_RD,             "",             "Where the copies of the store go, <copy_directory>/<database>/<copy_id>: an absolute path that exists, on the filesystem of the store, neither inside it nor holding it. The directory of a database is of ONE store: two stores with a database of the same name need two of them. Empty (the default): copy-store is refused. Configuration, never a parameter of the command"),
 SDATA (DTP_INTEGER,     "copies_kept",      SDF_RD,             "1",            "The copies of the store left when a new one is whole, the oldest ones are removed. 0: all of them stay"),
+SDATA (DTP_STRING,      "journal_directory",SDF_RD,             "",             "Where the store writes its journal, <journal_directory>/<database>: which files changed, in rounds, for archive_sender to keep a replica of the store in another machine. An absolute path that exists, neither inside the store nor holding it. Two stores with a database of the same name need two of them. Empty (the default): no journal. Configuration, never a parameter of a command"),
+SDATA (DTP_INTEGER,     "journal_period",   SDF_RD,             "1000",         "Milliseconds from the first write after a round of the journal to the end of the next round, 100 at least. What the replica can lose if the machine dies is this time and the one of the network"),
+SDATA (DTP_INTEGER,     "journal_max_bytes",SDF_RD,             "268435456",    "The size of the rounds of the journal: with more, it begins again with a new list of the files, and the one of before is removed at the next time. So the journal takes two times this in the disk, at most"),
 SDATA (DTP_STRING,      "copy_at",          SDF_RD,             "",             "Make a copy of the store each day at this local time, \"HH:MM\". One that was missed because the yuno did not run is made after its start. Empty (the default): only copy-store makes them. A copy that fails raises the alert store_copy_failed, and is tried again in an hour"),
 SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
@@ -1000,6 +1026,12 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_copy_retry;          // msectimer: not before, after a copy that failed
     uint64_t t_copy_start;          // monotonic ms
     json_t *copy_report;            // how the last copy ended
+
+    hgobj gobj_journal_timer;       // made with journal_directory
+    tranger2_journal_t *journal;    // NULL: none, or it failed and waits for the next try
+    uint64_t t_journal_round;       // msectimer: the end of the round. 0: nothing was written
+    BOOL journal_alert;             // it failed, and it was said
+    json_t *journal_failure;        // the report of the last one that failed
 
 } PRIVATE_DATA;
 
@@ -2719,6 +2751,8 @@ PRIVATE void mt_destroy(hgobj gobj)
      */
     end_copy(gobj, FALSE);
     JSON_DECREF(priv->copy_report)
+    end_journal(gobj, FALSE);
+    JSON_DECREF(priv->journal_failure)
     if(priv->compress_job) {
         tranger2_close_compress(priv->compress_job);
         priv->compress_job = NULL;
@@ -2835,6 +2869,11 @@ PRIVATE int mt_start(hgobj gobj)
             start_copy_timer(gobj, COPY_FIRST_MS);
         }
     }
+
+    if(!empty_string(gobj_read_str_attr(gobj, "journal_directory")) &&
+            priv->tranger && gobj_read_bool_attr(gobj, "master")) {
+        open_journal(gobj);
+    }
     return 0;
 }
 
@@ -2854,6 +2893,7 @@ PRIVATE int mt_stop(hgobj gobj)
     stop_compress(gobj);
     stop_retention(gobj);
     end_copy(gobj, TRUE);
+    end_journal(gobj, TRUE);
     end_store_alerts(gobj);
     if(priv->gobj_sync_timer) {
         clear_timeout(priv->gobj_sync_timer);
@@ -3090,6 +3130,17 @@ PRIVATE void say_retention_alert(hgobj gobj, BOOL on)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void say_journal_alert(hgobj gobj, BOOL on, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    say_store_alert(gobj, &priv->journal_alert, on,
+        "journal_failed", "the replica of the store does not have what is written now", detail);
+}
+
+/***************************************************************************
  *  The alerts of a store end with it: nobody else can say that they are
  *  over. The next start says them again if they go on.
  ***************************************************************************/
@@ -3097,6 +3148,7 @@ PRIVATE void end_store_alerts(hgobj gobj)
 {
     say_copy_alert(gobj, FALSE, "");
     say_retention_alert(gobj, FALSE);
+    say_journal_alert(gobj, FALSE, "");
 }
 
 /***************************************************************************
@@ -3270,6 +3322,132 @@ PRIVATE void work_copy(hgobj gobj)
         }   // else Error already logged
     }
     look_at_copy_time(gobj);
+}
+
+/***************************************************************************
+ *  The journal of the store works on a timer too: a slice of the list of its
+ *  files, the end of the round, or the next try after a failure
+ ***************************************************************************/
+PRIVATE void start_journal_timer(hgobj gobj, json_int_t ms)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_journal_timer) {
+        priv->gobj_journal_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
+    }
+    if(!gobj_is_running(priv->gobj_journal_timer)) {
+        gobj_start(priv->gobj_journal_timer);
+    }
+    set_timeout0(priv->gobj_journal_timer, ms);
+}
+
+/***************************************************************************
+ *  Callback of the journal: the store writes for the first time after the
+ *  last round. It is called from inside the write.
+ ***************************************************************************/
+PRIVATE void store_changed(void *user_data)
+{
+    hgobj gobj = user_data;
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t period = MAX(gobj_read_integer_attr(gobj, "journal_period"), JOURNAL_PERIOD_MIN_MS);
+    priv->t_journal_round = start_msectimer((uint64_t)period);
+    if(priv->journal && tranger2_journal_has_work(priv->journal)) {
+        return;     // the timer is on, for the list of the files
+    }
+    start_journal_timer(gobj, period);
+}
+
+/***************************************************************************
+ *  The journal failed, or was refused: said, and tried again later
+ ***************************************************************************/
+PRIVATE void journal_not_made(hgobj gobj, const char *why)
+{
+    if(!gobj_read_bool_attr(gobj, "master")) {
+        return;     // it lost the lock of the store, and that was logged. Who has it writes its journal
+    }
+    say_journal_alert(gobj, TRUE, why);
+    start_journal_timer(gobj, JOURNAL_RETRY_MS);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void open_journal(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->t_journal_round = 0;
+    priv->journal = tranger2_open_journal(
+        priv->tranger,
+        gobj_read_str_attr(gobj, "journal_directory"),
+        gobj_read_integer_attr(gobj, "journal_max_bytes"),
+        store_changed,
+        gobj
+    );
+    if(!priv->journal) {
+        journal_not_made(gobj, gobj_log_last_message());    // Error already logged
+        return;
+    }
+    start_journal_timer(gobj, JOURNAL_REST_MS);
+}
+
+/***************************************************************************
+ *  No more journal until the next start. What was written until now is in
+ *  its last round.
+ ***************************************************************************/
+PRIVATE void end_journal(hgobj gobj, BOOL timer_too)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->journal) {
+        tranger2_close_journal(priv->journal);
+        priv->journal = NULL;
+    }
+    priv->t_journal_round = 0;
+    if(timer_too && priv->gobj_journal_timer && gobj_is_running(priv->gobj_journal_timer)) {
+        clear_timeout0(priv->gobj_journal_timer);
+        gobj_stop(priv->gobj_journal_timer);
+    }
+}
+
+/***************************************************************************
+ *  The timer of the journal
+ ***************************************************************************/
+PRIVATE void work_journal(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->journal) {
+        if(gobj_read_bool_attr(gobj, "master")) {
+            open_journal(gobj);
+        }
+        return;
+    }
+    int ret = 0;
+    if(priv->t_journal_round && test_msectimer(priv->t_journal_round)) {
+        priv->t_journal_round = 0;
+        ret = tranger2_journal_round(priv->journal);
+    }
+    if(ret >= 0) {
+        ret = tranger2_journal_step(priv->journal, JOURNAL_SLICE_MS);
+    }
+    if(ret < 0) {
+        JSON_DECREF(priv->journal_failure)
+        priv->journal_failure = tranger2_journal_report(priv->journal);
+        end_journal(gobj, FALSE);
+        journal_not_made(gobj, kw_get_str(gobj, priv->journal_failure, "comment", "", KW_REQUIRED)); // Error already logged
+        return;
+    }
+    if(ret > 0) {
+        start_journal_timer(gobj, JOURNAL_REST_MS);
+        return;
+    }
+    say_journal_alert(gobj, FALSE, "");     // the list is whole: a replica can begin
+    if(priv->t_journal_round) {
+        json_int_t ms = (json_int_t)priv->t_journal_round - (json_int_t)time_in_milliseconds_monotonic();
+        start_journal_timer(gobj, MAX(ms, 1));
+    }
 }
 
 /***************************************************************************
@@ -4770,6 +4948,45 @@ PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj
                 tranger2_compress_report(priv->compress_job): json_null(),
             "waiting", (json_int_t)json_array_size(priv->compress_waiting),
             "last", priv->compress_reports
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_journal_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "read";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        json_pack("{s:s, s:I, s:I, s:o, s:O?}",
+            "journal_directory", gobj_read_str_attr(gobj, "journal_directory"),
+            "journal_period", (json_int_t)gobj_read_integer_attr(gobj, "journal_period"),
+            "journal_max_bytes", (json_int_t)gobj_read_integer_attr(gobj, "journal_max_bytes"),
+            "journal", priv->journal? tranger2_journal_report(priv->journal): json_null(),
+            "last_failure", priv->journal_failure
         ),
         kw  // owned
     );
@@ -8437,8 +8654,8 @@ PRIVATE int mt_subscription_deleted(
 
 
 /***************************************************************************
- *  A slice of the compression or the retention of the old files, or of a copy
- *  of the store
+ *  A slice of the compression or the retention of the old files, of a copy
+ *  of the store or of its journal
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -8451,6 +8668,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->gobj_retention_timer) {
         work_retention(gobj);
+        KW_DECREF(kw)
+        return 0;
+    }
+    if(src == priv->gobj_journal_timer) {
+        work_journal(gobj);
         KW_DECREF(kw)
         return 0;
     }

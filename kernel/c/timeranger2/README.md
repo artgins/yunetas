@@ -888,6 +888,28 @@ tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
 failures. Tests: `tests/c/timeranger2/test_store_copy.c` and
 `tests/c/c_tranger/test_c_tranger_copy.c`.
 
+## The journal of a store
+
+A store can write which of its files changed, and from which size to which size, in
+rounds that end between two events of its yuno. The journal has no data. With it and
+with the files of the store, another program makes a second store that is the first
+one at the end of any round.
+
+```c
+/*
+ *  C_TRANGER does it with its attribute `journal_directory`
+ */
+tranger2_journal_t *journal = tranger2_open_journal(
+    tranger, "/yuneta/store/journals", 256*1024*1024, changed, gobj
+);
+...
+tranger2_journal_round(journal);    // some time after `changed`
+```
+
+[`DESIGN-live-replica.md`](DESIGN-live-replica.md) §4 gives the format. Tests:
+`tests/c/timeranger2/test_store_journal.c` and
+`tests/c/c_tranger/test_c_tranger_journal.c`.
+
 ## Design studies
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
@@ -902,7 +924,8 @@ failures. Tests: `tests/c/timeranger2/test_store_copy.c` and
   `C_TRANGER`, or `tranger2_open_copy()`), and its shipping to another machine
   (implemented, §7: `archive_sender` and `archive_keeper`).
 - [`DESIGN-live-replica.md`](DESIGN-live-replica.md): a second store, in another
-  machine, that follows the first one (a design, not implemented).
+  machine, that follows the first one (in progress: the journal is implemented,
+  off by default: `journal_directory` of `C_TRANGER`).
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
   once a second. Measured: the batch append and the buffer are not
   implemented, the sync is (§9).

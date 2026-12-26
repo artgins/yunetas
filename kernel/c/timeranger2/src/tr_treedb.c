@@ -21,7 +21,7 @@
 #include <gobj.h>
 #include "timeranger2.h"
 #include "tr_treedb.h"
-#include "tr2_copy.h"
+#include "tr2_note.h"
 #include "tr2_sync.h"
 #include "treedb_system_schema.h"
 
@@ -19148,7 +19148,7 @@ PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node)
         );
         return -1;
     }
-    tr2_copy_note_replaced(path);
+    tr2_note_replaced(path);
     tr2_touch_parent(tranger, path);
     return 0;
 }
@@ -21342,7 +21342,7 @@ PRIVATE BOOL blob_sweep_cb(
             );
             return TRUE;
         }
-        tr2_copy_note_replaced(fullpath);
+        tr2_note_replaced(fullpath);
     }
     if(treedb_trace) {
         gobj_trace_msg(gobj, "gc: blob %s %s", ctx->dry_run? "would take": "taken", fullpath);

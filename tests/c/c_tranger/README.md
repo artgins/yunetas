@@ -269,6 +269,20 @@ copy is coherent has its own test, `tests/c/timeranger2/test_store_copy.c`:
   `copy_at` makes one copy and no other, `list-copies` and `delete-copy` find it, and the
   alert has the name of the store. In 7.39.0 one copy followed another with no end.
 
+`test_c_tranger_journal` is a `C_TRANGER` with the attributes of the journal. That a replica
+made with the journal is the store has its own test,
+`tests/c/timeranger2/test_store_journal.c`:
+
+- With no `journal_directory` there is no timer, and no journal.
+- The list of the files is made in slices, and the rounds go on meanwhile. Then a store that
+  nobody writes sets no timer, and all that is written in a period is one round.
+- A journal that cannot begin raises the alert `journal_failed` one time, with the cause.
+  The next try ends the alert. The same with a journal that fails when it works, and the
+  appends go on.
+- A stop ends the last round, and the next start has another epoch. An epoch with too many
+  bytes is followed by another one.
+- A replica writes no journal. A store given by its `path` alone has one.
+
 `test_c_tranger_retention` is a `C_TRANGER` with `keep_days`, and one without it. What a
 purge is has its own test, `tests/c/timeranger2/test_delete_key_files.c`:
 

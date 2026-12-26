@@ -1,5 +1,23 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **The journal of a store**, the first part of a live replica in another machine:
+  `journal_directory` of `C_TRANGER` makes a store write which of its files changed, in rounds
+  of `journal_period` milliseconds. Each round ends between two events of the yuno, so its end is
+  one instant of the whole store:
+
+    ```json
+    "journal_directory": "/yuneta/store/journals"
+    ```
+
+    - It is off by default. The journal has no data, and nothing reads it yet.
+    - `journal-info` says how it goes. A journal that cannot be written raises the alert
+      `journal_failed`, and the store goes on.
+    - `tr2_journal.h` of timeranger2 has the functions, for a program with no `C_TRANGER`.
+
 ## v7.41.0 (2026-12-26)
 
 The copies of the stores go to another machine, and each node says which of its stores

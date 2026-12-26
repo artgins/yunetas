@@ -574,6 +574,55 @@ dies. For that, send the copies to another machine with the yunos
 [`archive_sender`](#archive-sender-copies) and [`archive_keeper`](#archive-keeper-copies)
 (7.41.0+).
 
+(c-tranger-journal-directory)=
+**`journal_directory`** (`string`, `SDF_RD`, default `""`), **`journal_period`**
+(`integer`, default `1000`) and **`journal_max_bytes`** (`integer`, default
+`268435456`) make the store write its journal: which files changed, and from which size to
+which size. The journal has no data. It is what another yuno needs to keep a second store
+equal to this one, some seconds behind. Since 7.42.0.
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "myapp",
+    "master": true,
+    "journal_directory": "/yuneta/store/journals"
+}
+```
+
+`journal_directory` is an absolute path that exists. It must not be inside the store, or hold it. The
+journal goes in `<journal_directory>/<database>/`. If two stores have a database of the same
+name, give each one a `journal_directory`: the second one is refused.
+
+The changes go in rounds. The first write after a round starts a timer of `journal_period`
+milliseconds, 100 at least, and the round ends with it. A store that nobody writes has no timer. When
+the rounds take more than `journal_max_bytes`, the journal begins again with a new list of the files.
+
+The store of a treedb takes them from `global`, with the name of its service:
+
+```json
+"global": {
+    "tranger_treedb_myapp.journal_directory": "/yuneta/store/journals"
+}
+```
+
+```bash
+command-yuno id=<id> service=<tranger> command=journal-info
+# -> {"journal_directory": "/yuneta/store/journals", "journal_period": 1000, "journal_max_bytes": 268435456,
+#     "journal": {"epoch": 1798243200, "round": 812, "t": 1798246811004, "base_round": 3,
+#                 "files": 41233, "bytes": 18230112344, "rounds_bytes": 918221,
+#                 "round_files": 24, "round_us": 310, "failed": false, "comment": ""}}
+```
+
+`base_round` is `-1` until the list of the files is whole. A journal that cannot be written, for example with
+a full disk, raises the [alert](#c_yuno_alerts) `journal_failed`. The store goes on, and
+tries to begin another journal each 10 minutes. `last_failure` of `journal-info` has the report
+of the one that failed.
+
+The cost is one open and one close more for each file and round. A store with 1000 files that change
+in each second pays 2 or 3 milliseconds for each round. With 10,000 files it pays 30 to 45, so give that
+store a longer `journal_period`.
+
 **To restore a copy**, stop the yuno, move the store away, and use
 [`tr2restore`](#util-tr2restore):
 
@@ -649,6 +698,7 @@ ls -l /proc/<pid>/fd | grep -c inotify
 | `expand-key-files` | The way back of `compress-key-files`, with the same parameters. Use it before a program of SDK 7.35 or before reads the store. Example: `command-yuno id=<id> service=<tranger> command=expand-key-files topic_name=tracks` |
 | `compress-info` | The compression of the store: `{compress_after_days, not_open, working, waiting, last}`. `not_open` has the topics of the configuration that are not open, with the number of passes that did not find them. `working` is the report of the work that is on, `null` with none. `waiting` counts the works that did not start. `last` has the last report of each topic. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=compress-info` |
 | `retention-info` | The retention of the store ([`keep_days`](#c-tranger-keep-days)): `{keep_days, archive_directory, not_open, refused, working, waiting, last}`. `refused` has the topics whose files cannot be taken, with the cause. `working` is the report of the work that is on, `null` with none. `last` has the last report of each topic. In it, `stopped` says why the work did not see all the keys, and it is empty when it did. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=retention-info` |
+| `journal-info` | The journal of the store ([`journal_directory`](#c-tranger-journal-directory)): `{journal_directory, journal_period, journal_max_bytes, journal, last_failure}`. `journal` is the report of [`tranger2_journal_report()`](#tranger2_journal_report), `null` with none. `last_failure` is the report of the last journal that failed, and it is not there with none. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=journal-info` |
 | `copy-store` | Start a coherent copy of the whole store in the [`copy_directory`](#c-tranger-copy-directory) attribute. The answer does not wait: the work goes on in the background. A second one while a copy is on is refused, and so is one with no `copy_directory`. Permission `write`, master-only. Example: `command-yuno id=<id> service=<tranger> command=copy-store` |
 | `list-copies` | The copies of the store, the oldest first, and how they go: `{copies, working, last, copy_directory, copies_kept, copy_at, next_t}`. `working` is the report of the copy that is on, `null` with none. `last` is the report of the last one that this yuno made. `next_t` is the next time of `copy_at`, `0` with none. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=list-copies` |
 | `delete-copy` | Delete a copy, with its `copy_id`. It is out of the list at once, and its files are removed in the background. Permission `delete`, master-only. Example: `command-yuno id=<id> service=<tranger> command=delete-copy copy_id=1798201046` |

@@ -1,6 +1,6 @@
 # Design: a live replica of a store, in another machine
 
-Status: **DESIGN** (2026-12-26). Nothing of it is implemented. It answers the entry
+Status: **IN PROGRESS** (2026-12-26). The journal of §4 is made. The rest is a design. It answers the entry
 *"A replica that is live, in another machine"* of `TODO.md` §5. The copy of a store
 (`DESIGN-store-copy.md`) stays as it is, and a replica does not replace it (§2).
 
@@ -84,6 +84,7 @@ One json for each line. A file has a number in the segment, the order of its lin
 goes only one time:
 
 ```json
+{"segment": 1, "round": 811}
 {"file": "raw_tracks/keys/dev1/2026-12-26.json", "ino": 5242911, "born": 1798243200123456789}
 {"file": "raw_tracks/keys/dev1/2026-12-26.md2", "ino": 5242912, "born": 1798243200123501234}
 [1, 3512018, 3512250, 1798246812003456789]
@@ -94,6 +95,7 @@ goes only one time:
 
 | Line | |
 |---|---|
+| `{"segment", "round"}` | The first line: the number of the segment, and the last round before it |
 | `{"file", "ino", "born"}` | A file, with its inode and the time when the inode was made. With another inode, the same path is another file, with another number |
 | `[file, from, to, mtime]` | It had `from` bytes at the last round, and has `to` now |
 | `[file, from, to, mtime, 1]` | The same, and the file is new: it takes the place of the one with that path. `from` is not 0 when the file begins with a hole (the content after a compressed one) |
@@ -103,8 +105,11 @@ goes only one time:
 | `{"renamed", "to"}` | A directory with another name (the backup of a topic) |
 | `{"round", "t", "lines"}` | The end of the round, and its instant in milliseconds. Lines with no end of round are not read |
 
-The names (`directory`, `removed`, `renamed`) go before the sizes in a round, in the order in which they happened.
-The sizes are the ones of the end of the round, so a path that was renamed has its new name.
+In a round, `removed` and `renamed` go before the rest, in the order in which they happened. The other lines
+say what there is at the end of the round, so a path that was renamed has its new name. Two rules for the reader:
+
+- It makes the directories that a file or a `directory` needs. The store does not say all of them.
+- The directory of a `renamed` can be missing in the replica. It was made and renamed in the same round, and then all its files are new.
 
 ### 4.2 A round
 
@@ -117,19 +122,37 @@ The sizes are the ones of the end of the round, so a path that was renamed has i
   file, and that is the `from` of the line. All the other notes mean "the whole file".
 - The writes in place note their range: `rewrite_md_to_file()` (the flags) and the wipe. Ranges that touch are
   joined. With more than 64 in one file, they become the one range that has them all.
-- The cost is one open, one `stat()` and one close for each file and round. It must be measured: 5000 keys that
-  receive one record each second are 10,000 files in each round (§11).
+- The cost is one open, one `stat()` and one close for each file and round. The worst case is a store with 5000 keys that
+  receive one record each second. That is 10,000 files in each round:
+
+  | Milliseconds of the yuno, each second | Core i7-11370H | Xeon E5-1620 v2 |
+  |---|---|---|
+  | 5000 appends with no journal | 26 | 46 |
+  | The same with a journal, that opens each file again | 52 | 106 |
+  | The end of the round, in one go | 32 | 44 |
+  | The end of the first round of a segment, with all the names | 42 | 67 |
+
+  With 500 keys, the end of a round is 1.4 ms and 2.9 ms. A store with thousands of keys can have a longer
+  `journal_period`.
 - A store with a journal that cannot be written (a full disk) goes on. It says it with an ERROR
-  and the alert `journal_failed`, one time, and begins a new epoch when it can write again.
+  and the alert `journal_failed`, and begins a new epoch when it can write again. It tries it each 10 minutes.
 
 ### 4.3 The base
 
 At the start of an epoch, the store walks its tree in slices, and writes the path, the size, the `mtime`, the inode
-and its time of each file. The rounds go on meanwhile, from the first moment.
+and its time of each file. A directory ends in `/`:
 
-So the list is not one instant. It does not have to be. A file that changed after the walk saw it is in a round. Who takes
-the base applies all the rounds up to the one where the walk ended (`base_round` in `epoch.json`), and there it has the
-store of that round. If a directory is renamed during the walk, the walk starts again.
+```json
+["raw_tracks/keys/dev1/", 0, 1798243200123456789, 5242900, 1798243200123400000]
+["raw_tracks/keys/dev1/2026-12-26.json", 3512018, 1798246811001234567, 5242911, 1798243200123456789]
+```
+
+The rounds go on meanwhile, from the first moment. So the list is not one instant. It does not have to be. A file that
+changed after the walk saw it is in a round. Who takes the base applies the rounds after `walk_round`, where the walk began, up
+to `base_round`, where it ended. The two are in `epoch.json`. There it has the store of `base_round`.
+
+If a directory is renamed during the walk, the walk starts again, and `walk_round` is the round of that rename. The rounds
+before it are not for this base, because the list has the new names already.
 
 ### 4.4 An epoch
 
@@ -137,7 +160,7 @@ An epoch is a base and the rounds after it. A new one begins:
 
 - **When the yuno starts.** Nobody knows what another program, or an older SDK, wrote in the store when no
   journal was there, or what a crash left after the last round.
-- **When the segments are more than `journal_max_bytes`** (256 MB). The epoch of before stays until the next change, because the sender
+- **When the segments are more than `journal_max_bytes`** (256 MB, in 16 segments). The epoch of before stays until the next change, because the sender
   can have its last round still to read. So the disk of a journal has a limit, two times that number, also when nobody reads it.
 
 In the second case nothing was lost between the two, so `epoch.json` says `"after": {"epoch", "round"}`. **A
@@ -385,15 +408,23 @@ In `archive_sender` and in `archive_keeper`:
 }}
 ```
 
-A treedb is a store as any other one. `C_TREEDB` gives the three attributes to its `C_TRANGER`, as it does with the ones of the copy.
+A treedb is a store as any other one. The `C_TRANGER` of a treedb that `C_TREEDB` opens has the name `tranger_<treedb>`, and takes its
+attributes from `global`:
+
+```json
+"global": {"tranger_treedb_myapp.journal_directory": "/yuneta/store/journals"}
+```
+
+`journal-info` of `C_TRANGER` says the epoch, the last round and its instant, and the last failure.
 
 ## 11. The steps, and what each one proves
 
-1. **The journal** (`tr2_journal.h`), with a test as the one of the copy: random operations of a store, and rounds between
+1. **The journal** (`tr2_journal.h`, made), with a test as the one of the copy: random operations of a store, and rounds between
    them. A simple program applies the rounds to a second tree. After each round, the two are the same byte by byte. The control: the
    same with one kind of note dropped, and there the test sees a difference.
-2. **Its cost**: the appends of `perf_timeranger2` and of `perf_qiogate` with a journal and with none, and with 5000 keys. With no
-   journal the figures must not move. If a round of 10,000 files stops the yuno more than 50 ms, the rounds are cut by time.
+2. **Its cost** (measured, §4.2): 5000 keys with a journal and with none. The limit was 50 ms for a
+   round of 10,000 files, and with more the rounds had to be cut by time. It is 44 ms in the older machine, so they are not cut. With no journal, the figures of
+   `perf_timeranger2` and of `perf_qiogate` must not move: that is of the study of the release.
 3. **The two sides with no network** (`tr2_replica.h`): random operations, random cuts, and a stop of the keeper at any step, followed by
    its start. After each start, the replica is the store at the instant that `replica.json` says.
 4. **The two gclasses**, the lists and the alerts, with a real link that is cut.

@@ -35,6 +35,7 @@
 #include "timeranger2.h"
 #include "tr2_cipher.h"
 #include "tr2_copy.h"
+#include "tr2_note.h"
 #include "tr2_sync.h"
 #include "tr2_zip.h"
 
@@ -437,6 +438,8 @@ PRIVATE int close_fd_wr_files(
 );
 PRIVATE tr2_sync_t *tranger_sync(json_t *tranger);
 PRIVATE void touch_renamed(json_t *tranger, const char *from, const char *to);
+PRIVATE char *get_file_id(char *bf, int bfsize, json_t *tranger, json_t *topic, uint64_t __t__);
+PRIVATE void build_file_name(char *bf, size_t bfsize, const char *file_id, const char *ext);
 PRIVATE int close_fd_rd_files(
     hgobj gobj,
     json_t *topic,
@@ -1585,6 +1588,7 @@ PUBLIC int tranger2_stop(json_t *tranger)
     json_object_set_new(tranger, "__closed__", json_true());
 
     tr2_copy_store_closed(tranger);
+    tr2_journal_store_closed(tranger);
     tr2_sync_free(tranger_sync(tranger));
     json_object_del(tranger, "__sync__");
 
@@ -2630,7 +2634,7 @@ PRIVATE int save_marker(
         unlink(tmp_path);
         return -1;
     }
-    tr2_copy_note(path);
+    tr2_note_changed(path);
 
     /*
      *  The name of the marker reaches the disk now too
@@ -3100,7 +3104,7 @@ int tranger2_install_keyring(
                         NULL
                     );
                 } else {
-                    tr2_copy_note_replaced(marker_path);
+                    tr2_note_replaced(marker_path);
                     json_object_del(tranger, "cipher_required");
                 }
             }
@@ -3155,11 +3159,53 @@ PRIVATE tr2_sync_t *tranger_sync(json_t *tranger)
  ***************************************************************************/
 PUBLIC void tr2_touch_path(json_t *tranger, const char *path)
 {
-    tr2_copy_note(path);
+    tr2_note_changed(path);
     tr2_sync_t *sync = tranger_sync(tranger);
     if(sync) {
         tr2_sync_touch(sync, path);
     }
+}
+
+/***************************************************************************
+ *  The same, of a file that was opened to write and keeps what it has
+ ***************************************************************************/
+PRIVATE void touch_opened(json_t *tranger, const char *path, int fd)
+{
+    tr2_note_opened(path, fd);
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if(sync) {
+        tr2_sync_touch(sync, path);
+    }
+}
+
+/***************************************************************************
+ *  Bytes that a file of a key had were written again
+ ***************************************************************************/
+PRIVATE void note_rewritten(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    uint64_t __t__,         // of the record, it says the file
+    BOOL for_data,
+    off_t offset,
+    size_t size
+)
+{
+    if(!tr2_note_rewrites()) {
+        return;
+    }
+    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+    char path[PATH_MAX];
+    char file_id[NAME_MAX];
+    char filename[NAME_MAX*2];
+    if(!get_file_id(file_id, sizeof(file_id), tranger, topic, (system_flag & sf_t_ms)? __t__/1000: __t__)) {
+        return;     // Error already logged
+    }
+    build_file_name(filename, sizeof(filename), file_id, for_data? "json": "md2");
+    if(build_path(path, sizeof(path),
+            json_string_value(json_object_get(topic, "directory")), "keys", key, filename, NULL)) {
+        tr2_note_rewritten(path, offset, size);
+    }   // else Error already logged
 }
 
 PUBLIC void tr2_touch_file(json_t *tranger, const char *directory, const char *filename)
@@ -3192,8 +3238,7 @@ PUBLIC void tr2_touch_parent(json_t *tranger, const char *path)
  ***************************************************************************/
 PRIVATE void touch_renamed(json_t *tranger, const char *from, const char *to)
 {
-    tr2_copy_note_replaced(from);
-    tr2_copy_note_replaced(to);
+    tr2_note_renamed(from, to);
     tr2_sync_t *sync = tranger_sync(tranger);
     if(sync) {
         tr2_sync_renamed(sync, from, to);
@@ -3896,7 +3941,7 @@ PRIVATE void abandon_topic_create(
 {
     if(is_directory(directory)) {
         rmrdir(directory);  // a failure is logged by rmrdir
-        tr2_copy_note_replaced(directory);
+        tr2_note_replaced(directory);
     }
     gobj_log_critical(gobj, critical_opt(gobj, tranger, FALSE),
         "function",     "%s", __FUNCTION__,
@@ -5059,7 +5104,7 @@ PUBLIC int tranger2_delete_topic(
      *  Check if the topic already exists
      */
     int ret = rmrdir(directory);
-    tr2_copy_note_replaced(directory);
+    tr2_note_replaced(directory);
     tr2_touch_parent(tranger, directory);
     return ret;
 }
@@ -5114,7 +5159,7 @@ PRIVATE void put_back_topic_not_backed_up(
     }
     if(is_directory(directory)) {
         rmrdir(directory);  // what the create left; a failure is logged, and the rename fails
-        tr2_copy_note_replaced(directory);
+        tr2_note_replaced(directory);
     }
     if(rename(backup_directory, directory) < 0) {
         gobj_log_critical(gobj, 0,
@@ -5239,7 +5284,7 @@ PUBLIC json_t *tranger2_backup_topic(
             if(!notmain) {
                 rmrdir(backup_directory);
             }
-            tr2_copy_note_replaced(backup_directory);
+            tr2_note_replaced(backup_directory);
         } else {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -6070,7 +6115,7 @@ PRIVATE int get_topic_wr_fd( // optimized
              *  Once for each open, not for each write: a sync closes the
              *  files open to write, so the next write of a file comes here
              */
-            tr2_touch_path(tranger, full_path);
+            touch_opened(tranger, full_path, fd);
 
             /*
              *  A late record: its file is looked at again by the next
@@ -7406,6 +7451,7 @@ PRIVATE int append_content(
                 "new_size",     "%ld", (long)whole,
                 NULL
             );
+            note_rewritten(tranger, topic, key_value, __t__, FALSE, whole, (size_t)torn);
             offset = whole;
         }
 
@@ -8543,7 +8589,7 @@ PRIVATE void open_delete_seq(hgobj gobj, json_t *tranger, json_t *topic)
             NULL
         );
         unlink(path);
-        tr2_copy_note_replaced(path);
+        tr2_note_replaced(path);
     }
     json_int_t seq = read_delete_seq(gobj, topic);
     if(seq < 0) {
@@ -9479,7 +9525,7 @@ PRIVATE int remove_key_directory(
         errno = err;
         return -1;
     }
-    tr2_copy_note_replaced(path_key);
+    tr2_note_replaced(path_key);
     tr2_touch_parent(tranger, path_key);
     tr2_touch_path(tranger, topic_dir);
 
@@ -10503,6 +10549,7 @@ PRIVATE int rewrite_md_to_file(
         );
         return -1;
     }
+    note_rewritten(tranger, topic, key, get_time_t(md_record), FALSE, offset_, sizeof(md2_record_t));
 
     /*
      *  Update cache
@@ -11038,6 +11085,7 @@ PUBLIC int tranger2_delete_instance(
             return -1;
         }
 
+        note_rewritten(tranger, topic, key, __t__, TRUE, (off_t)payload_offset, (size_t)payload_size);
         char buf[4096];
         memset(buf, 0, sizeof(buf));
         uint64_t remaining = payload_size;
@@ -17276,7 +17324,7 @@ PRIVATE int remove_purged_files(
                 );
                 failed++;
             }
-            tr2_copy_note_replaced(path);
+            tr2_note_replaced(path);
         }
     }
     return failed;
@@ -19819,7 +19867,7 @@ PRIVATE off_t size_of_rows_with_content(
         );
         return -1;
     }
-    tr2_copy_note(md2_path);
+    tr2_note_changed(md2_path);
     gobj_log_error(gobj, 0,
         "function",         "%s", __FUNCTION__,
         "msgset",           "%s", MSGSET_TRANGER,
@@ -20131,7 +20179,7 @@ PRIVATE json_int_t load_first_and_last_record_md(
                 }
                 return -1;
             }
-            tr2_copy_note(full_path);
+            tr2_note_changed(full_path);
 
             const char *topic_name = strrchr(topic_directory, '/');
             topic_name = topic_name? topic_name + 1: topic_directory;
@@ -24899,7 +24947,7 @@ PRIVATE int open_tail_of_compressed(
         errno = (err == ENOENT)? EIO: err;
         return -1;
     }
-    tr2_copy_note(content_path);
+    tr2_note_changed(content_path);
     tr2_touch_parent(tranger, content_path);
     return fd;
 }
@@ -25111,7 +25159,7 @@ PRIVATE int wipe_compressed_payload(
             unlink(new_path);
             break;
         }
-        tr2_copy_note_replaced(zjson_path);
+        tr2_note_replaced(zjson_path);
         close_fd_rd_files(gobj, topic, key);
         json_object_del(find_zip_cell(topic, key, file_id), "zip_looked");  // its zeros can make it smaller
         if(fsync_directory(gobj, key_directory) < 0) {
@@ -26033,8 +26081,8 @@ PRIVATE zip_unit_t zip_job_finish_file(hgobj gobj, tranger2_compress_t *job, jso
         unlink(job->new_path);
         return ret;
     }
-    tr2_copy_note_replaced(job->json_path);
-    tr2_copy_note_replaced(job->zjson_path);
+    tr2_note_replaced(job->json_path);
+    tr2_note_replaced(job->zjson_path);
     close_fd_opened_files(gobj, topic, job->key);
     if(fsync_directory(gobj, job->key_directory) < 0) {
         return zip_job_stop(gobj, job, "the directory of the key cannot be synced");

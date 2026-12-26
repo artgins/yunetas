@@ -47,6 +47,7 @@
 #include <kwid.h>
 
 #include "tr2_copy.h"
+#include "tr2_note.h"
 #include "tr2_sync.h"
 
 /***************************************************************
@@ -296,7 +297,7 @@ PUBLIC void tr2_walk_close(tree_walk_t *walk)
  *  The paths of the store that are not in a copy: what is in disks/ of a
  *  topic (the signals to the followers), and a key that is being deleted
  ***************************************************************************/
-PRIVATE BOOL never_copied(const char *rel)
+PUBLIC BOOL tr2_is_never_copied(const char *rel)
 {
     const char *second = strchr(rel, '/');
     if(!second || strncmp(rel, ".blobs/", 7) == 0) {
@@ -312,7 +313,7 @@ PRIVATE BOOL never_copied(const char *rel)
 /***************************************************************************
  *  A file that is not whole yet: it is renamed when it is
  ***************************************************************************/
-PRIVATE BOOL unfinished_file(const char *rel)
+PUBLIC BOOL tr2_is_unfinished_file(const char *rel)
 {
     size_t len = strlen(rel);
     return (len > 4 && (strcmp(rel + len - 4, ".new") == 0 || strcmp(rel + len - 4, ".tmp") == 0))?
@@ -524,7 +525,7 @@ PRIVATE void note_path(const char *path, BOOL replaced)
             continue;
         }
         const char *rel = path + job->store_len + 1;
-        if(!rel[0] || never_copied(rel)) {
+        if(!rel[0] || tr2_is_never_copied(rel)) {
             continue;
         }
         if(!replaced && json_object_get(job->noted, rel)) {
@@ -561,7 +562,7 @@ PUBLIC void tr2_copy_note_replaced(const char *path)
  ***************************************************************************/
 PUBLIC void tranger2_file_replaced(const char *path)
 {
-    tr2_copy_note_replaced(path);
+    tr2_note_replaced(path);
 }
 
 /***************************************************************************
@@ -800,7 +801,7 @@ PRIVATE void copy_walked_entry(tranger2_copy_t *job)
     char path[PATH_MAX];
     struct stat st;
 
-    if(never_copied(rel)) {
+    if(tr2_is_never_copied(rel)) {
         return;
     }
     if(tr2_join_path(path, sizeof(path), job->store, rel) < 0 || lstat(path, &st) < 0) {
@@ -819,7 +820,7 @@ PRIVATE void copy_walked_entry(tranger2_copy_t *job)
         }
     } else if(!S_ISREG(st.st_mode)) {
         copy_failed(job, "Cannot copy the store, it has something that is neither a file nor a directory", rel, 0);
-    } else if(!unfinished_file(rel)) {
+    } else if(!tr2_is_unfinished_file(rel)) {
         link_copy_file(job, rel, &st);  // Error already logged
     }
 }
@@ -840,7 +841,7 @@ PRIVATE void copy_noted_path(tranger2_copy_t *job, const char *rel, BOOL replace
         return;
     }
     if(S_ISREG(st.st_mode)) {
-        if(!unfinished_file(rel)) {
+        if(!tr2_is_unfinished_file(rel)) {
             link_copy_file(job, rel, &st);  // Error already logged
         }
         return;
