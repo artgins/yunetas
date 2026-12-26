@@ -52,6 +52,8 @@
         ```
     - If a power cut takes the last records of a store and its replica has them, the replica takes what the store
       has. The keeper has a WARNING, and `list-replicas` says how many records went (`undone_records`).
+    - `list-stores` of the agent has the field `journal_directory`: so it says which stores have neither a copy nor a
+      replica.
     - A replica does what the store does, also a delete by mistake. Keep the copies too.
 
 ### Changed

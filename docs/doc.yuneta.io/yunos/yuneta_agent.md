@@ -2663,6 +2663,7 @@ These are the fields of each row. The times are seconds (UTC), and 0 is no time:
 | `gobj` | The `C_TRANGER` that has it. Empty: none. |
 | `encrypted` | The store [encrypts its records](#guide-encrypt-store). |
 | `copy_directory`, `copy_at`, `copies_kept` | The configuration of the copies. |
+| `journal_directory` | Where the store writes [its journal](#c-tranger-journal-directory), for a live replica in another machine (7.42.0+). Empty: none. |
 | `last_copy_id`, `last_copy_t`, `last_copy_files`, `last_copy_bytes` | The newest copy. |
 | `last_try`, `last_try_t`, `last_try_cause` | `ok` or `failed`: how the last work of a copy ended, when, and why it failed. |
 | `seen_t` | When the yuno last said the store. |
@@ -2676,6 +2677,9 @@ These are the fields of each row. The times are seconds (UTC), and 0 is no time:
   its yuno is deleted.
 - A copy that failed does not change the `state` of a store that has an older copy. Look
   at `last_try` too, or at the alert `store_copy_failed` of [`list-alerts`](#yuneta-agent-alerts).
+- `journal_directory` is configuration too: it does not say how the replica goes. To know that,
+  see [`list-replicated`](#archive-sender-replicas) of the `archive_sender` of the node. A store with a replica and no copy is `no-copy`, because
+  a replica does also the deletes by mistake.
 - The role `agent-read` grants this command.
 
 (yuneta-agent-crash-yuno)=

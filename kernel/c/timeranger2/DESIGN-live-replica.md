@@ -434,7 +434,7 @@ dead, and both write. It is not done.
 | `files_left`, `bytes_left` | Between the two |
 | `since_t`, `cause` | Since when it is behind, and why |
 
-`list-stores` of the agent has a new field, `replica`: `""`, or the directory of the journal of the store. So the list says which stores
+`list-stores` of the agent has a new field, `journal_directory`: the one of the configuration of the store, or `""`. So the list says which stores
 have neither a copy nor a replica.
 
 | Alert | Of | When |

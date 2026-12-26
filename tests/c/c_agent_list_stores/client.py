@@ -9,7 +9,7 @@
 #      never ran is `unknown`. Once it runs with no store, it has no row.
 #   2. A store of a C_TRANGER with copy_directory is `no-copy`, one with no
 #      copy_directory too, and one with no C_TRANGER is `cannot`. Each one
-#      says why.
+#      says why. The one with a journal, for a live replica, says where.
 #   3. copy-store: the store is `copied`, with what its manifest says.
 #   4. A copy that cannot start: `no-copy`, and the cause.
 #   5. The filters. The agent made a copy of its own treedb: it has the
@@ -44,10 +44,11 @@ check, ask = sandbox.check, sandbox.ask
 
 TELLER = "/yuneta/store/teller/"
 COPIES = "/yuneta/copies"
+JOURNALS = "/yuneta/store/journals"
 OWN = "tranger_treedb_yuneta_agent"
 FIELDS = sorted(["state", "yuno_id", "yuno_role", "yuno_name", "path", "why", "last_copy_id", "last_copy_t",
     "last_copy_files", "last_copy_bytes", "last_try", "last_try_t", "last_try_cause", "copy_directory", "copy_at",
-    "copies_kept", "encrypted", "running", "open", "database", "gobj", "yuneta_version", "seen_t"])
+    "copies_kept", "journal_directory", "encrypted", "running", "open", "database", "gobj", "yuneta_version", "seen_t"])
 
 
 async def stores(ws, **kw):
@@ -130,18 +131,22 @@ async def main():
     await until(ws, "1. it runs with no store: no row", lambda rows: rows == {}, id=yid)
 
     #   2.
-    for cmd, name, copies in (("open-store", "a", COPIES), ("open-store", "b", ""), ("open-bare-store", "c", "")):
-        kw = {"store_copies": copies} if copies else {}
+    os.mkdir(JOURNALS)
+    for cmd, name, kw in (("open-store", "a", {"store_copies": COPIES, "store_journals": JOURNALS}),
+            ("open-store", "b", {}), ("open-bare-store", "c", {})):
         r = await teller(ws, yid, cmd, store_name=name, **kw)
         check("2. %s %s: %s" % (cmd, name, r.get("comment")), r.get("result") == 0)
     rows = await until(ws, "2. three stores", lambda rows: len(rows) == 3, id=yid)
     a, b, c = (rows.get(TELLER + x) or {} for x in "abc")
     check("2. a: %s" % a, a.get("state") == "no-copy" and "nobody asked" in a["why"] and a["gobj"] == "a"
         and a["database"] == "a" and a["copy_directory"] == COPIES and a["copies_kept"] == 1 and a["copy_at"] == ""
+        and a["journal_directory"] == JOURNALS and os.path.isdir(JOURNALS + "/a")
         and a["running"] and a["open"] and a["last_try"] == "" and a["yuneta_version"]
         and abs(a["seen_t"] - time.time()) < 10)
-    check("2. b: %s" % b, b.get("state") == "no-copy" and "no copy_directory" in b["why"])
-    check("2. c: %s" % c, c.get("state") == "cannot" and c["gobj"] == "" and "no C_TRANGER" in c["why"])
+    check("2. b: %s" % b, b.get("state") == "no-copy" and "no copy_directory" in b["why"]
+        and b["journal_directory"] == "")
+    check("2. c: %s" % c, c.get("state") == "cannot" and c["gobj"] == "" and "no C_TRANGER" in c["why"]
+        and c["journal_directory"] == "")
 
     #   3.
     r = await teller(ws, yid, "copy-store", service="a")
@@ -192,12 +197,14 @@ async def main():
     check("6. an old SDK: %s" % rows, list(rows) == ["y"] and rows["y"]["state"] == "unknown"
         and rows["y"]["yuneta_version"] == "7.40.0" and "before 7.41.0" in rows["y"]["why"] and rows["y"]["running"])
     status = {"busy": False, "health": "ok", "alerts": [], "min_sdk_version": "", "stores": {
-        "not/absolute": {"database": "z"}, TELLER + "b": {"database": 7, "copy_directory": ["x"]}}}
+        "not/absolute": {"database": "z"}, TELLER + "b": {"database": 7, "copy_directory": ["x"],
+            "journal_directory": "not/absolute"}}}
     status["__md_iev__"] = {"ievent_gate_stack": [sandbox.routing("status_teller")]}
     await ws_old.send(json.dumps({"event": "EV_YUNO_STATUS", "kw": status}))
     rows = await until(ws, "6. what is no path is not taken", lambda rows: list(rows) == [TELLER + "b"], id=y["id"])
     check("6. what has another type is empty: %s" % rows, rows[TELLER + "b"]["database"] == ""
-        and rows[TELLER + "b"]["copy_directory"] == "" and rows[TELLER + "b"]["state"] == "cannot")
+        and rows[TELLER + "b"]["copy_directory"] == "" and rows[TELLER + "b"]["journal_directory"] == ""
+        and rows[TELLER + "b"]["state"] == "cannot")
     await ws_old.close()
 
     #   7.
@@ -223,7 +230,7 @@ async def after_restart():
     rows = await stores(ws, id=yid)
     a = rows.get(TELLER + "a") or {}
     check("again: the stores of before: %s" % rows, TELLER + "c" in rows and a.get("last_try") == "ok"
-        and a["yuneta_version"] and not a["running"] and not a["open"] and a["seen_t"] > 0)
+        and a["journal_directory"] == JOURNALS and a["yuneta_version"] and not a["running"] and not a["open"] and a["seen_t"] > 0)
     await asyncio.sleep(6)
     r = await ask(ws, "enable-yuno", {"id": yid}, secs=30)
     check("again: enable-yuno: %s" % r.get("comment"), r.get("result") == 0)

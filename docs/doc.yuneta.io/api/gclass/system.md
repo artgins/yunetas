@@ -201,6 +201,7 @@ ycommand -c 'command-yuno id=7601 service=__yuno__ command=view-attrs gobj_name=
         "copy_directory": "/yuneta/copies",
         "copy_at": "03:30",
         "copies_kept": 2,
+        "journal_directory": "",
         "last_try": "ok",
         "last_try_cause": "",
         "last_try_t": 1798201046
@@ -209,7 +210,8 @@ ycommand -c 'command-yuno id=7601 service=__yuno__ command=view-attrs gobj_name=
 ```
 
 `gobj` is the `C_TRANGER` that has the store, and the three fields of the copies are of
-its configuration. `last_try` says how the last work of [a copy](#c-tranger-copy-directory) ended since the
+its configuration. So is `journal_directory` (7.42.0+), where the store writes [its journal](#c-tranger-journal-directory) for a
+live replica. `last_try` says how the last work of [a copy](#c-tranger-copy-directory) ended since the
 yuno started. The yuno tells all this to its agent, and
 [`list-stores`](#yuneta-agent-list-stores) of the agent has the stores of all the node.
 
