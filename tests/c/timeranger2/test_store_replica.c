@@ -65,7 +65,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
@@ -2231,8 +2233,14 @@ PRIVATE int test_bad_lists(void)
     result += expect_int("4. it is there", in_root("test $(stat -c %s node/store/tree-1/store/tracks/hole) = 5"), 0);
 
     /*
-     *  A file that no disk can have: the replica says it, and it is good with another base
+     *  A file that the disk cannot have: the replica says it, and it is good with another base.
+     *  The limit is of the process, because an xfs can have it, and nobody ends to read it
      */
+    struct rlimit no_limit;
+    getrlimit(RLIMIT_FSIZE, &no_limit);
+    struct rlimit limit = {.rlim_cur = BIG, .rlim_max = no_limit.rlim_max};
+    signal(SIGXFSZ, SIG_IGN);
+    result += expect_int("4. a limit", setrlimit(RLIMIT_FSIZE, &limit), 0);
     say(world.keeper, begin_frame(path_store, epoch));
     const char *answer = say_round(world.keeper, world.picture_epoch, world.picture_round + 1,
         "[\"file\",\"tracks/big\",9223372036854775806,9223372036854775807,0,1,0,[]]\n");
@@ -2243,6 +2251,7 @@ PRIVATE int test_bad_lists(void)
     json_t *jn_report = tr2_replica_keeper_report(world.keeper);
     result += expect_answer("4. it says it", kw_get_str(0, jn_report, "cause", "", KW_REQUIRED), "tracks/big");
     JSON_DECREF(jn_report)
+    setrlimit(RLIMIT_FSIZE, &no_limit);
     cut_link(&world);
     to_the_end(&world, FALSE);
     result += expect_int("4. it is good again", world.broken, FALSE);
@@ -3234,10 +3243,10 @@ PRIVATE int test_comes_and_goes(world_t *world)
             "mkdir store/tracks/keys/x", "rmdir store/tracks/keys/x", "true", 1, ""},
         {"a directory of the replica", "tracks/keys/x/",    // the one of the store: the two sides have the same number
             "mkdir store/tracks/keys/z && cd node/store/tree-*/store/tracks/keys && mkdir x", "true",
-            "cd node/store/tree-*/store/tracks/keys && rmdir x && mkdir x",
+            "sleep 0.02 && cd node/store/tree-*/store/tracks/keys && rmdir x && mkdir x",
             "rmdir store/tracks/keys/z node/store/tree-*/store/tracks/keys/x", 1, ""},
         {"a file of the replica", "x", "touch store/z && cd node/store/tree-*/store && touch x", "true",
-            "cd node/store/tree-*/store && rm x && touch x", "rm store/z node/store/tree-*/store/x", 1, ""},
+            "sleep 0.02 && cd node/store/tree-*/store && rm x && touch x", "rm store/z node/store/tree-*/store/x", 1, ""},
         {"a file that only grows", "x", "echo 1 > store/x && echo 2 > $(echo node/store/tree-*/store)/x", "true",
             "echo >> store/x && echo >> $(echo node/store/tree-*/store)/x", "rm store/x node/store/tree-*/store/x", 0, "x"},
     };
@@ -3414,6 +3423,24 @@ PRIVATE int test_check(void)
     result += expect_check("a file that changes", jn_checked, "");
     result += test_json(NULL);
     result += test_comes_and_goes(&world);
+
+    /*
+     *  A keeper that was killed when a base was the replica, and had no name yet. It gets
+     *  its name in the first steps, and no check looks for it before
+     */
+    set_expected_results("6. a base with no name yet", NULL, NULL, NULL, 1);
+    kill_keeper(&world);
+    result += expect_int("6. the base has no name", in_root("cd node/store && tree=$(echo tree-*) && "
+        "sed -i 's/\"base_id\": *\"\"/\"base_id\": \"77\"/' replica.json && grep -q '\"77\"' replica.json && mv $tree 77"), 0);
+    tr2_close_replica_keeper(world.keeper);
+    open_keeper(&world);
+    result += expect_int("6. no check yet", tr2_replica_keeper_check(world.keeper, FALSE), 0);
+    to_the_end(&world, FALSE);
+    world.is_end = FALSE;
+    result += expect_int("6. it has its name", in_root("test ! -e node/store/77 && test -d node/store/tree-*/store"), 0);
+    result += expect_int("6. a check now", tr2_replica_keeper_check(world.keeper, FALSE), 1);
+    cut_link(&world);
+    result += test_json(NULL);
 
     /*
      *  More than what waits, and more than what is said

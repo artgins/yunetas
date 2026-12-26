@@ -943,12 +943,13 @@ PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name
  ***************************************************************************/
 PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name)
 {
+    static unsigned number = 0;     // two can go in the same millisecond
     char from[PATH_MAX];
     char to[PATH_MAX];
     char old[NAME_MAX];
     BOOL all_moved;
-    snprintf(old, sizeof(old), OLD_PREFIX "%llu-%d",
-        (unsigned long long)time_in_milliseconds_monotonic(), (int)getpid());
+    snprintf(old, sizeof(old), OLD_PREFIX "%llu-%d-%u",
+        (unsigned long long)time_in_milliseconds_monotonic(), (int)getpid(), number++);
     int promotion = find_promotion(node_directory, from, sizeof(from), &all_moved);
     if(promotion > 0) {
         errno = EBUSY;      // its mark can be the next step of that promotion

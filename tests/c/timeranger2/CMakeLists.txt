@@ -228,7 +228,7 @@ foreach(test ${SRCS})
     if(test STREQUAL "test_replica_promotion")
         # The test copies its directory before each call that changes the disk, and
         # makes each one fail. __wrap_lstat() and __wrap_readdir() are a disk that cannot be looked at
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=rename,--wrap=unlink,--wrap=fsync,--wrap=mkdir,--wrap=lstat,--wrap=readdir")
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=rename,--wrap=unlink,--wrap=fsync,--wrap=mkdir,--wrap=lstat,--wrap=readdir,--wrap=time_in_milliseconds_monotonic")
     endif()
     if(test STREQUAL "test_ship_copy")
         # The test has slices of one unit in its own __wrap_test_msectimer(), a

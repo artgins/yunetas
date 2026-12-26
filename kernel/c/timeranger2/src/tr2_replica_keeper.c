@@ -2352,6 +2352,7 @@ PUBLIC int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair)
         return 1;
     }
     if(!keeper->tree[0] || keeper->broken[0] || keeper->state == TREE_FAILED || keeper->recv == RECV_FREEZE ||
+            keeper->state == TREE_RECOVER ||    // a base can be waiting for its name, or its files not be there
             is_base_on(keeper) || keeper->finishing || tree_path(keeper, "", path, sizeof(path)) < 0) {
         return 0;
     }

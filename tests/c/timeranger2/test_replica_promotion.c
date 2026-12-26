@@ -189,6 +189,15 @@ struct dirent *__wrap_readdir(DIR *dir)
 }
 
 int __real_mkdir(const char *path, mode_t mode);
+PRIVATE uint64_t time_stopped = 0;     // the milliseconds of a clock that does not go on
+
+uint64_t __real_time_in_milliseconds_monotonic(void);
+uint64_t __wrap_time_in_milliseconds_monotonic(void);
+uint64_t __wrap_time_in_milliseconds_monotonic(void)
+{
+    return time_stopped? time_stopped: __real_time_in_milliseconds_monotonic();
+}
+
 int __wrap_mkdir(const char *path, mode_t mode);
 int __wrap_mkdir(const char *path, mode_t mode)
 {
@@ -945,6 +954,14 @@ PRIVATE int test_others(void)
     result += expect_int("7. its files go", remove_the_rest(path_kept, "node"), 0);
     result += expect_int("7. only the others are there", in_root("test \"$(ls -A kept/node | tr '\\n' ' ')\" = 'one three '"), 0);
     result += expect_int("7. it is not there any more", tr2_delete_replica(0, path_node, "two"), -1);
+
+    in_root("mkdir -p kept/node/four/tree-1 kept/node/five/tree-1");
+    time_stopped = time_in_milliseconds_monotonic();
+    result += expect_int("7. one of two in the same millisecond", tr2_delete_replica(0, path_node, "four"), 0);
+    result += expect_int("7. and the other one", tr2_delete_replica(0, path_node, "five"), 0);
+    time_stopped = 0;
+    result += expect_int("7. the two are not there", in_root("test ! -e kept/node/four && test ! -e kept/node/five"), 0);
+    result += expect_int("7. their files go", remove_the_rest(path_kept, "node"), 0);
     result += test_json(NULL);
     return result;
 }
