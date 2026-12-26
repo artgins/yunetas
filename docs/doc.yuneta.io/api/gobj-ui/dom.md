@@ -8,11 +8,11 @@ description: >-
 
 # DOM helpers
 
-**Source code:** [`src/lib_graph.js`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js),
-[`src/lib_icons.js`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js),
-[`src/yui_inputs.js`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_inputs.js),
-[`src/yui_toolbar.js`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_toolbar.js),
-[`src/yui_help.js`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_help.js)
+**Source code:** [`src/lib_graph.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js),
+[`src/lib_icons.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js),
+[`src/yui_inputs.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_inputs.js),
+[`src/yui_toolbar.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_toolbar.js),
+[`src/yui_help.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_help.js)
 
 ---
 
@@ -22,27 +22,27 @@ Each function takes a container and a selector, and it works on every element
 that matches inside the container.
 
 (js_addClasses)=
-### [`addClasses($container, selector, ...classNames)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L21)
+### [`addClasses($container, selector, ...classNames)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L21)
 
 Adds the classes.
 
 (js_removeClasses)=
-### [`removeClasses($container, selector, ...classNames)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L31)
+### [`removeClasses($container, selector, ...classNames)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L31)
 
 Removes the classes.
 
 (js_toggleClasses)=
-### [`toggleClasses($container, selector, ...classNames)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L41)
+### [`toggleClasses($container, selector, ...classNames)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L41)
 
 Adds the classes that are absent, and removes the classes that are present.
 
 (js_removeChildElements)=
-### [`removeChildElements($element)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L51)
+### [`removeChildElements($element)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L51)
 
 Removes every child of an element.
 
 (js_disableElements)=
-### [`disableElements($container, selector)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L81)
+### [`disableElements($container, selector)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L81)
 
 Disables the elements that match. Since 7.26.28, a disabled control tells this
 to the keyboard and to a screen reader too, not only to the pointer. On each
@@ -61,7 +61,7 @@ An element that has the focus keeps it: `tabindex="-1"` only removes the
 element from the Tab order.
 
 (js_enableElements)=
-### [`enableElements($container, selector)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L93)
+### [`enableElements($container, selector)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L93)
 
 Enables the elements that match. It removes `disabled` and `aria-disabled`, and
 it gives back the tabindex that `data-enabled-tabindex` keeps. When the kept
@@ -114,23 +114,23 @@ The functions below write the state of a set of elements. The first three
 write a color, and the fourth writes the look of a control that is pressed.
 
 (js_set_submit_state)=
-### [`set_submit_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L116)
+### [`set_submit_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L116)
 
 Writes the state of *"there are changes to save"*, in orange.
 
 (js_set_cancel_state)=
-### [`set_cancel_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L129)
+### [`set_cancel_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L129)
 
 Writes the state of *"the cancel is possible"*, in red.
 
 (js_set_active_state)=
-### [`set_active_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L142)
+### [`set_active_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L142)
 
 Writes the state of *"active"*, in violet. The library uses it for the buttons
 of the history, undo and redo.
 
 (js_set_pressed_state)=
-### [`set_pressed_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_toolbar.js#L161)
+### [`set_pressed_state($container, selector, set)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_toolbar.js#L161)
 
 Writes the state of *"this toggle is on"*. It does not use a color: it gives
 the control the look of a button that is pressed, an inverted neutral. A color
@@ -144,7 +144,7 @@ control that looks pressed.
 ## Color
 
 (js_getStrokeColor)=
-### [`getStrokeColor(fillColor, theme, factor)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_graph.js#L169)
+### [`getStrokeColor(fillColor, theme, factor)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_graph.js#L169)
 
 Gives a color of line for a color of fill, in the form `rgba()`. It makes the
 color lighter or darker by `factor`, which is 0.2 by default, and the direction
@@ -155,7 +155,7 @@ depends on the theme. It accepts the hexadecimal form and the `rgb()` form.
 ## Icons
 
 (js_inject_svg_icons)=
-### [`inject_svg_icons()`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L178)
+### [`inject_svg_icons()`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L178)
 
 Puts the set of SVG symbols in the document. A second call does nothing, because
 a guard on the identifier of the element stops it.
@@ -173,7 +173,7 @@ Add a missing icon as a rule of mask. Never name one on hope.
 :::
 
 (js_yui_icon_is_defined)=
-### [`yui_icon_is_defined(name)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L209)
+### [`yui_icon_is_defined(name)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L209)
 
 Tells if `name` is a class that draws an icon in the loaded stylesheets. It asks
 the real stylesheet, so an icon that an app adds is seen too. The answer is kept
@@ -195,17 +195,17 @@ by the icons of the library, so a user icon cannot replace one of them.
 that does not mount that view calls the functions below itself.
 
 (js_ICONS_TOPIC)=
-#### [`ICONS_TOPIC`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L252)
+#### [`ICONS_TOPIC`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L252)
 
 The name of the system topic: `"__icons__"`.
 
 (js_USER_ICON_PREFIX)=
-#### [`USER_ICON_PREFIX`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L260)
+#### [`USER_ICON_PREFIX`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L260)
 
 The prefix of the class of a user icon: `"yi-u-"`.
 
 (js_yui_user_icon_class)=
-#### [`yui_user_icon_class(id)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L309)
+#### [`yui_user_icon_class(id)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L309)
 
 Gives the class of the user icon `id`.
 
@@ -214,7 +214,7 @@ yui_user_icon_class("transformer");     // "yi-u-transformer"
 ```
 
 (js_yui_svg_sanitize)=
-#### [`yui_svg_sanitize(svg_text)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L325)
+#### [`yui_svg_sanitize(svg_text)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L325)
 
 Parses an svg and writes a new one from its shapes only (`path`, `circle`,
 `rect`, `ellipse`, `line`, `polyline`, `polygon`, `g`) and their geometric and
@@ -229,7 +229,7 @@ yui_svg_sanitize("<svg viewBox='0 0 10 10' onload='x()'><circle cx='5' cy='5' r=
 ```
 
 (js_yui_svg_icon_element)=
-#### [`yui_svg_icon_element(svg_text)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L498)
+#### [`yui_svg_icon_element(svg_text)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L498)
 
 Gives `{element}`, a `span` that shows the svg as an icon (the same box and the
 same mask as a `yi-` icon), or `{error}`. Use it for a preview, before the icon
@@ -245,7 +245,7 @@ if(r.error) {
 ```
 
 (js_yui_icons_set_user)=
-#### [`yui_icons_set_user(nodes)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L571)
+#### [`yui_icons_set_user(nodes)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L571)
 
 Replaces all the user icons with the nodes of `__icons__`, and gives the number
 of icons registered. A node with a bad name or an svg that cannot be drawn is
@@ -257,7 +257,7 @@ yui_shell_icons_changed(shell);     // publishes EV_ICONS_CHANGED
 ```
 
 (js_yui_icons_put_user)=
-#### [`yui_icons_put_user(node)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L592)
+#### [`yui_icons_put_user(node)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L592)
 
 Registers one node that was created or updated, and gives `true` if the icon is
 drawn. If the new svg cannot be drawn, the old icon is removed.
@@ -267,7 +267,7 @@ yui_icons_put_user({id: "transformer", svg: "<svg viewBox='0 0 24 24'><path d='M
 ```
 
 (js_yui_icons_remove_user)=
-#### [`yui_icons_remove_user(id)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L610)
+#### [`yui_icons_remove_user(id)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L610)
 
 Removes the user icon `id`, after its node was deleted.
 
@@ -276,7 +276,7 @@ yui_icons_remove_user("transformer");
 ```
 
 (js_yui_icons_list)=
-#### [`yui_icons_list()`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/lib_icons.js#L622)
+#### [`yui_icons_list()`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/lib_icons.js#L622)
 
 Gives every icon that can be chosen, as `[{name, user}]`: the icons of the
 library, read from the loaded stylesheets, then the user icons. Each part is
@@ -292,13 +292,13 @@ yui_icons_list().filter(icon => icon.user).map(icon => icon.name);
 ## Inputs
 
 (js_attach_clear)=
-### [`attach_clear($control, $input, on_clear)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_inputs.js#L48)
+### [`attach_clear($control, $input, on_clear)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_inputs.js#L48)
 
 Adds a button of clear to a control that holds an input, and gives the button
 back. The button appears only when the input holds a value and accepts a write.
 
 (js_refresh_clear)=
-### [`refresh_clear($input)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_inputs.js#L98)
+### [`refresh_clear($input)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_inputs.js#L98)
 
 Looks at the button of clear again, after a change that the code made: a value
 that a form loaded, or a change of the read-only state. Neither of those sends
@@ -310,7 +310,7 @@ no button of clear.
 ## Toolbar
 
 (js_yui_toolbar)=
-### [`yui_toolbar(attrs, items)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_toolbar.js#L24)
+### [`yui_toolbar(attrs, items)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_toolbar.js#L24)
 
 Builds a toolbar that scrolls, with an arrow at each end when the items do not
 fit. The arrows take the icons of the set of the library, and they take their
@@ -328,7 +328,7 @@ toolbar. Always write `title` and `aria-label`.
 ## Help of a view
 
 (js_yui_help_spec)=
-### [`yui_help_spec(cls, id, texts, title_key)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_help.js#L134)
+### [`yui_help_spec(cls, id, texts, title_key)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_help.js#L134)
 
 Gives the `createElement2()` description of the help of a view: an (i) button,
 and a popover of the browser with the text. Put it next to the title. It is
@@ -355,7 +355,7 @@ The browser closes the popover with Escape or with a press outside it. That
 Escape does not close the window that contains the popover.
 
 (js_yui_popover_events)=
-### [`yui_popover_events()`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_help.js#L116)
+### [`yui_popover_events()`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_help.js#L116)
 
 Gives the listeners that place a popover next to the button that opens it, for
 a popover that is not a help. Put them in the fourth slot of the description.
@@ -370,7 +370,7 @@ available from gobj-ui 7.35.2.
 ## Window of a view
 
 (js_yui_window_open)=
-### [`yui_window_open(gobj, $box, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_window_open.js#L83)
+### [`yui_window_open(gobj, $box, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_window_open.js#L83)
 
 Opens the element `$box` in a `C_YUI_WINDOW` that the reader can move, resize
 and maximize. There is one window of a name at a time: a second one closes the
@@ -404,7 +404,7 @@ yui_window_open(gobj, $box, {
 ```
 
 (js_yui_window_rows_height)=
-### [`yui_window_rows_height(rows)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_window_open.js#L52)
+### [`yui_window_rows_height(rows)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_window_open.js#L52)
 
 **Returns** the height in pixels of a window with a table of `rows` rows. It
 counts 3 rows at least and 12 rows at most. It is available from gobj-ui 7.35.3.
@@ -416,7 +416,7 @@ gobj_create_service("runs", "C_YUI_WINDOW", {
 ```
 
 (js_yui_table_create)=
-### [`yui_table_create($host, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_table.js#L396)
+### [`yui_table_create($host, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_table.js#L412)
 
 Makes a whole table of a view in the element `$host`: a Tabulator with a filter
 on each column and the paginator. The table takes the size of its box. A tag
@@ -448,7 +448,7 @@ priv.table = yui_table_create(priv.$table, {
 ```
 
 (js_yui_table_set_data)=
-### [`yui_table_set_data(table, rows)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_table.js#L512)
+### [`yui_table_set_data(table, rows)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_table.js#L529)
 
 Replaces the rows of the table. The filters, the page and the scroll stay. It is
 available from gobj-ui 7.35.4.
@@ -458,7 +458,7 @@ yui_table_set_data(priv.table, kw.nodes);
 ```
 
 (js_yui_table_language_changed)=
-### [`yui_table_language_changed(table)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_table.js#L563)
+### [`yui_table_language_changed(table)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_table.js#L580)
 
 Writes the table again in the new language: the titles, the paginator, the rows
 and the chips. The filters stay. Call it in the action of
@@ -469,7 +469,7 @@ yui_table_language_changed(priv.table);
 ```
 
 (js_yui_table_destroy)=
-### [`yui_table_destroy(table)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_table.js#L597)
+### [`yui_table_destroy(table)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_table.js#L614)
 
 Destroys the table and removes its listeners. It accepts `null`. It is available
 from gobj-ui 7.35.4.
@@ -481,7 +481,7 @@ priv.table = yui_table_destroy(priv.table);
 ```
 
 (js_yui_summary_chip)=
-### [`yui_summary_chip(cls, filters, label, content)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_table.js#L624)
+### [`yui_summary_chip(cls, filters, label, content)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_table.js#L641)
 
 **Returns** the `createElement2()` description of a button that filters the table
 below a summary. `filters` is an object with the text of the filter of each
@@ -494,7 +494,7 @@ createElement2(yui_summary_chip(
 ```
 
 (js_yui_summary_refresh)=
-### [`yui_summary_refresh(table)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_table.js#L641)
+### [`yui_summary_refresh(table)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_table.js#L658)
 
 Marks the chips of the summary that agree with the filters of the table. Call it
 after you draw the chips again. It is available from gobj-ui 7.35.4.
@@ -505,7 +505,7 @@ yui_summary_refresh(priv.table);
 ```
 
 (js_yui_low_contrast)=
-### [`yui_low_contrast(page, sel)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_page_checks.js#L217)
+### [`yui_low_contrast(page, sel)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_page_checks.js#L217)
 
 For the tests of an app in a real browser: `page` is a page of Playwright. Finds
 the texts of `sel` under the contrast of WCAG 2, in the light and in the dark
@@ -520,7 +520,7 @@ expect(await yui_low_contrast(page, ".NODES_CARD")).toEqual([]);
 ```
 
 (js_yui_low_border)=
-### [`yui_low_border(page, sel, side)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_page_checks.js#L227)
+### [`yui_low_border(page, sel, side)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_page_checks.js#L227)
 
 Finds the elements of `sel` with a border under 3, in both themes. `side` is
 `"Top"` by default. It is available from gobj-ui 7.35.5.
@@ -530,7 +530,7 @@ expect(await yui_low_border(page, ".NODES_COMMENT", "Left")).toEqual([]);
 ```
 
 (js_yui_loud_buttons)=
-### [`yui_loud_buttons(page, sel, most)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_page_checks.js#L237)
+### [`yui_loud_buttons(page, sel, most)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_page_checks.js#L237)
 
 Finds the buttons of `sel` that stand out from their background more than `most`
 (1.5 by default), or with an icon under 3, in both themes. It is available from gobj-ui 7.35.5.
@@ -540,7 +540,7 @@ expect(await yui_loud_buttons(page, ".NODES_TOOLBAR button")).toEqual([]);
 ```
 
 (js_yui_loud_tints)=
-### [`yui_loud_tints(page, sel, least)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_page_checks.js#L249)
+### [`yui_loud_tints(page, sel, least)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_page_checks.js#L249)
 
 Finds the soft colors of `sel` that stand out from their background more than 2,
 in both themes. Fewer elements than `least` is a fault. It is available from gobj-ui 7.35.5.
@@ -550,7 +550,7 @@ expect(await yui_loud_tints(page, ".NODES_CARD .tag.is-light", 3)).toEqual([]);
 ```
 
 (js_yui_window_misfits)=
-### [`yui_window_misfits(page, sel)`](https://github.com/artgins/gobj-ui.js/blob/7.36.0/src/yui_page_checks.js#L320)
+### [`yui_window_misfits(page, sel)`](https://github.com/artgins/gobj-ui.js/blob/7.42.0/src/yui_page_checks.js#L320)
 
 Finds what does not fit in the `C_YUI_WINDOW` `sel`: a window out of the screen,
 a control that is not there, or content that is wider or that ends under the
