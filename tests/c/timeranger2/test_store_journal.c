@@ -204,9 +204,9 @@ PRIVATE int same_as_store(const char *name, BOOL show)
     char command[1200];
     snprintf(command, sizeof(command),
         "(cd store && %s) >list1; (cd '%s' && %s) >list2; diff list1 list2 %s && "
-        "diff -r -x disks -x '.deleted_key.*' -x '*.new' -x '*.tmp' store '%s' %s",
+        "! diff -r -x disks -x '.deleted_key.*' store '%s' | grep -vE '^Only in .*[.](new|tmp)$' %s",
         list, name, list, show? "| head -20 >&2 && cmp -s list1 list2": ">/dev/null",
-        name, show? "": ">/dev/null"
+        name, show? ">&2": ">/dev/null"
     );
     return in_root(command);
 }
@@ -1056,6 +1056,27 @@ PRIVATE int test_what_is_said(void)
     result += expect_int("9. they are read", read_rounds(&reader, reader.epoch), 0);
     result += expect_int("9. it is the store", same_as_store("replica", TRUE), 0);
     result += expect_int("9. a file with a hole", reader.holes, 1);
+
+    /*
+     *  Names that end as a file that is not whole yet
+     */
+    create_topic(tranger, "x.new");
+    append(tranger, "x.new", "x.tmp", DAY1);
+    append(tranger, "tracks", "x.tmp", DAY1);
+    tranger2_journal_round(journal);
+    result += expect_int("9. they are read", read_rounds(&reader, reader.epoch), 0);
+    result += expect_int("9. they are there", in_root(
+        "test -d replica/x.new/keys/x.tmp && test -d replica/tracks/keys/x.tmp"), 0);
+    result += expect_int("9. a key is deleted", tranger2_delete_key(tranger, "tracks", "x.tmp"), 0);
+    tranger2_journal_round(journal);
+    result += expect_int("9. it is read", read_rounds(&reader, reader.epoch), 0);
+    result += expect_int("9. it is the store", same_as_store("replica", TRUE), 0);
+    result += expect_int("9. and it is not there", in_root("test ! -e replica/tracks/keys/x.tmp"), 0);
+    result += expect_int("9. a topic is deleted", tranger2_delete_topic(tranger, "x.new"), 0);
+    tranger2_journal_round(journal);
+    result += expect_int("9. it is read", read_rounds(&reader, reader.epoch), 0);
+    result += expect_int("9. it is the store", same_as_store("replica", TRUE), 0);
+    result += expect_int("9. and it is not there", in_root("test ! -e replica/x.new"), 0);
 
     append(tranger, "alarms", "OLD", DAY1);
     tranger2_journal_round(journal);

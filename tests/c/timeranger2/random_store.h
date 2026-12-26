@@ -144,12 +144,20 @@ PRIVATE int append(json_t *tranger, const char *topic_name, const char *key, uin
 }
 
 /***************************************************************************
+ *  The name of the key `n`. Two of them end as a file that is not whole yet
+ ***************************************************************************/
+PRIVATE void key_name(char *key, size_t size, int n)
+{
+    snprintf(key, size, "K%03d%s", n, n == 5? ".tmp": n == 6? ".new": "");
+}
+
+/***************************************************************************
  *  A record of the key `n`, in one of the days that it takes
  ***************************************************************************/
 PRIVATE void append_to(json_t *tranger, int topic, int n, int day)
 {
     char key[32];
-    snprintf(key, sizeof(key), "K%03d", n);
+    key_name(key, sizeof(key), n);
     day = MAX(day, first_day[topic][n]);
     append(tranger, topics[topic], key, DAY1 + (uint64_t)day*ONE_DAY + (uint64_t)pick(1000));
     has_key[topic][n] = TRUE;
@@ -164,7 +172,7 @@ PRIVATE void forget_keys(int topic)
 PRIVATE void purge_key(json_t *tranger, int topic, int n, int days)
 {
     char key[32];
-    snprintf(key, sizeof(key), "K%03d", n);
+    key_name(key, sizeof(key), n);
     if(has_key[topic][n] && days > first_day[topic][n]) {
         tranger2_delete_key_files(tranger, topics[topic], key, DAY1 + (uint64_t)days*ONE_DAY);
         first_day[topic][n] = days;
@@ -269,7 +277,7 @@ PRIVATE void random_write(json_t *tranger, BOOL t1_done)
     char key[32];
     int topic = pick(2);
     int n = pick(N_KEYS);
-    snprintf(key, sizeof(key), "K%03d", n);
+    key_name(key, sizeof(key), n);
 
     int op = pick(100);
     if(op < 40) {
@@ -293,7 +301,7 @@ PRIVATE void random_write(json_t *tranger, BOOL t1_done)
         }
     } else if(op < 71) {
         n = pick(5);
-        snprintf(key, sizeof(key), "K%03d", n);
+        key_name(key, sizeof(key), n);
         int day = pick(N_DAYS);
         for(int i = 0; i < 10; i++) {
             append_to(tranger, TRACKS, n, day);

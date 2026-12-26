@@ -302,8 +302,8 @@ PRIVATE const char *path_for(const tranger2_journal_t *journal, const char *path
         return NULL;
     }
     const char *rel = path + journal->store_len + 1;
-    if(!rel[0] || tr2_is_never_copied(rel) || tr2_is_unfinished_file(rel)) {
-        return NULL;
+    if(!rel[0] || tr2_is_never_copied(rel)) {
+        return NULL;    // "x.tmp" stays: it can be a key. add_noted() knows if it is a file
     }
     return rel;
 }
@@ -1317,7 +1317,7 @@ PRIVATE int add_noted(tranger2_journal_t *journal, const char *rel, const noted_
         return journal_failed(journal, "The journal of the store cannot be written, a file cannot be read", rel, errno);
     }
     if(S_ISREG(look.mode)) {
-        return add_file(journal, rel, &look, noted);
+        return tr2_is_unfinished_file(rel)? 0: add_file(journal, rel, &look, noted);
     }
     if(!S_ISDIR(look.mode)) {
         return journal_failed(journal, "The journal of the store cannot be written, the store has something that is neither a file nor a directory", rel, 0);
