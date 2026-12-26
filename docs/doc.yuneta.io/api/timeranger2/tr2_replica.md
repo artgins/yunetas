@@ -108,6 +108,9 @@ int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name)
 
 The replica gets another name with one `rename()`. Its files go later, with [`tr2_open_removal(gobj, <replicas_directory>, <node>)`](#tr2_open_removal).
 
+While a promotion of replicas of the node did not end, the function deletes none of them: its `errno` is `EBUSY`. Call
+[`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion) before it. The replica can be one of the promoted ones.
+
 **Example**
 
 ```C
@@ -121,10 +124,10 @@ if(tr2_delete_replica(gobj, "/yuneta/store/replicas/node-b", "treedb_myapp") == 
 (tr2_go_on_with_promotion)=
 ## `tr2_go_on_with_promotion()`
 
-Ends the promotion that a stop or a crash cut.
+Ends the promotion that a stop or a crash cut, or undoes it.
 
 ```C
-int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
+int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory, json_t *jn_names, char *why);
 ```
 
 **Parameters**
@@ -133,22 +136,44 @@ int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
 |---|---|---|
 | `gobj` | `hgobj` | Whose logs they are. |
 | `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
+| `jn_names` | `json_t *` | NOT owned. An array, to get the names of the replicas of that promotion. `NULL`: you do not want them. |
+| `why` | `char *` | Of `TR2_SHIP_WHY_SIZE` bytes. Why it was undone, or why it cannot end. Empty in the other cases. |
 
 **Returns**
 
-1: it ended one. 0: there was none. -1: there is one, and it cannot end (logged). Then open no replica of that node, and call the function
-again later.
+| Value | Meaning |
+|---|---|
+| 1 | A promotion ended: its replicas are promoted |
+| 0 | No promotion is on. With an empty `why`, there was none. Else one was undone (logged): its replicas are the ones of before |
+| -1 | There is one, and it cannot end now (logged). Open no replica of that node, and call the function again later |
 
 **Notes**
 
-Call it each time before you open a replica of the node, and not only at the start of your program.
+Call it each time before you open, promote or delete a replica of the node, and not only at the start of your program.
+
+A promotion has two parts. In the first one the stores go to their places. If one of them cannot go, the function returns all of them to their replicas, also the
+ones that an older try left there. In the second one each replica gets its mark. From then on no store moves again, because its yuno can
+be using it. Only the marks are tried again.
 
 **Example**
 
 ```C
-if(tr2_go_on_with_promotion(gobj, "/yuneta/store/replicas/node-b") < 0) {
+char why[TR2_SHIP_WHY_SIZE];
+json_t *jn_names = json_array();
+if(tr2_go_on_with_promotion(gobj, "/yuneta/store/replicas/node-b", jn_names, why) < 0) {
+    JSON_DECREF(jn_names)
     return -1;  // Error already logged
 }
+if(why[0]) {
+    gobj_log_info(gobj, 0,
+        "msgset",   "%s", MSGSET_INFO,
+        "msg",      "%s", "These replicas were not promoted",
+        "names",    "%j", jn_names,
+        "cause",    "%s", why,
+        NULL
+    );
+}
+JSON_DECREF(jn_names)
 ```
 
 ---
@@ -243,7 +268,7 @@ typedef struct {
     json_int_t checkpoint_ms;       // the rounds of this time wait in the log, and then go to the tree
     json_int_t checkpoint_bytes;    // or when they are these bytes
     json_int_t check_again_ms;      // of a check: a path that is different is looked at again after them
-    json_int_t check_answer_ms;     // of a check: with no answer of its node in them, it ends with a cause. 0: 30 minutes
+    json_int_t check_answer_ms;     // of a check: if its node does not let it go on in them, it ends with a cause. 0: 30 minutes
     tr2_ship_wake_t wake;           // the disk has something: call tr2_replica_keeper_step()
     void *user_data;
 } tr2_replica_keeper_cfg_t;
@@ -387,6 +412,8 @@ function blocks: it does some `rename()` and `fsync()` calls, and copies no file
 It writes the list of the renames in the disk before the first one. After a crash, [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion)
 ends them. If a rename fails, it does the other ones back.
 
+A node has one promotion at a time. While the list of another one is in the disk, the function refuses the new one.
+
 The files that are left of a promoted replica go with [`tr2_open_removal(gobj, node_directory, name)`](#tr2_open_removal).
 
 **Example**
@@ -418,7 +445,8 @@ json_t *tr2_promoted_replica(const char *node_directory, const char *name);
 
 **Returns**
 
-`NULL` if it was not promoted. If it was, a json, yours:
+`NULL` with `errno` 0: it was not promoted. `NULL` with another `errno`: nobody can know it now (not logged). Then do not open its keeper.
+If it was promoted, a json, yours:
 
 | Field | Description |
 |---|---|
@@ -437,6 +465,8 @@ json_t *jn_promoted = tr2_promoted_replica("/yuneta/store/replicas/node-b", "tre
 if(jn_promoted) {
     const char *path = kw_get_str(gobj, jn_promoted, "promoted_path", "", KW_REQUIRED);
     JSON_DECREF(jn_promoted)
+} else if(errno != 0) {
+    return -1;      // nobody can see if it was promoted
 }
 ```
 
@@ -466,8 +496,10 @@ int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair);
 **Notes**
 
 The work is done in the next calls to [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step), after the work of the
-rounds. Without a link the check waits, and it goes on with the next one. A new base ends it, with no result. A node that is connected and does not
-answer in `check_answer_ms` ends it too, with `cause` in [`tr2_replica_keeper_checked()`](#tr2_replica_keeper_checked).
+rounds. Without a link the check waits, and it goes on with the next one. A new base ends it, with no result.
+
+A node that is connected and does not let the check go on in `check_answer_ms` ends it too, with `cause` in
+[`tr2_replica_keeper_checked()`](#tr2_replica_keeper_checked). It is a node that does not answer, or one whose rounds leave no time for the check.
 
 A path that is different is looked at again after `check_again_ms` of the configuration. Something that is different two times has a WARNING,
 for the first 20 of them.

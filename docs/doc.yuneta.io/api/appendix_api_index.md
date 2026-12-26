@@ -2091,7 +2091,7 @@ it by hand, run the script.
 
 24. [**`tr2_promote_replicas`**](timeranger2/tr2_replica.md#tr2_promote_replicas) — `PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)`
 
-25. [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) — `PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)`
+25. [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) — `PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory, json_t *jn_names, char *why)`
 
 26. [**`tr2_promoted_replica`**](timeranger2/tr2_replica.md#tr2_promoted_replica) — `PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name)`
 

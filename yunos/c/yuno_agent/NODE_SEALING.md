@@ -484,6 +484,16 @@ here is a candidate for promotion to Tier 1:
   time zone (`timedatectl set-timezone`, and the restart of `rsyslog`/`crond`
   so they take it: all five nodes went from UTC to `Europe/Madrid` this way on
   2026-10-27).
+- **Preparing a machine that keeps the copies of other nodes** (2026-12-26). `archive_keeper`
+  itself goes through the agent: its binary, its realm and its configuration. Four steps
+  before it do not. An `nftables` table opens its port only for the addresses of
+  `allowed_nodes`, with a systemd unit that loads it at the start of the machine. A
+  private certificate authority signs the certificate of the server and the one of each
+  node that sends (`openssl`). The key of that authority must never leave the machine. The
+  directory of the copies is made by hand too. A node that sends makes its own key and its
+  request, and only the request and the signed certificate travel. `install-cert` is for
+  the certificates of the web server, so it does not do this. A sealed node needs a command that
+  makes the key and the request of a node, and one that signs it.
 - **A daemon that kept the old time zone** (2026-12-03). After a change of
   the time zone, each daemon that writes the local time must restart, and
   not only `rsyslog` and `crond`. A daemon can keep the zone that it loaded

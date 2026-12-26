@@ -347,6 +347,17 @@ PRIVATE BOOL row_says(json_t *jn_row, const char *field, const char *value)     
     return found;
 }
 
+PRIVATE BOOL row_begins(json_t *jn_row, const char *field, const char *value)   // owned
+{
+    const char *text = json_string_value(json_object_get(jn_row, field));
+    BOOL found = (text && strncmp(text, value, strlen(value)) == 0)? TRUE: FALSE;
+    if(!found) {
+        printf("  %s: '%s'\n", field, text? text: "");
+    }
+    JSON_DECREF(jn_row)
+    return found;
+}
+
 PRIVATE BOOL has_all(hgobj gobj, hgobj sender, const char *node, const char *name)     // in its log, or in its tree
 {
     json_t *jn_sent = sent_row(sender, name);
@@ -431,13 +442,13 @@ PRIVATE BOOL are_promoted(hgobj gobj, const char *node)
 /***************************************************************************
  *  delete-replica with no force. Return its result
  ***************************************************************************/
-PRIVATE int delete_replica(hgobj gobj, const char *name)
+PRIVATE int delete_replica(hgobj gobj, const char *name, BOOL force)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     int result = -99;
     json_t *jn_data = command(priv->keeper, "delete-replica",
-        json_pack("{s:s, s:s}", "replica_node", FIRST_NODE, "replica_name", name), &result);
+        json_pack("{s:s, s:s, s:b}", "replica_node", FIRST_NODE, "replica_name", name, "force", force), &result);
     JSON_DECREF(jn_data)
     return result;
 }
@@ -773,11 +784,10 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             jn_row = row_of(jn_rows, "name", "db 4", "cause", "the configuration does not say to which directory it goes: 'db 4'");
             check(jn_row? TRUE: FALSE, "2. its row");
             JSON_DECREF(jn_row)
-            check(delete_replica(gobj, "db 4") == -1 && in_base(gobj, "test -d 'kept/test_node/db 4'"),
+            check(delete_replica(gobj, "db 4", FALSE) == -1 && in_base(gobj, "test -d 'kept/test_node/db 4'"),
                 "2. one with no link is not deleted");
-            command_ok(priv->keeper, "delete-replica",
-                json_pack("{s:s, s:s, s:b}", "replica_node", FIRST_NODE, "replica_name", "db 4", "force", 1));
-            check(in_base(gobj, "test ! -e 'kept/test_node/db 4'"), "2. and it is, with force");
+            check(delete_replica(gobj, "db 4", TRUE) == 0 && in_base(gobj, "test ! -e 'kept/test_node/db 4'"),
+                "2. and it is, with force");
             next_step(gobj);
             break;
 
@@ -917,8 +927,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     break;
                 }
                 check(row_says(kept_row(gobj, SECOND_NODE, "db1"), "state", "failed") &&
-                    row_says(kept_row(gobj, SECOND_NODE, "db1"), "cause",
-                        "a stop cut the promotion of replicas of its node, and it cannot go on: see the log"),
+                    row_begins(kept_row(gobj, SECOND_NODE, "db1"), "cause",
+                        "a promotion of replicas of its node cannot go on: the stores are in their places, but "),
                     "5. with no mark it is not a replica");
                 check(in_base(gobj, "test -d first/db1 && test ! -e kept/second_node/db1/tree-1/store"), "5. its store is in its place");
                 no_rename_to = NULL;
@@ -959,7 +969,19 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             time_goes(gobj, 700);
             check(has_alert("replica_late", "test_node/db1"), "5. it is late, and the clock of its node does not hide it");
-            check(delete_replica(gobj, "db1") == -1, "5. a node that is not connected");
+            check(delete_replica(gobj, "db1", FALSE) == -1, "5. a node that is not connected");
+            {
+                gobj_pause(priv->keeper);
+                gobj_stop(priv->replica_keeper);
+                check(in_base(gobj, "sed -i 's/\"seen_t\": *[0-9]*/\"seen_t\": 0/' kept/.sources.json && "
+                    "grep -q '\"seen_t\": 0' kept/.sources.json"), "5. a machine that stopped before it knew the time");
+                gobj_start(priv->replica_keeper);
+                gobj_play(priv->keeper);
+                jn_row = kept_row(gobj, FIRST_NODE, "db1");
+                check(kw_get_int(gobj, jn_row, "seen_t", -1, KW_REQUIRED) == 0 &&
+                    kw_get_int(gobj, jn_row, "behind_s", 0, KW_REQUIRED) < 24*3600, "5. it is not late from 1970");
+                JSON_DECREF(jn_row)
+            }
             gobj_play(priv->sender);
             next_step(gobj);
             break;
@@ -982,33 +1004,45 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             gobj_pause(priv->keeper);
             in_base(gobj, "echo '{' > kept/test_node/.promotion.json");
             gobj_play(priv->keeper);
-            check(row_says(kept_row(gobj, FIRST_NODE, "db3"), "cause",
-                "a stop cut the promotion of replicas of its node, and it cannot go on: see the log"), "6. a damaged list");
+            check(row_begins(kept_row(gobj, FIRST_NODE, "db3"), "cause",
+                "a promotion of replicas of its node cannot go on: the list of its renames is damaged: "), "6. a damaged list");
             check(row_says(kept_row(gobj, FIRST_NODE, "db3"), "state", "failed"), "6. the state with a damaged list");
             check(row_says(kept_row(gobj, SECOND_NODE, "db1"), "state", "promoted"), "6. the replicas of another node");
             time_goes(gobj, 301);
             check(has_alert("replica_failed", "test_node/db1") && has_alert("replica_failed", "test_node/db3"),
                 "6. the alerts of a damaged list");
-            check(delete_replica(gobj, "db1") == -1, "6. one that failed, with no link");
-            command_ok(priv->keeper, "delete-replica",
-                json_pack("{s:s, s:s, s:b}", "replica_node", FIRST_NODE, "replica_name", "db1", "force", 1));
-            check(!has_alert("replica_failed", "test_node/db1") && has_alert("replica_failed", "test_node/db3"),
-                "6. the alert of one that is deleted");
+            check(delete_replica(gobj, "db1", TRUE) == -1 && in_base(gobj, "test -d kept/test_node/db1/tree-*"),
+                "6. nothing is deleted while a promotion did not end");
+            promote_only(gobj, FIRST_NODE, "db1", FALSE, -1, "6. nor promoted");
+            promote_only(gobj, FIRST_NODE, "db1", TRUE, -1, "6. nor with dry");
             check(in_base(gobj, "cd kept/test_node && echo '{}' > db3/promoted.new && "
                 "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db3\\\", \\\"path\\\": \\\"$(echo $PWD/db3/tree-*/store)\\\", "
                 "\\\"promoted_path\\\": \\\"$PWD/../../second/db3\\\"}]}\" > .promotion.json"), "6. a good list");
+            check(delete_replica(gobj, "db3", FALSE) == 0 && in_base(gobj, "test ! -e kept/test_node/db3"),
+                "6. the promotion ended before: it is not the only good data");
+            check(in_base(gobj, "diff -r first/db3 second/db3"), "6. the store of a promotion that went on");
+            check(delete_replica(gobj, "db1", TRUE) == 0, "6. one that failed, with no link");
+            check(!has_alert("replica_failed", "test_node/db1"), "6. the alert of one that is deleted");
             next_step(gobj);
             break;
 
         case 15:
-            if(!row_says(kept_row(gobj, FIRST_NODE, "db3"), "state", "promoted") ||
-                    !is_even(gobj, priv->sender, FIRST_NODE, "db1", "first/db1") ||
-                    !is_even(gobj, priv->sender, FIRST_NODE, "db2", "first/db2") ||
-                    !has_alert("replica_promoted", "db3") ||
-                    has_alert("replica_failed", "test_node/db2") || has_alert("replica_failed", "test_node/db3")) {
+            if(!all_even(gobj, 0) || has_alert("replica_failed", "test_node/db2") || has_alert("replica_failed", "test_node/db3")) {
                 break;
             }
-            check(in_base(gobj, "diff -r first/db3 second/db3"), "6. the store of a promotion that went on");
+            gobj_pause(priv->keeper);
+            check(in_base(gobj, "cd kept/test_node && mkdir ../../second/taken && chmod 0 db2 && "
+                "echo \"{\\\"replicas\\\": ["
+                "{\\\"name\\\": \\\"db1\\\", \\\"path\\\": \\\"$(echo $PWD/db1/tree-*/store)\\\", "
+                "\\\"promoted_path\\\": \\\"$PWD/../../second/taken\\\"}]}\" > .promotion.json"), "6. a list that is undone");
+            gobj_play(priv->keeper);
+            check(row_begins(kept_row(gobj, FIRST_NODE, "db1"), "promotion_cause",
+                "there is something in the directory where it goes: "), "6. why it was undone");
+            check(row_says(kept_row(gobj, FIRST_NODE, "db1"), "state", "no-link"), "6. it is a replica");
+            check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "promotion_cause", ""), "6. nothing to say of another one");
+            check(row_begins(kept_row(gobj, FIRST_NODE, "db2"), "cause",
+                "nobody can see if it was promoted: "), "6. one that nobody can see");
+            check(in_base(gobj, "chmod 02770 kept/test_node/db2 && rmdir second/taken"), "6. it can be seen again");
             gobj_pause(priv->sender);
             gobj_pause(priv->keeper);
             next_step(gobj);

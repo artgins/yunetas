@@ -197,7 +197,8 @@ the round 1234 comes"*. The keeper gives no instant between the two.
 round, and then it fails and says the file. The program must call `tranger2_file_replaced()` for each file that it changes by itself.
 
 **A journal that is damaged** in one line cannot be read after it. The sender says it, and waits for the next epoch. A start of the yuno of the store
-makes one.
+makes one. The first line of a segment, and the `after` of an epoch, say which round goes before. If the sender reads that round nowhere, the journal is damaged
+too. It looks two times, because the yuno can write a round and a segment between two reads.
 
 **A file of the journal that is there and cannot be read** (its permissions, a disk with errors) is not a journal that ended. The sender fails with
 the cause, and tries it again later. It does not say to the keeper that it has all.
@@ -343,8 +344,9 @@ A comparison of the list looks at the size and the `mtime`, and not at the bytes
   the store, with a base that asks only for them. Another check comes after it.
 - A link that is cut does not end a check. A new base ends it, because its tree is another one, and it begins again later. The keeper checks one replica
   at a time.
-- A node that is connected and does not answer for 30 minutes ends the check, with a cause. The keeper tries it again later. So one node does not stop the
-  checks of the other ones.
+- A check that cannot go on for 30 minutes with a node that is connected ends, with a cause. The node does not answer, or it leaves a round or a base
+  in the middle. An answer that nobody asked for does not count. The keeper tries the check again later. So one node does not stop the checks of the other ones.
+- While a base is coming, no check begins.
 
 Its limit: if the journal of the store is more than one minute late, the keeper does not know it. A file that somebody wrote in that minute can be said to be
 different. The next check says that it is good.
@@ -369,19 +371,23 @@ of them (`*`: all the ones of the node), and does all or nothing:
    does it in slices of its loop. `list-replicas` says the end: `state` is `promoting`, and then `promoted`.
 3. The keeper takes no more rounds of those stores. It applies what the logs have, and makes a checkpoint. It looks again at everything of step 1.
 4. It writes the list of the renames in the disk (`<node>/.promotion.json`), and does them. After a crash there, the keeper goes on with the list
-   before it opens any replica of the node. A rename that fails takes the other ones back.
+   before it opens any replica of the node. A rename that fails takes the other ones back, also the ones of an older try. When all the stores are in
+   their places, the list gets another name (`<node>/.promotion.moved`). From then on no store moves again, because its yuno can be using it. Only
+   the marks are left.
 5. If something fails before the first rename, or all of them went back, the replicas go on as before, and `promotion_cause` of `list-replicas` has the
    cause. The log has an ERROR.
 6. If one of them cannot go back, the list stays, and the promotion is cut in the middle. The replicas of the node are `failed`, with the
-   cause, and the keeper goes on with the list by itself: each time that it opens one of them, 10 minutes later at most, and at its start. The same is done with a
-   mark that cannot be made when all the stores are in their places.
+   cause, and the keeper goes on with the list by itself: each time that it opens one of them, 10 minutes later at most, and at its start. Then the promotion
+   ends, or it is undone as in step 5. The same is done with a mark that cannot be made when all the stores are in their places.
+7. While a list is in the disk, the keeper promotes and deletes no other replica of the node. Another promotion writes its list over the first one, and
+   the stores of the first one stay in the middle. The two commands go on with the list before anything else.
 
 What needs room in the disk is written before the first rename: the list, and the mark of each replica (`promoted.new`). Then a full disk cannot stop a
 promotion in the middle.
 
 A promoted replica keeps only `store.json` and `promoted.json`, that says where its store went and at which instant. With it the keeper refuses the rounds of
 that store, also after it starts again. **`delete-replica`** forgets it, and the store of the promotion stays. The same command removes a
-replica that nobody wants. If the node of a replica is not connected, the replica can be all that is left of its store: then the command needs `force=1`.
+replica that nobody wants. If a replica has no link with its node, it can be all that is left of its store: then the command needs `force=1`.
 
 The directory of destination is of the configuration of the keeper, never of the command: who gives the command must not choose where
 files go.

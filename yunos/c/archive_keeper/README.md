@@ -474,7 +474,8 @@ has the result.
 - The keeper does this check alone, `check_days` after the last one. It checks one replica at a time.
 - If the node is not connected, the check waits for it.
 - When something is different, the keeper looks at it again after one minute. A file that somebody wrote in that minute is not a difference.
-- If the node is connected and does not answer for 30 minutes, the check ends with no result. The keeper tries it again later.
+- If the node is connected and the check cannot go on for 30 minutes, the check ends with no result. The node does not answer, or it does
+  not end what it sends. The keeper tries the check again later.
 
 **The keeper does not repair what is different, because the damaged disk can be the one of the store.** If the alert `replica_differs` comes:
 
@@ -558,11 +559,16 @@ A stop of the keeper or a power cut in the middle leaves no store between two pl
 you must ask again. If it comes later, the keeper ends the promotion when it starts.
 
 If the disk fails so badly that the keeper cannot put a store back, the promotion stays in the middle. The `state` of the replicas of that node
-is `failed`, and `cause` says that the promotion cannot go on. Read the ERROR in the log, and correct the cause. The keeper tries it again by itself, every 10
-minutes at most, and ends the promotion. Do not start the yuno before their `state` is `promoted`.
+is `failed`, and `cause` says that the promotion cannot go on, and why. Correct the cause. The keeper tries it again by itself, every 10
+minutes at most. `promote-replica` and `delete-replica` try it at once. The promotion ends, or it is undone:
 
-If the ERROR says that the list of the renames is damaged, the keeper cannot end the promotion alone. The list is
-`<replicas_directory>/<node>/.promotion.json`. Look where each store of the promotion is:
+- If the `state` is `promoted`, start the yuno.
+- If `promotion_cause` has a cause, the replicas go on as before. Correct the cause and promote them again.
+
+Do not start the yuno before the `state` is `promoted`. While the promotion is in the middle, the keeper promotes and deletes no other replica of that node.
+
+If the `cause` says that the list of the renames is damaged, the keeper cannot end the promotion alone. The list is
+`<replicas_directory>/<node>/.promotion.json`, or `.promotion.moved` when all the stores were in their places. Look where each store of the promotion is:
 
 - If no store moved, remove the list. The replicas go on as before.
 - If all the stores are in their `promoted_directories`, rename `promoted.new` to `promoted.json` in the directory of each replica, and then remove the list.
@@ -599,8 +605,10 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-replica 
 It removes a replica. If its node is connected and still sends it, the replica begins again with a base. If the replica was promoted,
 the command forgets the promotion, and the store that was promoted stays. It does not delete a replica in the middle of its promotion.
 
-**If the node is not connected, the replica can be the only good data of its store.** The command refuses it then, and says so. To
+**If the replica has no link with its node, it can be the only good data of its store.** The command refuses it then, and says so. To
 delete it, add `force=1`.
+
+If a promotion of replicas of the node did not end, the command ends it before. When it cannot, it deletes nothing, also with `force=1`.
 
 ### The alerts of the replicas
 

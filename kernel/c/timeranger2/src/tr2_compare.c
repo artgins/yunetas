@@ -737,7 +737,7 @@ PUBLIC int tr2_comparing_answer(tr2_comparing_t *comparing, json_t *kw)
     json_array_clear(comparing->batch);
     comparing->batch_bytes = 0;
     comparing->batch_text = 0;
-    return 0;
+    return 1;
 }
 
 /***************************************************************************
@@ -819,15 +819,14 @@ PRIVATE json_int_t row_content(int fd, json_int_t row, BOOL its_end)
 }
 
 /***************************************************************************
- *  A .md2 that is not there now. A power cut takes the newest one of its key: the one before it
- *  is the same in the two trees. A purge takes the oldest ones, and a key that was deleted and
- *  is made again has other rows
+ *  A .md2 that is not there now. A power cut takes one of the newest ones of its key: the one before it
+ *  is the same in the two trees, and the store can write newer ones after it. A purge takes the oldest
+ *  ones, and a key that was deleted and is made again has other rows
  ***************************************************************************/
 PRIVATE BOOL is_lost_file(int tree, const char *rel, const char *path_now)
 {
     char path[PATH_MAX];
     char before[NAME_MAX + 1] = "";
-    BOOL has_newer = FALSE;
     snprintf(path, sizeof(path), "%s", path_now);
     char *name = strrchr(path, '/');
     const char *rel_name = strrchr(rel, '/');
@@ -839,18 +838,15 @@ PRIVATE BOOL is_lost_file(int tree, const char *rel, const char *path_now)
     struct dirent *entry;
     while(dir && (entry = readdir(dir)) != NULL) {
         size_t len = strlen(entry->d_name);
-        if(len > 4 && strcmp(entry->d_name + len - 4, ".md2") == 0) {
-            if(strcmp(entry->d_name, name) > 0) {
-                has_newer = TRUE;
-            } else if(strcmp(entry->d_name, before) > 0) {
-                snprintf(before, sizeof(before), "%s", entry->d_name);
-            }
+        if(len > 4 && strcmp(entry->d_name + len - 4, ".md2") == 0 && strcmp(entry->d_name, name) < 0 &&
+                strcmp(entry->d_name, before) > 0) {
+            snprintf(before, sizeof(before), "%s", entry->d_name);
         }
     }
     if(dir) {
         closedir(dir);
     }
-    if(has_newer || !before[0]) {
+    if(!before[0]) {
         return FALSE;
     }
 

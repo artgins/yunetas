@@ -39,7 +39,7 @@
     - The new alerts are `replica_behind` and `replica_promoted` of the sender, and `replica_late`, `replica_failed` and `replica_differs` of the keeper.
     - `promote-replica` of the keeper puts the replicas in the place of their stores, all the ones of a yuno together or none.
       It goes to the directories of `promoted_directories`. A stop in the middle does not leave it half done. With `dry=1` it only
-      says if they can be promoted. `delete-replica` removes a replica, or forgets its promotion. With the node not connected, the
+      says if they can be promoted. `delete-replica` removes a replica, or forgets its promotion. With no link to its node, the
       replica can be the only good data of its store, so the command needs `force=1`.
 
         ```bash

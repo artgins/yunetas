@@ -96,7 +96,7 @@ typedef struct {
     json_int_t checkpoint_ms;       // the rounds of this time wait in the log, and then go to the tree
     json_int_t checkpoint_bytes;    // or when they are these bytes
     json_int_t check_again_ms;      // of a check: after them, what differs is looked at again. 0: a minute
-    json_int_t check_answer_ms;     // of a check: with no answer of its node in them, it ends with a cause. 0: 30 minutes
+    json_int_t check_answer_ms;     // of a check: if its node does not let it go on in them, it ends with a cause. 0: 30 minutes
     tr2_ship_wake_t wake;           // the disk has something: call tr2_replica_keeper_step()
     void *user_data;
 } tr2_replica_keeper_cfg_t;
@@ -205,27 +205,31 @@ PUBLIC BOOL tr2_is_good_promoted_path(const char *path);
  *  "round", "t" and "encrypted", as in its report, for tr2_promoted_replica(). Their keepers finished, and
  *  are closed. It blocks: some renames, with their fsync(). Return 0, or -1 (logged) with `why`
  *  (TR2_SHIP_WHY_SIZE): nothing changed, or a rename failed and another one could not go back. Then `why` says
- *  that it goes on by itself: with the next tr2_go_on_with_promotion().
+ *  that it goes on by itself: with the next tr2_go_on_with_promotion(). A node has one promotion at a time:
+ *  with one that did not end, no other one begins, and no replica of the node is deleted.
  *  What is left of them goes with tr2_open_removal(gobj, node_directory, name).
  */
 PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why);
 
 /*
  *  Go on with the promotion that a stop cut, before the replicas of the node are open.
- *  Return 1: it is done, 0: there was none, -1: it cannot be (logged). With -1 open none of them, and call
- *  it again later.
+ *  Return 1: it is done, 0: there is none, -1: it cannot be (logged), with `why`. With -1 open none of them, and
+ *  call it again later. With 0 and a `why` (logged), there was one and it is not done: all of them are replicas, as
+ *  before it. `jn_names` (a list, not owned, it can be NULL) gets the names of its replicas.
  */
-PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
+PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory, json_t *jn_names, char *why);
 
 /*
  *  {"promoted_path", "promoted_t" (seconds), "origin", "epoch", "round", "t" (milliseconds), "encrypted"},
- *  yours. NULL: it is not promoted. Its keeper must not be opened: its store is not there.
+ *  yours. Its keeper must not be opened: its store is not there. NULL: it is not promoted, or nobody can know it
+ *  (not logged), with `errno` that is not 0.
  */
 PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name);
 
 /*
  *  Take a replica out. The store of a promoted one stays. Its files go with
- *  tr2_open_removal(gobj, <replicas_directory>, <node>). Return 0, or -1 (logged)
+ *  tr2_open_removal(gobj, <replicas_directory>, <node>). Return 0, or -1 (logged): also with a
+ *  promotion of its node that did not end
  */
 PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name);
 

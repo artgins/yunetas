@@ -83,7 +83,9 @@ typedef struct {
 typedef enum {
     ROUND_LOST = -1,        // the journal does not go on from the last round that was read
     ROUND_NONE = 0,
-    ROUND_READ
+    ROUND_READ,
+    ROUND_MORE,             // only of open_next_segment(), as the next one
+    ROUND_DAMAGED
 } read_round_t;
 
 typedef enum {
@@ -558,12 +560,14 @@ PRIVATE json_t *read_newest_epoch(tr2_replica_sender_t *sender)
 
 /***************************************************************************
  *  Open a segment, and read its first line: the last round before it. NULL: it is
- *  not there, or its first line is not written yet
+ *  not there, or its first line is not written yet. NULL with `round` -1: its first line is
+ *  whole, and it is not one
  ***************************************************************************/
 PRIVATE FILE *open_segment(tr2_replica_sender_t *sender, json_int_t epoch, int segment, json_int_t *round)
 {
     char path[PATH_MAX];
     char name[32];
+    *round = 0;
     snprintf(name, sizeof(name), "%06d" JOURNAL_SEGMENT_EXT, segment);
     FILE *file = epoch_path(sender, epoch, name, path, sizeof(path)) < 0? NULL: fopen(path, "re");
     if(!file) {
@@ -571,7 +575,9 @@ PRIVATE FILE *open_segment(tr2_replica_sender_t *sender, json_int_t epoch, int s
         return NULL;
     }
     json_t *jn_first = NULL;
+    BOOL whole = FALSE;
     if(fgets(sender->line, COPY_LINE_SIZE, file) && strchr(sender->line, '\n')) {
+        whole = TRUE;
         jn_first = json_loads(sender->line, 0, NULL);
     } else if(ferror(file)) {
         look_at_errno(sender, EIO);
@@ -582,6 +588,7 @@ PRIVATE FILE *open_segment(tr2_replica_sender_t *sender, json_int_t epoch, int s
     *round = json_integer_value(jn_round);
     JSON_DECREF(jn_first)
     if(!good) {
+        *round = whole? -1: 0;
         fclose(file);
         return NULL;
     }
@@ -646,7 +653,8 @@ PRIVATE BOOL open_at(tr2_replica_sender_t *sender, json_int_t epoch, json_int_t 
 /***************************************************************************
  *  The segment ended: the next one, or the epoch that goes after this one. A round
  *  can be written while this is looked at, so the end is where the next one says.
- *  Return ROUND_READ (read again), ROUND_NONE, or ROUND_LOST
+ *  Return ROUND_READ (it is open), ROUND_MORE (read this one again: it has more rounds), ROUND_NONE,
+ *  ROUND_LOST, or ROUND_DAMAGED
  ***************************************************************************/
 PRIVATE read_round_t open_next_segment(tr2_replica_sender_t *sender)
 {
@@ -655,10 +663,13 @@ PRIVATE read_round_t open_next_segment(tr2_replica_sender_t *sender)
     if(file) {
         if(first == sender->round) {
             read_from(sender, file, sender->epoch, sender->segment + 1, first);
-        } else {
-            fclose(file);
+            return ROUND_READ;
         }
-        return ROUND_READ;
+        fclose(file);
+        return first > sender->round? ROUND_MORE: ROUND_DAMAGED;
+    }
+    if(first < 0) {
+        return ROUND_DAMAGED;
     }
 
     json_t *jn_epoch = read_newest_epoch(sender);
@@ -674,14 +685,15 @@ PRIVATE read_round_t open_next_segment(tr2_replica_sender_t *sender)
         sender->lost_epoch = sender->epoch;
         return ROUND_LOST;
     }
-    if(after_round == sender->round) {
-        file = open_segment(sender, epoch, 1, &first);
-        if(!file) {
-            sender->lost_epoch = sender->epoch;
-            return ROUND_LOST;      // it was made before its epoch.json
-        }
-        read_from(sender, file, epoch, 1, 0);
+    if(after_round > sender->round) {
+        return ROUND_MORE;
     }
+    file = open_segment(sender, epoch, 1, &first);
+    if(!file) {
+        sender->lost_epoch = sender->epoch;
+        return ROUND_LOST;      // it was made before its epoch.json
+    }
+    read_from(sender, file, epoch, 1, 0);
     return ROUND_READ;
 }
 
@@ -691,7 +703,8 @@ PRIVATE read_round_t open_next_segment(tr2_replica_sender_t *sender)
  ***************************************************************************/
 PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes)
 {
-    for(int turn = 0; turn < 4; turn++) {   // the segment, its last rounds, the next one, the next epoch
+    read_round_t next = ROUND_NONE;
+    while(1) {      // the segment, its last rounds, the next one, the next epoch
         long begin = ftell(sender->file);
         json_t *jn_lines = json_array();
         json_t *jn_end = NULL;
@@ -726,6 +739,15 @@ PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes
             }
         }
         JSON_DECREF(jn_lines)
+        BOOL cannot_read = (!damaged && ferror(sender->file))? TRUE: FALSE;
+        if(!damaged && !cannot_read) {
+            clearerr(sender->file);
+            fseek(sender->file, begin, SEEK_SET);
+            read_round_t before = next;
+            next = open_next_segment(sender);
+            // the rounds that go before the next one are not here, the second time too
+            damaged = (next == ROUND_DAMAGED || (next == ROUND_MORE && before == ROUND_MORE))? TRUE: FALSE;
+        }
         if(damaged) {
             gobj_log_error(sender->gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -739,22 +761,18 @@ PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes
             sender->damaged_epoch = sender->epoch;
             return ROUND_LOST;
         }
-        if(ferror(sender->file)) {
+        if(cannot_read) {
             look_at_errno(sender, EIO);
             return ROUND_NONE;
         }
-        clearerr(sender->file);
-        fseek(sender->file, begin, SEEK_SET);
-        read_round_t ret = open_next_segment(sender);
-        if(ret != ROUND_READ) {
-            return ret;
+        if(next == ROUND_NONE || next == ROUND_LOST) {
+            return next;
         }
         if(changes && changes->epoch != sender->epoch) {
             changes->epoch = sender->epoch;
             changes->round = sender->round;
         }
     }
-    return ROUND_NONE;
 }
 
 

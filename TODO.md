@@ -868,6 +868,12 @@ out of this file with the release that has it.
 
 ### archive_keeper and archive_sender
 
+- **`list-copies newest=1`** (asked by the deploy center, 2026-12-26): one row for
+  each source, the one of its newest copy, with `copies` (how many the keeper has) and
+  `damaged_copies`. The deploy center reads the copies of all the nodes at each refresh
+  and uses only the newest one of each source and the count. With 14 copies for each source and
+  hundreds of nodes, a row for each copy is a very big answer. It is a new parameter:
+  what `list-copies` answers today stays.
 - **A sender that hangs keeps its channel in the keeper.** A sender whose
   machine or network died does not: each TCP socket has a keepalive
   (`set_tcp_socket_options()`), and the kernel closes the connection some 70 s

@@ -240,7 +240,7 @@ struct tr2_replica_keeper_s {
     tr2_comparing_t *comparing;
     BOOL repair;
     uint64_t t_compare;
-    uint64_t t_answer;      // msectimer: its node has to say something before. 0: nothing is waited for
+    uint64_t t_answer;      // msectimer: its node has to let it go on before. 0: it goes on
     json_t *jn_checked;     // the result of the last one, until it is asked for
 
     /*
@@ -2188,10 +2188,13 @@ PUBLIC int tr2_replica_keeper_take(tr2_replica_keeper_t *keeper, json_t *kw, con
         return 0;       // of a time that ended
     }
     if(cmd && strcmp(cmd, "replica-checked") == 0) {
-        keeper->t_answer = 0;
-        if(keeper->comparing && tr2_comparing_answer(keeper->comparing, kw) < 0) {
+        int taken = keeper->comparing? tr2_comparing_answer(keeper->comparing, kw): 0;
+        if(taken < 0) {
             check_is_over(keeper, "the answer of its node is not one");
             return refuse(keeper, "its answer to a check is not one", "");
+        }
+        if(taken > 0) {
+            keeper->t_answer = 0;
         }
         return 0;
     }
@@ -2229,6 +2232,14 @@ PUBLIC void tr2_replica_keeper_no_link(tr2_replica_keeper_t *keeper)
 }
 
 /***************************************************************************
+ *  A base is coming, or it is not in its place yet: the tree of now is the one of before
+ ***************************************************************************/
+PRIVATE BOOL is_base_on(tr2_replica_keeper_t *keeper)
+{
+    return (keeper->arriving || keeper->open_is_base || keeper->naming_base || keeper->recv == RECV_BASE_WHOLE)? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The check goes behind the rounds and their way to the tree
  ***************************************************************************/
 PRIVATE BOOL can_check(tr2_replica_keeper_t *keeper)
@@ -2236,13 +2247,20 @@ PRIVATE BOOL can_check(tr2_replica_keeper_t *keeper)
     return (keeper->comparing && keeper->recv == RECV_READY && keeper->state == TREE_IDLE)? TRUE: FALSE;
 }
 
+PRIVATE BOOL has_link(tr2_replica_keeper_t *keeper)
+{
+    recv_state_t recv = keeper->recv == RECV_SYNC? keeper->after_sync: keeper->recv;
+    return recv != RECV_OFF? TRUE: FALSE;
+}
+
 PRIVATE json_int_t check_wait_ms(tr2_replica_keeper_t *keeper)
 {
-    if(!can_check(keeper)) {
+    if(!keeper->comparing) {
         return -1;
     }
-    json_int_t wait_ms = keeper->t_compare? -1: tr2_comparing_wait_ms(keeper->comparing);
-    uint64_t t_next = keeper->t_compare? keeper->t_compare: keeper->t_answer;
+    BOOL can = can_check(keeper);
+    json_int_t wait_ms = (!can || keeper->t_compare)? -1: tr2_comparing_wait_ms(keeper->comparing);
+    uint64_t t_next = (can && keeper->t_compare)? keeper->t_compare: keeper->t_answer;
     if(wait_ms < 0 && t_next) {
         wait_ms = MAX((json_int_t)t_next - (json_int_t)time_in_milliseconds_monotonic(), 0);
     }
@@ -2250,14 +2268,11 @@ PRIVATE json_int_t check_wait_ms(tr2_replica_keeper_t *keeper)
 }
 
 /***************************************************************************
- *  A node that says nothing more. The checks of the other replicas wait for the end of this one
+ *  A node that says nothing more, or that does not end its round or its base. The checks of
+ *  the other replicas wait for the end of this one
  ***************************************************************************/
 PRIVATE BOOL waits_too_much(tr2_replica_keeper_t *keeper)
 {
-    if(tr2_comparing_wait_ms(keeper->comparing) >= 0) {
-        keeper->t_answer = 0;       // it waits for its own time
-        return FALSE;
-    }
     if(!keeper->t_answer) {
         json_int_t answer_ms = keeper->cfg.check_answer_ms;
         keeper->t_answer = start_msectimer((uint64_t)(answer_ms > 0? answer_ms: COMPARE_ANSWER_MS));
@@ -2309,7 +2324,9 @@ PRIVATE tr2_ship_t check_slice(tr2_replica_keeper_t *keeper, int max_ms)
         return TR2_SHIP_IDLE;
     }
     if(ret == TR2_SHIP_IDLE) {
-        if(waits_too_much(keeper)) {
+        if(tr2_comparing_wait_ms(keeper->comparing) >= 0) {
+            keeper->t_answer = 0;       // it waits for its own time
+        } else if(waits_too_much(keeper)) {
             check_is_over(keeper, "its node does not answer");
         }
         return TR2_SHIP_IDLE;
@@ -2335,8 +2352,8 @@ PUBLIC int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair)
         keeper->repair = (keeper->repair || repair)? TRUE: FALSE;
         return 1;
     }
-    if(!keeper->tree[0] || keeper->broken[0] || keeper->state == TREE_FAILED || keeper->naming_base ||
-            keeper->finishing || tree_path(keeper, "", path, sizeof(path)) < 0) {
+    if(!keeper->tree[0] || keeper->broken[0] || keeper->state == TREE_FAILED || keeper->recv == RECV_FREEZE ||
+            is_base_on(keeper) || keeper->finishing || tree_path(keeper, "", path, sizeof(path)) < 0) {
         return 0;
     }
     json_int_t again_ms = keeper->cfg.check_again_ms;
@@ -2380,6 +2397,9 @@ PUBLIC tr2_ship_t tr2_replica_keeper_step(tr2_replica_keeper_t *keeper, int max_
             return check_slice(keeper, max_ms);
         }
         if(!busy || test_msectimer(t_slice)) {
+            if(keeper->comparing && has_link(keeper) && !can_check(keeper) && waits_too_much(keeper)) {
+                check_is_over(keeper, "the rounds or the base of its node leave no time for it");
+            }
             return busy? TR2_SHIP_BUSY: TR2_SHIP_IDLE;
         }
     }
@@ -2444,7 +2464,7 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
     const char *state = "following";
     if(keeper->state == TREE_FAILED) {
         state = "failed";
-    } else if(keeper->arriving || keeper->open_is_base || keeper->naming_base || keeper->recv == RECV_BASE_WHOLE) {
+    } else if(is_base_on(keeper)) {
         state = "base";
     } else if(keeper->broken[0]) {
         state = "broken";
@@ -2494,5 +2514,6 @@ PUBLIC void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper)
  ***************************************************************************/
 PUBLIC BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper)
 {
-    return (keeper->finishing && keeper->recv == RECV_OFF && keeper->state == TREE_IDLE && !keeper->open.number)? TRUE: FALSE;
+    return (keeper->finishing && keeper->recv == RECV_OFF && keeper->state == TREE_IDLE && !keeper->open.number &&
+        !keeper->tree_before[0])? TRUE: FALSE;      // what its store lost is counted before its tree goes
 }

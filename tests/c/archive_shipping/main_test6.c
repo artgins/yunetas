@@ -246,7 +246,11 @@ static int register_yuno_and_more(void)
         "Alert: somebody has to look at it",
         "Alert: somebody has to look at it",
         "Alert: somebody has to look at it",
-        "Alert: somebody has to look at it",
+        "A promotion that a stop cut cannot go on",
+        "A promotion that a stop cut cannot go on",
+        "The replicas are not promoted: nothing changed",
+        "A replica is not opened: nobody can see if it was promoted",
+        "A replica cannot be opened: it is tried again later",
     };
     json_t *errors_list = json_array();
     for(size_t i = 0; i < ARRAY_SIZE(errors); i++) {

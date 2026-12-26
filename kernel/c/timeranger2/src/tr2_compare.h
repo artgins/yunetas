@@ -55,7 +55,7 @@ PUBLIC void tr2_comparing_tree_is_at(tr2_comparing_t *comparing, json_int_t epoc
 PUBLIC tr2_ship_t tr2_comparing_step(tr2_comparing_t *comparing, int max_ms);
 PUBLIC json_int_t tr2_comparing_wait_ms(tr2_comparing_t *comparing);     // -1: no time is waited for
 PUBLIC json_t *tr2_comparing_frame(tr2_comparing_t *comparing);          // yours. NULL: nothing to ask for
-PUBLIC int tr2_comparing_answer(tr2_comparing_t *comparing, json_t *kw); // kw not owned. -1: it is not good (not logged)
+PUBLIC int tr2_comparing_answer(tr2_comparing_t *comparing, json_t *kw); // kw not owned. 1: it was the one that it waited for, 0: it is of before, -1: it is not good (not logged)
 PUBLIC void tr2_comparing_no_link(tr2_comparing_t *comparing);           // what was asked for is asked for again
 PUBLIC json_t *tr2_comparing_report(tr2_comparing_t *comparing);         // yours, see tr2_replica_keeper_checked()
 PUBLIC json_t *tr2_comparing_different(tr2_comparing_t *comparing);      // not yours: all the paths that differ

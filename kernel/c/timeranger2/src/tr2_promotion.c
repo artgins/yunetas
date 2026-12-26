@@ -7,13 +7,16 @@
  *          The files, in the directory of a node:
  *
  *              .promotion.json             the renames, while they are done
+ *              .promotion.moved            the same list, when all of them are done
  *              <name>/promoted.new         what promoted.json is going to be
  *              <name>/promoted.json        where the store is, and its instant
  *
  *          All that needs room in the disk is written before the first rename: a
  *          disk that is full can only stop it when nothing changed. A crash in the
- *          middle goes on at the next start with .promotion.json, and each step
- *          can be done two times.
+ *          middle goes on at the next start with the list, and each step can be done two
+ *          times. With .promotion.json a rename that fails takes all of them back. With
+ *          .promotion.moved only the marks are left, and no store is moved: its yuno can
+ *          be using it.
  *
  *          The calls block: some renames, and an fsync() of each directory.
  *
@@ -42,9 +45,12 @@
  *              Constants
  ***************************************************************/
 #define PROMOTION_FILE      ".promotion.json"
+#define PROMOTION_MOVED_FILE ".promotion.moved"
 #define PROMOTION_NEW_FILE  ".promotion.new"
 #define PROMOTED_FILE       "promoted.json"
 #define PROMOTED_NEW_FILE   "promoted.new"
+
+#define NO_PROMOTION        "The replicas are not promoted: nothing changed"
 
 
 
@@ -125,6 +131,18 @@ PRIVATE int rename_for_ever(const char *from, const char *to)
 }
 
 /***************************************************************************
+ *  1: it is there, 0: it is not, -1: nobody can see it, with errno
+ ***************************************************************************/
+PRIVATE int is_there(const char *path)
+{
+    struct stat st;
+    if(lstat(path, &st) == 0) {
+        return 1;
+    }
+    return (errno == ENOENT || errno == ENOTDIR)? 0: -1;
+}
+
+/***************************************************************************
  *  <node_directory>/<name>/<file>
  ***************************************************************************/
 PRIVATE int file_of(char *path, size_t size, const char *node_directory, const char *name, const char *file)
@@ -134,6 +152,23 @@ PRIVATE int file_of(char *path, size_t size, const char *node_directory, const c
         return -1;
     }
     return tr2_join_path(path, size, base, file);
+}
+
+/***************************************************************************
+ *  The list of a promotion that did not end. Return 1: it is in `path`, 0: there is none,
+ *  -1: nobody can know, with errno
+ ***************************************************************************/
+PRIVATE int find_promotion(const char *node_directory, char *path, size_t size, BOOL *all_moved)
+{
+    const char *files[] = {PROMOTION_MOVED_FILE, PROMOTION_FILE};
+    for(size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        int there = tr2_join_path(path, size, node_directory, files[i]) < 0? -1: is_there(path);
+        if(there != 0) {
+            *all_moved = i == 0? TRUE: FALSE;
+            return there;
+        }
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -194,6 +229,35 @@ PRIVATE BOOL is_same_or_inside(const char *path, const char *directory)
 {
     size_t len = strlen(directory);
     return (strncmp(path, directory, len) == 0 && (path[len] == 0 || path[len] == '/'))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A path with no links in the part of it that is there. Return 0, or -1 with errno
+ ***************************************************************************/
+PRIVATE int real_place(const char *path, char *place, size_t size)
+{
+    char nearest[PATH_MAX];
+    char real_nearest[PATH_MAX];
+    struct stat st;
+    if(nearest_directory(path, nearest, sizeof(nearest), &st) < 0 || !realpath(nearest, real_nearest)) {
+        return -1;
+    }
+    const char *rest = path + strlen(nearest);
+    return tr2_join_path(place, size, real_nearest, rest[0] == '/'? rest + 1: rest);
+}
+
+/***************************************************************************
+ *  Is one of the two places the other one, or inside it?
+ ***************************************************************************/
+PRIVATE BOOL are_together(const char *path, const char *other)
+{
+    char place[PATH_MAX];
+    char other_place[PATH_MAX];
+    if(is_same_or_inside(path, other) || is_same_or_inside(other, path)) {
+        return TRUE;
+    }
+    return (real_place(path, place, sizeof(place)) == 0 && real_place(other, other_place, sizeof(other_place)) == 0 &&
+        (is_same_or_inside(place, other_place) || is_same_or_inside(other_place, place)))? TRUE: FALSE;
 }
 
 /***************************************************************************
@@ -266,7 +330,7 @@ PRIVATE int look_at_row(const char *node_directory, json_t *jn_replicas, int idx
     }
     for(int i = 0; i < idx; i++) {
         const char *other = text_of(json_array_get(jn_replicas, (size_t)i), "promoted_path");
-        if(other[0] && (is_same_or_inside(to, other) || is_same_or_inside(other, to))) {
+        if(other[0] && are_together(to, other)) {
             return say_why(why, "another replica goes to the same directory", other, 0);
         }
     }
@@ -307,11 +371,23 @@ PRIVATE int look_at_row(const char *node_directory, json_t *jn_replicas, int idx
 PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas)
 {
     int bad = 0;
+    BOOL all_moved;
+    char path[PATH_MAX];
+    int other = find_promotion(node_directory, path, sizeof(path), &all_moved);
+    int err = errno;
     int idx; json_t *jn_row;
     json_array_foreach(jn_replicas, idx, jn_row) {
         char why[TR2_SHIP_WHY_SIZE] = "";
-        if(!text_of(jn_row, "cause")[0] && look_at_row(node_directory, jn_replicas, idx, why) < 0) {
-            json_object_set_new(jn_row, "cause", json_string(why));
+        if(!text_of(jn_row, "cause")[0]) {
+            if(other != 0) {
+                say_why(why, other > 0? "another promotion of replicas of its node did not end":
+                    "nobody can see if another promotion of its node did not end", path, other > 0? 0: err);
+            } else {
+                look_at_row(node_directory, jn_replicas, idx, why);
+            }
+            if(why[0]) {
+                json_object_set_new(jn_row, "cause", json_string(why));
+            }
         }
         bad += text_of(jn_row, "cause")[0]? 1: 0;
     }
@@ -329,52 +405,65 @@ PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas
 
 
 /***************************************************************************
- *  All the renames, or none. Return 0, or -1 with the cause in `why`, and in `undone` if
- *  all is again as it was
+ *  Return 0, or -1 with the cause in `why`: some of them can be in their places
  ***************************************************************************/
-PRIVATE int rename_all(hgobj gobj, json_t *jn_replicas, char *why, BOOL *undone)
+PRIVATE int move_all(json_t *jn_replicas, char *why)
 {
-    int n = (int)json_array_size(jn_replicas);
-    int done = 0;
-    *undone = TRUE;
-    while(done < n) {
-        json_t *jn_row = json_array_get(jn_replicas, (size_t)done);
+    int idx; json_t *jn_row;
+    json_array_foreach(jn_replicas, idx, jn_row) {
         const char *from = text_of(jn_row, "path");
         const char *to = text_of(jn_row, "promoted_path");
         char parent[PATH_MAX];
-        struct stat st;
-        BOOL has_from = lstat(from, &st) == 0? TRUE: FALSE;
-        BOOL has_to = lstat(to, &st) == 0? TRUE: FALSE;
+        int has_from = is_there(from);
+        int has_to = has_from < 0? -1: is_there(to);
+        if(has_to < 0) {
+            return say_why(why, "nobody can see where it is", has_from < 0? from: to, errno);
+        }
         if(has_from == has_to) {
-            say_why(why, has_to? "there is something in the directory where it goes": "its files are not there",
+            return say_why(why, has_to? "there is something in the directory where it goes": "its files are not there",
                 has_to? to: from, 0);
-            break;
         }
-        if(has_from) {
-            if(parent_of(to, parent, sizeof(parent)) < 0 || make_directory(parent) < 0) {
-                say_why(why, "the directory where it goes cannot be made", to, errno);
-                break;
-            }
-            if(rename_for_ever(from, to) < 0) {
-                say_why(why, "it cannot be moved to its place", to, errno);
-                done++;     // the rename can be done, and only its fsync() failed
-                break;
-            }
-        }
-        done++;
-        if(done == n) {
-            return 0;
-        }
-    }
-    while(done > 0) {
-        json_t *jn_row = json_array_get(jn_replicas, (size_t)--done);
-        const char *from = text_of(jn_row, "path");
-        const char *to = text_of(jn_row, "promoted_path");
-        struct stat st;
-        if(lstat(from, &st) == 0) {
+        if(has_to) {
             continue;
         }
-        if(rename_for_ever(to, from) < 0) {
+        if(parent_of(to, parent, sizeof(parent)) < 0 || make_directory(parent) < 0) {
+            return say_why(why, "the directory where it goes cannot be made", to, errno);
+        }
+        if(rename_for_ever(from, to) < 0) {
+            return say_why(why, "it cannot be moved to its place", to, errno);
+        }
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  All of them, also the ones that an older try left in their places. Return FALSE
+ *  (logged): one of them cannot go back
+ ***************************************************************************/
+PRIVATE BOOL move_all_back(hgobj gobj, json_t *jn_replicas)
+{
+    BOOL all = TRUE;
+    for(size_t i = json_array_size(jn_replicas); i > 0; i--) {
+        json_t *jn_row = json_array_get(jn_replicas, i - 1);
+        const char *from = text_of(jn_row, "path");
+        const char *to = text_of(jn_row, "promoted_path");
+        int has_from = is_there(from);
+        int has_to = has_from == 0? is_there(to): 0;
+        if(has_from == 1) {
+            continue;
+        }
+        if(has_from == 0 && has_to == 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "The files of a replica are not in its place, nor where it goes: somebody took them",
+                "replica",      "%s", from,
+                "promoted_path","%s", to,
+                NULL
+            );
+            continue;   // nothing of it can go back, and the other ones do not wait for it
+        }
+        if(has_from < 0 || has_to < 0 || rename_for_ever(to, from) < 0) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
@@ -385,10 +474,33 @@ PRIVATE int rename_all(hgobj gobj, json_t *jn_replicas, char *why, BOOL *undone)
                 "serrno",       "%s", strerror(errno),
                 NULL
             );
-            *undone = FALSE;
+            all = FALSE;
         }
     }
-    return -1;
+    return all;
+}
+
+/***************************************************************************
+ *  All of them are in their places: from now nobody moves them back, because their yuno
+ *  can be using them. Return 0, or -1 with errno
+ ***************************************************************************/
+PRIVATE int say_all_moved(const char *node_directory)
+{
+    char from[PATH_MAX];
+    char to[PATH_MAX];
+    if(tr2_join_path(from, sizeof(from), node_directory, PROMOTION_FILE) < 0 ||
+            tr2_join_path(to, sizeof(to), node_directory, PROMOTION_MOVED_FILE) < 0) {
+        return -1;
+    }
+    if(rename_for_ever(from, to) < 0) {
+        int err = errno;
+        if(is_there(to) != 1) {
+            errno = err;
+            return -1;
+        }
+        // only its fsync() failed: with the other name, the next start finds all of them in their places too
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -446,7 +558,7 @@ PRIVATE void retire_the_rest(hgobj gobj, const char *node_directory, const char 
  ***************************************************************************/
 PRIVATE int forget_promotion(hgobj gobj, const char *node_directory, json_t *jn_replicas)
 {
-    const char *files[] = {PROMOTION_FILE, PROMOTION_NEW_FILE};
+    const char *files[] = {PROMOTION_FILE, PROMOTION_MOVED_FILE, PROMOTION_NEW_FILE};
     char path[PATH_MAX];
     for(size_t i = 0; i < ARRAY_SIZE(files); i++) {
         struct stat st;
@@ -465,7 +577,7 @@ PRIVATE int forget_promotion(hgobj gobj, const char *node_directory, json_t *jn_
                 "serrno",       "%s", strerror(errno),
                 NULL
             );
-            if(i == 0) {
+            if(strcmp(files[i], PROMOTION_NEW_FILE) != 0) {
                 return -1;
             }
         }
@@ -481,8 +593,8 @@ PRIVATE int forget_promotion(hgobj gobj, const char *node_directory, json_t *jn_
 }
 
 /***************************************************************************
- *  With .promotion.json in the disk. The stores in their places and a mark that cannot be
- *  made is PROMOTION_NO_MARK (logged). The other ones have the cause in `why`
+ *  With its list in the disk. The stores in their places and a mark that cannot be made
+ *  is PROMOTION_NO_MARK (logged). The other ones have the cause in `why`
  ***************************************************************************/
 typedef enum {
     PROMOTION_DONE = 0,
@@ -491,24 +603,27 @@ typedef enum {
     PROMOTION_NO_MARK
 } promotion_t;
 
-PRIVATE promotion_t do_promotion(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)
+PRIVATE promotion_t do_promotion(
+    hgobj gobj,
+    const char *node_directory,
+    json_t *jn_replicas,
+    BOOL all_moved,
+    char *why
+)
 {
-    BOOL undone;
-    BOOL has_mark = FALSE;      // made after the last rename: a store can be anywhere now
-    int idx; json_t *jn_row;
-    json_array_foreach(jn_replicas, idx, jn_row) {
-        char path[PATH_MAX];
-        struct stat st;
-        if(file_of(path, sizeof(path), node_directory, text_of(jn_row, "name"), PROMOTED_FILE) == 0 &&
-                lstat(path, &st) == 0) {
-            has_mark = TRUE;
+    if(!all_moved) {
+        int ret = move_all(jn_replicas, why);
+        if(ret == 0 && say_all_moved(node_directory) < 0) {
+            ret = say_why(why, "it cannot be written that they are in their places", node_directory, errno);
         }
-    }
-    if(!has_mark && rename_all(gobj, jn_replicas, why, &undone) < 0) {
-        return (undone && forget_promotion(gobj, node_directory, jn_replicas) == 0)? PROMOTION_UNDONE: PROMOTION_CUT;
+        if(ret < 0) {
+            return (move_all_back(gobj, jn_replicas) && forget_promotion(gobj, node_directory, jn_replicas) == 0)?
+                PROMOTION_UNDONE: PROMOTION_CUT;
+        }
     }
 
     int failed = 0;
+    int idx; json_t *jn_row;
     json_array_foreach(jn_replicas, idx, jn_row) {
         const char *name = text_of(jn_row, "name");
         char from[PATH_MAX];
@@ -557,7 +672,6 @@ PRIVATE promotion_t do_promotion(hgobj gobj, const char *node_directory, json_t 
  ***************************************************************************/
 PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)
 {
-    static const char *no_promotion = "The replicas are not promoted: nothing changed";
     char path[PATH_MAX];
     char new_path[PATH_MAX];
     int idx; json_t *jn_row;
@@ -569,7 +683,7 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
                 break;
             }
         }
-        log_failed(gobj, no_promotion, node_directory, why);
+        log_failed(gobj, NO_PROMOTION, node_directory, why);
         return -1;
     }
 
@@ -613,13 +727,13 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
     }
     JSON_DECREF(jn_promotion)
     if(ret == 0) {
-        promotion = do_promotion(gobj, node_directory, jn_renames, why);
+        promotion = do_promotion(gobj, node_directory, jn_renames, FALSE, why);
     } else if(forget_promotion(gobj, node_directory, jn_renames) < 0) {
         promotion = PROMOTION_CUT;
     }
     JSON_DECREF(jn_renames)
     if(promotion == PROMOTION_UNDONE) {
-        log_failed(gobj, no_promotion, node_directory, why);
+        log_failed(gobj, NO_PROMOTION, node_directory, why);
     } else if(promotion == PROMOTION_CUT) {
         char cause[TR2_SHIP_WHY_SIZE];
         snprintf(cause, sizeof(cause), "%s", why);
@@ -632,44 +746,52 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
 /***************************************************************************
  *  See the header
  ***************************************************************************/
-PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)
+PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory, json_t *jn_names, char *why)
 {
     char path[PATH_MAX];
-    char why[TR2_SHIP_WHY_SIZE] = "";
-    struct stat st;
-    if(tr2_join_path(path, sizeof(path), node_directory, PROMOTION_FILE) < 0) {
+    BOOL all_moved = FALSE;
+    promotion_t promotion = PROMOTION_CUT;
+    json_t *jn_promotion = NULL;
+    why[0] = 0;
+    int there = find_promotion(node_directory, path, sizeof(path), &all_moved);
+    if(there == 0) {
         return 0;
     }
-    if(lstat(path, &st) < 0) {
-        if(errno == ENOENT || errno == ENOTDIR) {
-            return 0;
-        }
+    if(there < 0) {
         say_why(why, "nobody can see if there is a list of renames", path, errno);
-        log_failed(gobj, "A promotion that a stop cut cannot go on", node_directory, why);
-        return -1;
+    } else {
+        jn_promotion = tr2_read_json_file(path);
+        if(!jn_promotion && errno != EBADMSG) {
+            say_why(why, "the list of its renames cannot be read", path, errno);
+        }
     }
-    json_t *jn_promotion = tr2_read_json_file(path);
     json_t *jn_renames = json_object_get(jn_promotion, "replicas");
-    int ret = json_array_size(jn_renames) > 0? 0: say_why(why, "the list of its renames is damaged", path, 0);
+    BOOL good = json_array_size(jn_renames) > 0? TRUE: FALSE;
     int idx; json_t *jn_row;
     json_array_foreach(jn_renames, idx, jn_row) {
-        if(ret == 0 && (!tr2_is_plain_name(text_of(jn_row, "name")) || text_of(jn_row, "path")[0] != '/' ||
-                text_of(jn_row, "promoted_path")[0] != '/')) {
-            ret = say_why(why, "the list of its renames is damaged", path, 0);
+        if(!tr2_is_plain_name(text_of(jn_row, "name")) || text_of(jn_row, "path")[0] != '/' ||
+                text_of(jn_row, "promoted_path")[0] != '/') {
+            good = FALSE;
         }
     }
-    if(ret == 0) {
-        promotion_t promotion = do_promotion(gobj, node_directory, jn_renames, why);
-        if(promotion == PROMOTION_NO_MARK) {
-            say_why(why, "the mark of a promoted replica cannot be made", node_directory, 0);
+    if(good) {
+        json_array_foreach(jn_renames, idx, jn_row) {
+            json_array_append(jn_names, json_object_get(jn_row, "name"));
         }
-        ret = promotion == PROMOTION_DONE? 0: -1;
+        promotion = do_promotion(gobj, node_directory, jn_renames, all_moved, why);
+        if(promotion == PROMOTION_NO_MARK) {
+            say_why(why, "the stores are in their places, but the mark of a promoted replica cannot be made", node_directory, 0);
+        }
+    } else if(!why[0]) {
+        say_why(why, "the list of its renames is damaged", path, 0);
     }
     JSON_DECREF(jn_promotion)
-    if(ret < 0) {
-        log_failed(gobj, "A promotion that a stop cut cannot go on", node_directory, why);
+    if(promotion == PROMOTION_DONE) {
+        return 1;
     }
-    return ret < 0? -1: 1;
+    log_failed(gobj, promotion == PROMOTION_UNDONE? NO_PROMOTION: "A promotion that a stop cut cannot go on",
+        node_directory, why);
+    return promotion == PROMOTION_UNDONE? 0: -1;
 }
 
 /***************************************************************************
@@ -678,9 +800,10 @@ PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)
 PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name)
 {
     char path[PATH_MAX];
-    struct stat st;
-    if(!tr2_is_plain_name(name) || file_of(path, sizeof(path), node_directory, name, PROMOTED_FILE) < 0 ||
-            lstat(path, &st) < 0) {
+    int there = (!tr2_is_plain_name(name) || file_of(path, sizeof(path), node_directory, name, PROMOTED_FILE) < 0)? 0:
+        is_there(path);
+    if(there <= 0) {
+        errno = there < 0? errno: 0;
         return NULL;
     }
     json_t *jn_promoted = tr2_read_json_file(path);
@@ -695,9 +818,14 @@ PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char
     char from[PATH_MAX];
     char to[PATH_MAX];
     char old[NAME_MAX];
+    BOOL all_moved;
     snprintf(old, sizeof(old), OLD_PREFIX "%llu-%d",
         (unsigned long long)time_in_milliseconds_monotonic(), (int)getpid());
-    if(!tr2_is_plain_name(name) || tr2_join_path(from, sizeof(from), node_directory, name) < 0 ||
+    int promotion = find_promotion(node_directory, from, sizeof(from), &all_moved);
+    if(promotion > 0) {
+        errno = EBUSY;      // its mark can be the next step of that promotion
+    }
+    if(promotion != 0 || !tr2_is_plain_name(name) || tr2_join_path(from, sizeof(from), node_directory, name) < 0 ||
             tr2_join_path(to, sizeof(to), node_directory, old) < 0 || rename_for_ever(from, to) < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

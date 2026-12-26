@@ -221,13 +221,14 @@ foreach(test ${SRCS})
     endif()
     if(test STREQUAL "test_store_replica")
         # As in test_store_journal: slices of one unit, and the controls. The
-        # power cuts of the test look at what goes to the disk in __wrap_syncfs()
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs,--wrap=statvfs,--wrap=tr2_journal_note_changed,--wrap=tr2_journal_note_replaced,--wrap=tr2_journal_note_renamed,--wrap=tr2_journal_note_opened")
+        # power cuts of the test look at what goes to the disk in __wrap_syncfs().
+        # __wrap_fopen() writes in the journal between two reads of the sender
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=fopen,--wrap=syncfs,--wrap=statvfs,--wrap=tr2_journal_note_changed,--wrap=tr2_journal_note_replaced,--wrap=tr2_journal_note_renamed,--wrap=tr2_journal_note_opened")
     endif()
     if(test STREQUAL "test_replica_promotion")
         # The test copies its directory before each call that changes the disk, and
-        # makes each one fail
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=rename,--wrap=unlink,--wrap=fsync,--wrap=mkdir")
+        # makes each one fail. __wrap_lstat() is a disk that cannot be looked at
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=rename,--wrap=unlink,--wrap=fsync,--wrap=mkdir,--wrap=lstat")
     endif()
     if(test STREQUAL "test_ship_copy")
         # The test has slices of one unit in its own __wrap_test_msectimer(), a
