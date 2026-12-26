@@ -15,9 +15,9 @@
     "dependencies": {
         "@antv/g6": "^5.1.1",
         "@yuneta/gobj-js": "^7.36.0",
-        "@yuneta/gobj-ui": "^7.36.0",
+        "@yuneta/gobj-ui": "^7.42.0",
         "bulma": "^1.0.4",
-        "i18next": "^27.2.16",
+        "i18next": "^27.2.17",
         "maplibre-gl": "^6.23.1",
         "tabulator-tables": "^6.7.1",
         "tom-select": "^2.7.0",
@@ -26,6 +26,6 @@
     },
     "devDependencies": {
         "acorn": "^8.19.2",
-        "vite": "^8.4.5"
+        "vite": "^8.4.6"
     }
 }

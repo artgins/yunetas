@@ -1,6 +1,22 @@
 # **Changelog**
 
-## Unreleased
+## v7.42.0 (2026-12-26)
+
+A second machine can keep a live replica of a store, one or two seconds behind the first one, and
+take its place.
+
+### Before you use it
+
+- **What is new is off by default.** A store has a replica when three things are configured: its `journal_directory`, the
+  service `C_REPLICA_SENDER` of the `archive_sender` of its node, and the `replicas_directory` of the keeper.
+- **The two sides must have this release**, and so must the yuno that owns the store. Update the keeper first.
+- **A replica is not a copy.** It does what the store does, also a delete by mistake. Keep the daily copies too.
+- **The keys of an encrypted store do not go with its replica.** Keep the files of keys in another place: a replica with
+  no keys cannot be read.
+- **Before you need it, run `promote-replica` with `dry=1`** in the second machine. It says if the replicas can take the place of their
+  stores, and changes nothing.
+- **To promote, stop the yuno in the first machine**, if that machine still works. The README of `archive_keeper` has the steps, and
+  the way back to the first machine.
 
 ### Added
 
@@ -75,6 +91,8 @@
   With no trace it read nothing.
 - **`archive_keeper` with two paths of one directory that was not there yet** did not see that they were the same one, and mixed the batches
   and the copies. It makes the directories first, and then compares them.
+- **gobj-ui 7.42.0**: in a table with rows of several heights, the lines between the rows of another page, or of a
+  filter, were broken. `gui_agent` 1.8.9 and `gui_treedb` 1.6.5 have it.
 
 ## v7.41.0 (2026-12-26)
 
