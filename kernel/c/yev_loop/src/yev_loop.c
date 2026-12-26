@@ -431,7 +431,11 @@ retry:
     if (err < 0) {
         GBMEM_FREE(yev_loop)
         const char *hint = "";
-        if(err == -ENOMEM) {
+        if(err == -ENOMEM && strcmp(memlock_limit, "unlimited") == 0) {
+            hint = "memlock has no limit, so the kernel found no block of contiguous "
+                "memory for the rings: its memory is fragmented (see /proc/buddyinfo). "
+                "Lower the yuno's 'io_uring_entries' attr, or free memory in the machine";
+        } else if(err == -ENOMEM) {
             hint = "RLIMIT_MEMLOCK exhausted (check 'ulimit -l'): it is charged "
                 "per user and shared by every yuno. Raise memlock in "
                 "/etc/security/limits.d/99-yuneta-core.conf, or lower the yuno's "
@@ -3919,7 +3923,18 @@ PUBLIC yev_event_h yev_create_accept_event( // create the socket listening in ye
 
 #ifdef __linux__
     int somaxconn = get_net_core_somaxconn();
-    if(somaxconn < backlog) {
+    if(somaxconn < 0) {
+        /*
+         *  An older kernel (6.1, RHEL 9) does not show it in a network namespace of a user
+         */
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read net.core.somaxconn: nobody knows if it is enough for the backlog",
+            "backlog",      "%d", backlog,
+            NULL
+        );
+    } else if(somaxconn < backlog) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,

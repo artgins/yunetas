@@ -36,7 +36,8 @@ function(yuneta_commit_of directory out_commit out_dirty)
     endif()
 
     execute_process(
-        COMMAND ${YUNETA_GIT} -C "${directory}" rev-parse HEAD
+        COMMAND ${CMAKE_COMMAND} -E env LC_ALL=C     # its error is read below
+            ${YUNETA_GIT} -C "${directory}" rev-parse HEAD
         OUTPUT_VARIABLE _commit
         ERROR_VARIABLE _error
         RESULT_VARIABLE _rc
