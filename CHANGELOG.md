@@ -1,6 +1,6 @@
 # **Changelog**
 
-## Unreleased
+## v7.42.1 (2026-12-26)
 
 What the test suite of 7.42.0 found in three nodes with older kernels (Debian 12, Debian 13 and Rocky 9).
 
