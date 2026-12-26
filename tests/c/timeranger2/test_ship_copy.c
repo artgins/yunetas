@@ -1893,6 +1893,7 @@ PRIVATE int test_check(void)
  ***************************************************************************/
 int main(int argc, char *argv[])
 {
+    setenv("LC_ALL", "C", 1);       // the order of `ls` and of `sort`
     sys_malloc_fn_t malloc_func;
     sys_free_fn_t free_func;
     gbmem_get_json_allocators(&malloc_func, &free_func);

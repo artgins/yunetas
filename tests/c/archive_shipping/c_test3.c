@@ -778,7 +778,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 "3. another version of a directory that is the same");
             compare(gobj);
 
-            check(in_base(gobj, "printf X | dd of=kept/test_node/files/%s/store/a/b/same conv=notrunc 2>/dev/null",
+            check(in_base(gobj, "printf XXXXXXXX | dd of=kept/test_node/files/%s/store/a/b/same conv=notrunc 2>/dev/null",
                 priv->files_before), "4. the damage");
             command_ok(priv->keeper, "check-copy", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "files"));
             next_step(gobj);
