@@ -1,6 +1,7 @@
 # Design: a live replica of a store, in another machine
 
-Status: **IN PROGRESS** (2026-12-26). The journal of §4 is made. The rest is a design. It answers the entry
+Status: **IN PROGRESS** (2026-12-26). The journal (§4), the two sides and their gclasses (§5 to §7.3), the lists and the alerts (§9)
+are made. The check (§7.4) and the promotion (§8) are a design. It answers the entry
 *"A replica that is live, in another machine"* of `TODO.md` §5. The copy of a store
 (`DESIGN-store-copy.md`) stays as it is, and a replica does not replace it (§2).
 
@@ -390,7 +391,7 @@ dead, and both write. It is not done.
 | `check`, `checked_t`, `different_files`, `different` | The last comparison of its bytes with the ones of the store (§7.4) |
 | `path`, `promoted_path` | The directory of the replica, and the one of its promotion |
 | `encrypted`, `min_read_version` | As in the manifest of a copy |
-| `expected`, `late` | It is in `expected_replicas`, and it is later than its time |
+| `expected_seconds`, `late` | Its seconds in `expected_replicas`, and if `behind_s` is more than them |
 | `undone_files`, `undone_bytes`, `undone_t` | The last time that a power cut left the store shorter than its replica, and the replica took it back (§7.2) |
 | `cause` | Why it is not `following` |
 
@@ -398,10 +399,10 @@ dead, and both write. It is not done.
 
 | Field | |
 |---|---|
-| `name`, `origin` | |
+| `name`, `journal`, `origin` | |
 | `state` | `following`, `base`, `waiting` (for the link), `failed`, `promoted` or `no-journal` |
-| `round`, `t` | The last one that the journal has |
-| `stored_round`, `stored_t` | The last one that the keeper has |
+| `epoch`, `round`, `t` | The last one that the sender read in the journal |
+| `stored_epoch`, `stored_round`, `stored_t` | The last one that the keeper has |
 | `files_left`, `bytes_left` | Between the two |
 | `since_t`, `cause` | Since when it is behind, and why |
 
@@ -413,9 +414,9 @@ have neither a copy nor a replica.
 | `journal_failed` | the yuno of the store | The journal cannot be written |
 | `replica_behind` | the sender | The keeper does not have the rounds of the last `replica_alert_after` seconds (600) |
 | `replica_promoted` | the sender | The keeper has promoted that store |
-| `replica_late` | the keeper | A replica of `expected_replicas` had no news of its node for its seconds |
+| `replica_late` | the keeper | The `behind_s` of a replica of `expected_replicas` is more than its seconds, or it never came |
 | `replica_differs` | the keeper | The check found a file with other bytes (§7.4) |
-| `replica_failed` | the keeper | A round does not match and the base does not repair it, or its disk is full |
+| `replica_failed` | the keeper | It is not good for 5 minutes: a round does not match and the base does not repair it, or its disk is full |
 
 ## 10. Configuration
 

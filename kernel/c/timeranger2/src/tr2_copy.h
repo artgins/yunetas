@@ -89,7 +89,8 @@ PUBLIC void tr2_copy_store_closed(json_t *tranger);
 
 /*
  *  Is `directory` the tree of a copy? Its files are the ones of the store
- *  that it came from: a master that opens it writes in that store.
+ *  that it came from: a master that opens it writes in that store. The tree of
+ *  a live replica is one too, with the list and the manifest of its base.
  */
 PUBLIC BOOL tr2_is_copy_tree(const char *directory);
 

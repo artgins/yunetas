@@ -182,7 +182,7 @@ PRIVATE int test_quiet_store(void)
     char path[PATH_MAX];
     set_expected_results("1. a store that nobody writes",
         json_pack("[{s:s}]",
-            "msg", "Cannot startup TimeRanger as master in the copy of a store, its files are the ones of that store: restore the copy"
+            "msg", "Cannot startup TimeRanger as master in the copy or in the replica of a store: restore the copy, or promote the replica"
         ), NULL, NULL, 1
     );
     json_t *tranger = fill_store(FALSE, TRUE);

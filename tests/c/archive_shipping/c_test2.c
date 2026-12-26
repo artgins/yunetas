@@ -545,14 +545,20 @@ PRIVATE void send_scenario(hgobj gobj)
 
         case 5:
             /*
-             *  Before it, a copy of a store: this keeper has no copies_directory
+             *  Before it, a copy of a store and a live replica: this keeper has no
+             *  copies_directory and no replicas_directory
              */
-            priv->jn_expected = json_pack("[{s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            priv->jn_expected = json_pack("[{s:s, s:s}, {s:s, s:s, s:s, s:i}, {s:s}, {s:s}, {s:s}, {s:s}]",
                 "cmd", "copy-refused", "msg", "this keeper takes no copies, it has no copies_directory",
+                "cmd", "replica-refused", "msg", "this keeper takes no replicas, it has no replicas_directory",
+                "replica", "db", "try", 5,
                 "cmd", "begin-ack", "cmd", "data-ack", "cmd", "data-ack", "cmd", "stored"
             );
             send_frame(gobj, json_pack("{s:s, s:s, s:s}",
                 "cmd", "copy-begin", "node", NODE_NAME, "copy", "db/1798000000"
+            ), NULL);
+            send_frame(gobj, json_pack("{s:s, s:s, s:s, s:i}",
+                "cmd", "replica-begin", "node", NODE_NAME, "replica", "db", "try", 5
             ), NULL);
             send_batch(gobj, "key5", "hello", json_pack("[s, s]", sha_hello, sha_manifest));
             break;

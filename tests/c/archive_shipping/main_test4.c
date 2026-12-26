@@ -158,7 +158,7 @@ static int register_yuno_and_more(void)
         "msg", "A directory of the configuration is not good: it is NOT sent",
         "msg", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",     // files
         "msg", "The name of a store is not good for the keeper: its copies are NOT sent",
-        "msg", "backup_directory and copies_directory must be two directories: NOTHING received",
+        "msg", "The directories of the batches, of the copies and of the replicas must be different ones: NOTHING received",
         "msg", "copies_directory must be an absolute path: NO copy is kept",
         "msg", "Copy refused",     // the keeper is not playing
         "msg", "Copy refused",     // its name is not <name>/<copy_id>

@@ -223,7 +223,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Batch refused",     // 1: the sha256 of other bytes
@@ -231,7 +231,8 @@ static int register_yuno_and_more(void)
         "msg", "Batch refused",     // 3: a sha256 not lowercase hex
         "msg", "Batch refused",     // 4: data out of the order of the files (its echo: not again)
         "msg", "Batch refused",     // 4: a begin with an empty batch
-        "msg", "A node sends a copy, and this keeper has no copies_directory",     // 5
+        "msg", "A node sends what this keeper does not take",     // 5: a copy
+        "msg", "A node sends what this keeper does not take",     // 5: a replica
         "msg", "A batch of this name is here with other content: kept as it is, nothing overwritten",
         "msg", "Batch refused",     // 7
         "msg", "Batch refused",     // 9: in flight on the other link

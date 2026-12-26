@@ -5,7 +5,8 @@
 transport. It runs on the backup machine. Each channel is one sender, and each
 sender has at most one batch in flight. The README of archive_sender describes
 the frames. With SDK 7.41.0 and later, it also keeps the copies of the stores of
-other nodes: see [The copies of the stores](#archive-keeper-copies) below.
+other nodes: see [The copies of the stores](#archive-keeper-copies) below. With SDK 7.42.0 and later, it
+also keeps [live replicas](#archive-keeper-replicas) of them, that are some seconds behind.
 
 To run it, give it a `backup_directory`, the `allowed_nodes`, and a TLS
 listener that asks the senders for a certificate of the CA of the nodes. The
@@ -113,6 +114,7 @@ A frame whose header is not a json object drops the channel.
 |---|---|---|
 | `backup_directory` | — | Absolute. Created if it is not there. Empty, with a `copies_directory`: the keeper takes no batch |
 | `copies_directory` | — | Absolute. Where the [copies of the stores](#archive-keeper-copies) go. Empty: the keeper takes no copy |
+| `replicas_directory` | — | Absolute. Where the [live replicas](#archive-keeper-replicas) go. Empty: the keeper takes no replica |
 | `allowed_nodes` | `[]` | The node names whose batches the keeper takes. `["*"]` takes any node. Required: if it is empty, the yuno does not start (ERROR) |
 | `input_service` | `__input_side__` | The `C_IOGATE` whose channels are the senders |
 | `max_files` | 100000 | The most files that a batch can declare. The first archive of an hourly topic holds two files per hour (`.json` and `.md2`): 100000 is more than five years. Each file in flight costs the keeper some hundreds of bytes of memory |
@@ -379,6 +381,93 @@ it, and put its path in `keys_file`.
 `stale_session_timeout` applies to the copies too. If two channels bring the same source,
 the keeper refuses the second one, unless the first one sent nothing for that time.
 
+(archive-keeper-replicas)=
+## The live replicas
+
+A `C_REPLICA_SENDER` of another node (see the README of archive_sender) sends what changes in its stores, each
+second. The keeper makes the same changes in a second store. It does it when it has a `replicas_directory`
+(7.42.0+). The port, the certificates and `allowed_nodes` are the ones of the batches and of the copies.
+
+```json
+{
+    "global": {
+        "archive_keeper.replicas_directory": "/yuneta/store/replicas",
+        "archive_keeper.allowed_nodes": ["node-b"],
+        "archive_keeper.expected_replicas": {
+            "node-b": {"treedb_myapp": 600, "tr_readings": 600}
+        }
+    }
+}
+```
+
+`replicas_directory` must not be the directory of the batches or of the copies.
+
+### Where the replicas go
+
+```
+<replicas_directory>/<node>/<name>/
+    store.json          the store that this is the replica of
+    replica.json        which tree is the replica, and its instant
+    tree-1/store/       the replica
+    log/                the changes that arrived and are not in the tree yet
+    .part-<epoch>/      the files of a new base, until all of them are here
+```
+
+- The changes go first to the log, with one `fsync()`, and only then the keeper says that it has them. Some seconds later they
+  go to the tree. After a power cut the keeper applies the log again, so the replica is always one instant of the store.
+- **Never write in the tree of a replica.** The keeper compares the size of each file before it writes there. If the
+  file is not the one that the store had, the keeper has an ERROR and asks for all the files that are different.
+- **Do not open the tree of a replica as a master.** The SDK refuses it.
+- While a new base arrives, the replica of before stays. The two share the files that are the same.
+- A node can have `max_sources_per_node` replicas here, and each base must leave `min_free_percent` of the disk free.
+- If two channels bring the same replica, the keeper refuses the second one, unless the first one sent nothing
+  for `stale_session_timeout`. A second machine that says the name of a node that is connected is always refused.
+
+### `list-replicas`
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-replicas'
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-replicas replica_node=node-b'
+```
+
+It gives one row for each replica, and one row for each one of `expected_replicas` that never came:
+
+| Field | |
+|---|---|
+| `node`, `node_uuid` | The node, and its uuid |
+| `name`, `origin` | The database (with its prefix, if the sender has one), and the directory of the store in its node |
+| `state` | `following`: it has the changes as they come. `base`: its files are on their way. `no-link`: its node is not connected. `failed`: see `cause`. `missing`: it is expected and it never came |
+| `behind_s` | **The seconds of writes that can be missing, at most.** 0: it has all that the store wrote |
+| `t` | The instant that the replica has. A store that nobody writes has an old `t`, and 0 in `behind_s` |
+| `seen_t` | When the node was last connected. Now, if it is |
+| `epoch`, `round` | The last changes that it has |
+| `files_left`, `bytes_left` | With `base`: what is not here yet |
+| `path` | The directory of the replica |
+| `encrypted`, `min_read_version` | The store has encrypted records, and the oldest SDK that can read it |
+| `expected_seconds`, `late` | The seconds of `expected_replicas`, and if `behind_s` is more than them |
+| `cause` | Why it is not `following` |
+
+With `enable_command_authz` in the yuno, the command needs the permission `__execute_command__`.
+
+### The alerts of the replicas
+
+| `why` | `id` | The alert |
+|---|---|---|
+| `replica_late` | `<node>/<name>` | `behind_s` is more than the seconds of `expected_replicas`, or the replica never came. If the machine of the node dies, only the keeper can say it |
+| `replica_failed` | `<node>/<name>` | The replica is not good for 5 minutes: its disk cannot be written, or a new base did not repair it. The text has the cause |
+
+A replica that cannot be written is closed, and the keeper opens it again after one minute, or when its sender begins again. The time is
+two times longer after each failure, up to 10 minutes. The other ones go on.
+
+### The attributes of the replicas
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `replicas_directory` | — | Absolute. Created if it is not there. Empty: the keeper takes no replica |
+| `expected_replicas` | `{}` | `{"<node>": {"<name>": <seconds>}}`. The alert `replica_late` needs it |
+
+`min_free_percent`, `max_sources_per_node` and `stale_session_timeout` apply to the replicas too.
+
 ## Commands and stats
 
 | Command | Does |
@@ -387,17 +476,19 @@ the keeper refuses the second one, unless the first one sent nothing for that ti
 | `list-copies` | [The copies of the stores](#archive-keeper-copies) |
 | `check-copy` | Read a copy again |
 | `delete-copy` | Remove a copy |
+| `list-replicas` | [The live replicas](#archive-keeper-replicas) |
 
 Stats: `batches_stored`, `bytes_stored`, `batches_already` (offered and already
 here), `batches_refused` (batches, not frames: once per batch refused). For the
-copies: `copies_stored`, `copies_refused` and `copies_bytes_received`.
+copies: `copies_stored`, `copies_refused` and `copies_bytes_received`. For the replicas:
+`replicas_refused` and `replicas_bytes_received`.
 
 Traces: `batches` and `frames`, as in archive_sender. The trace level `copies` is of the
-gclass `C_COPY_KEEPER`.
+gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
 
 ## Tests
 
-`tests/c/archive_shipping/` has four tests:
+`tests/c/archive_shipping/` has five tests:
 
 - `test1` runs the two yunos end to end (see the README of archive_sender).
 - `test2` runs the keeper against a fake sender that writes the frames by
@@ -413,3 +504,5 @@ gclass `C_COPY_KEEPER`.
   and with frames of copies that it writes by hand.
 - `test4` runs the keeper with no link, for its limits and its alerts, and the `C_COPY_SENDER`
   with a keeper that fails.
+- `test5` runs the keeper with a `C_REPLICA_SENDER` (see the README of archive_sender),
+  and with frames of replicas that it writes by hand.

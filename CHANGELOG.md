@@ -13,14 +13,37 @@
     "journal_directory": "/yuneta/store/journals"
     ```
 
-    - It is off by default. The journal has no data, and nothing reads it yet.
+    - It is off by default. The journal has no data.
     - `journal-info` says how it goes. A journal that cannot be written raises the alert
       `journal_failed`, and the store goes on.
     - `tr2_journal.h` of timeranger2 has the functions, for a program with no `C_TRANGER`.
 - **The two sides of a live replica, with no link**: `tr2_replica.h` of timeranger2. The sender reads the
   journal of a store and gives the bytes that changed. The keeper writes them first in a log and then in a second
-  store, that is always the first one at the end of a round, also after a power cut. No yuno
-  uses them yet.
+  store, that is always the first one at the end of a round, also after a power cut.
+- **`archive_sender` and `archive_keeper` keep a live replica of a store in another machine**, one or two seconds behind
+  the first one. In the node, the new service `C_REPLICA_SENDER` finds the stores that have a `journal_directory`.
+  In the other machine, the keeper takes them when it has a `replicas_directory`:
+
+    ```json
+    {"name": "replica_sender", "gclass": "C_REPLICA_SENDER",
+     "kw": {"journal_directories": ["/yuneta/store/journals"]}}
+    ```
+    ```json
+    "archive_keeper.replicas_directory": "/yuneta/store/replicas",
+    "archive_keeper.expected_replicas": {"node-b": {"treedb_myapp": 600}}
+    ```
+
+    - `list-replicated` of the sender and `list-replicas` of the keeper say how far each replica is. Its field
+      `behind_s` is the seconds of writes that can be missing, at most.
+    - The new alerts are `replica_behind` and `replica_promoted` of the sender, and `replica_late` and `replica_failed` of the keeper.
+    - A replica does what the store does, also a delete by mistake. Keep the copies too.
+
+### Changed
+
+- The ERROR of a store that is opened as master in the tree of a copy has another text, because it is the same for a live replica:
+  *"Cannot startup TimeRanger as master in the copy or in the replica of a store: restore the copy, or promote the replica"*.
+- `archive_keeper` with two of its directories in the same place has another ERROR: *"The directories of the batches, of the
+  copies and of the replicas must be different ones: NOTHING received"*.
 
 ### Fixed
 

@@ -1321,7 +1321,7 @@ PUBLIC json_t *tranger2_startup(
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "Cannot startup TimeRanger as master in the copy of a store, its files are the ones of that store: restore the copy",
+            "msg",          "%s", "Cannot startup TimeRanger as master in the copy or in the replica of a store: restore the copy, or promote the replica",
             "path",         "%s", directory,
             NULL
         );

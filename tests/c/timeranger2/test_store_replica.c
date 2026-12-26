@@ -1645,6 +1645,54 @@ PRIVATE int test_ack(void)
     return result;
 }
 
+/***************************************************************************
+ *  Only the keeper writes in the tree of a replica, also when a crash left it with
+ *  one of its two files. A follower can read it
+ ***************************************************************************/
+PRIVATE int test_master_in_replica(void)
+{
+    static const char *commands[] = {
+        "true", "mv node/store/replica.json .", "mv replica.json node/store/ && mv node/store/store.json ."
+    };
+    #define NO_MASTER "Cannot startup TimeRanger as master in the copy or in the replica of a store: restore the copy, or promote the replica"
+    int result = 0;
+    set_expected_results("3. a master in a replica",
+        json_pack("[{s:s}, {s:s}, {s:s}]", "msg", NO_MASTER, "msg", NO_MASTER, "msg", NO_MASTER), NULL, NULL, 1);
+    world_t world = {.what = "a master in a replica", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 29;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+    char tree[PATH_MAX];
+    snprintf(tree, sizeof(tree), "%s", kw_get_str(0, jn_report, "tree", "", KW_REQUIRED));
+    JSON_DECREF(jn_report)
+    char *name = strrchr(tree, '/');
+    result += expect_int("3. the name of the tree", name && strcmp(name, "/store") == 0, TRUE);
+    if(name) {
+        *name = 0;
+        for(size_t i = 0; i < ARRAY_SIZE(commands); i++) {
+            result += expect_int("3. the files of the replica", in_root(commands[i]), 0);
+            json_t *in_replica = open_store(tree, "store", TRUE, FALSE);
+            result += expect_int("3. the tree of a replica, as master", in_replica? 1: 0, 0);
+            if(in_replica) {
+                tranger2_shutdown(in_replica);
+            }
+        }
+        result += expect_int("3. its file is there again", in_root("mv store.json node/store/"), 0);
+        json_t *in_replica = open_store(tree, "store", FALSE, FALSE);
+        result += expect_int("3. the tree of a replica, as follower", in_replica? 1: 0, 1);
+        if(in_replica) {
+            tranger2_shutdown(in_replica);
+        }
+    }
+    append(world.tranger, "tracks", "K000", DAY1);
+    to_the_end(&world, FALSE);
+    result += expect_int("3. it is good", world.broken, FALSE);
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
 PRIVATE const char *say_bytes(tr2_replica_keeper_t *keeper, json_t *jn_frame, const char *data, size_t size);
 
 /***************************************************************************
@@ -2059,6 +2107,7 @@ int main(int argc, char *argv[])
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
+        result += test_master_in_replica();
         result += test_refused();
         result += test_bad_lists();
         result += test_sender();
@@ -2071,6 +2120,7 @@ int main(int argc, char *argv[])
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
+        result += test_master_in_replica();
         result += test_refused();
         result += test_bad_lists();
         result += test_sender();

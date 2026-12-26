@@ -1,7 +1,7 @@
 # archive_shipping tests
 
 Tests the yunos `archive_sender` and `archive_keeper`, which ship the archive of
-`tranger2_archive_key_files()` to a backup, and the copies of the stores (`test3`).
+`tranger2_archive_key_files()` to a backup, the copies of the stores (`test3`), and their live replicas (`test5`).
 
 ## test1: the two yunos, end to end
 
@@ -166,10 +166,30 @@ what it gives.
 - A damaged copy that is read again is damaged until the check ends. The check of an older copy is not the one of the
   newest.
 
+## test5: the live replicas
+
+`main_test5.c` + `c_test5.c`: three stores (`C_TRANGER` with a `journal_directory`), a `C_REPLICA_SENDER` and
+an `archive_keeper` in one yuno, over `tcp://127.0.0.1:7787`. Two of the stores have the same name, in two
+directories of journals, and the second one has a prefix. The driver (`C_TEST5`) writes in the stores and
+compares each replica with its store (`diff -r`).
+
+- The first bases, with five cuts of the link while the stores write.
+- A replica that is expected and never came has the alert `replica_late`. The one of a store that writes with its sender
+  stopped has it too, when the clock of the yuno goes forward (`--wrap=time_in_seconds`).
+- The sender starts again, and the keeper starts again, while the stores write.
+- A directory of the log that cannot be written: that replica fails, the other ones go on, and it is good
+  again when the directory is.
+- A damaged file in a replica: another base brings only that file.
+- Two raw links, with frames written by hand: a node that is not allowed, names that are not good, a replica that
+  another link brings, a second machine with the name of a node that is connected, and a silent link that loses its replica.
+- A keeper written by hand (port 7910) that does not answer (`answer_timeout`), and later says that the store was promoted.
+- A bad configuration of the sender: two stores with the same name, a path that is not absolute, a name
+  that is not UTF-8, and a directory that appears later.
+
 ## Run
 
 ```bash
-ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the four tests
+ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the five tests
 ```
 
 The rsync part needs `/usr/bin/rsync` 3.2.3 or later (for `--mkpath`), and the

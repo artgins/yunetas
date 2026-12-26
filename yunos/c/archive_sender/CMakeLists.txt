@@ -54,10 +54,12 @@ SET (YUNO_SRCS
     src/main.c
     src/c_archive_sender.c
     src/c_copy_sender.c
+    src/c_replica_sender.c
 )
 SET (YUNO_HDRS
     src/c_archive_sender.h
     src/c_copy_sender.h
+    src/c_replica_sender.h
 )
 
 ##############################################

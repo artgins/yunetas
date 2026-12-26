@@ -48,8 +48,10 @@ SET (YUNO_SRCS
     c_test1.c
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 SET (YUNO_HDRS
     c_test1.h
@@ -101,6 +103,7 @@ add_yuno_executable(${binary2}
     c_test2.h
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary2} PRIVATE
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src
@@ -133,8 +136,10 @@ add_yuno_executable(${binary3}
     c_test3.h
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary3} PRIVATE
     ${YUNETAS_BASE}/yunos/c/archive_sender/src
@@ -170,8 +175,10 @@ add_yuno_executable(${binary4}
     c_test4.h
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary4} PRIVATE
     ${YUNETAS_BASE}/yunos/c/archive_sender/src
@@ -196,3 +203,42 @@ target_link_libraries(${binary4}
 # the clocks and the long waits of the two gclasses are the ones of the test, and a disk that is full
 target_link_options(${binary4} PRIVATE "-Wl,--wrap=time_in_milliseconds_monotonic,--wrap=start_msectimer,--wrap=mkdir")
 add_test("${current_directory_name}/test4" ${binary4})
+
+##############################################
+#   Binary 5: the live replicas, from replica_sender to replica_keeper
+##############################################
+set(binary5 "test_archive_shipping5")
+add_yuno_executable(${binary5}
+    main_test5.c
+    c_test5.c
+    c_test5.h
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
+)
+target_include_directories(${binary5} PRIVATE
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src
+)
+if(CONFIG_FULLY_STATIC)
+    set_target_properties(${binary5} PROPERTIES
+        LINK_SEARCH_START_STATIC TRUE
+        LINK_SEARCH_END_STATIC TRUE
+    )
+endif()
+target_link_libraries(${binary5}
+    ${MODULE_TEST}
+    ${YUNETAS_KERNEL_LIBS}
+    ${YUNETAS_EXTERNAL_LIBS}
+    ${YUNETAS_PCRE_LIBS}
+    ${JWT_LIBS}
+    ${OPENSSL_LIBS}
+    ${MBEDTLS_LIBS}
+    ${DEBUG_LIBS}
+)
+# the test moves the clock of the alerts
+target_link_options(${binary5} PRIVATE "-Wl,--wrap=time_in_seconds")
+add_test("${current_directory_name}/test5" ${binary5})

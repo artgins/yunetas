@@ -4,7 +4,9 @@
 then removes them. An archive is a directory where retention keeps the files
 that it purges. With SDK 7.41.0 and later, it also sends the copies of the
 stores of the node, and other directories, to another machine: see
-[The copies of the stores](#archive-sender-copies) below.
+[The copies of the stores](#archive-sender-copies) below. With SDK 7.42.0 and later, it also keeps a
+second store in another machine some seconds behind the first one: see
+[The live replicas](#archive-sender-replicas) below.
 
 To use it:
 
@@ -499,6 +501,128 @@ an archive wait behind it, `max_archive_bytes` removes the oldest ones.
 
 The design, with the frames, is `kernel/c/timeranger2/DESIGN-store-copy.md` §7.
 
+(archive-sender-replicas)=
+## The live replicas
+
+A replica is a second store in another machine, that follows the first one (7.42.0+). It is one or two
+seconds behind. Each round of changes that arrives is one instant of the whole store, so the replica is always
+a good store.
+
+**A replica is not a copy.** If somebody deletes a key by mistake, the replica loses it two seconds later. Keep
+the [copies](#archive-sender-copies) too.
+
+To use it:
+
+1. Give each store a `journal_directory`. Its `C_TRANGER` then writes there which files changed, each
+   second (`journal_period`). The directory must exist, and it must be out of the store:
+
+    ```json
+    "global": {
+        "tranger.journal_directory": "/yuneta/store/journals",
+        "tranger_treedb_myapp.journal_directory": "/yuneta/store/journals"
+    }
+    ```
+
+2. On the other machine, set `replicas_directory` in the `archive_keeper` (see its README).
+3. Add the services `replica_sender` and `__replica_side__` to the configuration of this yuno. The second one
+   is the same as `__copy_side__` above, with other names.
+4. Run `list-replicated` to see how far the keeper is.
+
+```json
+{
+    "name": "replica_sender",
+    "gclass": "C_REPLICA_SENDER",
+    "autostart": true,
+    "autoplay": true,
+    "kw": {
+        "node_name": "node-b",
+        "journal_directories": ["/yuneta/store/journals"]
+    }
+}
+```
+
+### How it goes
+
+- The sender finds the stores in `journal_directories`. You do not write their names in the configuration.
+- The first time, it sends all the files of the store (the base). After that, it sends only the bytes that
+  changed.
+- When the yuno of the store starts, its journal begins again with a new list of the files. The keeper
+  compares its files with the list, and asks only for the ones that are different.
+- The yuno of the store never waits. If the link is closed for a day, the sender later joins the changes of that
+  day: a file that changed 1000 times goes one time.
+- All the stores go by one link, and each one has its turn. A large base does not stop the changes of the other ones.
+- The sender remembers nothing on the disk. The keeper says what it has.
+- If the machine of the store dies, the replica does not have the writes of its last one or two seconds.
+- The files of keys of an encrypted store do not go. The replica has the records encrypted. Keep the keys in another place
+  (`export-store-key` of the agent).
+
+If you change the files of a store with a program that is not its yuno, stop the yuno first. The sender waits 60 seconds
+for the journal to explain a file that changed, and then it fails and says the name of the file.
+
+**Two stores with the same name.** The keeper has one directory for each name of a node. The second store with
+the same name has an ERROR and no replica. Give a `prefix` to one of the directories, as in the copies:
+
+```json
+"journal_directories": [
+    "/yuneta/store/journals",
+    {"path": "/disk2/journals", "prefix": "disk2"}
+]
+```
+
+The store `events` of the second directory is `disk2.events` in the keeper.
+
+### `list-replicated`
+
+```bash
+ycommand -c 'command-yuno id=<id> service=replica_sender command=list-replicated'
+```
+
+It gives one row for each store:
+
+| Field | |
+|---|---|
+| `name`, `journal`, `origin` | The name in the keeper, the directory of its journal, and the directory of the store |
+| `state` | `following`: only the changes go. `base`: all its files go. `waiting`: for the link, or for the journal. `failed`: see `cause`. `promoted`: another machine has the place of the store. `no-journal` |
+| `epoch`, `round`, `t` | The last changes that the sender read. An epoch is one list of the files, and the rounds after it |
+| `stored_epoch`, `stored_round`, `stored_t` | The last ones that the keeper has on its disk |
+| `files_left`, `bytes_left` | What is between the two |
+| `since_t` | Since when the keeper does not have all. 0: it has all |
+| `cause` | Why it does not have all |
+
+The times are seconds of UTC, and 0 is no value. `rescan` looks for new journals, and tries now the ones that failed.
+With `enable_command_authz` in the yuno, the two commands need the permission `__execute_command__`.
+
+### When something fails
+
+| Alert | It starts when |
+|---|---|
+| `replica_behind` | The keeper does not have what the store wrote in the last `replica_alert_after` seconds. Its text has the cause |
+| `replica_promoted` | The keeper says that another machine has the place of this store. What this node writes goes nowhere |
+
+The `C_TRANGER` of the store has another one, `journal_failed`, when it cannot write its journal.
+
+A replica that failed is tried again after `retry_period` seconds. The time is two times longer after each
+failure, up to 10 minutes. The other ones go on.
+
+### The attributes of `C_REPLICA_SENDER`
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `journal_directories` | `[]` | The `journal_directory` of the `C_TRANGER` of the node, absolute. Each one is a path, or `{"path", "prefix"}` |
+| `node_name` | the host name | As in `C_ARCHIVE_SENDER`: a name of the client certificate |
+| `output_service` | `__replica_side__` | The `C_IOGATE` to the keeper. It must be only for the replicas |
+| `chunk_size` | 262144 | Bytes in one frame |
+| `window` | 2097152 | Bytes sent and not yet acknowledged |
+| `round_bytes` | 67108864 | Bytes after which the changes that wait go in several parts |
+| `answer_timeout` | 1800 | Seconds that the keeper can be silent when it has to answer. 0: no limit. Writable |
+| `retry_period` | 10 | Seconds before the first new try. Writable |
+| `replica_alert_after` | 600 | Seconds before the alert `replica_behind`. 0: no alert. Writable |
+
+Its stats are `replicas`, `replicas_even` (the ones where the keeper has all), `replicas_failed` and `bytes_sent`. Its trace
+levels are `replicas` and `frames`.
+
+The design is `kernel/c/timeranger2/DESIGN-live-replica.md`.
+
 ## Tests
 
 `tests/c/archive_shipping/` runs both transports in one process: a native
@@ -529,3 +653,12 @@ directory that goes after it:
 - A bad configuration, a prefix, and two stores with the same name.
 - The alerts after a start, and a list with a time that has not come.
 - A keeper with more sources than its limit, with a clock that was wrong, and with no room.
+
+`test5` runs `C_REPLICA_SENDER` and an `archive_keeper` in one process, with three stores that write. Two of them have
+the same name, in two directories of journals. It compares the stores with `diff -r`:
+
+- The first bases, with cuts of the link.
+- The sender stops, and the keeper stops, while the stores write.
+- A replica that cannot be written, and one with damaged files.
+- The alerts of the two sides, and a sender with a bad configuration.
+- Frames written by hand, that a real sender never sends.

@@ -54,10 +54,12 @@ SET (YUNO_SRCS
     src/main.c
     src/c_archive_keeper.c
     src/c_copy_keeper.c
+    src/c_replica_keeper.c
 )
 SET (YUNO_HDRS
     src/c_archive_keeper.h
     src/c_copy_keeper.h
+    src/c_replica_keeper.h
 )
 
 ##############################################
