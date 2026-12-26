@@ -1,0 +1,634 @@
+# tr2_replica
+
+The live replica of a store in another machine (7.42.0+). The *sender* reads the
+[journal](#tranger2_open_journal) of a store, and gives what changed. The *keeper* takes it, and has a
+second store that is the first one at the end of one of its rounds.
+
+These functions have no link and no timer. Each side gives the frames that the other side takes: a
+json with `cmd`, and in some of them bytes. You need them only to write a program that sends
+or receives a replica by its own link.
+
+The keeper has a replica in `<replicas_directory>/<node>/<name>/`:
+
+| Name | Content |
+|---|---|
+| `tree-<n>/store/` | The replica |
+| `replica.json` | Which tree is the replica, and its instant |
+| `log/` | The rounds that arrived and are not in the tree yet |
+| `store.json` | The directory of the store at its node. A replica never changes its store |
+
+The design is in `kernel/c/timeranger2/DESIGN-live-replica.md`, §5 to §7. The functions are in
+`tr2_replica.h` of `kernel/c/timeranger2/src/`.
+
+(tr2_close_replica_keeper)=
+## `tr2_close_replica_keeper()`
+
+Closes the keeper of a replica. The replica stays as it is in the disk.
+
+```C
+void tr2_close_replica_keeper(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). `NULL`: nothing is done. |
+
+**Returns**
+
+Nothing.
+
+**Notes**
+
+It is good at any moment. The next [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper) goes on from what is in the disk.
+
+**Example**
+
+```C
+tr2_close_replica_keeper(priv->keeper);
+priv->keeper = NULL;
+```
+
+---
+
+(tr2_close_replica_sender)=
+## `tr2_close_replica_sender()`
+
+Closes the sender of a replica. It leaves nothing in the disk.
+
+```C
+void tr2_close_replica_sender(tr2_replica_sender_t *sender);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `sender` | `tr2_replica_sender_t *` | The sender, of [`tr2_open_replica_sender()`](#tr2_open_replica_sender). `NULL`: nothing is done. |
+
+**Returns**
+
+Nothing.
+
+**Example**
+
+```C
+tr2_close_replica_sender(priv->sender);
+priv->sender = NULL;
+```
+
+---
+
+(tr2_open_replica_keeper)=
+## `tr2_open_replica_keeper()`
+
+Opens the replica `name` of a node, new or as it was left.
+
+```C
+typedef struct {
+    yev_loop_h yev_loop;            // NULL: what goes to the disk blocks (syncfs())
+    int min_free_percent;           // of the disk, and of its inodes
+    int max_sources;                // different names that one node can bring. 0: no limit
+    json_int_t window;              // of the files of a base: bytes asked for and not received
+    json_int_t checkpoint_ms;       // the rounds of this time wait in the log, and then go to the tree
+    json_int_t checkpoint_bytes;    // or when they are these bytes
+    tr2_ship_wake_t wake;           // the disk has something: call tr2_replica_keeper_step()
+    void *user_data;
+} tr2_replica_keeper_cfg_t;
+
+tr2_replica_keeper_t *tr2_open_replica_keeper(
+    hgobj gobj,
+    const char *node_directory,
+    const char *name,
+    const tr2_replica_keeper_cfg_t *cfg,
+    char *why                       // TR2_SHIP_WHY_SIZE
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj that the logs name. |
+| `node_directory` | `const char *` | The directory of the replicas of a node: `<replicas_directory>/<node>`. |
+| `name` | `const char *` | The name of the replica, one plain name. |
+| `cfg` | `const tr2_replica_keeper_cfg_t *` | The limits, and the loop. Copied. |
+| `why` | `char *` | The cause when it returns `NULL`, a buffer of `TR2_SHIP_WHY_SIZE`. |
+
+**Returns**
+
+The keeper, or `NULL`. It is not logged: `why` has the cause.
+
+**Notes**
+
+Keep one keeper for each replica while your program runs. A link comes and goes, and the keeper stays.
+
+It makes no directory until the node sends its first frame. After the open, call
+[`tr2_replica_keeper_step()`](#tr2_replica_keeper_step): the rounds that wait in the log go to the tree with no link.
+
+A tree with no `replica.json` is good too. Its files are compared with the ones of the store, and
+only the different ones are asked for.
+
+**Example**
+
+```C
+char why[TR2_SHIP_WHY_SIZE];
+tr2_replica_keeper_cfg_t cfg = {
+    .yev_loop = yuno_event_loop(),
+    .min_free_percent = 10,
+    .max_sources = 100,
+    .window = 4*1024*1024,
+    .checkpoint_ms = 60*1000,
+    .checkpoint_bytes = 64*1024*1024,
+    .wake = disk_has_something,     // it posts an event to the gobj
+    .user_data = gobj
+};
+priv->keeper = tr2_open_replica_keeper(
+    gobj, "/yuneta/store/replicas/node-b", "tr_tracks", &cfg, why
+);
+```
+
+---
+
+(tr2_open_replica_sender)=
+## `tr2_open_replica_sender()`
+
+Opens the sender of a replica: one for each link and store.
+
+```C
+typedef struct {
+    const char *journal;        // <journal_directory>/<database>
+    const char *name;           // of the replica in its keeper, one plain name. NULL: the database
+    json_int_t window;          // bytes sent that the keeper did not take yet, 512 KB or more
+    json_int_t round_bytes;     // the rounds that wait are joined up to these bytes
+    json_int_t last_try;        // the numbers of its tries are above it. The answers to the ones of
+                                // another sender, with the same link, can still come
+} tr2_replica_sender_cfg_t;
+
+tr2_replica_sender_t *tr2_open_replica_sender(hgobj gobj, const tr2_replica_sender_cfg_t *cfg);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj that the logs name. |
+| `cfg` | `const tr2_replica_sender_cfg_t *` | The journal, and the limits. Copied. |
+
+**Returns**
+
+The sender, or `NULL` (logged) when `journal` is not an absolute path or `name` is not a plain name.
+
+**Notes**
+
+When you close a sender and open another one with the same link, give in `last_try` a number that the first one
+did not reach, for example `time_in_milliseconds_monotonic()`.
+
+A journal that is not there yet is not an error. The sender is `IDLE` until the yuno of the store makes it.
+
+**Example**
+
+```C
+tr2_replica_sender_cfg_t cfg = {
+    .journal = "/yuneta/store/journals/tr_tracks",
+    .window = 4*1024*1024,
+    .round_bytes = 64*1024*1024
+};
+priv->sender = tr2_open_replica_sender(gobj, &cfg);
+```
+
+---
+
+(tr2_replica_keeper_frame)=
+## `tr2_replica_keeper_frame()`
+
+Gives the next frame for the node.
+
+```C
+json_t *tr2_replica_keeper_frame(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+The frame, yours. `NULL`: there is none now.
+
+**Notes**
+
+Call it after each [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step) and after each [`tr2_replica_keeper_take()`](#tr2_replica_keeper_take).
+
+**Example**
+
+```C
+json_t *jn_frame;
+while((jn_frame = tr2_replica_keeper_frame(priv->keeper))) {
+    send_frame(gobj, jn_frame);
+}
+```
+
+---
+
+(tr2_replica_keeper_no_link)=
+## `tr2_replica_keeper_no_link()`
+
+Says to the keeper that the link of the node ended.
+
+```C
+void tr2_replica_keeper_no_link(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+Nothing.
+
+**Notes**
+
+A round that arrived whole stays, and goes to the tree. A part of a round is lost, and the node sends it again.
+
+**Example**
+
+```C
+tr2_replica_keeper_no_link(priv->keeper);    // in EV_ON_CLOSE
+```
+
+---
+
+(tr2_replica_keeper_report)=
+## `tr2_replica_keeper_report()`
+
+Says where the replica is.
+
+```C
+json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+A json, yours:
+
+| Field | Description |
+|---|---|
+| `name`, `origin` | The name of the replica, and the directory of the store at its node |
+| `state` | `empty`, `base`, `following`, `broken` (it waits for a base) or `failed` |
+| `epoch`, `round`, `t` | The last instant that is whole and in the disk. `t` is in milliseconds |
+| `even` | The node had nothing more to send |
+| `tree` | The directory of the replica |
+| `log_bytes` | The bytes that wait to go to the tree |
+| `cause` | Why it is `broken` or `failed` |
+| `encrypted`, `min_read_version` | As in the manifest of a copy |
+| `base` | The report of the base that arrives, or `null` |
+
+**Example**
+
+```C
+json_t *jn_report = tr2_replica_keeper_report(priv->keeper);
+json_int_t t = kw_get_int(gobj, jn_report, "t", 0, KW_REQUIRED);
+JSON_DECREF(jn_report)
+```
+
+---
+
+(tr2_replica_keeper_step)=
+## `tr2_replica_keeper_step()`
+
+Does a part of the work of the keeper: a base, a round, or a log that goes to the tree.
+
+```C
+tr2_ship_t tr2_replica_keeper_step(tr2_replica_keeper_t *keeper, int max_ms);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+| `max_ms` | `int` | The longest time of the call, in milliseconds. |
+
+**Returns**
+
+`TR2_SHIP_BUSY` (call again soon), `TR2_SHIP_IDLE` (after a frame of the node, after `wake`, or after
+[`tr2_replica_keeper_wait_ms()`](#tr2_replica_keeper_wait_ms)), or `TR2_SHIP_FAILED`.
+
+**Notes**
+
+After `TR2_SHIP_FAILED` the keeper does nothing more. Close it and open it later: the cause is of this machine, as a full disk.
+
+**Example**
+
+```C
+switch(tr2_replica_keeper_step(priv->keeper, 10)) {
+    case TR2_SHIP_BUSY:
+        gobj_post_event(gobj, EV_STEP, json_object());
+        break;
+    case TR2_SHIP_FAILED:
+        close_keeper_and_try_later(gobj);
+        break;
+    default:
+        break;
+}
+```
+
+---
+
+(tr2_replica_keeper_take)=
+## `tr2_replica_keeper_take()`
+
+Takes a frame of the node.
+
+```C
+int tr2_replica_keeper_take(
+    tr2_replica_keeper_t *keeper,
+    json_t *kw,                     // not owned
+    const char *data,
+    size_t size
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+| `kw` | `json_t *` | The json of the frame. Not owned. |
+| `data` | `const char *` | The bytes of the frame, or `NULL`. |
+| `size` | `size_t` | How many bytes. |
+
+**Returns**
+
+`0`, or `-1` when the frame is refused. Then [`tr2_replica_keeper_frame()`](#tr2_replica_keeper_frame) has the frame that says it.
+
+**Notes**
+
+Each value is of a peer, and the keeper looks at all of them. No path of a peer goes out of the directory of its replica.
+
+**Example**
+
+```C
+if(tr2_replica_keeper_take(priv->keeper, kw, data, size) < 0) {
+    BOOL own_fault, no_space;
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "A frame of a replica is refused",
+        "cause",        "%s", tr2_replica_keeper_why(priv->keeper, &own_fault, &no_space),
+        NULL
+    );
+}
+```
+
+---
+
+(tr2_replica_keeper_wait_ms)=
+## `tr2_replica_keeper_wait_ms()`
+
+Says how long the rounds of the log can wait yet.
+
+```C
+json_int_t tr2_replica_keeper_wait_ms(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+Milliseconds until the keeper has work by the time alone. `-1`: it has none.
+
+**Example**
+
+```C
+json_int_t ms = tr2_replica_keeper_wait_ms(priv->keeper);
+if(ms >= 0) {
+    set_timeout(priv->timer, ms + 1);
+}
+```
+
+---
+
+(tr2_replica_keeper_why)=
+## `tr2_replica_keeper_why()`
+
+Says why the keeper refused a frame, or failed.
+
+```C
+const char *tr2_replica_keeper_why(tr2_replica_keeper_t *keeper, BOOL *own_fault, BOOL *no_space);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+| `own_fault` | `BOOL *` | `TRUE`: the cause is of this machine and not of the peer. |
+| `no_space` | `BOOL *` | `TRUE`: the cause is that the disk is full. |
+
+**Returns**
+
+The cause, of the keeper. It is good until the next call.
+
+**Example**
+
+```C
+BOOL own_fault, no_space;
+const char *why = tr2_replica_keeper_why(priv->keeper, &own_fault, &no_space);
+```
+
+---
+
+(tr2_replica_sender_frame)=
+## `tr2_replica_sender_frame()`
+
+Gives the next frame for the keeper.
+
+```C
+json_t *tr2_replica_sender_frame(
+    tr2_replica_sender_t *sender,
+    char *bf,
+    size_t bfsize,
+    size_t *size,
+    int max_ms,
+    tr2_ship_t *state
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `sender` | `tr2_replica_sender_t *` | The sender, of [`tr2_open_replica_sender()`](#tr2_open_replica_sender). |
+| `bf` | `char *` | Where the bytes of the frame go. |
+| `bfsize` | `size_t` | The size of `bf`: the most bytes of one frame. |
+| `size` | `size_t *` | How many bytes the frame has. |
+| `max_ms` | `int` | The longest time of the call, in milliseconds. |
+| `state` | `tr2_ship_t *` | What to do when there is no frame. |
+
+**Returns**
+
+The frame, yours. `NULL`: there is none now, and `state` is `TR2_SHIP_BUSY` (call again soon), `TR2_SHIP_IDLE` (after a frame of
+the keeper, a new round of the journal, or [`tr2_replica_sender_wait_ms()`](#tr2_replica_sender_wait_ms)), or `TR2_SHIP_FAILED`.
+
+**Notes**
+
+The bytes go from the files of the store. The yuno of the store does nothing for it.
+
+**Example**
+
+```C
+size_t size;
+tr2_ship_t state;
+json_t *jn_frame = tr2_replica_sender_frame(
+    priv->sender, priv->bf, FRAME_SIZE, &size, 10, &state
+);
+if(jn_frame) {
+    send_frame(gobj, jn_frame, priv->bf, size);
+}
+```
+
+---
+
+(tr2_replica_sender_report)=
+## `tr2_replica_sender_report()`
+
+Says what the keeper has, and what is left.
+
+```C
+json_t *tr2_replica_sender_report(tr2_replica_sender_t *sender);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `sender` | `tr2_replica_sender_t *` | The sender, of [`tr2_open_replica_sender()`](#tr2_open_replica_sender). |
+
+**Returns**
+
+A json, yours:
+
+| Field | Description |
+|---|---|
+| `name`, `origin` | The name of the replica, and the directory of the store |
+| `state` | `no-journal`, `waiting` (for the keeper), `base`, `following` or `failed` |
+| `waits` | When it is `IDLE`, for what it waits: `keeper`, `journal`, or empty when the keeper has all |
+| `epoch`, `round`, `t` | The last round that was read of the journal. `t` is in milliseconds |
+| `stored_epoch`, `stored_round`, `stored_t` | The last instant that the keeper has in its disk. 0: it has none, or it did not say it yet |
+| `even` | The keeper has all |
+| `files_left`, `bytes_left` | What is read and the keeper does not have |
+
+**Example**
+
+```C
+json_t *jn_report = tr2_replica_sender_report(priv->sender);
+json_int_t bytes_left = kw_get_int(gobj, jn_report, "bytes_left", 0, KW_REQUIRED);
+JSON_DECREF(jn_report)
+```
+
+---
+
+(tr2_replica_sender_take)=
+## `tr2_replica_sender_take()`
+
+Takes a frame of the keeper.
+
+```C
+int tr2_replica_sender_take(tr2_replica_sender_t *sender, json_t *kw);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `sender` | `tr2_replica_sender_t *` | The sender, of [`tr2_open_replica_sender()`](#tr2_open_replica_sender). |
+| `kw` | `json_t *` | The json of the frame. Not owned. |
+
+**Returns**
+
+`0`, or `-1`: the frame is not good, or the keeper refuses the replica. Then the sender failed.
+
+**Example**
+
+```C
+if(tr2_replica_sender_take(priv->sender, kw) < 0) {
+    close_sender_and_try_later(gobj);
+}
+```
+
+---
+
+(tr2_replica_sender_wait_ms)=
+## `tr2_replica_sender_wait_ms()`
+
+Says how long the sender waits yet for a round that explains a file that is not there.
+
+```C
+json_int_t tr2_replica_sender_wait_ms(tr2_replica_sender_t *sender);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `sender` | `tr2_replica_sender_t *` | The sender, of [`tr2_open_replica_sender()`](#tr2_open_replica_sender). |
+
+**Returns**
+
+Milliseconds until the sender has work by the time alone. `-1`: it has none.
+
+**Example**
+
+```C
+json_int_t ms = tr2_replica_sender_wait_ms(priv->sender);
+if(ms >= 0) {
+    set_timeout(priv->timer, ms + 1);
+}
+```
+
+---
+
+(tr2_replica_sender_why)=
+## `tr2_replica_sender_why()`
+
+Says why the sender failed.
+
+```C
+const char *tr2_replica_sender_why(tr2_replica_sender_t *sender, BOOL *is_promoted);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `sender` | `tr2_replica_sender_t *` | The sender, of [`tr2_open_replica_sender()`](#tr2_open_replica_sender). |
+| `is_promoted` | `BOOL *` | `TRUE`: the replica has the place of the store now, so its keeper takes no more rounds. |
+
+**Returns**
+
+The cause, of the sender. It is good until the next call.
+
+**Example**
+
+```C
+BOOL is_promoted;
+const char *why = tr2_replica_sender_why(priv->sender, &is_promoted);
+```

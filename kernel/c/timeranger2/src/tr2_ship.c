@@ -64,6 +64,7 @@
 #include "tr2_copy.h"
 #include "tr2_sync.h"
 #include "tr2_ship.h"
+#include "tr2_ship_base.h"
 
 /***************************************************************
  *              Constants
@@ -83,8 +84,6 @@
 #define DAMAGED_SAID        20
 #define MAX_PARTS           3           // copies of a source that did not end, over the one that arrives
 #define MAX_COPIES_A_DAY    50          // of a source: the recent ones stay, and each new one reads them
-#define KEPT_MODE_DIR       02770
-#define KEPT_MODE_FILE      0660
 
 /***************************************************************
  *              Structures
@@ -94,6 +93,8 @@ struct tr2_outgoing_s {
     char path[PATH_MAX];        // the directory of the copy
     int tree;                   // the directory where its files are, open
     BOOL can_change;            // its files are not of the copy
+    tr2_open_file_t open_file;  // of the base of a replica. NULL: it is a copy
+    void *user_data;
     json_t *jn_manifest;
     char name[NAME_MAX + 1];    // of its copies in the keeper
     json_int_t list_size;
@@ -112,6 +113,11 @@ struct tr2_outgoing_s {
     json_int_t file_line;
     json_int_t file_size;
     json_int_t file_mtime;
+    json_int_t file_ino;        // of a base
+    json_int_t file_born;
+    json_int_t line_in_hand;    // the line that the four are of, 0: none
+    BOOL was_cut;               // the file got shorter while it was read
+    BOOL gone;                  // the file is not in the store any more
     json_int_t offset;
     json_int_t have;            // the bytes to hash before the first part, 0: none
     char have_sha256[SHA256_HEX_LEN + 1];
@@ -281,7 +287,7 @@ PRIVATE void say_why(char *why, const char *format, ...)    // TR2_SHIP_WHY_SIZE
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE BOOL is_sha256(const char *text)
+PUBLIC BOOL tr2_is_sha256(const char *text)
 {
     return (text && strlen(text) == SHA256_HEX_LEN &&
         strspn(text, "0123456789abcdef") == SHA256_HEX_LEN)? TRUE: FALSE;
@@ -297,7 +303,7 @@ PRIVATE BOOL read_sha256(const char *path, char sha256[SHA256_HEX_LEN + 1])
         return FALSE;
     }
     sha256[SHA256_HEX_LEN] = 0;
-    return is_sha256(sha256);
+    return tr2_is_sha256(sha256);
 }
 
 /***************************************************************************
@@ -312,7 +318,7 @@ PRIVATE void sha256_so_far(const sha256_ctx_t *ctx, char hex[SHA256_HEX_LEN + 1]
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE BOOL is_no_space(int err)
+PUBLIC BOOL tr2_is_no_space(int err)
 {
     return (err == ENOSPC || err == EDQUOT)? TRUE: FALSE;
 }
@@ -320,10 +326,29 @@ PRIVATE BOOL is_no_space(int err)
 /***************************************************************************
  *  A name that is one directory, and not a hidden one
  ***************************************************************************/
-PRIVATE BOOL is_plain_name(const char *name)
+PUBLIC BOOL tr2_is_plain_name(const char *name)
 {
     return (!empty_string(name) && name[0] != '.' && !strchr(name, '/') && strlen(name) < NAME_MAX)?
         TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  See tr2_ship_base.h
+ ***************************************************************************/
+PUBLIC int tr2_look_at_room(const char *path, json_int_t bytes, json_int_t files, double percent)
+{
+    struct statvfs vfs;
+    if(statvfs(path, &vfs) < 0) {
+        return -1;
+    }
+    double total = (double)vfs.f_blocks*(double)vfs.f_frsize;
+    double left = (double)vfs.f_bavail*(double)vfs.f_frsize - (double)bytes;
+    if(left < 0 || left*100 < total*percent) {
+        return 0;
+    }
+    // some filesystems have no number of inodes, and say 0
+    double inodes = (double)vfs.f_favail - (double)files;
+    return (vfs.f_files > 0 && (inodes < 0 || inodes*100 < (double)vfs.f_files*percent))? 0: 1;
 }
 
 /***************************************************************************
@@ -347,7 +372,7 @@ PRIVATE int replace_json_file(const char *directory, const char *name, json_t *j
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE int write_all(int fd, const char *bf, size_t size, off_t offset)
+PUBLIC int tr2_write_all(int fd, const char *bf, size_t size, off_t offset)
 {
     while(size > 0) {
         ssize_t put = pwrite(fd, bf, size, offset);
@@ -456,7 +481,7 @@ PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, cons
             if(empty_string(name)) {
                 name = json_string_value(json_object_get(out->jn_manifest, "database"));
             }
-            if(copy_id && tr2_is_copy_id(copy_id) && is_plain_name(name) &&
+            if(copy_id && tr2_is_copy_id(copy_id) && tr2_is_plain_name(name) &&
                     tr2_join_path(path, sizeof(path), copy_path, COPY_LIST) == 0) {
                 snprintf(out->name, sizeof(out->name), "%s", name);
                 cause = "no list";
@@ -494,6 +519,59 @@ PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, cons
         JSON_DECREF(wants)
     }
     return NULL;
+}
+
+/***************************************************************************
+ *  See tr2_ship_base.h
+ ***************************************************************************/
+PUBLIC tr2_outgoing_t *tr2_open_outgoing_base(
+    hgobj gobj,
+    const char *epoch_path,
+    const char *name,
+    json_t *jn_manifest,
+    tr2_open_file_t open_file,
+    void *user_data
+)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    tr2_outgoing_t *out = GBMEM_MALLOC(sizeof(tr2_outgoing_t));
+    if(!out) {
+        JSON_DECREF(jn_manifest)
+        return NULL;    // Error already logged
+    }
+    out->gobj = gobj;
+    out->tree = -1;
+    out->fd = -1;
+    out->jn_manifest = jn_manifest;
+    out->open_file = open_file;
+    out->user_data = user_data;
+    out->line = GBMEM_MALLOC(COPY_LINE_SIZE);
+    out->wants = json_array();
+    snprintf(out->path, sizeof(out->path), "%s", epoch_path);
+    snprintf(out->name, sizeof(out->name), "%s", name);
+    sha256_init(&out->hash);
+    int fd = tr2_join_path(path, sizeof(path), epoch_path, COPY_LIST) < 0? -1:
+        open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    out->list = fd >= 0? fdopen(fd, "r"): NULL;
+    if(!out->line || !out->wants || !out->list || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot send the base of a replica, the list of its files cannot be read",
+            "path",         "%s", epoch_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0 && !out->list) {
+            close(fd);
+        }
+        tr2_close_outgoing(out);
+        return NULL;
+    }
+    out->list_size = (json_int_t)st.st_size;
+    return out;
 }
 
 /***************************************************************************
@@ -597,7 +675,7 @@ PUBLIC int tr2_outgoing_want(tr2_outgoing_t *out, json_t *kw)
     const char *have_sha256 = json_string_value(json_object_get(kw, "have_sha256"));
     if(!json_is_integer(jn_line) || json_integer_value(jn_line) <= 0 ||
             !json_is_integer(jn_have) || json_integer_value(jn_have) <= 0 ||
-            !is_sha256(have_sha256) || json_array_size(out->wants) >= MAX_WANTS) {
+            !tr2_is_sha256(have_sha256) || json_array_size(out->wants) >= MAX_WANTS) {
         return -1;
     }
     json_array_append_new(out->wants, json_pack("{s:I, s:I, s:s}",
@@ -623,8 +701,28 @@ PRIVATE BOOL is_file_of_list(const tr2_outgoing_t *out, const struct stat *st)
 }
 
 /***************************************************************************
+ *  The first line that is wanted goes to who asked for it
+ ***************************************************************************/
+PRIVATE void take_want(tr2_outgoing_t *out, json_t *jn_want, json_int_t line)
+{
+    if(!json_is_array(jn_want)) {
+        json_int_t have = json_integer_value(json_object_get(jn_want, "have"));
+        if(have < out->file_size) {
+            out->have = have;
+            snprintf(out->have_sha256, sizeof(out->have_sha256), "%s",
+                json_string_value(json_object_get(jn_want, "have_sha256")));
+        }
+        json_array_remove(out->wants, 0);
+    } else if(line >= json_integer_value(json_array_get(jn_want, 1))) {
+        json_array_remove(out->wants, 0);
+    } else {
+        json_array_set_new(jn_want, 0, json_integer(line + 1));
+    }
+}
+
+/***************************************************************************
  *  Open the file of the next line asked for. BUSY: it is open, or the list
- *  is being read to reach it
+ *  is being read to reach it, or it is gone
  ***************************************************************************/
 PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
 {
@@ -640,7 +738,8 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
         snprintf(out->rel, sizeof(out->rel), COPY_LIST);
         out->file_size = out->list_size;
         out->file_mtime = 0;
-    } else {
+        out->line_in_hand = 0;
+    } else if(out->line_in_hand != line) {
         if(out->line_no >= line) {
             rewind(out->list);
             out->line_no = 0;
@@ -662,12 +761,37 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
                     return TR2_SHIP_FAILED;
                 }
                 snprintf(out->rel, sizeof(out->rel), "%s", name);
+                out->file_ino = json_integer_value(json_array_get(jn_line, 3));
+                out->file_born = json_integer_value(json_array_get(jn_line, 4));
+                out->line_in_hand = line;
             }
             JSON_DECREF(jn_line)
         }
         if(out->line_no < line) {
             return TR2_SHIP_BUSY;
         }
+    }
+
+    out->file_line = line;
+    if(out->open_file && line > 0) {
+        switch(out->open_file(out->user_data, out->rel, out->file_ino, out->file_born, out->file_size, &out->fd)) {
+            case TR2_FILE_OPEN:
+                break;
+            case TR2_FILE_GONE:
+                out->gone = TRUE;
+                break;
+            case TR2_FILE_WAIT:
+                return TR2_SHIP_IDLE;
+            case TR2_FILE_FAILED:
+            default:
+                say_why(out->why, "a file of the store cannot be read: '%s'", out->rel);
+                return TR2_SHIP_FAILED;     // Error already logged
+        }
+        out->offset = 0;
+        out->have = 0;
+        sha256_init(&out->hash);
+        take_want(out, jn_want, line);
+        return TR2_SHIP_BUSY;
     }
 
     /*
@@ -692,25 +816,10 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
         return out->can_change? outgoing_changed(out):
             outgoing_failed(out, "a file of the copy is not the one of its list", out->rel, 0);
     }
-    out->file_line = line;
     out->offset = 0;
     out->have = 0;
     sha256_init(&out->hash);
-    if(is_range) {
-        if(line >= json_integer_value(json_array_get(jn_want, 1))) {
-            json_array_remove(out->wants, 0);
-        } else {
-            json_array_set_new(jn_want, 0, json_integer(line + 1));
-        }
-    } else {
-        json_int_t have = json_integer_value(json_object_get(jn_want, "have"));
-        if(have < out->file_size) {
-            out->have = have;
-            snprintf(out->have_sha256, sizeof(out->have_sha256), "%s",
-                json_string_value(json_object_get(jn_want, "have_sha256")));
-        }
-        json_array_remove(out->wants, 0);
-    }
+    take_want(out, jn_want, line);
     return TR2_SHIP_BUSY;
 }
 
@@ -726,13 +835,44 @@ PUBLIC tr2_ship_t tr2_outgoing_read(
 )
 {
     uint64_t t_slice = start_msectimer((uint64_t)max_ms);
+    chunk->gone = FALSE;
     while(1) {
+        if(out->was_cut) {
+            if(out->fd >= 0) {
+                close(out->fd);
+                out->fd = -1;
+            }
+            int fd;
+            switch(out->open_file(out->user_data, out->rel, out->file_ino, out->file_born, LLONG_MAX, &fd)) {
+                case TR2_FILE_GONE:
+                    out->was_cut = FALSE;
+                    out->gone = TRUE;
+                    break;
+                case TR2_FILE_WAIT:
+                    return TR2_SHIP_IDLE;
+                case TR2_FILE_OPEN:
+                case TR2_FILE_FAILED:
+                default:
+                    say_why(out->why, "a file of the store was cut, and it cannot be known when: '%s'", out->rel);
+                    return TR2_SHIP_FAILED;     // Error already logged
+            }
+        }
+        if(out->gone) {
+            out->gone = FALSE;
+            chunk->line = out->file_line;
+            chunk->offset = out->offset;
+            chunk->size = 0;
+            chunk->last = TRUE;
+            chunk->gone = TRUE;
+            chunk->sha256[0] = 0;
+            return TR2_SHIP_CHUNK;
+        }
         if(out->fd < 0) {
             tr2_ship_t ret = open_wanted_file(out);
             if(ret != TR2_SHIP_BUSY) {
                 return ret;
             }
-            if(out->fd >= 0) {
+            if(out->fd >= 0 || out->gone) {
                 continue;
             }
         } else {
@@ -742,6 +882,10 @@ PUBLIC tr2_ship_t tr2_outgoing_read(
             if(left > 0) {
                 got = pread(out->fd, bf, (json_int_t)bfsize < left? bfsize: (size_t)left, (off_t)out->offset);
                 if(got < 0 && errno == EINTR) {
+                    continue;
+                }
+                if(got == 0 && out->open_file && out->file_line > 0) {
+                    out->was_cut = TRUE;    // a later round has it whole, or says that it is not there
                     continue;
                 }
                 if(got <= 0) {
@@ -822,7 +966,7 @@ PRIVATE tr2_ship_t arriving_failed(tr2_arriving_t *arriving, const char *msg, co
     }
     arriving->state = ARRIVE_FAILED;
     arriving->own_fault = own_fault;
-    arriving->no_space = is_no_space(err);
+    arriving->no_space = tr2_is_no_space(err);
     say_why(arriving->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return TR2_SHIP_FAILED;
 }
@@ -915,7 +1059,7 @@ PRIVATE int make_file(tr2_arriving_t *arriving, const char *path, const char *re
 /***************************************************************************
  *  The mtime of a file of the list is the mark of a file that is whole
  ***************************************************************************/
-PRIVATE int mark_whole(const char *path, json_int_t mtime)
+PUBLIC int tr2_set_mtime(const char *path, json_int_t mtime)
 {
     json_int_t sec = mtime/1000000000;
     json_int_t nsec = mtime%1000000000;
@@ -932,25 +1076,32 @@ PRIVATE int mark_whole(const char *path, json_int_t mtime)
 
 /***************************************************************************
  *  Is this file the one of the list, whole and in the disk? With no sha256 it
- *  is not: a power cut can lose it, and a check that found it damaged takes it out
+ *  is not: a power cut can lose it, and a check that found it damaged takes it out.
+ *  In a replica the mtime is the only mark: its rounds change the files
  ***************************************************************************/
-PRIVATE BOOL is_whole(const char *path, const struct stat *st, json_int_t size, json_int_t mtime)
+PRIVATE BOOL is_whole(
+    const tr2_arriving_t *arriving,
+    const char *path,
+    const struct stat *st,
+    json_int_t size,
+    json_int_t mtime
+)
 {
     char sha256[SHA256_HEX_LEN + 1];
     return (S_ISREG(st->st_mode) && (json_int_t)st->st_size == size && tr2_mtime_of(st) == mtime &&
-        (size == 0 || read_sha256(path, sha256)))? TRUE: FALSE;
+        (size == 0 || arriving->cfg.is_replica || read_sha256(path, sha256)))? TRUE: FALSE;
 }
 
 /***************************************************************************
  *  Of which store are the copies of this directory. Return 0, or -1 with
  *  `why`
  ***************************************************************************/
-PRIVATE int own_kept_directory(const char *base, const char *directory, char *why, BOOL *own_fault, BOOL *no_space)
+PUBLIC int tr2_own_kept_directory(const char *base, const char *directory, char *why, BOOL *own_fault, BOOL *no_space)
 {
     char path[PATH_MAX];
     *own_fault = TRUE;
     if(!is_directory(base) && mkrdir(base, KEPT_MODE_DIR) < 0) {
-        *no_space = is_no_space(errno);
+        *no_space = tr2_is_no_space(errno);
         say_why(why, "the directory of its copies cannot be made: '%s'", base);
         return -1;
     }
@@ -983,7 +1134,7 @@ PRIVATE int own_kept_directory(const char *base, const char *directory, char *wh
     jn_owner = json_pack("{s:s}", "directory", directory);
     unlink(path);   // damaged, or not there
     if(tr2_write_json_file(path, jn_owner, KEPT_MODE_FILE, TRUE) < 0) {
-        *no_space = is_no_space(errno);
+        *no_space = tr2_is_no_space(errno);
         say_why(why, "the directory of its copies cannot be written: %s", strerror(errno));
         ret = -1;
     }
@@ -996,14 +1147,14 @@ PRIVATE int own_kept_directory(const char *base, const char *directory, char *wh
  *  database is not always the name of the copy: a node can have two stores with
  *  the same one. NULL: not good
  ***************************************************************************/
-PRIVATE json_t *take_manifest(json_t *jn_said, const char *copy_id)
+PUBLIC json_t *tr2_take_manifest(json_t *jn_said, const char *copy_id)
 {
     const char *database = json_string_value(json_object_get(jn_said, "database"));
     const char *said_copy_id = json_string_value(json_object_get(jn_said, "copy_id"));
     const char *directory = json_string_value(json_object_get(jn_said, "directory"));
     json_t *jn_files = json_object_get(jn_said, "files");
     json_t *jn_bytes = json_object_get(jn_said, "bytes");
-    if(!is_plain_name(database) ||
+    if(!tr2_is_plain_name(database) ||
             !said_copy_id || strcmp(said_copy_id, copy_id) != 0 ||
             !directory || directory[0] != '/' || strlen(directory) >= PATH_MAX ||
             !json_is_integer(jn_files) || json_integer_value(jn_files) < 0 ||
@@ -1030,7 +1181,7 @@ PRIVATE json_t *take_manifest(json_t *jn_said, const char *copy_id)
 /***************************************************************************
  *  How many sources of a node are here
  ***************************************************************************/
-PRIVATE int count_sources(const char *node_directory)
+PUBLIC int tr2_count_sources(const char *node_directory)
 {
     char base[PATH_MAX];
     char path[PATH_MAX];
@@ -1039,7 +1190,7 @@ PRIVATE int count_sources(const char *node_directory)
     DIR *dir = opendir(node_directory);
     struct dirent *entry;
     while(dir && (entry = readdir(dir)) != NULL) {
-        if(is_plain_name(entry->d_name) &&
+        if(tr2_is_plain_name(entry->d_name) &&
                 tr2_join_path(base, sizeof(base), node_directory, entry->d_name) == 0 &&
                 tr2_join_path(path, sizeof(path), base, COPY_OWNER) == 0 && lstat(path, &st) == 0) {
             sources++;
@@ -1152,6 +1303,9 @@ PRIVATE void find_old_trees(tr2_arriving_t *arriving)
 {
     char path[PATH_MAX];
     char rel[NAME_MAX + 16];
+    if(!empty_string(arriving->cfg.old_tree)) {
+        json_array_append_new(arriving->olds, json_string(arriving->cfg.old_tree));
+    }
     json_t *jn_names = tr2_list_copy_names(arriving->base);
     for(size_t i = json_array_size(jn_names); i > 0; i--) {
         const char *name = json_string_value(json_array_get(jn_names, i - 1));
@@ -1241,7 +1395,7 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     }
     snprintf(name, sizeof(name), "%.*s", (int)(slash - copy), copy);
     const char *copy_id = slash + 1;
-    if(!is_plain_name(name) || !tr2_is_copy_id(copy_id)) {
+    if(!tr2_is_plain_name(name) || !tr2_is_copy_id(copy_id)) {
         say_why(why, "its name is not <name>/<copy_id>");
         return NULL;
     }
@@ -1249,16 +1403,16 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
         say_why(why, "its node_uuid is too long");
         return NULL;
     }
-    if(!is_sha256(list_sha256) || !json_is_integer(jn_list_size) || json_integer_value(jn_list_size) < 0) {
+    if(!tr2_is_sha256(list_sha256) || !json_is_integer(jn_list_size) || json_integer_value(jn_list_size) < 0) {
         say_why(why, "its list has no size, or no sha256");
         return NULL;
     }
-    if(atoll(copy_id) > (long long)time_in_seconds() + TR2_CLOCKS_APART_S) {
+    if(!cfg->is_replica && atoll(copy_id) > (long long)time_in_seconds() + TR2_CLOCKS_APART_S) {
         // It would be the newest one, and never late, until that time comes
         say_why(why, "its time, %s, has not come here: look at the clocks of the two machines", copy_id);
         return NULL;
     }
-    json_t *jn_manifest = take_manifest(json_object_get(jn_begin, "manifest"), copy_id);
+    json_t *jn_manifest = tr2_take_manifest(json_object_get(jn_begin, "manifest"), copy_id);
     if(!jn_manifest) {
         say_why(why, "its manifest is not the one of a copy");
         return NULL;
@@ -1299,10 +1453,10 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
             tr2_join_path(arriving->tree, sizeof(arriving->tree), arriving->part, COPY_TREE) < 0) {
         say_why(why, "the path of its copies is too long");
     } else if(cfg->max_sources > 0 && !is_directory(arriving->base) &&
-            count_sources(node_directory) >= cfg->max_sources) {
+            tr2_count_sources(node_directory) >= cfg->max_sources) {
         *own_fault = FALSE;
         say_why(why, "its node has copies of %d stores and directories here, and no more are taken", cfg->max_sources);
-    } else if(own_kept_directory(arriving->base,
+    } else if(tr2_own_kept_directory(arriving->base,
             json_string_value(json_object_get(jn_manifest, "directory")), why, own_fault, no_space) == 0) {
         if(tr2_is_copy(arriving->base, copy_id)) {
             arriving->state = ARRIVE_DONE;
@@ -1310,12 +1464,13 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
         }
         json_t *jn_names = tr2_list_copy_names(arriving->base);
         const char *newest = json_string_value(json_array_get(jn_names, json_array_size(jn_names) - 1));
-        BOOL older = (newest && atoll(newest) > atoll(copy_id) && tr2_is_copy(arriving->base, newest))? TRUE: FALSE;
+        BOOL older = (!cfg->is_replica && newest && atoll(newest) > atoll(copy_id) &&
+            tr2_is_copy(arriving->base, newest))? TRUE: FALSE;
         if(older) {
             *own_fault = FALSE;
             say_why(why, "there is a newer copy of it here, %s", newest);
         }
-        BOOL many = arrived_too_many(arriving->base, jn_names);
+        BOOL many = cfg->is_replica? FALSE: arrived_too_many(arriving->base, jn_names);
         if(!older && many) {
             *own_fault = FALSE;
             say_why(why, "%d copies of it arrived in the last day, and no more are taken", MAX_COPIES_A_DAY);
@@ -1336,7 +1491,7 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
                     return arriving;
                 }
             }
-            *no_space = is_no_space(errno);
+            *no_space = tr2_is_no_space(errno);
             say_why(why, "its directory cannot be made: '%s': %s", arriving->part, strerror(errno));
         }
     }
@@ -1543,7 +1698,7 @@ PRIVATE tr2_ship_t sync_files(tr2_arriving_t *arriving)
         }
         const char *path; json_t *jn_mark;
         json_object_foreach(arriving->marking, path, jn_mark) {
-            if(json_is_integer(jn_mark) && mark_whole(path, json_integer_value(jn_mark)) < 0) {
+            if(json_is_integer(jn_mark) && tr2_set_mtime(path, json_integer_value(jn_mark)) < 0) {
                 return arriving_failed(arriving, "a file that arrived cannot have its time", path, errno);
             }
         }
@@ -1574,26 +1729,18 @@ PRIVATE tr2_ship_t sync_files(tr2_arriving_t *arriving)
  ***************************************************************************/
 PRIVATE int look_at_room(tr2_arriving_t *arriving, json_int_t bytes, json_int_t files)
 {
-    struct statvfs vfs;
     if(bytes <= 0) {
         return 1;
-    }
-    if(statvfs(arriving->part, &vfs) < 0) {
-        arriving_failed(arriving, "the room of the disk cannot be read", arriving->part, errno);
-        return -1;
     }
     double percent = (double)arriving->cfg.min_free_percent;
     if(!arriving->linked) {
         percent /= 2;
     }
-    double total = (double)vfs.f_blocks*(double)vfs.f_frsize;
-    double left = (double)vfs.f_bavail*(double)vfs.f_frsize - (double)bytes;
-    if(left < 0 || left*100 < total*percent) {
-        return 0;
+    int room = tr2_look_at_room(arriving->part, bytes, files, percent);
+    if(room < 0) {
+        arriving_failed(arriving, "the room of the disk cannot be read", arriving->part, errno);
     }
-    // some filesystems have no number of inodes, and say 0
-    double inodes = (double)vfs.f_favail - (double)files;
-    return (vfs.f_files > 0 && (inodes < 0 || inodes*100 < (double)vfs.f_files*percent))? 0: 1;
+    return room;
 }
 
 PRIVATE void no_room(tr2_arriving_t *arriving, json_int_t bytes)
@@ -1732,7 +1879,7 @@ PRIVATE tr2_ship_t link_file(tr2_arriving_t *arriving, const char *rel, json_int
     json_int_t cut = 0;     // the bytes that are here of a file that was cut
     BOOL is_here = lstat(path, &st) == 0? TRUE: FALSE;
     if(is_here) {
-        if(is_whole(path, &st, size, mtime)) {
+        if(is_whole(arriving, path, &st, size, mtime)) {
             arriving->files_here++;
             arriving->bytes_here += size;
             if(st.st_nlink == 1) {
@@ -1757,7 +1904,7 @@ PRIVATE tr2_ship_t link_file(tr2_arriving_t *arriving, const char *rel, json_int
             return arriving_failed(arriving, "an empty file cannot be made", rel, errno);
         }
         close(fd);
-        if(mark_whole(path, mtime) < 0) {
+        if(tr2_set_mtime(path, mtime) < 0) {
             return arriving_failed(arriving, "an empty file cannot have its time", rel, errno);
         }
         arriving->files_here++;
@@ -1767,7 +1914,7 @@ PRIVATE tr2_ship_t link_file(tr2_arriving_t *arriving, const char *rel, json_int
     size_t idx; json_t *jn_old;
     json_array_foreach(arriving->olds, idx, jn_old) {
         if(tr2_join_path(old_path, sizeof(old_path), json_string_value(jn_old), rel) < 0 ||
-                lstat(old_path, &st) < 0 || !is_whole(old_path, &st, size, mtime)) {
+                lstat(old_path, &st) < 0 || !is_whole(arriving, old_path, &st, size, mtime)) {
             continue;
         }
         if(is_here && unlink(path) < 0) {
@@ -1830,6 +1977,16 @@ PRIVATE BOOL has_long_name(const char *rel)
 }
 
 /***************************************************************************
+ *  See tr2_ship_base.h
+ ***************************************************************************/
+PUBLIC BOOL tr2_is_good_path(const char *rel)
+{
+    size_t len = rel? strlen(rel): 0;
+    return (len > 0 && len < PATH_MAX && rel[len - 1] != '/' && tr2_path_is_inside(rel) &&
+        !has_long_name(rel) && !tr2_path_is_deep(rel))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  Read the next line of the list: 1, 0 at its end, -1 (it failed). `rel` has no
  *  '/' at its end
  ***************************************************************************/
@@ -1858,7 +2015,7 @@ PRIVATE int next_line(
     if(*is_dir) {
         len--;
     }
-    if(len == 0 || len >= relsize || !tr2_path_is_inside(name) || has_long_name(name)) {
+    if(len == 0 || len >= relsize || !tr2_path_is_inside(name) || has_long_name(name)) {    // see tr2_is_good_path()
         arriving_failed(arriving, "its list has a path that is not of a copy", len < PATH_MAX? name: "", 0);
         JSON_DECREF(jn_line)
         return -1;
@@ -1924,7 +2081,8 @@ PRIVATE BOOL begin_prepare(tr2_arriving_t *arriving, const char *path, asked_t *
         if(tr2_join_path(arriving->old_path, sizeof(arriving->old_path), json_string_value(jn_old), asked->rel) == 0 &&
                 lstat(arriving->old_path, &st) == 0 && S_ISREG(st.st_mode) &&
                 (json_int_t)st.st_size >= TAIL_MIN && (json_int_t)st.st_size < asked->size &&
-                (json_int_t)st.st_size > cut && read_sha256(arriving->old_path, arriving->old_sha256)) {
+                (json_int_t)st.st_size > cut &&
+                (arriving->cfg.is_replica || read_sha256(arriving->old_path, arriving->old_sha256))) {
             found = TRUE;
             break;
         }
@@ -1969,7 +2127,7 @@ PRIVATE tr2_ship_t prepare_unit(tr2_arriving_t *arriving)
             left < COPY_IO_SIZE? (size_t)left: COPY_IO_SIZE, (off_t)asked->offset);
         if(got > 0) {
             if(arriving->prepare_out >= 0 && !arriving->cloned &&
-                    write_all(arriving->prepare_out, arriving->bf, (size_t)got, (off_t)asked->offset) < 0) {
+                    tr2_write_all(arriving->prepare_out, arriving->bf, (size_t)got, (off_t)asked->offset) < 0) {
                 return arriving_failed(arriving, "a file cannot be written", asked->rel, errno);
             }
             sha256_update(&asked->hash, arriving->bf, (size_t)got);
@@ -1980,7 +2138,7 @@ PRIVATE tr2_ship_t prepare_unit(tr2_arriving_t *arriving)
             return TR2_SHIP_BUSY;
         }
         good = FALSE;
-    } else if(arriving->prepare_out >= 0) {
+    } else if(arriving->prepare_out >= 0 && !arriving->cfg.is_replica) {     // there its node says if they are good
         char hex[SHA256_HEX_LEN + 1];
         sha256_so_far(&asked->hash, hex);
         good = strcmp(hex, arriving->old_sha256) == 0? TRUE: FALSE;
@@ -2046,7 +2204,7 @@ PRIVATE tr2_ship_t ask_line(tr2_arriving_t *arriving)
             if(tr2_join_path(path, sizeof(path), arriving->tree, rel) < 0) {
                 return arriving_failed(arriving, "a path of its list is too long", rel, 0);
             }
-            if(lstat(path, &st) == 0 && (is_whole(path, &st, size, mtime) ||
+            if(lstat(path, &st) == 0 && (is_whole(arriving, path, &st, size, mtime) ||
                     json_object_get(arriving->to_mark, path) || json_object_get(arriving->marking, path))) {
                 return TR2_SHIP_BUSY;
             }
@@ -2185,7 +2343,8 @@ PRIVATE tr2_ship_t arriving_unit(tr2_arriving_t *arriving)
             if(arriving->sync_result < 0) {
                 return arriving_failed(arriving, "it cannot be written to the disk", arriving->base, EIO);
             }
-            arriving->state = arriving->state == ARRIVE_SYNC_WAIT? ARRIVE_NAME: ARRIVE_RETIRE;
+            arriving->state = arriving->state == ARRIVE_SYNC_WAIT? ARRIVE_NAME:
+                arriving->cfg.is_replica? ARRIVE_DONE: ARRIVE_RETIRE;
             return TR2_SHIP_BUSY;
         case ARRIVE_NAME:
             return name_kept_copy(arriving);
@@ -2221,6 +2380,36 @@ PUBLIC tr2_ship_t tr2_arriving_step(tr2_arriving_t *arriving, int max_ms)
 }
 
 /***************************************************************************
+ *  The first file asked for is not in its store any more: the rounds of the
+ *  replica say what happened. Return 0, or -1 with the shipping failed
+ ***************************************************************************/
+PRIVATE int file_is_gone(tr2_arriving_t *arriving)
+{
+    asked_t *asked = arriving->asked;
+    char path[PATH_MAX];
+    if(!arriving->cfg.is_replica || !asked->rel[0]) {
+        arriving_failed(arriving, "a file of a copy cannot be gone", asked->rel, 0);
+        return -1;
+    }
+    if(arriving->out >= 0) {
+        close(arriving->out);
+        arriving->out = -1;
+    }
+    if(tr2_join_path(path, sizeof(path), arriving->tree, asked->rel) < 0 || (unlink(path) < 0 && errno != ENOENT)) {
+        arriving_failed(arriving, "a file that is gone cannot be removed", asked->rel, errno);
+        return -1;
+    }
+    arriving->asked = asked->next;
+    if(!arriving->asked) {
+        arriving->asked_last = NULL;
+    }
+    arriving->n_asked--;
+    arriving->asked_bytes -= asked->size - asked->offset;
+    GBMEM_FREE(asked)
+    return 0;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *data, size_t size)
@@ -2240,6 +2429,9 @@ PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *d
     const char *name = asked->rel[0]? asked->rel: COPY_LIST;
 
     json_int_t offset = json_integer_value(jn_offset);
+    if(json_is_true(json_object_get(kw, "gone"))) {
+        return file_is_gone(arriving);
+    }
     BOOL again = (offset == 0 && asked->have > 0 && asked->offset == asked->have && arriving->out < 0)? TRUE: FALSE;
     if(again) {
         /*
@@ -2277,7 +2469,7 @@ PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *d
         }
         return -1;
     }
-    if(write_all(arriving->out, data, size, (off_t)offset) < 0) {
+    if(tr2_write_all(arriving->out, data, size, (off_t)offset) < 0) {
         arriving_failed(arriving, "a file cannot be written", name, errno);
         return -1;
     }
@@ -2295,7 +2487,7 @@ PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *d
         unlink(path);
         return -1;
     }
-    if(fsetxattr(arriving->out, SHA_ATTR, hex, SHA256_HEX_LEN, 0) < 0) {
+    if(!arriving->cfg.is_replica && fsetxattr(arriving->out, SHA_ATTR, hex, SHA256_HEX_LEN, 0) < 0) {
         arriving_failed(arriving, "the filesystem of the copies cannot keep the sha256 of a file, an extended attribute", name, errno);
         return -1;
     }
@@ -2422,7 +2614,7 @@ PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, cons
         char base[PATH_MAX];
         char path[PATH_MAX];
         struct stat st;
-        if(!is_plain_name(entry->d_name) || (!empty_string(name) && strcmp(entry->d_name, name) != 0) ||
+        if(!tr2_is_plain_name(entry->d_name) || (!empty_string(name) && strcmp(entry->d_name, name) != 0) ||
                 tr2_join_path(base, sizeof(base), node_directory, entry->d_name) < 0 ||
                 tr2_join_path(path, sizeof(path), base, COPY_OWNER) < 0 || lstat(path, &st) < 0) {
             continue;   // of somebody else
@@ -2464,7 +2656,7 @@ PUBLIC int tr2_delete_kept_copy(hgobj gobj, const char *node_directory, const ch
     char part_name[NAME_MAX + 1];
     struct stat st;
     int ret = -1;
-    if(is_plain_name(name) && tr2_is_copy_id(copy_id) &&
+    if(tr2_is_plain_name(name) && tr2_is_copy_id(copy_id) &&
             tr2_join_path(base, sizeof(base), node_directory, name) == 0) {
         snprintf(part_name, sizeof(part_name), PART_PREFIX "%s", copy_id);
         if(tr2_is_copy(base, copy_id)) {

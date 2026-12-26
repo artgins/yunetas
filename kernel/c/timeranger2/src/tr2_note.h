@@ -24,6 +24,24 @@ extern "C"{
 #endif
 
 /*
+ *  Ranges of a file that were written again in their place. The ones that touch are
+ *  one. With more than TR2_MAX_RANGES, the one that holds them all.
+ */
+#define TR2_MAX_RANGES  64
+
+typedef struct {
+    json_int_t offset;
+    json_int_t size;
+} tr2_range_t;
+
+typedef struct {
+    int n;
+    tr2_range_t range[TR2_MAX_RANGES];
+} tr2_ranges_t;
+
+PUBLIC int tr2_join_range(tr2_ranges_t **pranges, json_int_t offset, json_int_t size);  // *pranges NULL: made, gbmem
+
+/*
  *  The file or directory `path` is new, or its content is another one
  */
 PUBLIC void tr2_note_changed(const char *path);

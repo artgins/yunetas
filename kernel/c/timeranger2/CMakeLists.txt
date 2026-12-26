@@ -50,6 +50,9 @@ set (SRCS
     src/tr2_secret.c
     src/tr2_secret.h
     src/tr2_ship.c
+    src/tr2_ship_base.h
+    src/tr2_replica_sender.c
+    src/tr2_replica_keeper.c
     src/tr2_listing.c
     src/tr2_stats.c
     src/tr2_sync.c
@@ -68,6 +71,7 @@ set (HDRS
     src/timeranger2.h
     src/tr2_journal.h
     src/tr2_ship.h
+    src/tr2_replica.h
     src/tr2_stats.h
     src/tr_msg.h
     src/tr_msg2db.h

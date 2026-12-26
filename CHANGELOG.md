@@ -17,6 +17,10 @@
     - `journal-info` says how it goes. A journal that cannot be written raises the alert
       `journal_failed`, and the store goes on.
     - `tr2_journal.h` of timeranger2 has the functions, for a program with no `C_TRANGER`.
+- **The two sides of a live replica, with no link**: `tr2_replica.h` of timeranger2. The sender reads the
+  journal of a store and gives the bytes that changed. The keeper writes them first in a log and then in a second
+  store, that is always the first one at the end of a round, also after a power cut. No yuno
+  uses them yet.
 
 ## v7.41.0 (2026-12-26)
 

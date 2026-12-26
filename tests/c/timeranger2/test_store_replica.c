@@ -1,0 +1,2097 @@
+/****************************************************************************
+ *          test_store_replica.c
+ *
+ *  The live replica of a store (tr2_replica.h), its two sides with no network:
+ *  the frames go from one to the other in memory. See DESIGN-live-replica.md.
+ *
+ *      1. With RANDOM writes (random_store.h), and random turns of the journal, of the
+ *         sender, of the keeper and of the frames on their way. The link is cut, the
+ *         keeper is killed and opened again, and the yuno of the store starts again, at
+ *         any step. Each time that the replica says an instant, it is the
+ *         store of that instant, byte by byte: the test keeps a picture of the store
+ *         with each round of the journal. And in the end it is the store. Plain and
+ *         encrypted, with epochs that end soon, with a loop and with none.
+ *         In one of each four seeds the kill is a power cut: what no syncfs() took
+ *         to the disk is there, or not, or in part. A round that the keeper said that
+ *         it has is never lost.
+ *      2. The controls: the same with one kind of what the store says dropped. The
+ *         replica must NOT be the store, or must say that it is broken.
+ *
+ *      3. What goes wrong, and gets well alone: somebody writes in a file of the
+ *         replica, its replica.json is damaged, its tree is not there, a round of the log is
+ *         damaged, the disk is full, it cannot write, a file of the store is cut
+ *         while it is read, the journal is damaged, or is not there.
+ *         And the crash at each step of a log that goes to the tree: a copy of the
+ *         directory of the keeper is made before each one, and each copy must get to the
+ *         last round by itself, also when its disk lost bytes.
+ *      4. What is refused, and frames with random changes: the keeper refuses them, or
+ *         takes them, and writes nothing out of its directory. After them, a good node
+ *         has its replica again.
+ *      5. The sender, with a keeper that says what is not for its moment, and with a file
+ *         of the store that is not there and no round says it.
+ *
+ *  One of each three steps is ONE unit of work: the test makes the timer of the
+ *  slice always over (__wrap_test_msectimer()).
+ *
+ *  test_store_replica <seed>...        only the case 1, with those seeds
+ *  test_store_replica mutated <seed>   only the frames with changes, with that seed
+ *  test_store_replica directed         only the cases 3, 4 and 5, with no changed frames
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ****************************************************************************/
+#include <string.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/wait.h>
+
+#include <gobj.h>
+#include <kwid.h>
+#include <yev_loop.h>
+#include <timeranger2.h>
+#include <tr2_journal.h>
+#include <tr2_replica.h>
+#include <tr_treedb.h>
+#include <helpers.h>
+#include <testing.h>
+
+#include "random_store.h"
+
+#define APP         "test_store_replica"
+#define DATABASE    "tr_store_replica"
+#define BIG         (256*1024*1024)
+#define MAX_FRAMES  40      // on their way
+#define SLICE_MS    1
+#define IN_PLACE_ROWS   200
+
+/***************************************************************
+ *              Structures
+ ***************************************************************/
+typedef struct {
+    json_t *kw;
+    char *data;             // gbmem
+    size_t size;
+} frame_t;
+
+typedef struct {
+    frame_t frames[MAX_FRAMES];
+    int n;
+} way_t;
+
+/*
+ *  The two machines
+ */
+typedef struct {
+    const char *what;
+    BOOL encrypted;
+    int troubles;               // the more, the less of them
+    BOOL is_slow;               // they wait
+    BOOL small_rounds;          // the sender does not join them
+    json_int_t base_bytes;      // of files that the keeper asked for
+    BOOL is_end;                // the rounds do not wait to go to the tree
+    BOOL with_pictures;
+    json_int_t last_try;            // of the next sender         // every write is one that a picture has as the replica does
+    json_int_t max_bytes;       // of the journal
+    json_t *tranger;
+    tranger2_journal_t *journal;
+    json_int_t picture_epoch;   // of the last picture
+    json_int_t picture_round;
+    tr2_replica_sender_t *sender;
+    tr2_replica_keeper_t *keeper;
+    way_t to_keeper;
+    way_t to_sender;
+    json_int_t seen_resume;     // a rename of the tree has begun, or ended
+    json_int_t seen_epoch;      // the last instant of replica.json that was looked at
+    json_int_t seen_round;
+    BOOL power_cuts;            // `disk` has what a syncfs() took to it
+    json_int_t stored_epoch;     // the last round that the keeper said that it has
+    json_int_t stored_round;
+    BOOL can_fail;              // a side that failed begins again, and it is counted
+    int failures;
+    BOOL kill_at_failure;       // the first one: the keeper has not saved what it saw
+    BOOL to_mutate;             // some of the frames to the keeper have a random change
+    BOOL broken;                // it did not go well, and `why`
+    char why[PATH_MAX + 256];
+
+    int instants;               // looked at
+    int renames;                // the keeper was killed in the middle of one
+    int bases;
+    int rounds;
+    int cuts;
+    int kills;
+    int starts;
+} world_t;
+
+/***************************************************************
+ *              Data
+ ***************************************************************/
+PRIVATE char path_journals[PATH_MAX];
+PRIVATE char path_node[PATH_MAX];
+PRIVATE BOOL one_unit = FALSE;
+PRIVATE BOOL show = TRUE;
+PRIVATE BOOL keep_disk = FALSE;     // each syncfs() makes a copy of `node`
+PRIVATE json_t *jn_on_disk = NULL;  // and says here the names of its files
+PRIVATE BOOL all_timers_over = FALSE;
+PRIVATE int sync_to_fail = 0;       // 1: the next one, 2: the one after it... 0: none
+PRIVATE BOOL is_full = FALSE;       // the disk
+
+typedef enum {
+    SAY_ALL = 0, DROP_CHANGED, DROP_REPLACED, DROP_RENAMED, DROP_OPENED
+} drop_t;
+PRIVATE drop_t drop = SAY_ALL;
+
+/***************************************************************
+ *              Prototypes
+ ***************************************************************/
+BOOL __real_test_msectimer(uint64_t value);
+BOOL __wrap_test_msectimer(uint64_t value);
+int __wrap_syncfs(int fd);
+int __real_statvfs(const char *path, struct statvfs *vfs);
+int __wrap_statvfs(const char *path, struct statvfs *vfs);
+void __real_tr2_journal_note_changed(const char *path);
+void __wrap_tr2_journal_note_changed(const char *path);
+void __real_tr2_journal_note_replaced(const char *path);
+void __wrap_tr2_journal_note_replaced(const char *path);
+void __real_tr2_journal_note_renamed(const char *from, const char *to);
+void __wrap_tr2_journal_note_renamed(const char *from, const char *to);
+void __real_tr2_journal_note_opened(const char *path, int fd);
+void __wrap_tr2_journal_note_opened(const char *path, int fd);
+
+/***************************************************************
+ *  The timers of a slice, and the ones of a second, are always over. The others
+ *  are of something that did not happen
+ ***************************************************************/
+BOOL __wrap_test_msectimer(uint64_t value)
+{
+    if(all_timers_over && value > 0) {
+        return TRUE;
+    }
+    if(one_unit && value > 0 && value < time_in_milliseconds_monotonic() + 1500) {
+        return TRUE;
+    }
+    return __real_test_msectimer(value);
+}
+
+int __wrap_statvfs(const char *path, struct statvfs *vfs)
+{
+    int ret = __real_statvfs(path, vfs);
+    vfs->f_bavail = is_full? 0: vfs->f_bavail;
+    return ret;
+}
+
+void __wrap_tr2_journal_note_changed(const char *path)
+{
+    if(drop != DROP_CHANGED) {
+        __real_tr2_journal_note_changed(path);
+    }
+}
+
+void __wrap_tr2_journal_note_replaced(const char *path)
+{
+    if(drop != DROP_REPLACED) {
+        __real_tr2_journal_note_replaced(path);
+    }
+}
+
+void __wrap_tr2_journal_note_renamed(const char *from, const char *to)
+{
+    if(drop != DROP_RENAMED) {
+        __real_tr2_journal_note_renamed(from, to);
+    }
+}
+
+void __wrap_tr2_journal_note_opened(const char *path, int fd)
+{
+    if(drop != DROP_OPENED) {
+        __real_tr2_journal_note_opened(path, fd);
+    }
+}
+
+/***************************************************************
+ *              Helpers
+ ***************************************************************/
+PRIVATE void went_wrong(world_t *world, const char *msg, const char *why)
+{
+    if(!world->broken) {
+        world->broken = TRUE;
+        snprintf(world->why, sizeof(world->why), "%s: %s", msg, why);
+        if(show) {
+            fail(world->what, world->why);
+        }
+    }
+}
+
+PRIVATE void read_all(const char *path, char **text, size_t *size)
+{
+    struct stat st;
+    int fd = open(path, O_RDONLY);
+    if(fd < 0 || fstat(fd, &st) < 0) {
+        return;
+    }
+    *text = GBMEM_MALLOC((size_t)st.st_size + 1);
+    ssize_t got = read(fd, *text, (size_t)st.st_size);
+    *size = got > 0? (size_t)got: 0;
+    close(fd);
+}
+
+/***************************************************************************
+ *  A line of text for each directory and file of a tree, with its size, its time and
+ *  a number of its bytes. The time of a file that the test gave another time is not
+ *  there
+ ***************************************************************************/
+PRIVATE int add_lines(json_t *jn_lines, const char *root, const char *rel)
+{
+    static char bytes[64*1024];
+    char path[PATH_MAX];
+    char line[PATH_MAX + 128];
+    build_path(path, sizeof(path), root, rel, NULL);
+    DIR *dir = opendir(path);
+    struct dirent *entry;
+    if(!dir) {
+        return fail("a tree", path);
+    }
+    while((entry = readdir(dir)) != NULL) {
+        const char *name = entry->d_name;
+        const char *dot = strrchr(name, '.');
+        struct stat st;
+        if(strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, "disks") == 0 ||
+                strncmp(name, ".deleted_key.", 13) == 0) {
+            continue;
+        }
+        char child[PATH_MAX];
+        snprintf(child, sizeof(child), "%s%s%s", rel, rel[0]? "/": "", name);
+        build_path(path, sizeof(path), root, child, NULL);
+        if(lstat(path, &st) < 0) {
+            continue;
+        }
+        if(S_ISDIR(st.st_mode)) {
+            snprintf(line, sizeof(line), "%s/", child);
+            json_array_append_new(jn_lines, json_string(line));
+            add_lines(jn_lines, root, child);
+            continue;
+        }
+        if(dot && (strcmp(dot, ".new") == 0 || strcmp(dot, ".tmp") == 0)) {
+            continue;
+        }
+        BOOL is_aged = strncmp(child, "tracks/keys/K00", 15) == 0 && child[15] <= '4'? TRUE: FALSE;
+        uint64_t number = 14695981039346656037ULL;
+        ssize_t got;
+        int fd = open(path, O_RDONLY);
+        while((got = read(fd, bytes, sizeof(bytes))) > 0) {
+            for(ssize_t n = 0; n < got; n++) {
+                number = (number ^ (unsigned char)bytes[n])*1099511628211ULL;
+            }
+        }
+        close(fd);
+        snprintf(line, sizeof(line), "%s %lld %lld.%09ld %016llx", child, (long long)st.st_size,
+            is_aged? 0: (long long)st.st_mtim.tv_sec, is_aged? 0: st.st_mtim.tv_nsec, (unsigned long long)number);
+        json_array_append_new(jn_lines, json_string(line));
+    }
+    closedir(dir);
+    return 0;
+}
+
+PRIVATE int compare_lines(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+PRIVATE void write_lines(const char *tree, const char *to)
+{
+    char root[PATH_MAX];
+    char path[PATH_MAX];
+    json_t *jn_lines = json_array();
+    build_path(root, sizeof(root), path_test, tree, NULL);
+    build_path(path, sizeof(path), path_test, to, NULL);
+    add_lines(jn_lines, root, "");
+    size_t n = json_array_size(jn_lines);
+    const char **lines = GBMEM_MALLOC((n + 1)*sizeof(char *));
+    for(size_t i = 0; i < n; i++) {
+        lines[i] = json_string_value(json_array_get(jn_lines, i));
+    }
+    qsort(lines, n, sizeof(char *), compare_lines);
+    FILE *file = fopen(path, "w");
+    for(size_t i = 0; i < n; i++) {
+        fprintf(file, "%s\n", lines[i]);
+    }
+    fclose(file);
+    GBMEM_FREE(lines)
+    JSON_DECREF(jn_lines)
+}
+
+/***************************************************************************
+ *  Is the tree the one of the picture?
+ ***************************************************************************/
+PRIVATE BOOL is_same(const char *picture, const char *tree)
+{
+    char command[PATH_MAX];
+    char path1[PATH_MAX];
+    char path2[PATH_MAX];
+    write_lines(tree, "lines");
+    build_path(path1, sizeof(path1), path_test, picture, NULL);
+    build_path(path2, sizeof(path2), path_test, "lines", NULL);
+    size_t size1;
+    size_t size2;
+    char *text1 = NULL;
+    char *text2 = NULL;
+    read_all(path1, &text1, &size1);
+    read_all(path2, &text2, &size2);
+    BOOL same = (text1 && text2 && size1 == size2 && memcmp(text1, text2, size1) == 0)? TRUE: FALSE;
+    GBMEM_FREE(text1)
+    GBMEM_FREE(text2)
+    if(!same && show) {
+        snprintf(command, sizeof(command), "diff '%s' lines | head -20", picture);
+        in_root(command);
+    }
+    return same;
+}
+
+PRIVATE void clear_way(way_t *way)
+{
+    for(int i = 0; i < way->n; i++) {
+        JSON_DECREF(way->frames[i].kw)
+        GBMEM_FREE(way->frames[i].data)
+    }
+    way->n = 0;
+}
+
+/***************************************************************************
+ *  A frame is on its way as text, as in a link
+ ***************************************************************************/
+PRIVATE void send_frame(way_t *way, json_t *jn_frame, const char *data, size_t size) // jn_frame owned
+{
+    frame_t *frame = &way->frames[way->n++];
+    char *text = json_dumps(jn_frame, JSON_COMPACT);
+    frame->kw = text? json_loads(text, 0, NULL): NULL;
+    frame->size = size;
+    frame->data = NULL;
+    if(size > 0) {
+        frame->data = GBMEM_MALLOC(size);
+        memcpy(frame->data, data, size);
+    }
+    GBMEM_FREE(text)
+    JSON_DECREF(jn_frame)
+}
+
+PRIVATE frame_t take_frame(way_t *way)
+{
+    frame_t frame = way->frames[0];
+    memmove(&way->frames[0], &way->frames[1], sizeof(frame_t)*(size_t)(--way->n));
+    return frame;
+}
+
+/***************************************************************************
+ *  The store as it is with the last round
+ ***************************************************************************/
+PRIVATE void take_picture(world_t *world)
+{
+    char picture[200];
+    json_t *jn_report = tranger2_journal_report(world->journal);
+    json_int_t epoch = kw_get_int(0, jn_report, "epoch", 0, KW_REQUIRED);
+    json_int_t round = kw_get_int(0, jn_report, "round", 0, KW_REQUIRED);
+    JSON_DECREF(jn_report)
+    if(epoch == world->picture_epoch && round == world->picture_round) {
+        return;
+    }
+    world->picture_epoch = epoch;
+    world->picture_round = round;
+    if(!world->with_pictures) {
+        return;
+    }
+    snprintf(picture, sizeof(picture), "pictures/%lld-%lld", (long long)epoch, (long long)round);
+    write_lines("store", picture);
+}
+
+PRIVATE void open_store_and_journal(world_t *world)
+{
+    world->journal = tranger2_open_journal(world->tranger, path_journals, world->max_bytes, NULL, NULL);
+    if(!world->journal) {
+        went_wrong(world, "the journal", "it cannot be opened");
+        return;
+    }
+    take_picture(world);
+}
+
+PRIVATE void open_sender(world_t *world)
+{
+    char journal[PATH_MAX];
+    build_path(journal, sizeof(journal), path_journals, "store", NULL);
+    tr2_replica_sender_cfg_t cfg = {
+        .journal = journal,
+        .window = 64*1024,
+        .round_bytes = (pick(2) || world->small_rounds)? 20*1024: BIG,
+        .last_try = world->last_try
+    };
+    world->sender = tr2_open_replica_sender(0, &cfg);
+}
+
+PRIVATE void open_keeper(world_t *world)
+{
+    char why[TR2_SHIP_WHY_SIZE];
+    tr2_replica_keeper_cfg_t cfg = {
+        .yev_loop = yev_loop,
+        .window = 100*1024,
+        .checkpoint_ms = world->is_slow || (world->troubles > 0 && !world->is_end && pick(3) == 0)? 1000*1000: 1,
+        .checkpoint_bytes = 30*1024
+    };
+    world->keeper = tr2_open_replica_keeper(0, path_node, "store", &cfg, why);
+    if(!world->keeper) {
+        went_wrong(world, "the keeper cannot be opened", why);
+    }
+}
+
+PRIVATE void open_sender(world_t *world);
+PRIVATE void kill_keeper(world_t *world);
+PRIVATE BOOL has_log(world_t *world);
+
+/***************************************************************************
+ *  See __wrap_syncfs()
+ ***************************************************************************/
+PRIVATE void look_at_inodes(const char *rel, json_t *jn_names);
+
+int __wrap_syncfs(int fd)
+{
+    if(sync_to_fail > 0 && --sync_to_fail == 0) {
+        errno = EIO;
+        return -1;
+    }
+    if(!keep_disk) {
+        return 0;       // no test takes the power of its machine
+    }
+    json_object_clear(jn_on_disk);
+    look_at_inodes("", NULL);
+    return in_root("rm -rf disk; cp -a node disk");
+}
+
+/***************************************************************************
+ *  jn_on_disk has the name in `disk` of each inode. With `jn_names`, find in it the ones of the
+ *  files of `node`: a file that took another name after the last syncfs() has its bytes in
+ *  the disk
+ ***************************************************************************/
+PRIVATE void look_at_inodes(const char *rel, json_t *jn_names)
+{
+    char path[PATH_MAX];
+    char inode[100];
+    struct statx stx;
+    build_path(path, sizeof(path), path_test, "node", rel, NULL);
+    DIR *dir = opendir(path);
+    if(dir) {
+        struct dirent *entry;
+        while((entry = readdir(dir)) != NULL) {
+            if(strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+                char child[PATH_MAX];
+                snprintf(child, sizeof(child), "%s%s%s", rel, rel[0]? "/": "", entry->d_name);
+                look_at_inodes(child, jn_names);
+            }
+        }
+        closedir(dir);
+        return;
+    }
+    if(statx(AT_FDCWD, path, AT_SYMLINK_NOFOLLOW, STATX_INO|STATX_BTIME, &stx) < 0) {
+        return;
+    }
+    snprintf(inode, sizeof(inode), "%llu %lld.%u",
+        (unsigned long long)stx.stx_ino, (long long)stx.stx_btime.tv_sec, stx.stx_btime.tv_nsec);
+    if(!jn_names) {
+        json_object_set_new(jn_on_disk, inode, json_string(rel));
+    } else if(json_object_get(jn_on_disk, inode)) {
+        json_object_set(jn_names, rel, json_object_get(jn_on_disk, inode));
+    }
+}
+
+PRIVATE json_t *names_on_disk(void)
+{
+    json_t *jn_names = json_object();
+    look_at_inodes("", jn_names);
+    return jn_names;
+}
+
+/***************************************************************************
+ *  After a power cut, a file that no syncfs() took to the disk since it was written
+ *  has its old bytes, or a part of the new ones, or zeros
+ ***************************************************************************/
+PRIVATE void lose_bytes(const char *rel, json_t *jn_names)
+{
+    char path[PATH_MAX];
+    char old_path[PATH_MAX];
+    struct stat st;
+    build_path(path, sizeof(path), path_test, "node", rel, NULL);
+    const char *old_rel = json_string_value(json_object_get(jn_names, rel));
+    build_path(old_path, sizeof(old_path), path_test, "disk", old_rel? old_rel: "is not there", NULL);
+    DIR *dir = opendir(path);
+    if(dir) {
+        struct dirent *entry;
+        while((entry = readdir(dir)) != NULL) {
+            if(strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+                char child[PATH_MAX];
+                snprintf(child, sizeof(child), "%s%s%s", rel, rel[0]? "/": "", entry->d_name);
+                lose_bytes(child, jn_names);
+            }
+        }
+        closedir(dir);
+        return;
+    }
+    const char *dot = strrchr(rel, '.');
+    if(dot && strstr(rel, "/replica.")) {
+        return;     // its bytes go to the disk before its name
+    }
+    char *text = NULL;
+    char *old_text = NULL;
+    size_t size = 0;
+    size_t old_size = 0;
+    read_all(path, &text, &size);
+    read_all(old_path, &old_text, &old_size);
+    int dice = pick(4);
+    if(text && dice > 0 && lstat(path, &st) == 0 &&
+            (!old_text || size != old_size || memcmp(text, old_text, size) != 0)) {
+        int fd = open(path, O_WRONLY);
+        if(dice == 1) {
+            if(ftruncate(fd, 0) < 0 || pwrite(fd, old_text? old_text: "", old_size, 0) < 0) {
+                fail("a power cut", path);
+            }
+        } else if(size > old_size) {
+            size_t middle = old_size + (size_t)pick((int)(size - old_size));
+            if(ftruncate(fd, (off_t)middle) < 0 || (dice == 3 && ftruncate(fd, (off_t)size) < 0)) {
+                fail("a power cut", path);
+            }
+        }
+        close(fd);
+    }
+    GBMEM_FREE(text)
+    GBMEM_FREE(old_text)
+}
+
+PRIVATE void cut_the_power(json_t *jn_names) // owned
+{
+    if(pick(3) == 0) {
+        in_root("test ! -d disk || { rm -rf node; cp -a disk node; }");     // all of it is lost
+    } else {
+        lose_bytes("", jn_names);
+    }
+    JSON_DECREF(jn_names)
+    __wrap_syncfs(-1);      // what is there after a start of the machine is in its disk
+}
+
+/***************************************************************************
+ *  replica.json says another instant: the tree is that one now. With another log the same
+ *  step can have begun to write it
+ ***************************************************************************/
+PRIVATE void look_at_replica(world_t *world)
+{
+    char path[PATH_MAX];
+    char tree[PATH_MAX];
+    char picture[200];
+    build_path(path, sizeof(path), path_node, "store", "replica.json", NULL);
+    if(access(path, F_OK) != 0) {
+        return;
+    }
+    json_t *jn_replica = json_load_file(path, 0, NULL);
+    if(!jn_replica) {
+        return;
+    }
+    json_t *jn_at = kw_get_list(0, jn_replica, "at", 0, KW_REQUIRED);
+    json_int_t epoch = json_integer_value(json_array_get(jn_at, 0));
+    json_int_t round = json_integer_value(json_array_get(jn_at, 1));
+    json_t *jn_resume = kw_get_list(0, jn_replica, "resume", 0, KW_REQUIRED);
+    json_int_t resume = json_integer_value(json_array_get(jn_resume, 0))*1000 +
+        json_integer_value(json_array_get(jn_resume, 1));
+    BOOL kill_now = (resume != world->seen_resume && !world->is_end && pick(3) == 0)? TRUE: FALSE;
+    world->seen_resume = resume;
+    BOOL is_instant = empty_string(kw_get_str(0, jn_replica, "base_id", "", KW_REQUIRED));
+    const char *broken = kw_get_str(0, jn_replica, "broken", "", KW_REQUIRED);
+    if(broken[0]) {
+        if(!world->can_fail) {
+            went_wrong(world, "the replica is broken", broken);
+        }
+    } else if(is_instant && !has_log(world) && (epoch != world->seen_epoch || round != world->seen_round)) {
+        world->seen_epoch = epoch;
+        world->seen_round = round;
+        world->instants++;
+        snprintf(picture, sizeof(picture), "pictures/%lld-%lld", (long long)epoch, (long long)round);
+        snprintf(tree, sizeof(tree), "node/store/%s/store", kw_get_str(0, jn_replica, "tree", "", KW_REQUIRED));
+        if(world->with_pictures && !is_same(picture, tree)) {
+            went_wrong(world, "the replica is not the store of its instant", picture);
+        }
+    }
+    JSON_DECREF(jn_replica)
+    if(kill_now && !world->broken) {
+        world->renames++;
+        kill_keeper(world);
+    }
+}
+
+/***************************************************************************
+ *  The keeper is killed. What it wrote is there
+ ***************************************************************************/
+PRIVATE void kill_keeper(world_t *world)
+{
+    tr2_close_replica_keeper(world->keeper);
+    clear_way(&world->to_keeper);
+    clear_way(&world->to_sender);
+    tr2_close_replica_sender(world->sender);
+    if(world->power_cuts) {
+        cut_the_power(names_on_disk());
+    }
+    world->kills++;
+    open_sender(world);
+    open_keeper(world);
+}
+
+PRIVATE void cut_link(world_t *world)
+{
+    clear_way(&world->to_keeper);
+    clear_way(&world->to_sender);
+    tr2_close_replica_sender(world->sender);
+    tr2_replica_keeper_no_link(world->keeper);
+    world->cuts++;
+    open_sender(world);
+}
+
+PRIVATE void start_store_again(world_t *world)
+{
+    tranger2_journal_round(world->journal);     // its end writes one, and nobody could take its picture
+    take_picture(world);
+    tranger2_close_journal(world->journal);
+    close_store(world->tranger);
+    world->tranger = open_store(path_test, "store", TRUE, world->encrypted);
+    for(int topic = 0; topic < (int)N_TOPICS; topic++) {
+        if(topic != VOLATILE || has_volatile) {
+            tranger2_open_topic(world->tranger, topics[topic], TRUE);
+        }
+    }
+    treedb_open_db(world->tranger, "treedb_files", legalstring2json(schema_files, TRUE), "persistent");
+    world->starts++;
+    open_store_and_journal(world);
+}
+
+/***************************************************************************
+ *  A side failed. It begins again, as its gclass does later. A keeper that only refused
+ *  a frame goes on with its tree
+ ***************************************************************************/
+PRIVATE void side_failed(world_t *world, BOOL keeper_too, const char *msg, const char *why)
+{
+    if(!world->can_fail) {
+        went_wrong(world, msg, why);
+        return;
+    }
+    world->failures++;
+    snprintf(world->why, sizeof(world->why), "%s", why);
+    if(keeper_too || (world->kill_at_failure && world->failures == 1)) {
+        kill_keeper(world);
+    } else {
+        cut_link(world);
+    }
+}
+
+/***************************************************************************
+ *  A frame to the keeper with another value, or with no value, in one of its fields,
+ *  or with other bytes
+ ***************************************************************************/
+PRIVATE void mutate_json(json_t *jn)
+{
+    static const char *texts[] = {
+        "../../../out", "/tmp", "", "a/../b", "tracks/keys/K001", "x", "store/999999999", "removed", "file"
+    };
+    size_t n = json_is_object(jn)? json_object_size(jn): json_array_size(jn);
+    if(n == 0) {
+        return;
+    }
+    size_t which = (size_t)pick((int)n);
+    json_t *jn_value = NULL;
+    const char *key = NULL;
+    if(json_is_object(jn)) {
+        void *iter = json_object_iter(jn);
+        for(size_t i = 0; i < which; i++) {
+            iter = json_object_iter_next(jn, iter);
+        }
+        key = json_object_iter_key(iter);
+        jn_value = json_object_iter_value(iter);
+    } else {
+        jn_value = json_array_get(jn, which);
+    }
+    if((json_is_object(jn_value) || json_is_array(jn_value)) && pick(3)) {
+        mutate_json(jn_value);
+        return;
+    }
+    json_int_t number = json_integer_value(jn_value);
+    json_t *jn_new = NULL;
+    switch(pick(9)) {
+        case 0:
+            jn_new = json_integer(number + 1);
+            break;
+        case 1:
+            jn_new = json_integer(-1 - number);
+            break;
+        case 2:
+            jn_new = json_integer(INT64_MAX - pick(3));
+            break;
+        case 3:
+            jn_new = json_integer(0);
+            break;
+        case 4:
+            jn_new = json_null();
+            break;
+        case 5:
+            jn_new = json_object();
+            break;
+        case 6:
+            jn_new = json_array();
+            break;
+        default:
+            jn_new = json_string(texts[pick(ARRAY_SIZE(texts))]);
+            break;
+    }
+    if(key) {
+        json_object_set_new(jn, key, jn_new);
+    } else {
+        json_array_set_new(jn, which, jn_new);
+    }
+}
+
+PRIVATE void mutate_frame(frame_t *frame)
+{
+    if(frame->size > 0 && pick(2)) {
+        frame->data[pick((int)frame->size)] ^= (char)(1 << pick(8));
+        return;
+    }
+    mutate_json(frame->kw);
+}
+
+/***************************************************************************
+ *  The sender says which instant the keeper has. It is in the disk of the keeper: in
+ *  the tree of replica.json, or in its log. After a kill, the keeper has it too
+ ***************************************************************************/
+PRIVATE void look_at_stored(world_t *world, BOOL is_at)
+{
+    char path[PATH_MAX];
+    json_t *jn_report = tr2_replica_sender_report(world->sender);
+    json_int_t epoch = kw_get_int(0, jn_report, "stored_epoch", 0, KW_REQUIRED);
+    json_int_t round = kw_get_int(0, jn_report, "stored_round", 0, KW_REQUIRED);
+    JSON_DECREF(jn_report)
+    if(is_at && !world->can_fail && (epoch < world->stored_epoch ||
+            (epoch == world->stored_epoch && round < world->stored_round))) {
+        went_wrong(world, "the keeper", "it lost an instant that it had");
+    }
+    if(epoch == world->stored_epoch && round == world->stored_round) {
+        return;
+    }
+    world->stored_epoch = epoch;
+    world->stored_round = round;
+    if(epoch == 0 || world->can_fail) {
+        return;
+    }
+    build_path(path, sizeof(path), path_node, "store", "replica.json", NULL);
+    json_t *jn_replica = json_load_file(path, 0, NULL);
+    const char *tree = json_string_value(json_object_get(jn_replica, "tree"));
+    char part[NAME_MAX];
+    snprintf(part, sizeof(part), "/%s/", tree? tree: "none");
+    jn_report = tr2_replica_keeper_report(world->keeper);
+    if(!strstr(kw_get_str(0, jn_report, "tree", "", KW_REQUIRED), part)) {
+        went_wrong(world, "the keeper", "it says that it has an instant of a tree that is not in its replica.json");
+    }
+    JSON_DECREF(jn_report)
+    JSON_DECREF(jn_replica)
+}
+
+/***************************************************************************
+ *  A log goes to the tree, or waits
+ ***************************************************************************/
+PRIVATE BOOL has_log(world_t *world)
+{
+    json_t *jn_report = tr2_replica_keeper_report(world->keeper);
+    BOOL ret = (strcmp(kw_get_str(0, jn_report, "state", "", KW_REQUIRED), "following") == 0 &&
+        kw_get_int(0, jn_report, "log_bytes", 0, KW_REQUIRED) > 0)? TRUE: FALSE;
+    JSON_DECREF(jn_report)
+    return ret;
+}
+
+PRIVATE void one_turn(world_t *world, int what)
+{
+    one_unit = pick(3) == 0? TRUE: FALSE;
+    static char bf[40*1024];
+    json_t *jn_frame;
+    size_t size;
+    BOOL own_fault;
+    BOOL no_space;
+    tr2_ship_t state;
+    frame_t frame;
+    const char *cmd;
+    switch(what) {
+        case 0:
+            tranger2_journal_step(world->journal, SLICE_MS);
+            take_picture(world);
+            break;
+        case 1:
+            tranger2_journal_round(world->journal);
+            take_picture(world);
+            break;
+        case 2:
+            if(world->to_keeper.n == MAX_FRAMES) {
+                break;
+            }
+            jn_frame = tr2_replica_sender_frame(
+                world->sender, bf, pick(4)? sizeof(bf): (size_t)(100 + pick(2000)), &size, SLICE_MS, &state);
+            if(jn_frame) {
+                cmd = json_string_value(json_object_get(jn_frame, "cmd"));
+                world->bases += strcmp(cmd, "replica-base") == 0? 1: 0;
+                world->rounds += strcmp(cmd, "replica-round") == 0? 1: 0;
+                if(json_integer_value(json_object_get(jn_frame, "line")) > 0) {     // 0: the list
+                    world->base_bytes += (json_int_t)size;
+                }
+                send_frame(&world->to_keeper, jn_frame, bf, size);
+            } else if(state == TR2_SHIP_FAILED) {
+                side_failed(world, FALSE, "the sender failed", tr2_replica_sender_why(world->sender, &own_fault));
+            }
+            break;
+        case 3:
+            if(world->to_keeper.n > 0) {
+                frame = take_frame(&world->to_keeper);
+                if(world->to_mutate && pick(60) == 0) {
+                    mutate_frame(&frame);
+                }
+                int ret = tr2_replica_keeper_take(world->keeper, frame.kw, frame.data, frame.size);
+                JSON_DECREF(frame.kw)
+                GBMEM_FREE(frame.data)
+                if(ret < 0) {
+                    side_failed(world, FALSE, "the keeper refuses a frame",
+                        tr2_replica_keeper_why(world->keeper, &own_fault, &no_space));
+                }
+            }
+            break;
+        case 4:
+            if(tr2_replica_keeper_step(world->keeper, SLICE_MS) == TR2_SHIP_FAILED) {
+                side_failed(world, TRUE, "the keeper failed", tr2_replica_keeper_why(world->keeper, &own_fault, &no_space));
+            }
+            look_at_replica(world);
+            if(one_unit && world->troubles > 0 && !world->is_end && !world->broken && pick(12) == 0 && has_log(world)) {
+                kill_keeper(world);
+            }
+            break;
+        case 5:
+            if(world->to_sender.n < MAX_FRAMES && (jn_frame = tr2_replica_keeper_frame(world->keeper))) {
+                send_frame(&world->to_sender, jn_frame, NULL, 0);
+            }
+            break;
+        case 6:
+            if(world->to_sender.n > 0) {
+                frame = take_frame(&world->to_sender);
+                int ret = tr2_replica_sender_take(world->sender, frame.kw);
+                const char *cmd = json_string_value(json_object_get(frame.kw, "cmd"));
+                look_at_stored(world, (cmd && strcmp(cmd, "replica-at") == 0)? TRUE: FALSE);
+                JSON_DECREF(frame.kw)
+                if(ret < 0) {
+                    side_failed(world, FALSE, "the sender refuses a frame", tr2_replica_sender_why(world->sender, &own_fault));
+                }
+            }
+            break;
+        default:
+            if(yev_loop) {
+                yev_loop_run_once(yev_loop);
+            }
+            break;
+    }
+}
+
+/***************************************************************************
+ *  One of the things that random_store.h does, or: rows that are written again in
+ *  their place, a big file, a topic that takes another name
+ ***************************************************************************/
+PRIVATE void write_something(world_t *world)
+{
+    static char text[60*1024];
+    json_t *tranger = world->tranger;
+    int dice = pick(20);
+    if(dice == 0) {
+        tranger2_backup_topic(tranger, "alarms", 0, 0, TRUE, 0);
+        forget_keys(ALARMS);
+        append_to(tranger, ALARMS, pick(N_KEYS), 0);
+    } else if(dice == 1) {
+        memset(text, 'a' + pick(20), sizeof(text) - 1);
+        for(int i = pick(14); i >= 0; i--) {
+            md2_record_ex_t md = {0};
+            tranger2_append_record(tranger, "tracks", DAY1, 0, &md,
+                json_pack("{s:s, s:I, s:s}", "id", "BIG", "tm", (json_int_t)DAY1, "text", text));
+        }
+    } else if(dice < 8 && !world->with_pictures) {
+        for(int i = pick(6); i >= 0; i--) {
+            tranger2_set_user_flag(tranger, "tracks", "IN_PLACE", DAY1,
+                (uint64_t)(1 + pick(IN_PLACE_ROWS)), 1u << pick(16), pick(2)? TRUE: FALSE);
+        }
+        if(pick(3) == 0) {
+            append(tranger, "tracks", "IN_PLACE", DAY1);
+        }
+    } else {
+        random_write(tranger, world->with_pictures);
+    }
+}
+
+/***************************************************************************
+ *  Nobody writes: the replica gets to the last round, and it is the store
+ ***************************************************************************/
+PRIVATE void to_the_end(world_t *world, BOOL with_kill)
+{
+    char tree[PATH_MAX];
+    tranger2_journal_round(world->journal);
+    take_picture(world);
+    world->is_end = TRUE;
+    if(with_kill) {
+        kill_keeper(world);
+    }
+    for(int turn = 0; turn < 400000 && !world->broken; turn++) {
+        one_turn(world, turn % 8 == 1? 0: turn % 8);
+        if(turn % 64 != 0) {
+            continue;
+        }
+        json_t *jn_report = tr2_replica_keeper_report(world->keeper);
+        BOOL even = kw_get_bool(0, jn_report, "even", 0, KW_REQUIRED) &&
+            world->to_keeper.n == 0 && !tranger2_journal_has_work(world->journal) &&
+            kw_get_int(0, jn_report, "round", 0, KW_REQUIRED) == world->picture_round;
+        BOOL in_the_tree = kw_get_int(0, jn_report, "log_bytes", 0, KW_REQUIRED) == 0? TRUE: FALSE;
+        JSON_DECREF(jn_report)
+        if(even && in_the_tree) {
+            break;
+        }
+    }
+    if(world->broken) {
+        return;
+    }
+    json_t *jn_report = tr2_replica_keeper_report(world->keeper);
+    if(!kw_get_bool(0, jn_report, "even", 0, KW_REQUIRED) || kw_get_int(0, jn_report, "log_bytes", 0, KW_REQUIRED) > 0) {
+        went_wrong(world, "the replica does not get to the end", kw_get_str(0, jn_report, "state", "", 0));
+        json_t *jn_sender = tr2_replica_sender_report(world->sender);
+        gobj_trace_json(0, jn_report, "the keeper");
+        gobj_trace_json(0, jn_sender, "the sender");
+        JSON_DECREF(jn_sender)
+    } else {
+        json_t *jn_sender = tr2_replica_sender_report(world->sender);
+        if(json_integer_value(json_object_get(jn_sender, "stored_epoch")) != json_integer_value(json_object_get(jn_report, "epoch")) ||
+                json_integer_value(json_object_get(jn_sender, "stored_round")) != json_integer_value(json_object_get(jn_report, "round")) ||
+                !kw_get_bool(0, jn_sender, "even", 0, KW_REQUIRED) ||
+                kw_get_int(0, jn_sender, "files_left", -1, KW_REQUIRED) != 0 ||
+                kw_get_int(0, jn_sender, "bytes_left", -1, KW_REQUIRED) != 0 ||
+                strcmp(kw_get_str(0, jn_sender, "state", "", KW_REQUIRED), "following") != 0 ||
+                strcmp(kw_get_str(0, jn_report, "state", "", KW_REQUIRED), "following") != 0) {
+            went_wrong(world, "the reports in the end", "the sender and the keeper do not say the same");
+            gobj_trace_json(0, jn_report, "the keeper");
+            gobj_trace_json(0, jn_sender, "the sender");
+        }
+        JSON_DECREF(jn_sender)
+        if(tr2_replica_sender_wait_ms(world->sender) != -1 || tr2_replica_keeper_wait_ms(world->keeper) != -1) {
+            went_wrong(world, "the end", "a side waits for a time");
+        }
+        snprintf(tree, sizeof(tree), "%s", kw_get_str(0, jn_report, "tree", "", KW_REQUIRED) + strlen(path_test) + 1);
+        one_unit = FALSE;
+        for(int i = 0; i < 100000 && tr2_replica_keeper_step(world->keeper, SLICE_MS) != TR2_SHIP_IDLE; i++) {
+        }
+        if(in_root("test $(ls -A node/store | wc -l) = 4") != 0) {
+            in_root("ls -A node/store");
+            went_wrong(world, "the end", "its directory has something that is of nobody");
+        }
+        write_lines("store", "pictures/end");
+        if(!is_same("pictures/end", tree)) {
+            went_wrong(world, "the replica in the end", "it is not the store");
+        }
+    }
+    JSON_DECREF(jn_report)
+}
+
+PRIVATE void open_world(world_t *world, BOOL compressed, BOOL with_loop)
+{
+    in_root("rm -rf journals node pictures disk; mkdir journals node pictures");
+    keep_disk = world->power_cuts;
+    if(keep_disk) {
+        jn_on_disk = json_object();
+    }
+    if(with_loop) {
+        yev_loop_create(0, 2024, 10, 0, &yev_loop);
+    }
+    world->tranger = fill_random_store(world->encrypted, compressed);
+    for(int i = 0; i < IN_PLACE_ROWS; i++) {
+        append(world->tranger, "tracks", "IN_PLACE", DAY1);
+    }
+    open_store_and_journal(world);
+    open_sender(world);
+    open_keeper(world);
+}
+
+PRIVATE void close_world(world_t *world)
+{
+    one_unit = FALSE;
+    if(world->power_cuts) {
+        JSON_DECREF(jn_on_disk)
+    }
+    keep_disk = FALSE;
+    tr2_close_replica_sender(world->sender);
+    tr2_close_replica_keeper(world->keeper);
+    clear_way(&world->to_keeper);
+    clear_way(&world->to_sender);
+    tranger2_close_journal(world->journal);
+    close_store(world->tranger);
+    if(yev_loop) {
+        yev_loop_run_once(yev_loop);
+        yev_loop_destroy(yev_loop);
+        yev_loop = 0;
+    }
+}
+
+PRIVATE BOOL replica_with_writes(
+    const char *what,
+    uint32_t with_seed,
+    int turns,
+    BOOL encrypted,
+    json_int_t max_bytes,
+    BOOL troubles
+)
+{
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    seed = with_seed;
+    world_t world = {
+        .what = what,
+        .encrypted = encrypted,
+        .max_bytes = max_bytes,
+        .troubles = !troubles? 0: with_seed % 3 == 0? 7: 30,
+        .with_pictures = with_seed % 4 != 0? TRUE: FALSE,
+        .power_cuts = (with_seed % 4 == 2 && with_seed % 3 != 0)? TRUE: FALSE
+    };
+    open_world(&world, with_seed % 2? TRUE: FALSE, with_seed % 3 == 0? TRUE: FALSE);
+    int writes = 1 + pick(6);       // of 200
+    for(int turn = 0; turn < turns && !world.broken; turn++) {
+        int dice = pick(200);
+        if(dice < writes) {
+            write_something(&world);
+        } else if(dice < 12) {
+            one_turn(&world, 1);
+        } else if(world.troubles > 0 && dice == 199) {
+            int trouble = pick(world.troubles);
+            if(trouble < 3) {
+                cut_link(&world);
+            } else if(trouble < 6) {
+                kill_keeper(&world);
+            } else if(trouble == 6) {
+                start_store_again(&world);
+            }
+        } else {
+            int what = dice < 60? 0: dice < 90? 2: dice < 115? 3: dice < 160? 4: dice < 172? 5: dice < 185? 6: 7;
+            for(int times = what == 0? 1: 1 + pick(12); times > 0 && !world.broken; times--) {
+                one_turn(&world, what);
+            }
+        }
+    }
+    if(!world.broken) {
+        to_the_end(&world, TRUE);
+    }
+    close_world(&world);
+    if(show) {
+        printf("  %d ms, seed %u%s: %d instants, %d rounds, %d bases, %d cuts, %d kills (%d in a rename), %d starts\n",
+            (int)(time_in_milliseconds_monotonic() - t0), with_seed, encrypted? ", encrypted": "",
+            world.instants, world.rounds, world.bases, world.cuts, world.kills, world.renames, world.starts);
+    }
+    return world.broken? FALSE: TRUE;
+}
+
+/***************************************************************************
+ *              Cases
+ ***************************************************************************/
+PRIVATE int test_random(int argc, char *argv[])
+{
+    int result = 0;
+    set_expected_results("1. the replica is the store of its instant", NULL, NULL, NULL, 1);
+    if(argc > 1) {
+        for(int i = 1; i < argc; i++) {
+            uint32_t with_seed = (uint32_t)atoi(argv[i]);
+            result += expect_int("1. the replica", replica_with_writes("1", with_seed, 8000,
+                with_seed % 5 == 0, with_seed % 2? BIG: (with_seed % 4? 400*1024: 60*1024), TRUE), TRUE);
+        }
+    } else {
+        for(uint32_t with_seed = 1; with_seed <= 6; with_seed++) {
+            result += expect_int("1. the replica", replica_with_writes("1", with_seed, 8000,
+                with_seed % 5 == 0, with_seed % 2? BIG: (with_seed % 4? 400*1024: 60*1024), TRUE), TRUE);
+        }
+    }
+    result += test_json(NULL);
+    return result;
+}
+
+PRIVATE int test_controls(void)
+{
+    static const char *kinds[] = {"", "changed", "replaced", "renamed", "opened"};
+    int result = 0;
+    set_expected_results("2. the controls: one kind of what the store says is dropped", NULL, NULL, NULL, 1);
+    show = FALSE;
+    for(drop_t kind = DROP_CHANGED; kind <= DROP_OPENED; kind++) {
+        drop = kind;
+        BOOL good = replica_with_writes(kinds[kind], 1, 4000, FALSE, BIG, FALSE);
+        drop = SAY_ALL;
+        result += expect_int(kinds[kind], good, FALSE);
+    }
+    show = TRUE;
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  Bring frames to the keeper until the one that goes has `cmd`, and bytes from
+ *  `offset`. The file that is being read is cut then
+ ***************************************************************************/
+PRIVATE void cut_while_read(world_t *world, const char *wanted)
+{
+    char path[PATH_MAX];
+    static char bf[4000];
+    build_path(path, sizeof(path), path_store, "tracks", "keys", "CUT", "2000-01-01.json", NULL);
+    for(int turn = 0; turn < 400000 && !world->broken; turn++) {
+        size_t size;
+        tr2_ship_t state;
+        json_t *jn_frame = world->to_keeper.n < MAX_FRAMES?
+            tr2_replica_sender_frame(world->sender, bf, sizeof(bf), &size, SLICE_MS, &state): NULL;
+        if(jn_frame) {
+            BOOL it_is = (strcmp(json_string_value(json_object_get(jn_frame, "cmd")), wanted) == 0 &&
+                json_integer_value(json_object_get(jn_frame, "offset")) >= 100*1000)? TRUE: FALSE;
+            send_frame(&world->to_keeper, jn_frame, bf, size);
+            if(it_is) {
+                if(truncate(path, 1000) < 0) {
+                    went_wrong(world, "the file to cut", path);
+                }
+                tranger2_file_replaced(path);
+                return;
+            }
+        }
+        for(int what = 3; what < 7; what++) {
+            one_turn(world, what);
+        }
+        one_turn(world, 0);
+    }
+    went_wrong(world, "the file to cut", "it is not read");
+}
+
+PRIVATE void add_big_file(world_t *world)
+{
+    static char text[60*1000];
+    memset(text, 'x', sizeof(text) - 1);
+    for(int i = 0; i < 4; i++) {
+        md2_record_ex_t md = {0};
+        tranger2_append_record(world->tranger, "tracks", DAY1, 0, &md,
+            json_pack("{s:s, s:I, s:s}", "id", "CUT", "tm", (json_int_t)DAY1, "text", text));
+    }
+}
+
+PRIVATE void some_turns(world_t *world, int turns)
+{
+    for(int turn = 0; turn < turns && !world->broken; turn++) {
+        one_turn(world, turn % 8);
+    }
+}
+
+PRIVATE int test_troubles(void)
+{
+    #define IN_TREE "cd node/store/tree-*/store/tracks/keys/K000 && "
+    #define NEW_BASE "The replica of a store is not what the rounds of its journal say: it needs another base"
+    #define BAD_JOURNAL "The journal of a store is damaged: its replica needs the base of a later one"
+    static const struct {
+        const char *what;
+        const char *command;        // that spoils it
+        BOOL with_kill;             // the keeper opens it again before it takes the next round
+        BOOL journal;               // the yuno starts again after it
+        int failures;
+        int bases;                  // more than the first one
+        const char *error;
+        BOOL all_bytes;             // its files are not there
+    } cases[] = {
+        {"a file with more bytes", IN_TREE "echo >> 2000-01-01.md2", FALSE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"a file with less bytes", IN_TREE "truncate -s -1 2000-01-01.md2", FALSE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"a file with less bytes, after an open", IN_TREE "truncate -s -1 2000-01-01.md2", TRUE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"a file that is not there", IN_TREE "rm 2000-01-01.md2", FALSE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"a file that is not there, after an open", IN_TREE "rm 2000-01-01.md2", TRUE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"a file that is a directory", IN_TREE "rm 2000-01-01.md2 && mkdir 2000-01-01.md2", FALSE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"a file that is a link", IN_TREE "mv 2000-01-01.md2 a && ln -s a 2000-01-01.md2", FALSE, FALSE, 1, 1, NEW_BASE, FALSE},
+        {"its replica.json is damaged", "echo '{' > node/store/replica.json", TRUE, FALSE, 0, 1, NULL, FALSE},
+        {"its replica.json is not there", "rm node/store/replica.json", TRUE, FALSE, 0, 1, NULL, FALSE},
+        {"only its tree is there", "mv node/store/tree-1 . && rm -r node/store && mkdir node/store && "
+            "mv tree-1 node/store", TRUE, FALSE, 0, 1, NULL, FALSE},
+        {"its tree is not there", "rm -r node/store/tree-*", TRUE, FALSE, 1, 1, NEW_BASE, TRUE},
+        {"the journal is damaged", "sed -i '2,$ s/^/x/' journals/store/*/000001.rounds", FALSE, TRUE, 1, 1, BAD_JOURNAL, FALSE},
+        {"the journal is not there", "rm -r journals/store", FALSE, TRUE, 0, 1, NULL, FALSE},
+    };
+    int result = 0;
+    for(size_t n = 0; n < 2*ARRAY_SIZE(cases); n++) {
+        size_t i = n/2;
+        BOOL kill = n % 2? TRUE: FALSE;
+        if(kill && (cases[i].failures == 0 || cases[i].journal)) {
+            continue;
+        }
+        world_t world = {.what = cases[i].what, .max_bytes = BIG, .with_pictures = TRUE};
+        uint64_t t0 = time_in_milliseconds_monotonic();
+        char title[200];
+        snprintf(title, sizeof(title), "3. %s%s", cases[i].what, kill? ", and a kill when it sees it": "");
+        json_t *jn_errors = cases[i].error? json_pack("[{s:s}]", "msg", cases[i].error): NULL;
+        if(kill) {      // it sees it again, or replica.json said it in time
+            set_expected_results_unordered(title, jn_errors, NULL, NULL, 1);
+        } else {
+            set_expected_results(title, jn_errors, NULL, NULL, 1);
+        }
+        seed = 7;
+        open_world(&world, FALSE, i % 3 == 0? TRUE: FALSE);
+        to_the_end(&world, FALSE);
+        result += expect_int("3. the replica", world.broken, FALSE);
+        world.can_fail = TRUE;
+        world.kill_at_failure = kill;
+        int bases = world.bases;
+        result += expect_int("3. its first base has all the files", world.base_bytes > 100*1000, TRUE);
+        world.base_bytes = 0;
+        append(world.tranger, "tracks", "K000", DAY1);
+        if(cases[i].journal) {
+            tranger2_journal_round(world.journal);
+            take_picture(&world);
+        }
+        result += expect_int("3. it is spoiled", in_root(cases[i].command), 0);
+        if(cases[i].journal) {
+            cut_link(&world);
+            for(int turn = 0; turn < 200 && world.failures == 0; turn++) {
+                some_turns(&world, 8);
+            }
+            tranger2_close_journal(world.journal);
+            time_t t = time(NULL);
+            while(time(NULL) == t) {    // the number of an epoch is its second, and this journal knows no other
+                usleep(10*1000);
+            }
+            open_store_and_journal(&world);
+        }
+        to_the_end(&world, cases[i].with_kill);
+        result += expect_int("3. it is good again", world.broken, FALSE);
+        if(!cases[i].all_bytes) {
+            result += expect_int("3. only the files that are not good are sent", world.base_bytes < 20*1000, TRUE);
+        }
+        if(kill) {
+            result += expect_int("3. it failed", world.failures > 0, TRUE);
+        } else {
+            result += expect_int("3. it failed", world.failures, cases[i].failures);
+            result += expect_int("3. with another base", world.bases - bases, cases[i].bases);
+        }
+        close_world(&world);
+        printf("  %d ms, %d bytes of files: %s\n", (int)(time_in_milliseconds_monotonic() - t0), (int)world.base_bytes, world.why);
+        result += test_json(NULL);
+    }
+    return result;
+}
+
+/***************************************************************************
+ *  The disk of the keeper, its logs, and a file of the store that is cut
+ ***************************************************************************/
+PRIVATE int test_disks(void)
+{
+    int result = 0;
+    set_expected_results("3. the disk is full, and it fails", json_pack("[{s:s}]", "msg", NEW_BASE), NULL, NULL, 1);
+    world_t world = {.what = "the disk", .max_bytes = BIG, .with_pictures = TRUE, .can_fail = TRUE};
+    seed = 11;
+    open_world(&world, FALSE, FALSE);
+    is_full = TRUE;
+    some_turns(&world, 2000);
+    result += expect_int("3. a base with no room fails", world.failures > 0, TRUE);
+    result += expect_int("3. and it says it", strstr(world.why, "room")? 1: 0, 1);
+    is_full = FALSE;
+    to_the_end(&world, FALSE);
+    result += expect_int("3. with room, it is good", world.broken, FALSE);
+
+    int failures = world.failures;
+    is_full = TRUE;
+    append(world.tranger, "tracks", "K000", DAY1);
+    some_turns(&world, 400);
+    result += expect_int("3. a round with no room fails", world.failures > failures, TRUE);
+    result += expect_int("3. and it says it", strstr(world.why, "no room")? 1: 0, 1);
+    is_full = FALSE;
+    to_the_end(&world, FALSE);
+    result += expect_int("3. with room, it is good", world.broken, FALSE);
+
+    for(int which = 1; which <= 3; which++) {      // the log, the tree with replica.json, its name
+        failures = world.failures;
+        append(world.tranger, "tracks", "K000", DAY1);
+        sync_to_fail = which;
+        for(int turn = 0; turn < 4000 && world.failures == failures; turn++) {
+            one_turn(&world, turn % 8);
+        }
+        sync_to_fail = 0;
+        result += expect_int("3. a write that fails", world.failures > failures, TRUE);
+        to_the_end(&world, FALSE);
+        result += expect_int("3. later it is good", world.broken, FALSE);
+    }
+    int bases = world.bases;
+
+    /*
+     *  Three rounds that wait in the log, and one byte of the second one. The first of
+     *  the four goes to the tree at once, as it is the first one after an open
+     */
+    world.is_end = FALSE;
+    world.is_slow = TRUE;
+    kill_keeper(&world);
+    for(int i = 0; i < 4; i++) {
+        append(world.tranger, "tracks", "K000", DAY1);
+        for(int turn = 0; turn < 100; turn++) {
+            some_turns(&world, 8);
+        }
+    }
+    json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+    json_int_t log_bytes = kw_get_int(0, jn_report, "log_bytes", 0, KW_REQUIRED);
+    result += expect_int("3. the rounds wait", log_bytes > 3000, TRUE);
+    result += expect_int("3. until its time", tr2_replica_keeper_wait_ms(world.keeper) > 900*1000, TRUE);
+    result += expect_int("3. the last one is here",
+        kw_get_int(0, jn_report, "round", 0, KW_REQUIRED), world.picture_round);
+    JSON_DECREF(jn_report)
+    char command[200];
+    snprintf(command, sizeof(command),
+        "printf '\\377' | dd of=$(ls node/store/log/*.log) bs=1 seek=%d conv=notrunc 2>/dev/null", (int)log_bytes/2);
+    result += expect_int("3. a byte of the log", in_root(command), 0);
+    world.is_slow = FALSE;
+    world.is_end = TRUE;
+    kill_keeper(&world);
+    for(int turn = 0; turn < 20; turn++) {
+        one_turn(&world, 4);
+    }
+    jn_report = tr2_replica_keeper_report(world.keeper);
+    result += expect_int("3. a round that is damaged is not one",
+        world.picture_round - kw_get_int(0, jn_report, "round", 0, KW_REQUIRED), 2);
+    JSON_DECREF(jn_report)
+    to_the_end(&world, FALSE);
+    result += expect_int("3. it is good again", world.broken, FALSE);
+    result += expect_int("3. with no other base", world.bases, bases);
+
+    /*
+     *  The number of a header that no sum looks at: its list does not begin there
+     */
+    world.is_end = FALSE;
+    world.is_slow = TRUE;
+    kill_keeper(&world);
+    for(int i = 0; i < 2; i++) {
+        append(world.tranger, "tracks", "K000", DAY1);
+        some_turns(&world, 800);
+    }
+    result += expect_int("3. a header of the log",
+        in_root("sed -i 's/\"list\":1/\"list\":2/;t;s/\"list\":[2-9]/\"list\":1/' node/store/log/*.log"), 0);
+    world.is_slow = FALSE;
+    kill_keeper(&world);
+    to_the_end(&world, FALSE);
+    result += expect_int("3. it is good again", world.broken, FALSE);
+    result += expect_int("3. with another base", world.bases, bases + 1);
+
+    /*
+     *  A base is asked for while a round waits for a long time: it goes to the tree first.
+     *  Later a log of before is there again, with the number of the next one
+     */
+    world.is_end = FALSE;
+    world.is_slow = TRUE;
+    kill_keeper(&world);
+    for(int i = 0; i < 2; i++) {
+        append(world.tranger, "tracks", "K000", DAY1);
+        some_turns(&world, 800);
+    }
+    result += expect_int("3. a log waits", in_root("cp node/store/log/*.log stale"), 0);
+    start_store_again(&world);
+    for(int turn = 0; turn < 40000 && world.seen_epoch != world.picture_epoch; turn++) {
+        one_turn(&world, turn % 8);
+    }
+    result += expect_int("3. it has the base", world.seen_epoch == world.picture_epoch, TRUE);
+    world.is_slow = FALSE;
+    kill_keeper(&world);
+    to_the_end(&world, FALSE);
+    bases = world.bases;
+    result += expect_int("3. the log of before", in_root("mv stale node/store/log/"
+        "$(printf %08d $(sed -n 's/.*\"log\": *\\([0-9]*\\).*/\\1/p' node/store/replica.json)).log"), 0);
+    kill_keeper(&world);
+    to_the_end(&world, FALSE);
+    result += expect_int("3. it is not of this replica", world.broken, FALSE);
+    result += expect_int("3. with no other base", world.bases, bases);
+
+    /*
+     *  The sender is behind: the file of a round is another one now, with more bytes, and
+     *  a later round says it
+     */
+    world.small_rounds = TRUE;
+    cut_link(&world);
+    failures = world.failures;
+    add_big_file(&world);
+    append(world.tranger, "tracks", "K000", DAY1);
+    tranger2_journal_round(world.journal);
+    take_picture(&world);
+    tranger2_delete_key(world.tranger, "tracks", "K000");
+    for(int i = 0; i < 40; i++) {
+        append(world.tranger, "tracks", "K000", DAY1);
+    }
+    tranger2_journal_round(world.journal);
+    take_picture(&world);
+    to_the_end(&world, FALSE);
+    result += expect_int("3. a file that is another one now", world.broken, FALSE);
+    result += expect_int("3. it is not a failure", world.failures, failures);
+
+    /*
+     *  A file of the store that is cut while it is read, in a round and in a base
+     */
+    failures = world.failures;
+    add_big_file(&world);
+    tranger2_journal_round(world.journal);
+    take_picture(&world);
+    cut_while_read(&world, "replica-bytes");
+    to_the_end(&world, FALSE);
+    result += expect_int("3. a file that was cut, in a round", world.broken, FALSE);
+    result += expect_int("3. it is not a failure", world.failures, failures);
+    close_world(&world);
+
+    world_t world2 = {.what = "a file that is cut in a base", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 11;
+    open_world(&world2, FALSE, FALSE);
+    add_big_file(&world2);
+    cut_while_read(&world2, "replica-data");
+    to_the_end(&world2, FALSE);
+    result += expect_int("3. a file that was cut, in a base", world2.broken, FALSE);
+    close_world(&world2);
+    result += test_json(NULL);
+    return result;
+}
+
+PRIVATE void log_to_tree(world_t *world)
+{
+    for(uint64_t t = start_msectimer(5000); has_log(world) && !test_msectimer(t);) {
+        tr2_replica_keeper_step(world->keeper, SLICE_MS);
+    }
+}
+
+/***************************************************************************
+ *  One round in the log, and nothing in the tree
+ ***************************************************************************/
+PRIVATE void round_in_log(world_t *world)
+{
+    tranger2_journal_round(world->journal);
+    take_picture(world);
+    for(int turn = 0; turn < 20000 && !world->broken; turn++) {
+        json_t *jn_report = tr2_replica_keeper_report(world->keeper);
+        BOOL is_here = kw_get_int(0, jn_report, "round", 0, KW_REQUIRED) == world->picture_round? TRUE: FALSE;
+        JSON_DECREF(jn_report)
+        if(is_here) {
+            return;
+        }
+        one_turn(world, 2 + turn % 6);
+    }
+    went_wrong(world, "a round", "it does not get to the log");
+}
+
+/***************************************************************************
+ *  A keeper with no link gets to the last round that it said that it had, also when it
+ *  is killed again meanwhile
+ ***************************************************************************/
+PRIVATE BOOL recovers(world_t *world, const char *picture)
+{
+    char why[TR2_SHIP_WHY_SIZE];
+    tr2_replica_keeper_cfg_t cfg = {.window = 100*1024, .checkpoint_ms = 1, .checkpoint_bytes = 1024};
+    int units_left = pick(3) == 0? 1 + pick(60): 0;
+    tr2_replica_keeper_t *keeper = tr2_open_replica_keeper(0, path_node, "store", &cfg, why);
+    tr2_ship_t ret = TR2_SHIP_BUSY;
+    for(int i = 0; keeper && i < 100000 && ret == TR2_SHIP_BUSY; i++) {
+        one_unit = TRUE;
+        ret = tr2_replica_keeper_step(keeper, SLICE_MS);
+        if(units_left > 0 && --units_left == 0) {
+            tr2_close_replica_keeper(keeper);
+            keeper = tr2_open_replica_keeper(0, path_node, "store", &cfg, why);
+        }
+    }
+    one_unit = FALSE;
+    if(!keeper || ret != TR2_SHIP_IDLE) {
+        return FALSE;
+    }
+    char tree[PATH_MAX];
+    json_t *jn_report = tr2_replica_keeper_report(keeper);
+    BOOL good = (kw_get_int(0, jn_report, "round", 0, KW_REQUIRED) == world->picture_round &&
+        kw_get_int(0, jn_report, "log_bytes", 1, KW_REQUIRED) == 0 &&
+        empty_string(kw_get_str(0, jn_report, "cause", "", KW_REQUIRED)))? TRUE: FALSE;
+    snprintf(tree, sizeof(tree), "%s", kw_get_str(0, jn_report, "tree", "", KW_REQUIRED) + strlen(path_test) + 1);
+    if(!good) {
+        char *text = json_dumps(jn_report, JSON_COMPACT);
+        printf("  %s\n", text);
+        GBMEM_FREE(text)
+    }
+    JSON_DECREF(jn_report)
+    tr2_close_replica_keeper(keeper);
+    return (good && is_same(picture, tree))? TRUE: FALSE;
+}
+
+PRIVATE int test_every_crash(void)
+{
+    int result = 0;
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    set_expected_results("3. a crash at each step", NULL, NULL, NULL, 1);
+    world_t world = {.what = "each step", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 19;
+    open_world(&world, FALSE, FALSE);
+    json_t *tranger = world.tranger;
+    for(int i = 0; i < 3; i++) {
+        append(tranger, "tracks", "REMOVED", DAY1);
+        append(tranger, "tracks", "AGAIN", DAY1);
+        append(tranger, "alarms", "MOVED", DAY1);
+    }
+    tranger2_backup_topic(tranger, "alarms", 0, 0, TRUE, 0);
+    append(tranger, "alarms", "MOVED", DAY1);
+    append(tranger, "volatile", "MOVED", DAY1);
+    tranger2_backup_topic(tranger, "volatile", 0, 0, TRUE, 0);
+    append(tranger, "volatile", "MOVED", DAY1);     // only the tree has it: it goes with its topic, where a backup was
+    to_the_end(&world, FALSE);
+    world.is_end = FALSE;
+    world.is_slow = TRUE;
+    kill_keeper(&world);
+    append(tranger, "tracks", "K000", DAY1);
+    round_in_log(&world);
+    log_to_tree(&world);
+
+    append(tranger, "tracks", "K000", DAY1);
+    append(tranger, "tracks", "REMOVED", DAY1);
+    append(tranger, "tracks", "AGAIN", DAY1);
+    append(tranger, "alarms", "MOVED", DAY1);
+    append(tranger, "volatile", "MOVED", DAY1);
+    append(tranger, "volatile", "BEFORE", DAY1);
+    round_in_log(&world);
+    tranger2_backup_topic(tranger, "alarms", 0, 0, TRUE, 0);
+    for(int i = 1; i < 6; i++) {
+        tranger2_set_user_flag(tranger, "tracks", "IN_PLACE", DAY1, (uint64_t)(20*i), 1u << i, TRUE);
+    }
+    append(tranger, "alarms", "NEW", DAY1);
+    append(tranger, "tracks", "REMOVED", DAY1);
+    append(tranger, "tracks", "AGAIN", DAY1);
+    round_in_log(&world);
+    append(tranger, "alarms", "NEW", DAY1);
+    append(tranger, "tracks", "K000", DAY1);
+    tranger2_delete_key(tranger, "tracks", "REMOVED");
+    tranger2_delete_key(tranger, "tracks", "AGAIN");
+    append(tranger, "tracks", "AGAIN", DAY1);
+    round_in_log(&world);
+    tranger2_backup_topic(tranger, "alarms", 0, 0, TRUE, 0);
+    tranger2_backup_topic(tranger, "volatile", 0, 0, TRUE, 0);
+    append(tranger, "tracks", "AGAIN", DAY1);
+    add_big_file(&world);       // with it the log goes to the tree
+    keep_disk = TRUE;
+    jn_on_disk = json_object();
+    __wrap_syncfs(-1);
+    in_root("rm -rf crash; mkdir crash");
+    round_in_log(&world);
+
+    int copies = 0;
+    json_t *jn_disks = json_array();
+    char command[300];
+    while(has_log(&world) && copies < 2000) {
+        snprintf(command, sizeof(command), "mkdir crash/%d && cp -a node disk crash/%d", copies, copies);
+        in_root(command);
+        json_array_append_new(jn_disks, names_on_disk());
+        copies++;
+        one_unit = TRUE;
+        if(tr2_replica_keeper_step(world.keeper, SLICE_MS) == TR2_SHIP_FAILED) {
+            break;
+        }
+    }
+    result += expect_int("3. the log went to the tree", has_log(&world), FALSE);
+    char picture[200];
+    snprintf(picture, sizeof(picture), "pictures/%lld-%lld",
+        (long long)world.picture_epoch, (long long)world.picture_round);
+    close_world(&world);
+    result += expect_int("3. all is good", world.broken, FALSE);
+
+    int wrong = 0;
+    for(int i = 0; i < 2*copies && wrong < 3; i++) {
+        snprintf(command, sizeof(command), "rm -rf node disk; cp -a crash/%d/node crash/%d/disk .", i/2, i/2);
+        in_root(command);
+        if(i % 2) {
+            cut_the_power(json_incref(json_array_get(jn_disks, (size_t)i/2)));
+        }
+        if(!recovers(&world, picture)) {
+            printf("  the step %d%s\n", i/2, i % 2? ", and its disk lost bytes": "");
+            wrong++;
+        }
+    }
+    JSON_DECREF(jn_disks)
+    JSON_DECREF(jn_on_disk)
+    in_root("rm -rf crash");
+    result += expect_int("3. after a crash it is not good", wrong, 0);
+    result += expect_int("3. there are many steps", copies > 50, TRUE);
+    printf("  %d ms: a crash at each one of %d steps\n", (int)(time_in_milliseconds_monotonic() - t0), copies);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  No round is said to be in the disk before it is there
+ ***************************************************************************/
+PRIVATE int test_ack(void)
+{
+    int result = 0;
+    set_expected_results("3. the ack of a round", NULL, NULL, NULL, 1);
+    world_t world = {.what = "the ack", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 23;
+    open_world(&world, FALSE, TRUE);
+    to_the_end(&world, FALSE);
+    json_int_t round = world.stored_round;
+    append(world.tranger, "tracks", "K000", DAY1);
+    tranger2_journal_round(world.journal);
+    take_picture(&world);
+    for(int turn = 0; turn < 3000; turn++) {
+        one_turn(&world, turn % 7);     // the loop does not run
+    }
+    json_t *jn_report = tr2_replica_sender_report(world.sender);
+    result += expect_int("3. the loop did not say it", world.stored_round, round);
+    result += expect_int("3. the sender does not have it", kw_get_int(0, jn_report, "stored_round", 0, KW_REQUIRED), round);
+    JSON_DECREF(jn_report)
+    to_the_end(&world, FALSE);
+    result += expect_int("3. it is good", world.broken, FALSE);
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+PRIVATE const char *say_bytes(tr2_replica_keeper_t *keeper, json_t *jn_frame, const char *data, size_t size);
+
+/***************************************************************************
+ *  A frame by hand. Return what the keeper answers: "" when nothing
+ ***************************************************************************/
+PRIVATE const char *say(tr2_replica_keeper_t *keeper, json_t *jn_frame)     // owned
+{
+    return say_bytes(keeper, jn_frame, NULL, 0);
+}
+
+PRIVATE const char *say_bytes(
+    tr2_replica_keeper_t *keeper,
+    json_t *jn_frame,   // owned
+    const char *data,
+    size_t size
+)
+{
+    static char answer[TR2_SHIP_WHY_SIZE];
+    answer[0] = 0;
+    tr2_replica_keeper_take(keeper, jn_frame, data, size);
+    JSON_DECREF(jn_frame)
+    for(int i = 0; i < 100; i++) {
+        tr2_replica_keeper_step(keeper, SLICE_MS);
+        while((jn_frame = tr2_replica_keeper_frame(keeper))) {
+            const char *msg = json_string_value(json_object_get(jn_frame, "msg"));
+            snprintf(answer, sizeof(answer), "%s", msg? msg: json_string_value(json_object_get(jn_frame, "cmd")));
+            JSON_DECREF(jn_frame)
+        }
+    }
+    return answer;
+}
+
+PRIVATE json_t *begin_frame(const char *directory, const char *epoch)
+{
+    return json_pack("{s:s, s:i, s:{s:s, s:s, s:i, s:i, s:s}}",
+        "cmd", "replica-begin", "try", 1, "manifest",
+            "copy_id", epoch, "directory", directory, "files", 0, "bytes", 0,
+            "database", strrchr(directory, '/') + 1);
+}
+
+PRIVATE int expect_answer(const char *what, const char *found, const char *expected)
+{
+    if(!strstr(found, expected) || (!expected[0] && found[0])) {
+        printf("%sERROR%s --> %s: '%s', expected '%s'\n", On_Red BWhite, Color_Off, what, found, expected);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int test_refused(void)
+{
+    static const char *names[] = {"", ".", "..", ".x", "a/b", "/tmp"};
+    static const char *at = "replica-at";
+    char why[TR2_SHIP_WHY_SIZE];
+    int result = 0;
+    set_expected_results("4. what is refused", json_pack("[{s:s}]", "msg",
+        "Cannot send the replica of a store, its journal is not an absolute path, or its name is not good"), NULL, NULL, 1);
+    in_root("rm -rf node; mkdir node");
+    tr2_replica_keeper_cfg_t cfg = {.window = 100*1024, .checkpoint_ms = 1, .checkpoint_bytes = 1024, .max_sources = 1};
+    for(size_t i = 0; i < ARRAY_SIZE(names); i++) {
+        result += expect_int(names[i], tr2_open_replica_keeper(0, path_node, names[i], &cfg, why) == NULL, TRUE);
+    }
+    tr2_replica_keeper_t *keeper = tr2_open_replica_keeper(0, path_node, "one", &cfg, why);
+    result += expect_answer("4. a frame with no begin", say(keeper, json_pack("{s:s}", "cmd", "replica-even")), "");
+    result += expect_answer("4. its manifest", say(keeper, begin_frame("not/absolute", "100")), "its manifest");
+    result += expect_answer("4. its epoch", say(keeper, begin_frame("/a/store", "../100")), "its manifest");
+    result += expect_int("4. nothing is made", in_root("test ! -e node/one"), 0);
+    result += expect_answer("4. a good one", say(keeper, begin_frame("/a/store", "100")), at);
+    result += expect_answer("4. another directory", say(keeper, begin_frame("/b/store", "100")), "of another directory");
+    result += expect_answer("4. after a refusal", say(keeper, json_pack("{s:s, s:i}", "cmd", "replica-even", "try", 1)), "");
+    result += expect_answer("4. again", say(keeper, begin_frame("/a/store", "100")), at);
+    result += expect_answer("4. of another try", say(keeper, json_pack("{s:s, s:i}", "cmd", "x", "try", 2)), "");
+    result += expect_answer("4. what is it", say(keeper, json_pack("{s:s, s:i}", "cmd", "x", "try", 1)), "not for this moment");
+    say(keeper, begin_frame("/a/store", "100"));
+    result += expect_answer("4. a round with no base", say(keeper, json_pack("{s:s, s:i, s:i, s:i, s:i, s:i}",
+        "cmd", "replica-round", "try", 1, "from_epoch", 0, "from_round", 0, "epoch", 100, "round", 1)), "not the next one");
+    say(keeper, begin_frame("/a/store", "100"));
+    result += expect_answer("4. the base of another one", say(keeper, json_pack("{s:s, s:i, s:s, s:i, s:i}",
+        "cmd", "replica-base", "try", 1, "copy", "two/100", "epoch", 100, "round", 0)), "its base is not one");
+
+    tr2_replica_keeper_t *keeper2 = tr2_open_replica_keeper(0, path_node, "two", &cfg, why);
+    result += expect_answer("4. one too many", say(keeper2, begin_frame("/b/store", "100")), "no more are taken");
+    result += expect_int("4. nothing is made", in_root("test ! -e node/two"), 0);
+    tr2_close_replica_keeper(keeper2);
+    tr2_close_replica_keeper(keeper);
+
+    tr2_replica_sender_cfg_t sender_cfg = {.journal = "journals/store"};
+    result += expect_int("4. the journal has no absolute path", tr2_open_replica_sender(0, &sender_cfg) == NULL, TRUE);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  Rounds by hand, with a good sha256: the list of each one is of somebody who wants
+ *  to write out of the replica, or is of no store
+ ***************************************************************************/
+PRIVATE const char *say_round(tr2_replica_keeper_t *keeper, json_int_t epoch, json_int_t round, const char *list)
+{
+    static const char *data = "0123456789";
+    char stream[4000];
+    char hex[SHA256_HEX_LEN + 1];
+    snprintf(stream, sizeof(stream), "%s%s", data, list);
+    sha256_hex(stream, strlen(stream), hex, sizeof(hex));
+    const char *answer = say(keeper, json_pack("{s:s, s:i, s:I, s:I, s:I, s:I, s:i, s:i, s:i}",
+        "cmd", "replica-round", "try", 1, "from_epoch", epoch, "from_round", round,
+        "epoch", epoch, "round", round + 1, "t", 1, "files", 1, "bytes", 10));
+    if(answer[0]) {
+        return answer;
+    }
+    return say_bytes(keeper, json_pack("{s:s, s:i, s:i, s:{s:I, s:I, s:s, s:[i,i], s:b}}",
+        "cmd", "replica-bytes", "try", 1, "offset", 0,
+        "end", "size", (json_int_t)strlen(stream), "list", (json_int_t)strlen(data), "sha256", hex, "until", 0, 0, "even", 0),
+        stream, strlen(stream));
+}
+
+PRIVATE int test_bad_lists(void)
+{
+    static const char *lists[] = {
+        "[\"file\",\"../../../../out\",0,1,0,1,0,[]]",
+        "[\"file\",\"/tmp/out\",0,1,0,1,0,[]]",
+        "[\"file\",\"tracks/../../../../../out\",0,1,0,1,0,[]]",
+        "[\"file\",\"\",0,1,0,1,0,[]]",
+        "[\"file\",\"tracks/out\",0,11,0,1,0,[]]",
+        "[\"file\",\"tracks/out\",0,2,0,1,9,[]]",
+        "[\"file\",\"tracks/out\",0,1,0,1,-1,[]]",
+        "[\"file\",\"tracks/out\",0,1,0,1,9223372036854775807,[]]",
+        "[\"file\",\"tracks/out\",-5,1,0,1,0,[]]",
+        "[\"file\",\"tracks/out\",2,1,0,1,0,[]]",
+        "[\"file\",\"tracks/out\",0,9223372036854775807,0,1,0,[]]",
+        "[\"file\",\"tracks/out\",0,1,0,1,0]",
+        "[\"file\",\"tracks/out\",0,1,0,1,0,{}]",
+        "[\"file\",\"tracks/out\",0,\"1\",0,1,0,[]]",
+        "[\"file\",\"tracks/out\",5,6,0,0,0,[[-1,2]]]",
+        "[\"file\",\"tracks/out\",5,6,0,0,0,[[4,2]]]",
+        "[\"file\",\"tracks/out\",5,6,0,0,0,[[1,0]]]",
+        "[\"file\",\"tracks/out\",50,51,0,0,0,[[1,10]]]",
+        "[\"file\",\"tracks/out\",5,6,0,0,0,[5]]",
+        "[\"removed\",\"..\"]",
+        "[\"removed\",\"\"]",
+        "[\"removed\"]",
+        "[\"removed\",\".\"]",
+        "[\"renamed\",\"tracks/keys/K000\",\"../../../../out\"]",
+        "[\"renamed\",\"../../store.json\",\"tracks/out\"]",
+        "[\"renamed\",\"tracks/keys/K000\"]",
+        "[\"directory\",\"../../out\"]",
+        "[\"directory\",\"tracks/out\"]\n[\"removed\",\"tracks/keys/K000\"]",
+        "[\"what\",\"tracks/out\"]",
+        "{\"file\":1}",
+        "[]",
+        "5",
+        "this is no json",
+    };
+    int result = 0;
+    set_expected_results("4. the lists of a round", json_pack("[{s:s}]", "msg", NEW_BASE), NULL, NULL, 1);
+    world_t world = {.what = "the lists", .max_bytes = BIG, .with_pictures = TRUE, .can_fail = TRUE};
+    seed = 13;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    char epoch[32];
+    snprintf(epoch, sizeof(epoch), "%lld", (long long)world.picture_epoch);
+    tr2_replica_keeper_no_link(world.keeper);
+    for(size_t i = 0; i < ARRAY_SIZE(lists); i++) {
+        char list[1000];
+        snprintf(list, sizeof(list), "%s\n", lists[i]);
+        result += expect_answer(lists[i], say(world.keeper, begin_frame(path_store, epoch)), "replica-at");
+        result += expect_answer(lists[i],
+            say_round(world.keeper, world.picture_epoch, world.picture_round, list), "the list of a round is not good");
+    }
+    result += expect_int("4. nothing is out of its place",
+        in_root("test ! -e out && test ! -e ../out && test ! -e ../../out && test ! -e /tmp/out && test -z \"$(find node -name out)\""), 0);
+
+    /*
+     *  A file with a hole and no bytes
+     */
+    say(world.keeper, begin_frame(path_store, epoch));
+    result += expect_answer("4. a hole", say_round(world.keeper, world.picture_epoch, world.picture_round,
+        "[\"file\",\"tracks/hole\",5,5,0,1,0,[]]\n"), "replica-ack");
+    log_to_tree(&world);
+    result += expect_int("4. it is there", in_root("test $(stat -c %s node/store/tree-1/store/tracks/hole) = 5"), 0);
+
+    /*
+     *  A file that no disk can have: the replica says it, and it is good with another base
+     */
+    say(world.keeper, begin_frame(path_store, epoch));
+    const char *answer = say_round(world.keeper, world.picture_epoch, world.picture_round + 1,
+        "[\"file\",\"tracks/big\",9223372036854775806,9223372036854775807,0,1,0,[]]\n");
+    result += expect_answer("4. a file that is too big", answer, "replica-");
+    log_to_tree(&world);
+    json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+    result += expect_answer("4. it says it", kw_get_str(0, jn_report, "cause", "", KW_REQUIRED), "tracks/big");
+    JSON_DECREF(jn_report)
+    cut_link(&world);
+    to_the_end(&world, FALSE);
+    result += expect_int("4. it is good again", world.broken, FALSE);
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  The sender with a keeper that says what the test wants
+ ***************************************************************************/
+PRIVATE const char *next_cmd(world_t *world)
+{
+    static char cmd[TR2_SHIP_WHY_SIZE + 20];
+    static char bf[4000];
+    size_t size;
+    tr2_ship_t state = TR2_SHIP_BUSY;
+    BOOL is_promoted;
+    snprintf(cmd, sizeof(cmd), "nothing");
+    for(int turn = 0; turn < 10000; turn++) {
+        json_t *jn_frame = tr2_replica_sender_frame(world->sender, bf, sizeof(bf), &size, SLICE_MS, &state);
+        if(jn_frame) {
+            snprintf(cmd, sizeof(cmd), "%s", json_string_value(json_object_get(jn_frame, "cmd")));
+            JSON_DECREF(jn_frame)
+            break;
+        }
+        if(state == TR2_SHIP_FAILED) {
+            snprintf(cmd, sizeof(cmd), "failed: %s", tr2_replica_sender_why(world->sender, &is_promoted));
+            break;
+        }
+        if(state == TR2_SHIP_IDLE) {
+            break;
+        }
+    }
+    return cmd;
+}
+
+PRIVATE int answer_sender(world_t *world, json_t *jn_answer)    // owned
+{
+    int ret = tr2_replica_sender_take(world->sender, jn_answer);
+    JSON_DECREF(jn_answer)
+    return ret;
+}
+
+PRIVATE int expect_state(world_t *world, const char *what, const char *expected)
+{
+    json_t *jn_report = tr2_replica_sender_report(world->sender);
+    int ret = expect_answer(what, kw_get_str(0, jn_report, "state", "", KW_REQUIRED), expected);
+    JSON_DECREF(jn_report)
+    return ret;
+}
+
+PRIVATE int expect_waits(world_t *world, const char *what, const char *expected)
+{
+    json_t *jn_report = tr2_replica_sender_report(world->sender);
+    int ret = expect_answer(what, kw_get_str(0, jn_report, "waits", "", KW_REQUIRED), expected);
+    JSON_DECREF(jn_report)
+    return ret;
+}
+
+PRIVATE json_t *at_frame(json_int_t epoch, json_int_t round)
+{
+    return json_pack("{s:s, s:i, s:I, s:I, s:i, s:[i, i]}",
+        "cmd", "replica-at", "try", 1, "epoch", epoch, "round", round, "t", 1, "until", 0, 0);
+}
+
+PRIVATE int test_sender(void)
+{
+    BOOL is_promoted = FALSE;
+    int result = 0;
+    set_expected_results("5. the sender", NULL, NULL, NULL, 1);
+    world_t world = {.what = "the sender", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 17;
+    open_world(&world, FALSE, FALSE);
+    while(tranger2_journal_has_work(world.journal)) {
+        one_turn(&world, 0);
+    }
+    result += expect_state(&world, "5. at the beginning", "no-journal");
+    result += expect_waits(&world, "5. for the journal", "journal");
+    result += expect_answer("5. it begins", next_cmd(&world), "replica-begin");
+    result += expect_state(&world, "5. it asks", "waiting");
+    result += expect_waits(&world, "5. for its answer", "keeper");
+    result += expect_int("5. of another try", answer_sender(&world, json_pack("{s:s, s:i}", "cmd", "x", "try", 2)), 0);
+    result += expect_int("5. a round that the journal has not",
+        answer_sender(&world, at_frame(world.picture_epoch, 1000*1000)), 0);
+    result += expect_answer("5. a base", next_cmd(&world), "replica-base");
+    result += expect_state(&world, "5. it is a base", "base");
+    result += expect_int("5. an ack of nothing", answer_sender(&world, json_pack("{s:s, s:i, s:i, s:i}",
+        "cmd", "replica-ack", "try", 1, "epoch", 1, "round", 1)), -1);
+    result += expect_state(&world, "5. it failed", "failed");
+    result += expect_answer("5. and why", tr2_replica_sender_why(world.sender, &is_promoted), "not for this moment");
+    result += expect_int("5. it is not promoted", is_promoted, FALSE);
+
+    cut_link(&world);
+    next_cmd(&world);
+    result += expect_int("5. it is refused", answer_sender(&world, json_pack("{s:s, s:i, s:s, s:b}",
+        "cmd", "replica-refused", "try", 1, "msg", "it is another main one", "promoted", 1)), -1);
+    result += expect_answer("5. and why", tr2_replica_sender_why(world.sender, &is_promoted), "it is another main one");
+    result += expect_int("5. it is promoted", is_promoted, TRUE);
+
+    /*
+     *  The answers to another sender of the same link, that was here before
+     */
+    world.last_try = 41;
+    cut_link(&world);
+    next_cmd(&world);
+    result += expect_int("5. to the one before", answer_sender(&world, json_pack("{s:s, s:i, s:s}",
+        "cmd", "replica-refused", "try", 1, "msg", "no")), 0);
+    result += expect_state(&world, "5. it goes on", "waiting");
+    result += expect_int("5. to this one", answer_sender(&world, json_pack("{s:s, s:i, s:s}",
+        "cmd", "replica-refused", "try", 42, "msg", "no")), -1);
+    world.last_try = 0;
+
+    /*
+     *  Somebody removes a file of the store, and no round says it. The store says it later
+     */
+    cut_link(&world);
+    to_the_end(&world, FALSE);
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_store, "tracks", "keys", "K000", "2000-01-01.json", NULL);
+    append(world.tranger, "tracks", "K000", DAY1);
+    tranger2_journal_round(world.journal);
+    result += expect_int("5. a file is removed", unlink(path), 0);
+    cut_link(&world);
+    next_cmd(&world);
+    answer_sender(&world, at_frame(world.picture_epoch, world.picture_round));
+    for(int i = 0; i < 10 && strcmp(next_cmd(&world), "nothing") != 0; i++) {
+    }
+    json_int_t wait_ms = tr2_replica_sender_wait_ms(world.sender);
+    result += expect_int("5. it waits for a round that says it", wait_ms > 1000 && wait_ms <= 60*1000, TRUE);
+    result += expect_waits(&world, "5. for the store", "journal");
+    all_timers_over = TRUE;
+    result += expect_answer("5. no round says it", next_cmd(&world), "no later round says why");
+    all_timers_over = FALSE;
+    result += expect_int("5. it waits for nothing", tr2_replica_sender_wait_ms(world.sender) == -1, TRUE);
+    tranger2_file_replaced(path);
+    cut_link(&world);
+    to_the_end(&world, FALSE);
+    result += expect_int("5. the store said it", world.broken, FALSE);
+    json_t *jn_report = tr2_replica_sender_report(world.sender);
+    result += expect_int("5. the keeper has all", kw_get_bool(0, jn_report, "even", 0, KW_REQUIRED), TRUE);
+    result += expect_int("5. it waits for nobody", empty_string(kw_get_str(0, jn_report, "waits", "x", 0)), TRUE);
+    JSON_DECREF(jn_report)
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+PRIVATE int test_mutated(int first_seed, int n_seeds)
+{
+    int result = 0;
+    int failures = 0;
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    gobj_log_del_handler("test_capture");       // the replica can break or not
+    gobj_log_del_handler("stdout");
+    for(int with_seed = first_seed; with_seed < first_seed + n_seeds; with_seed++) {
+        world_t world = {.what = "4. mutated", .max_bytes = BIG, .can_fail = TRUE, .to_mutate = TRUE};
+        seed = (uint32_t)with_seed;
+        open_world(&world, FALSE, with_seed % 2? TRUE: FALSE);
+        for(int turn = 0; turn < 600 && !world.broken; turn++) {
+            some_turns(&world, 24);
+            if(pick(8) == 0) {
+                random_write(world.tranger, FALSE);
+            }
+        }
+        result += expect_int("4. nothing is out of its place", in_root(
+            "test -z \"$(ls -A node | grep -vx store)\" && test ! -e out && test ! -e node/out && test ! -e ../out && test ! -e ../../out"), 0);
+        world.to_mutate = FALSE;
+        kill_keeper(&world);
+        start_store_again(&world);
+        to_the_end(&world, FALSE);
+        result += expect_int("4. after them, it is good", world.broken, FALSE);
+        failures += world.failures;
+        close_world(&world);
+    }
+    gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);
+    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
+    result += expect_int("4. some of them are refused", failures > 5 || n_seeds == 1, TRUE);
+    printf("  %d ms: %d seeds with frames that are not good, %d failures\n",
+        (int)(time_in_milliseconds_monotonic() - t0), n_seeds, failures);
+    return result;
+}
+
+/***************************************************************************
+ *              Main
+ ***************************************************************************/
+int main(int argc, char *argv[])
+{
+    sys_malloc_fn_t malloc_func;
+    sys_free_fn_t free_func;
+    gbmem_get_json_allocators(&malloc_func, &free_func);
+    json_set_alloc_funcs(malloc_func, free_func);
+
+    unsigned long memory_check_list[] = {0, 0};
+    set_memory_check_list(memory_check_list);
+
+    init_backtrace_with_backtrace(argv[0]);
+    set_show_backtrace_fn(show_backtrace_with_backtrace);
+
+    gobj_start_up(argc, argv, NULL, NULL, NULL, NULL, NULL, NULL);
+
+    /*
+     *  The INFOs of the writes are not of this test
+     */
+    gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);
+    gobj_log_register_handler("testing", 0, capture_log_write, 0);
+    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
+
+    build_path(path_test, sizeof(path_test), getenv("HOME"), "tests_yuneta", DATABASE, NULL);
+    build_path(path_store, sizeof(path_store), path_test, "store", NULL);
+    build_path(path_journals, sizeof(path_journals), path_test, "journals", NULL);
+    build_path(path_node, sizeof(path_node), path_test, "node", NULL);
+    mkrdir(path_test, 02770);
+    helper_quote2doublequote(schema_files);
+
+    int result = 0;
+    if(argc > 2 && strcmp(argv[1], "mutated") == 0) {
+        result += test_mutated(atoi(argv[2]), 1);
+    } else if(argc > 1 && strcmp(argv[1], "directed") == 0) {
+        result += test_troubles();
+        result += test_disks();
+        result += test_every_crash();
+        result += test_ack();
+        result += test_refused();
+        result += test_bad_lists();
+        result += test_sender();
+    } else {
+        result += test_random(argc, argv);
+    }
+    if(argc == 1) {
+        result += test_controls();
+        result += test_troubles();
+        result += test_disks();
+        result += test_every_crash();
+        result += test_ack();
+        result += test_refused();
+        result += test_bad_lists();
+        result += test_sender();
+        result += test_mutated(1, 4);
+    }
+    if(result == 0) {
+        rmrdir(path_test);
+    }
+
+    gobj_end();
+
+    if(get_cur_system_memory() != 0) {
+        printf("%sERROR --> %s%s\n", On_Red BWhite, "system memory not free", Color_Off);
+        print_track_mem();
+        result += -1;
+    }
+
+    if(result < 0) {
+        printf("<-- %sTEST FAILED%s: %s\n", On_Red BWhite, Color_Off, APP);
+    } else {
+        printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
+    }
+    return test_exit_code(result);
+}

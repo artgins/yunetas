@@ -83,6 +83,7 @@ typedef struct {
     json_int_t offset;
     size_t size;                        // the bytes in the buffer
     BOOL last;                          // the file ends here, with `sha256`
+    BOOL gone;                          // only in the base of a replica: the file is not there any more
     char sha256[SHA256_HEX_LEN + 1];    // of the whole file
 } tr2_chunk_t;
 
@@ -138,6 +139,8 @@ typedef struct {
     int min_free_percent;       // of the disk, and of its inodes, after the copy
     int max_sources;            // different names that one node can bring. 0: no limit
     json_int_t window;          // bytes asked for and not received
+    BOOL is_replica;            // the base of a replica, and not a copy: no copy is refused or removed for it
+    const char *old_tree;       // of a replica: the tree that has its files, whose only mark is their mtime
     tr2_ship_wake_t wake;       // the disk has something: call tr2_arriving_step()
     void *user_data;
 } tr2_arriving_cfg_t;

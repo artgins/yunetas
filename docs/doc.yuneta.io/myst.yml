@@ -216,6 +216,8 @@ project:
               file: api/timeranger2/tr2_ship.md
             - title: tr2_journal
               file: api/timeranger2/tr2_journal.md
+            - title: tr2_replica
+              file: api/timeranger2/tr2_replica.md
             - title: tr_treedb
               file: api/timeranger2/treedb.md
             - title: fs_watcher

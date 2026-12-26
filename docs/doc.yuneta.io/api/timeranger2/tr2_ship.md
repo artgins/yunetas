@@ -643,6 +643,8 @@ typedef struct {
     json_int_t window;          // bytes asked for and not received
     tr2_ship_wake_t wake;       // the disk has something: call tr2_arriving_step()
     void *user_data;
+    BOOL is_replica;            // the base of a live replica (tr2_replica.h), and not a copy
+    const char *old_tree;       // with is_replica: the tree whose files are good for this one
 } tr2_arriving_cfg_t;
 
 tr2_arriving_t *tr2_open_arriving(

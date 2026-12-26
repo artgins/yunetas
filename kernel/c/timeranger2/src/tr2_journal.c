@@ -49,16 +49,10 @@
 #define SEGMENTS_OF_EPOCH       16      // max_bytes goes in so many files
 #define ROUND_BF_SIZE           (64*1024)
 #define ROUND_LINE_SIZE         160     // of a line with no path
-#define MAX_REWRITES            64      // ranges of a file in a round. With more, the one that holds them all
 
 /***************************************************************
  *              Structures
  ***************************************************************/
-typedef struct {
-    json_int_t offset;
-    json_int_t size;
-} range_t;
-
 /*
  *  A path that the store said, until the end of the round
  */
@@ -68,8 +62,7 @@ typedef struct {
     json_int_t from;        // the size that it had, if it is not whole
     uint64_t ino;           // and its inode
     json_int_t mtime;
-    int n_rewrites;
-    range_t *rewrites;      // gbmem, MAX_REWRITES. NULL: none
+    tr2_ranges_t *rewrites; // gbmem. NULL: none
 } noted_t;
 
 /*
@@ -478,41 +471,42 @@ PUBLIC void tr2_journal_note_opened(const char *path, int fd)
 }
 
 /***************************************************************************
- *  Bytes of a file that were there. The ranges that touch are one
+ *  See tr2_note.h
  ***************************************************************************/
-PRIVATE void add_rewrite(tranger2_journal_t *journal, noted_t *noted, json_int_t offset, json_int_t size)
+PUBLIC int tr2_join_range(tr2_ranges_t **pranges, json_int_t offset, json_int_t size)
 {
-    if(!noted->rewrites) {
-        noted->rewrites = GBMEM_MALLOC(MAX_REWRITES*sizeof(range_t));
-        if(!noted->rewrites) {
-            journal->note_lost = TRUE;
-            return;
+    tr2_ranges_t *ranges = *pranges;
+    if(!ranges) {
+        ranges = *pranges = GBMEM_MALLOC(sizeof(tr2_ranges_t));
+        if(!ranges) {
+            return -1;  // Error already logged
         }
     }
-    for(int i = noted->n_rewrites - 1; i >= 0; i--) {   // the last one: a queue goes in order
-        range_t *range = &noted->rewrites[i];
+    for(int i = ranges->n - 1; i >= 0; i--) {   // the last one: a queue goes in order
+        tr2_range_t *range = &ranges->range[i];
         if(offset <= range->offset + range->size && range->offset <= offset + size) {
             json_int_t end = MAX(offset + size, range->offset + range->size);
             range->offset = MIN(offset, range->offset);
             range->size = end - range->offset;
-            return;
+            return 0;
         }
     }
-    if(noted->n_rewrites < MAX_REWRITES) {
-        noted->rewrites[noted->n_rewrites].offset = offset;
-        noted->rewrites[noted->n_rewrites].size = size;
-        noted->n_rewrites++;
-        return;
+    if(ranges->n < TR2_MAX_RANGES) {
+        ranges->range[ranges->n].offset = offset;
+        ranges->range[ranges->n].size = size;
+        ranges->n++;
+        return 0;
     }
     json_int_t begin = offset;
     json_int_t end = offset + size;
-    for(int i = 0; i < MAX_REWRITES; i++) {
-        begin = MIN(begin, noted->rewrites[i].offset);
-        end = MAX(end, noted->rewrites[i].offset + noted->rewrites[i].size);
+    for(int i = 0; i < TR2_MAX_RANGES; i++) {
+        begin = MIN(begin, ranges->range[i].offset);
+        end = MAX(end, ranges->range[i].offset + ranges->range[i].size);
     }
-    noted->rewrites[0].offset = begin;
-    noted->rewrites[0].size = end - begin;
-    noted->n_rewrites = 1;
+    ranges->range[0].offset = begin;
+    ranges->range[0].size = end - begin;
+    ranges->n = 1;
+    return 0;
 }
 
 /***************************************************************************
@@ -536,7 +530,9 @@ PUBLIC void tr2_journal_note_rewritten(const char *path, off_t offset, size_t si
         }
         json_int_t end = MIN((json_int_t)offset + (json_int_t)size, noted->from);
         if((json_int_t)offset < end) {      // the rest goes with what grew
-            add_rewrite(journal, noted, (json_int_t)offset, end - (json_int_t)offset);
+            if(tr2_join_range(&noted->rewrites, (json_int_t)offset, end - (json_int_t)offset) < 0) {
+                journal->note_lost = TRUE;
+            }
         }
     }
 }
@@ -715,7 +711,7 @@ PRIVATE int add_file(tranger2_journal_t *journal, const char *rel, const look_t 
     char line[ROUND_LINE_SIZE];
     int len;
     BOOL whole = (!noted || noted->whole || noted->ino != look->ino || look->size < noted->from)? TRUE: FALSE;
-    if(!whole && look->size == noted->from && noted->n_rewrites == 0 && look->mtime == noted->mtime) {
+    if(!whole && look->size == noted->from && !noted->rewrites && look->mtime == noted->mtime) {
         return 0;   // it was open, and nobody wrote
     }
     json_int_t id = number_of(journal, rel, look);
@@ -739,9 +735,9 @@ PRIVATE int add_file(tranger2_journal_t *journal, const char *rel, const look_t 
     if(add_line(journal, line, (size_t)len) < 0) {
         return -1;  // Error already logged
     }
-    for(int i = 0; i < noted->n_rewrites; i++) {
+    for(int i = 0; noted->rewrites && i < noted->rewrites->n; i++) {
         len = snprintf(line, sizeof(line), "{\"write\":%lld,\"offset\":%lld,\"size\":%lld}\n",
-            (long long)id, (long long)noted->rewrites[i].offset, (long long)noted->rewrites[i].size
+            (long long)id, (long long)noted->rewrites->range[i].offset, (long long)noted->rewrites->range[i].size
         );
         if(add_line(journal, line, (size_t)len) < 0) {
             return -1;  // Error already logged

@@ -114,6 +114,7 @@ set(SRCS
     test_store_copy
     test_ship_copy
     test_store_journal
+    test_store_replica
     test_stats_history
     test_cipher_groups
     test_cipher_core_dump
@@ -216,6 +217,11 @@ foreach(test ${SRCS})
         # __wrap_test_msectimer(). __wrap_write() is a disk that is full, and the
         # controls of the test drop one kind of what the store says
         target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=write,--wrap=tr2_journal_note_changed,--wrap=tr2_journal_note_replaced,--wrap=tr2_journal_note_renamed,--wrap=tr2_journal_note_opened,--wrap=tr2_journal_note_rewritten")
+    endif()
+    if(test STREQUAL "test_store_replica")
+        # As in test_store_journal: slices of one unit, and the controls. The
+        # power cuts of the test look at what goes to the disk in __wrap_syncfs()
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs,--wrap=statvfs,--wrap=tr2_journal_note_changed,--wrap=tr2_journal_note_replaced,--wrap=tr2_journal_note_renamed,--wrap=tr2_journal_note_opened")
     endif()
     if(test STREQUAL "test_ship_copy")
         # The test has slices of one unit in its own __wrap_test_msectimer(), a

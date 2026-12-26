@@ -170,21 +170,30 @@ compares its files with the list.
 ## 5. The sender
 
 `C_REPLICA_SENDER` is a third service of `archive_sender`, with a link of its own: a round cannot wait
-behind a copy that takes four days.
+behind a copy that takes four days. Its work with no link and no timer is in `tr2_replica_sender.c`.
 
 1. It asks the keeper where the replica is: `epoch` and `round`.
-2. It reads the rounds after that one, all the ones that are written, and joins them in memory. One entry for each file, so
-   the memory is the number of files that changed and not the time that the replica was away.
+2. It reads the rounds after that one and joins them in memory. One entry for each file, so
+   the memory is the number of files that changed and not the time that the replica was away. It stops at `round_bytes`: a
+   replica that is far behind gets several rounds, and not one of 100 GB.
 3. It opens each file from the directory of the store, with no symbolic link in the path (`openat2()`), and looks
-   at the inode and its time.
-4. It sends the list of the round and then the bytes, one after another, as one stream.
+   at the inode and at its time of birth. They are in the journal.
+4. It sends the bytes of all the files, one after another, as one stream. **The list goes after the bytes.** Only then the
+   sender knows which files were still there.
 5. When the keeper says that it has the round, the next one goes. What was written meanwhile is joined.
 
-**A file that is not there any more**, or that is another one: it was removed or replaced after that round. The store
-noted it, so a later round says it. The sender leaves the round that it was sending, joins the later rounds, and
-sends it again. The instant of the replica is then the later one.
+**A file that is not there any more**, or that is another one: it was removed, renamed or replaced after that round. The store
+noted it, so a later round says it. The sender reads the journal until it finds that round. A file with another name
+is read with that name. A file that is gone is left out of the list, and the round says `until`: *"this is not an instant until
+the round 1234 comes"*. The keeper gives no instant between the two.
 
-**In the base**, a file that is not there is only skipped. A round after it says what happened.
+**In the base** it is the same: a file that is gone is said (`gone`), and the first rounds after the base go up to `until`.
+
+**A file that no round explains** was removed by a person, or by a program that is not the yuno of the store. The sender waits 60 seconds for a
+round, and then it fails and says the file. The program must call `tranger2_file_replaced()` for each file that it changes by itself.
+
+**A journal that is damaged** in one line cannot be read after it. The sender says it, and waits for the next epoch. A start of the yuno of the store
+makes one.
 
 The sender keeps nothing on the disk. It removes nothing from the journal, and one journal can have several
 readers.
@@ -192,49 +201,78 @@ readers.
 ## 6. The frames
 
 They are as the ones of a copy: a compact json, and with bytes a NUL and the bytes after it. Each one has `replica` (the name) and
-`try` (the number of the try, that the keeper gives back).
+`try` (the number of the try, that the keeper gives back). A frame of another try is of a link that ended, and nobody reads it.
 
 | Frame | From | Fields | Answer |
 |---|---|---|---|
-| `replica-begin` | sender | `node`, `node_uuid`, `manifest`, `epoch`, `after` | `replica-at` or `replica-refused` |
-| `replica-at` | keeper | `epoch`, `round`, or `epoch` 0: it has nothing | `replica-round` or `replica-base` |
-| `replica-base` | sender | `epoch`, `list_size`, `list_sha256`, `base_round` | `replica-want` |
+| `replica-begin` | sender | `manifest`: `database`, `directory`, `encrypted`, `min_read_version`, `sdk` | `replica-at` or `replica-refused` |
+| `replica-at` | keeper | `epoch`, `round`: what it has in the disk, `epoch` 0 for nothing. `until`: `[epoch, round]`. `stored`: `[epoch, round, t]`, its last instant | `replica-round` or `replica-base` |
+| `replica-base` | sender | `copy`, `list_size`, `list_sha256`, `window` as `copy-begin`. `epoch`, `round`: the round of the base | `replica-want` |
 | `replica-want` | keeper | As `copy-want` | `replica-data` |
-| `replica-data` | sender | As `copy-data` | |
-| `replica-round` | sender | `epoch`, `from_round`, `round`, `t`, `list_size`, `bytes` | |
-| `replica-bytes` | sender | `offset`, then NUL and the bytes: first the list, then the data. The last one has the `sha256` of the whole round | `replica-ack` |
-| `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of the next one, for the window | |
-| `replica-refused` | keeper | `msg` | tried again after `retry_period` |
+| `replica-data` | sender | As `copy-data`. `gone`: the file is not there any more | |
+| `replica-whole` | keeper | It has all the files of the base | `replica-round` with `base` |
+| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base` | |
+| `replica-bytes` | sender | `offset`, then NUL and the bytes. The last one has `end`: `size`, `list` (where the list begins), `sha256`, `until`, `even` | `replica-ack` |
+| `replica-even` | sender | The journal has nothing more | |
+| `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, for the window | |
+| `replica-refused` | keeper | `msg`, `promoted` | tried again after `retry_period` |
 
 The files of a round have no frame of their own. A round of 10,000 files with 200 bytes more each is 2 MB in 40
 frames, and not 10,000 frames.
 
+One line of the list for each name and each file, in this order:
+
+```
+["removed","tracks/keys/K017"]
+["renamed","alarms","alarms.bak"]
+["directory","alarms/keys"]
+["file","tracks/keys/K001/2026-12-26.md2",512,544,1798246267509783725,0,507,[[96,32]]]
+```
+
+A file has its size before and after, its `mtime`, a 1 when it is a new one, where its bytes begin in the stream, and the ranges that were written in
+place before the old size. First go the bytes from the old size to the new one, and then the ones of the ranges.
+
 ## 7. The keeper
 
 `C_REPLICA_KEEPER` is a child of `C_ARCHIVE_KEEPER`, as the one of the copies. The node and its certificate are
-looked at before, in the same place.
+looked at before, in the same place. Its work with no link and no timer is in `tr2_replica_keeper.c`.
 
 ```
 <replicas_directory>/<node>/<database>/
-    replica.json        where it is: epoch, round, t, and its origin
-    store/              the replica
-    log/                the rounds that arrived since the last checkpoint
-    stage/              the files of a base, until it has them all
+    store.json          whose replica it is: the directory of the store at its node
+    replica.json        which tree is the replica, and its instant: epoch, round, t
+    tree-3/store/       the replica
+    log/00000068.log    the rounds that arrived and are not in the tree yet
+    .part-1798246267/   the files of a base, until it has them all
+    .old-.../           what is being removed, some files each time
 ```
 
 ### 7.1 A round
 
-1. The bytes go to a file of `log/`. When the round is whole and its `sha256` is good: `fsync()` of that one file.
+1. The bytes go to the log. When the round is whole, the keeper looks at its `sha256` and at each line of its list. Then it writes the header
+   of the round, and one `fsync()` takes the log to the disk.
 2. `replica-ack`. From here on the round is not lost.
-3. It is applied to `store/`, in one go: the names, then the bytes, each one at its offset, then the sizes and
-   the `mtime`. **Before it applies anything, it looks at the size that each file has: it must be `from`.** If one is not, the
-   replica is not what the journal thinks. It stops there, says it, and compares its files with the base.
-4. **A checkpoint**, each 60 seconds with rounds or each 64 MB: `fsync()` of the files that were touched, through the event loop,
-   then `replica.json`, then the log begins again.
+3. After `checkpoint_ms` or `checkpoint_bytes`, the log is closed and another one begins. A log is closed only at an instant: never
+   before the `until` of its rounds.
+4. The closed log goes to the tree: the names, then the bytes, each one at its offset, then the size and
+   the `mtime`. **Before it writes a file, it looks at its size: it must be the one that the store had.**
+5. **A checkpoint**: the files that were written go to the disk through the event loop, then `replica.json` gets the new instant with a
+   `rename()`, and then the log is removed.
 
-**After a crash** the rounds of the log are applied again, from the last checkpoint. To write the same bytes in the same place two times
-changes nothing. A rename is not so, because the second time it takes another directory. So a round with a rename has a checkpoint
-before it, and it writes how far it got after each name.
+The rounds that arrive meanwhile go to the other log, so a slow disk stops nothing.
+
+**After a crash** the log is applied again from its beginning. To write the same bytes in the same place two times
+changes nothing. A rename is not so, because the second time it takes another directory. So `replica.json` says also how far the log
+got, before each rename and after it.
+
+In that first log the size of a file can be another one, because a part of the log is already in the tree. A file with more bytes
+than expected is good. A file that is shorter, or that is not there, is a doubt: a later line of the log must remove it, rename it or make it again.
+The keeper does not write it. With a hole in it, it has its good size, and nobody sees the error any more. A doubt that is left at the end
+of the log is an error.
+
+**A replica that is not what the journal says is broken.** The keeper says it with an ERROR, forgets its instant, and asks for a base. The tree stays: its files are
+compared with the list, and only the bad ones come again. The same is done with a log that cannot be read, a `replica.json` that is damaged, and
+a tree with no `replica.json`.
 
 **Why a log, and not only the files.** With no log, a power cut in the machine of the replica leaves some files with their last
 round and others without it. If the first machine is lost at the same time, that is all there is. And one
@@ -242,19 +280,21 @@ round and others without it. If the first machine is lost at the same time, that
 
 ### 7.2 A base
 
-It works as the arrival of a copy (`tr2_ship.h`). The keeper reads the list. A file with the same path, size and `mtime` as the one of the
-replica is good. For the others it asks: the whole file, or only its tail when the replica has the first part, with the hash of that
-part.
+It is the arrival of a copy (`tr2_ship.h`), beside the replica. The keeper reads the list. A file with the same path, size and `mtime` as the one of the
+replica is good, and gets a second name in the new tree (`link()`). For the others it asks: the whole file, or only its tail when the replica has the
+first part, with the hash of that part.
 
-- The files go to `stage/`, and the replica stays at its old instant. So there is always a good replica, also in the hours
-  that a base can take.
-- When all are there, and the rounds up to `base_round` too, everything is applied: a mark in the disk first, then the new files are
-  renamed into `store/`, the tails are added, and what is not in the list is removed. A crash there applies it again.
-- **The first base** is the same with an empty replica. All its files are renamed, so it needs the disk of one store and not of two.
+- First the replica of before takes the rounds that it has, up to its last instant. It stays there until the base is whole. So there is always a good
+  replica, also in the hours that a base can take.
+- When all the files are there, the first rounds come: the ones up to `until`. Then the new tree is an instant.
+- `replica.json` says then that the new tree is the replica, with one `rename()`. A crash before it leaves the old one, and after it the new
+  one. Only after it the last of those rounds has its `replica-ack`. Then the old tree is removed, some files each time.
+- **The disk of one store is enough**, plus the files that changed: the two trees share the others.
 - The next base after a start of the yuno of the store costs its list (some MB for 100,000 files), and the bytes that
   changed.
 - **The store can be shorter than its replica.** After a power cut, the store can lose its last records, and the replica has
-  them. The store is right: the replica cuts them. The keeper says it with a WARNING, with the number of files and of bytes.
+  them. The store is right: the replica cuts them. The keeper says it with a WARNING, with the number of files and of bytes. (Not done
+  yet: it comes with the gclass.)
 
 ### 7.3 What a peer can do
 
@@ -305,7 +345,7 @@ files go.
 }}}
 ```
 
-**Until the promotion, nobody opens `store/` to write.** `tranger2_startup()` refuses a master there, as in the tree of a copy.
+**Until the promotion, nobody opens the tree of a replica to write.** `tranger2_startup()` refuses a master there, as in the tree of a copy.
 
 **The store is only one part of a yuno.** To take the place of the first machine, the second one needs also the binary of the yuno, its
 configuration, its certificates, the file of keys of an encrypted store, the directories of files that its records name, and the clients must go to it (the
@@ -327,8 +367,8 @@ that went on alone.** One of the two is the good one, and it is the promoted one
 1. Stop the yuno of the first machine.
 2. Move its store away, to a directory with the date. Nothing removes it: a person looks at what it has, and brings by hand what is missing.
 3. Configure the replica in the other direction: the journal in the second machine, and the keeper in the first one. The first base brings the whole
-   store. To save it, put the store that was moved away as the replica (`store/` with no `replica.json`): the comparison with the base asks only for what is
-   different, and cuts or removes what is not in the good one.
+   store. To save it, when nothing of the store that was moved away is missing, move it to `<replicas_directory>/<node>/<database>/tree-1/store`, with no
+   `replica.json`. The comparison with the base asks only for what is different. **What is not in the good store is removed then.**
 4. When it is up to date, promote it with the same command, at an hour that you choose, with the yuno of the second machine stopped. Then nothing is lost.
 
 An automatic promotion needs a third machine that decides. With two machines, a network that is cut looks the same as a machine that is
@@ -425,8 +465,9 @@ attributes from `global`:
 2. **Its cost** (measured, §4.2): 5000 keys with a journal and with none. The limit was 50 ms for a
    round of 10,000 files, and with more the rounds had to be cut by time. It is 44 ms in the older machine, so they are not cut. With no journal, the figures of
    `perf_timeranger2` and of `perf_qiogate` must not move: that is of the study of the release.
-3. **The two sides with no network** (`tr2_replica.h`): random operations, random cuts, and a stop of the keeper at any step, followed by
-   its start. After each start, the replica is the store at the instant that `replica.json` says.
+3. **The two sides with no network** (`tr2_replica.h`, made): random operations, random cuts, and a stop of the keeper at any step, followed by
+   its start, also when the disk lost what no `fsync()` took to it. At each instant that `replica.json` says, the replica is the store, byte by
+   byte. The controls are the ones of the journal.
 4. **The two gclasses**, the lists and the alerts, with a real link that is cut.
 5. **The promotion** of several stores, with a crash between two renames, and a yuno that starts on them and goes on writing. The check. The way back.
 6. The documentation, the review, the study of performance.

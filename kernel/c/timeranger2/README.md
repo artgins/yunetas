@@ -910,6 +910,10 @@ tranger2_journal_round(journal);    // some time after `changed`
 `tests/c/timeranger2/test_store_journal.c` and
 `tests/c/c_tranger/test_c_tranger_journal.c`.
 
+`tr2_replica.h` has the two sides that make a replica of the store in another machine, with no link: the
+sender reads the journal and the files, and the keeper writes the replica. No yuno uses them
+yet. Its test is `tests/c/timeranger2/test_store_replica.c`.
+
 ## Design studies
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
@@ -924,7 +928,7 @@ tranger2_journal_round(journal);    // some time after `changed`
   `C_TRANGER`, or `tranger2_open_copy()`), and its shipping to another machine
   (implemented, §7: `archive_sender` and `archive_keeper`).
 - [`DESIGN-live-replica.md`](DESIGN-live-replica.md): a second store, in another
-  machine, that follows the first one (in progress: the journal is implemented,
+  machine, that follows the first one (in progress: the journal and the two sides with no link are implemented,
   off by default: `journal_directory` of `C_TRANGER`).
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
   once a second. Measured: the batch append and the buffer are not
