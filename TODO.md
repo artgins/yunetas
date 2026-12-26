@@ -45,6 +45,15 @@ Severity in parentheses where one was assigned.
       `logrotate` skips it if not. When: the next external library that goes up.
       A change of this script bumps its `VERSION`, and then every node that
       builds from source builds the libraries again.
+- **A yuno that calls `system()` is deaf to its signals after 1408 calls.** `system()` blocks
+  SIGCHLD, so each child that ends wakes up the io_uring read of the signalfd with nothing to
+  read, and at the 128th the kernel ends that read with `EAGAIN` (measured 2026-12-26:
+  `system()` number 128, never with 400 `posix_spawn()`). `read_signals_again()` (`c_yuno.c`) logs the
+  ERROR *"the read of the signals ended while the yuno runs"*, reads again and counts a
+  failure. The count goes back to 0 only when a signal comes, so the 11th one is the last. No yuno of
+  the SDK calls `system()` (they use `run_process2()`), but an application can. Fix: an
+  `EAGAIN` that did not come at once is no failure, it is read again with no log. Test: 1500
+  `system("true")` and a SIGQUIT, in `tests/c/c_yuno_signal_read`.
 - **`send-idp-user-actions` answers `kc_unavailable` when the email fails.**
   Keycloak answers 500 to `execute-actions-email` when its SMTP server
   refuses the message, and every 5xx maps to `kc_unavailable` ("Keycloak is

@@ -36,6 +36,11 @@ non-recursive `C_FS`), and a recursive `C_FS` added a recursive watcher of its
 own for each subdirectory found at start, each with its own inotify fd: `g`
 was heard by the watchers of the root, `a` and `b`, and published 9 times.
 
+A third `C_FS` is stopped and destroyed in the same turn, with the global trace
+`create_delete`. The read of its watcher ends after it, and the last log of the
+watcher must not name the `C_FS`. Up to 7.41.0 it read the memory of the
+`C_FS`, that was freed, and the yuno crashed.
+
 Then every inotify fd of the process is made a directory (`dup2`, the
 technique of `tests/c/timeranger2/test_rt_disk_watcher_gone`): the read of
 each watcher fails, and each `C_FS` must say its watch is gone (*"the watch is

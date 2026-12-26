@@ -72,6 +72,8 @@ PRIVATE char variable_config[]= "\
 ";
 
 time_measure_t time_measure;
+static int watcher_ends = 0;
+static int watcher_ends_with_gobj = 0;
 
 /***************************************************************************
  *  HACK This function is executed on yunetas environment (mem, log, paths)
@@ -129,9 +131,28 @@ static int register_yuno_and_more(void)
  ***************************************************************************/
 static void cleaning(void)
 {
+    if(watcher_ends != 1 || watcher_ends_with_gobj != 0) {
+        printf("%sERROR --> %s%s: %d ends of a watcher, %d with a gobj that was destroyed\n",
+            On_Red BWhite, "the end of a watcher after its C_FS", Color_Off, watcher_ends, watcher_ends_with_gobj);
+        result += -1;
+    }
     MT_INCREMENT_COUNT(time_measure, 1)
     MT_PRINT_TIME(time_measure, APP_NAME)
     result += test_json(NULL);  //  NULL: we want to check only the logs
+}
+
+/***************************************************************************
+ *  The last log of the watcher of a C_FS that was destroyed before
+ ***************************************************************************/
+static int watch_the_end(void *v, int priority, const char *bf, size_t len)
+{
+    if(strstr(bf, "\"msg\": \"fs_destroy_watcher_event\"")) {
+        watcher_ends++;
+        if(strstr(bf, "\"gclass\": ")) {
+            watcher_ends_with_gobj++;
+        }
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -156,6 +177,8 @@ int main(int argc, char *argv[])
         0                   // fwrite_fn
     );
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
+    gobj_log_register_handler("watch_the_end", 0, watch_the_end, 0);
+    gobj_log_add_handler("watch_the_end", "watch_the_end", LOG_OPT_ALL, 0);
 
 
     /*------------------------------------------------*

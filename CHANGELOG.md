@@ -22,6 +22,13 @@
   store, that is always the first one at the end of a round, also after a power cut. No yuno
   uses them yet.
 
+### Fixed
+
+- **A yuno crashed when it destroyed a gobj with a watcher of a directory, with the trace
+  `create_delete`, `fs` or `liburing`.** It is the case of a `C_FS` or a `C_TRANGER` that stops and is destroyed at
+  once. The last log of the watcher came later, and it read the name of the gobj, that was freed.
+  With no trace it read nothing.
+
 ## v7.41.0 (2026-12-26)
 
 The copies of the stores go to another machine, and each node says which of its stores

@@ -32,6 +32,11 @@
  *          gone and read size_dl_watch 0 (up to 7.25.20 the watcher went
  *          silently, and C_FS kept it).
  *
+ *          A third C_FS is stopped and destroyed in the same turn, with the
+ *          trace "create_delete": the last log of its watcher, that comes
+ *          when its read ends, names no gobj (main.c). Up to 7.41.0 it named
+ *          the C_FS, that was freed.
+ *
  *          The driver does not subscribe to its C_FS children: a C_FS
  *          follows the CHILD subscription model and subscribes its parent
  *          (or its `subscriber`). Up to 7.25.20 it subscribed nobody, and
@@ -229,6 +234,15 @@ PRIVATE int mt_play(hgobj gobj)
     build_path(path, sizeof(path), priv->root, "sub", NULL);
     rmdir(path);
 
+    /*
+     *  Its watcher ends after it
+     */
+    hgobj gobj_fs_ended = gobj_create("fs_ended", C_FS, json_pack("{s:s, s:b}", "path", priv->root_rec, "recursive", 0), gobj);
+    gobj_start(gobj_fs_ended);
+    gobj_set_global_trace("create_delete", TRUE);
+    gobj_stop(gobj_fs_ended);
+    gobj_destroy(gobj_fs_ended);
+
     set_timeout(priv->timer, 300);
     return 0;
 }
@@ -365,6 +379,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
 
+    gobj_set_global_trace("create_delete", FALSE);
     json_t *expected = json_pack("{s:i, s:i, s:i}",
         "f", 3,
         "d2", 1,

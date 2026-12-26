@@ -307,10 +307,15 @@ PUBLIC int fs_stop_watcher_event(
          *  it once the walk is over.
          */
         fs_event->stop_requested = TRUE;
+        fs_event->gobj = NULL;      // see below
+        fs_event->yev_event->gobj = NULL;
         return 0;
     }
     if(yev_event_is_running(fs_event->yev_event)) {
-        return yev_stop_event(fs_event->yev_event);
+        int ret = yev_stop_event(fs_event->yev_event);
+        fs_event->gobj = NULL;      // its owner can be destroyed before the read ends: no log names it
+        fs_event->yev_event->gobj = NULL;
+        return ret;
     } else {
         fs_destroy_watcher_event(fs_event);
     }
