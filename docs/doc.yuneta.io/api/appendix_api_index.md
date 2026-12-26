@@ -1899,7 +1899,7 @@ it by hand, run the script.
 
 106. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
 
-### `tr2_compare.h` — 14 functions
+### `tr2_compare.h` — 15 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_compare.h`
 
@@ -1923,13 +1923,15 @@ it by hand, run the script.
 
 10. **`tr2_comparing_different`** — `PUBLIC json_t *tr2_comparing_different(tr2_comparing_t *comparing)`
 
-11. **`tr2_open_answering`** — `PUBLIC tr2_answering_t *tr2_open_answering(hgobj gobj, int store, json_t *kw)`
+11. **`tr2_count_undone`** — `PUBLIC json_int_t tr2_count_undone(int tree, const char *rel, const char *path_now, json_int_t *bytes)`
 
-12. **`tr2_close_answering`** — `PUBLIC void tr2_close_answering(tr2_answering_t *answering)`
+12. **`tr2_open_answering`** — `PUBLIC tr2_answering_t *tr2_open_answering(hgobj gobj, int store, json_t *kw)`
 
-13. **`tr2_answering_step`** — `PUBLIC tr2_ship_t tr2_answering_step(tr2_answering_t *answering, int max_ms)`
+13. **`tr2_close_answering`** — `PUBLIC void tr2_close_answering(tr2_answering_t *answering)`
 
-14. **`tr2_answering_frame`** — `PUBLIC json_t *tr2_answering_frame(tr2_answering_t *answering)`
+14. **`tr2_answering_step`** — `PUBLIC tr2_ship_t tr2_answering_step(tr2_answering_t *answering, int max_ms)`
+
+15. **`tr2_answering_frame`** — `PUBLIC json_t *tr2_answering_frame(tr2_answering_t *answering)`
 
 ### `tr2_copy.h` — 27 functions
 
@@ -2495,7 +2497,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 381 functions**
+**Total: 382 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2936,7 +2938,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1288 functions** sorted alphabetically with their source header.
+All **1289 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3812,6 +3814,7 @@ All **1288 functions** sorted alphabetically with their source header.
 | **`tr2_copy_note_replaced`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_store_closed`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_count_sources`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
+| **`tr2_count_undone`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_delete_kept_copy`**](timeranger2/tr2_ship.md#tr2_delete_kept_copy) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_delete_replica`**](timeranger2/tr2_replica.md#tr2_delete_replica) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) | `tr2_replica.h` | timeranger2 (Time-Series DB) |

@@ -147,9 +147,10 @@ PUBLIC const char *tr2_replica_keeper_why(tr2_replica_keeper_t *keeper, BOOL *ow
  *  {"name", "state" ("empty", "base", "following", "broken", "failed"), "origin", "epoch",
  *  "round", "t" (of the last instant that is whole and in the disk, milliseconds),
  *  "even" (the node had nothing more), "tree" (its directory), "log_bytes" (that wait to
- *  go to the tree), "cause", "encrypted", "min_read_version", "base" (the report of the
- *  base that arrives, or null), "check" (what the check that is on did until now, or null)}.
- *  Return is yours.
+ *  go to the tree), "cause", "encrypted", "min_read_version", "undone_files",
+ *  "undone_records", "undone_bytes", "undone_t" (the last base that found that the store lost
+ *  records that the replica had, milliseconds, 0: none since the open), "base" (the report of the base that arrives, or null), "check"
+ *  (what the check that is on did until now, or null)}. Return is yours.
  */
 PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper);
 

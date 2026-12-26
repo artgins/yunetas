@@ -218,6 +218,21 @@ struct tr2_replica_keeper_s {
     tree_walk_t walk;
 
     /*
+     *  What the tree of before had more than the one of now
+     */
+    char tree_before[NAME_MAX + 1];     // while a base takes its place
+    char replaced[NAME_MAX + 1];        // the same one, that is going to be removed. "": it is counted
+    BOOL replaced_on;
+    tree_walk_t walk_replaced;
+    json_int_t more_files;
+    json_int_t more_records;
+    json_int_t more_bytes;
+    json_int_t undone_files;            // of the last time that it had more
+    json_int_t undone_records;
+    json_int_t undone_bytes;
+    json_int_t undone_t;
+
+    /*
      *  The check of its bytes
      */
     tr2_comparing_t *comparing;
@@ -831,13 +846,12 @@ PRIVATE tr2_ship_t replica_is_broken(tr2_replica_keeper_t *keeper, const char *c
 /***************************************************************************
  *  Take a directory out, to remove it later. Return 0, or -1 with errno
  ***************************************************************************/
-PRIVATE int retire(tr2_replica_keeper_t *keeper, const char *path)
+PRIVATE int retire(tr2_replica_keeper_t *keeper, const char *path, char *name, size_t size)
 {
     static unsigned number = 0;
     char old[PATH_MAX];
-    char name[NAME_MAX];
     for(int i = 0; i < 1000; i++) {
-        snprintf(name, sizeof(name), OLD_PREFIX "%llu-%u",
+        snprintf(name, size, OLD_PREFIX "%llu-%u",
             (unsigned long long)time_in_milliseconds_monotonic(), number++);
         if(tr2_join_path(old, sizeof(old), keeper->base, name) < 0) {
             return -1;
@@ -861,6 +875,7 @@ PRIVATE int retire(tr2_replica_keeper_t *keeper, const char *path)
 PRIVATE void retire_others(tr2_replica_keeper_t *keeper, BOOL bases)
 {
     char path[PATH_MAX];
+    char old_name[NAME_MAX];
     json_t *jn_names = json_array();
     DIR *dir = opendir(keeper->base);
     struct dirent *entry;
@@ -876,7 +891,15 @@ PRIVATE void retire_others(tr2_replica_keeper_t *keeper, BOOL bases)
     }
     int idx; json_t *jn_name;
     json_array_foreach(jn_names, idx, jn_name) {
-        if(tr2_join_path(path, sizeof(path), keeper->base, json_string_value(jn_name)) < 0 || retire(keeper, path) < 0) {
+        const char *name = json_string_value(jn_name);
+        if(tr2_join_path(path, sizeof(path), keeper->base, name) == 0 &&
+                retire(keeper, path, old_name, sizeof(old_name)) == 0) {
+            if(strcmp(name, keeper->tree_before) == 0) {
+                snprintf(keeper->replaced, sizeof(keeper->replaced), "%s", old_name);
+                tr2_walk_close(&keeper->walk_replaced);
+                keeper->replaced_on = FALSE;
+            }
+        } else {
             gobj_log_error(keeper->gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
@@ -889,6 +912,99 @@ PRIVATE void retire_others(tr2_replica_keeper_t *keeper, BOOL bases)
         }
     }
     JSON_DECREF(jn_names)
+}
+
+/***************************************************************************
+ *  The records that the tree of before has and the one of now has not. A power cut takes
+ *  from a store what was not in its disk yet, and the replica had it. It runs before the
+ *  tree of before is removed
+ ***************************************************************************/
+PRIVATE void end_count_undone(tr2_replica_keeper_t *keeper)
+{
+    tr2_walk_close(&keeper->walk_replaced);
+    keeper->replaced[0] = 0;
+    keeper->replaced_on = FALSE;
+    if(keeper->more_files == 0) {
+        return;
+    }
+    keeper->undone_files = keeper->more_files;
+    keeper->undone_records = keeper->more_records;
+    keeper->undone_bytes = keeper->more_bytes;
+    keeper->undone_t = (json_int_t)time_in_milliseconds();
+    gobj_log_warning(keeper->gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "The replica of a store had more than its store has now: it goes too",
+        "replica",      "%s", keeper->base,
+        "files",        "%lld", (long long)keeper->undone_files,
+        "records",      "%lld", (long long)keeper->undone_records,
+        "bytes",        "%lld", (long long)keeper->undone_bytes,
+        NULL
+    );
+}
+
+PRIVATE void cannot_count_undone(tr2_replica_keeper_t *keeper, const char *rel, int err)
+{
+    gobj_log_error(keeper->gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "Cannot see if a replica had more than its store has now",
+        "replica",      "%s", keeper->base,
+        "path",         "%s", rel,
+        "errno",        "%d", err,
+        "serrno",       "%s", strerror(err),
+        NULL
+    );
+    end_count_undone(keeper);       // what it saw until here
+}
+
+PRIVATE void count_undone_unit(tr2_replica_keeper_t *keeper)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    tree_walk_t *walk = &keeper->walk_replaced;
+    if(!keeper->replaced_on) {
+        keeper->more_files = 0;
+        keeper->more_records = 0;
+        keeper->more_bytes = 0;
+        keeper->replaced_on = TRUE;
+        walk->rel[0] = 0;
+        if(build_path(walk->root, sizeof(walk->root), keeper->base, keeper->replaced, COPY_TREE, NULL) == NULL ||
+                tr2_walk_enter(walk) < 0) {
+            cannot_count_undone(keeper, keeper->replaced, errno);
+        }
+        return;
+    }
+    walk_result_t result = tr2_walk_next(walk);
+    if(result == WALK_END) {
+        end_count_undone(keeper);
+        return;
+    }
+    if(result == WALK_ERROR) {
+        cannot_count_undone(keeper, walk->rel, errno);
+        return;
+    }
+    if(result == WALK_LEFT) {
+        return;
+    }
+    if(tr2_walk_stat(walk, &st) < 0 || (S_ISDIR(st.st_mode) && tr2_walk_enter(walk) < 0)) {
+        cannot_count_undone(keeper, walk->rel, errno);
+        return;
+    }
+    size_t len = strlen(walk->rel);
+    if(!S_ISREG(st.st_mode) || len < 4 || strcmp(walk->rel + len - 4, ".md2") != 0 ||
+            tree_path(keeper, walk->rel, path, sizeof(path)) < 0) {
+        return;
+    }
+    json_int_t bytes;
+    json_int_t records = tr2_count_undone(dirfd(walk->dirs[0]), walk->rel, path, &bytes);
+    if(records < 0) {
+        cannot_count_undone(keeper, walk->rel, errno);
+    } else if(records > 0) {
+        keeper->more_files++;
+        keeper->more_records += records;
+        keeper->more_bytes += bytes;
+    }
 }
 
 /***************************************************************************
@@ -981,6 +1097,7 @@ PRIVATE void settle_doubts(tr2_replica_keeper_t *keeper, const char *path, const
 PRIVATE tr2_ship_t apply_removed(tr2_replica_keeper_t *keeper, const char *rel)
 {
     char path[PATH_MAX];
+    char old_name[NAME_MAX];
     struct stat st;
     if(tree_path(keeper, rel, path, sizeof(path)) < 0) {
         return apply_failed(keeper, "a path is too long", rel, errno);
@@ -990,7 +1107,7 @@ PRIVATE tr2_ship_t apply_removed(tr2_replica_keeper_t *keeper, const char *rel)
         return errno == ENOENT || errno == ENOTDIR? TR2_SHIP_BUSY:
             apply_failed(keeper, "a file of the replica cannot be read", rel, errno);
     }
-    if((S_ISDIR(st.st_mode)? retire(keeper, path): unlink(path)) < 0) {
+    if((S_ISDIR(st.st_mode)? retire(keeper, path, old_name, sizeof(old_name)): unlink(path)) < 0) {
         return apply_failed(keeper, "a file of the replica cannot be removed", rel, errno);
     }
     touch_parent(keeper, &keeper->tree_run, path);
@@ -1305,6 +1422,7 @@ PRIVATE int end_open_log(tr2_replica_keeper_t *keeper)
 PRIVATE tr2_ship_t take_base(tr2_replica_keeper_t *keeper)
 {
     snprintf(keeper->base_id, sizeof(keeper->base_id), "%lld", (long long)keeper->base_at.epoch);
+    snprintf(keeper->tree_before, sizeof(keeper->tree_before), "%s", keeper->tree);
     snprintf(keeper->tree, sizeof(keeper->tree), TREE_PREFIX "%d", ++keeper->tree_number);
     end_check(keeper);      // it was of the other tree
     keeper->at = keeper->base_at;
@@ -1507,6 +1625,10 @@ PRIVATE tr2_ship_t tree_unit(tr2_replica_keeper_t *keeper)
                     return take_base(keeper);
                 }
                 begin_apply(keeper);
+                return TR2_SHIP_BUSY;
+            }
+            if(keeper->replaced[0]) {
+                count_undone_unit(keeper);
                 return TR2_SHIP_BUSY;
             }
             if(keeper->garbage) {
@@ -1989,6 +2111,7 @@ PUBLIC void tr2_close_replica_keeper(tr2_replica_keeper_t *keeper)
     close_list(&keeper->check);
     close_list(&keeper->list);
     tr2_walk_close(&keeper->walk);
+    tr2_walk_close(&keeper->walk_replaced);
     tr2_sync_free(keeper->log_run.sync);
     tr2_sync_free(keeper->tree_run.sync);
     int fds[] = {keeper->out, keeper->open.fd, keeper->closed.fd};
@@ -2265,7 +2388,7 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
     json_t *jn_origin = keeper->jn_origin;
     const char *origin = json_string_value(json_object_get(jn_origin, "directory"));
     const char *min_read_version = json_string_value(json_object_get(jn_origin, "min_read_version"));
-    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:s, s:I, s:s, s:b, s:s, s:o, s:o}",
+    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:s, s:I, s:s, s:b, s:s, s:I, s:I, s:I, s:I, s:o, s:o}",
         "name", keeper->name,
         "state", state,
         "origin", origin? origin: "",
@@ -2278,6 +2401,10 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
         "cause", keeper->state == TREE_FAILED? keeper->why: keeper->broken,
         "encrypted", json_is_true(json_object_get(jn_origin, "encrypted"))? 1: 0,
         "min_read_version", min_read_version? min_read_version: "",
+        "undone_files", keeper->undone_files,
+        "undone_records", keeper->undone_records,
+        "undone_bytes", keeper->undone_bytes,
+        "undone_t", keeper->undone_t,
         "base", keeper->arriving? tr2_arriving_report(keeper->arriving): json_null(),
         "check", keeper->comparing? tr2_comparing_report(keeper->comparing): json_null()
     );

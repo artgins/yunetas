@@ -415,6 +415,10 @@ second. The keeper makes the same changes in a second store. It does it when it 
 
 - The changes go first to the log, with one `fsync()`, and only then the keeper says that it has them. Some seconds later they
   go to the tree. After a power cut the keeper applies the log again, so the replica is always one instant of the store.
+- **A store can lose its last records in a power cut of its machine, and the replica has them.** The store is
+  right: the replica takes what the store has now. The keeper has the WARNING *"The replica of a store had more than its store has now: it
+  goes too"*, and the row of `list-replicas` keeps the numbers until the next time. It is the same after
+  [a promotion](#archive-keeper-promotion), when the store of before becomes the replica of the new one.
 - **Never write in the tree of a replica.** The keeper compares the size of each file before it writes there. If the
   file is not the one that the store had, the keeper has an ERROR and asks for all the files that are different.
 - **Do not open the tree of a replica as a master.** The SDK refuses it.
@@ -449,6 +453,7 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `check`, `checked_t` | [The check of its bytes](#archive-keeper-check-replica): `ok`, `differs`, `checking`, `waits` or empty (none yet), and when the last one ended |
 | `different_files`, `different` | What the last check found: how many files and directories, and the first 20 names |
 | `changing_files` | The files that changed each time that the last check looked at them. They have no result |
+| `undone_files`, `undone_records`, `undone_bytes`, `undone_t` | The records that the store lost in a power cut and the replica had: in how many files, how many, their size, and when. `undone_t` is 0 if it never happened |
 | `promoted_path`, `promoted_t` | With `promoted`: the directory of its store, and when it went there |
 | `promotion_cause` | Why the last promotion that somebody asked for was not done |
 

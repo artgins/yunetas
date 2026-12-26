@@ -664,6 +664,8 @@ A json, yours:
 | `log_bytes` | The bytes that wait to go to the tree |
 | `cause` | Why it is `broken` or `failed` |
 | `encrypted`, `min_read_version` | As in the manifest of a copy |
+| `undone_files`, `undone_records`, `undone_bytes` | The records that the replica had and its store lost, for example in a power cut: in how many files of keys, how many, and their size |
+| `undone_t` | When the keeper saw it, in milliseconds. 0: not since the open |
 | `base` | The report of the base that arrives, or `null` |
 | `check` | How the check goes, with the fields of [`tr2_replica_keeper_checked()`](#tr2_replica_keeper_checked), or `null` if there is none |
 

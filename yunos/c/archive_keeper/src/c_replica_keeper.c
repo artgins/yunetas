@@ -58,6 +58,10 @@
  *          `changing_files`) until the next one. A check that repaired is followed by
  *          another one, when the base is whole.
  *
+ *          A store can come back from a power cut with no last records, that its replica
+ *          has (§7.2). The replica takes what the store has, and `undone_files`,
+ *          `undone_records`, `undone_bytes` and `undone_t` of `.sources.json` say what goes.
+ *
  *          The alerts: `replica_late`, a replica of `expected_replicas` with more
  *          seconds missing than its own. `replica_failed`, one that is not good, and
  *          no base repaired it in FAILED_ALERT_S. `replica_differs`, the last check of a
@@ -272,7 +276,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_look;                // msectimer: when the timer comes
 
     json_t *jn_channels;            // channel -> msectimer: it is stale then
-    json_t *jn_sources;             // "<node>/<name>" -> {"node_uuid", "first_t", "seen_t", "whole_t", and of its check}, SOURCES_FILE
+    json_t *jn_sources;             // "<node>/<name>" -> {"node_uuid", "first_t", "seen_t", "whole_t", and of its check and its undone_t}, SOURCES_FILE
     BOOL sources_changed;
     uint64_t t_save;                // msectimer
     json_t *jn_alerts;              // "<why> <id>" -> true, the ones that were said
@@ -1306,6 +1310,14 @@ PRIVATE void look_at_replica(hgobj gobj, replica_t *replica)
         }
     }
 
+    json_int_t undone_t = number_of(jn_report, "undone_t")/1000;
+    if(undone_t > 0 && undone_t != number_of(known_source(gobj, replica->source), "undone_t")) {
+        know(gobj, replica->source, "undone_files", json_integer(number_of(jn_report, "undone_files")));
+        know(gobj, replica->source, "undone_records", json_integer(number_of(jn_report, "undone_records")));
+        know(gobj, replica->source, "undone_bytes", json_integer(number_of(jn_report, "undone_bytes")));
+        know(gobj, replica->source, "undone_t", json_integer(undone_t));
+    }
+
     if(!replica->keeper || !empty_string(text_of(jn_report, "cause"))) {
         if(!replica->bad_since_t) {
             replica->bad_since_t = now;
@@ -1951,6 +1963,10 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
     json_object_set_new(jn_row, "different_files", json_integer(number_of(jn_source, "different_files")));
     json_object_set_new(jn_row, "different", json_is_array(jn_different)? json_incref(jn_different): json_array());
     json_object_set_new(jn_row, "changing_files", json_integer(number_of(jn_source, "changing_files")));
+    json_object_set_new(jn_row, "undone_files", json_integer(number_of(jn_source, "undone_files")));
+    json_object_set_new(jn_row, "undone_records", json_integer(number_of(jn_source, "undone_records")));
+    json_object_set_new(jn_row, "undone_bytes", json_integer(number_of(jn_source, "undone_bytes")));
+    json_object_set_new(jn_row, "undone_t", json_integer(number_of(jn_source, "undone_t")));
     json_object_set_new(jn_row, "promoted_path", json_string(text_of(jn_report, "promoted_path")));
     json_object_set_new(jn_row, "promoted_t", json_integer(number_of(jn_report, "promoted_t")));
     json_object_set_new(jn_row, "promotion_cause", json_string(replica? replica->promotion_cause: ""));

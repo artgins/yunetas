@@ -50,6 +50,8 @@
         ```bash
         ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-replica replica_node=node-b replica_name=treedb_myapp repair=1'
         ```
+    - If a power cut takes the last records of a store and its replica has them, the replica takes what the store
+      has. The keeper has a WARNING, and `list-replicas` says how many records went (`undone_records`).
     - A replica does what the store does, also a delete by mistake. Keep the copies too.
 
 ### Changed

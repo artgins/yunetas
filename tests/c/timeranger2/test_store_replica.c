@@ -24,6 +24,8 @@
  *         And the crash at each step of a log that goes to the tree: a copy of the
  *         directory of the keeper is made before each one, and each copy must get to the
  *         last round by itself, also when its disk lost bytes.
+ *         And a store that a power cut left with no last records: the replica says
+ *         how many it had more, also when the store wrote other ones since then.
  *         And a replica that takes no more rounds, at any moment: it gets to its last
  *         instant with no sender (tr2_replica_keeper_finish()).
  *      4. What is refused, and frames with random changes: the keeper refuses them, or
@@ -704,12 +706,18 @@ PRIVATE void cut_link(world_t *world)
     open_sender(world);
 }
 
+PRIVATE const char *when_closed = NULL;     // a command, one time
+
 PRIVATE void start_store_again(world_t *world)
 {
     tranger2_journal_round(world->journal);     // its end writes one, and nobody could take its picture
     take_picture(world);
     tranger2_close_journal(world->journal);
     close_store(world->tranger);
+    if(when_closed) {
+        in_root(when_closed);
+        when_closed = NULL;
+    }
     world->tranger = open_store(path_test, "store", TRUE, world->encrypted);
     for(int topic = 0; topic < (int)N_TOPICS; topic++) {
         if(topic != VOLATILE || has_volatile) {
@@ -1772,6 +1780,92 @@ PRIVATE int test_ack(void)
  *  Only the keeper writes in the tree of a replica, also when a crash left it with
  *  one of its two files. A follower can read it
  ***************************************************************************/
+PRIVATE json_int_t size_of(const char *rel)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    build_path(path, sizeof(path), path_test, rel, NULL);
+    return stat(path, &st) < 0? 0: (json_int_t)st.st_size;
+}
+
+PRIVATE int test_undone(void)
+{
+    #define CUT "rm -rf store && mv before store && rm -rf journals/*"
+    #define CONTENT "store/tracks/keys/UNDONE/2000-01-01.json"
+    static const struct {
+        const char *what;
+        const char *cut;            // NULL: a start with no power cut
+        int records_before;         // of the key, that both have
+        int records_after;          // that the store writes when it is back
+        int files;
+        int records;                // that the replica had more
+        BOOL same_sizes;            // only the times are other ones
+    } cases[] = {
+        {"the store has less", CUT, 3, 0, 1, 4, FALSE},
+        {"the store wrote other ones", CUT, 2, 9, 1, 4, FALSE},
+        {"the store wrote other ones, with the same sizes", CUT, 3, 5, 1, 4, TRUE},
+        {"the store wrote the same number", CUT, 1, 4, 1, 4, FALSE},
+        {"a file with no bytes", CUT " && truncate -s 0 store/tracks/keys/UNDONE/*", 1, 0, 1, 5, FALSE},
+        {"a key that the store does not have", CUT, 0, 0, 0, 0, FALSE},
+        {"another key with its name", CUT, 0, 1, 0, 0, FALSE},
+        {"a start with no power cut", "rm -rf journals/*", 3, 2, 0, 0, FALSE},
+    };
+    int result = 0;
+    for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+        char title[200];
+        snprintf(title, sizeof(title), "3. a power cut: %s", cases[i].what);
+        json_t *jn_logs = json_array();
+        for(int nth = 0; nth < (cases[i].files? 2: 0); nth++) {
+            json_array_append_new(jn_logs, json_pack("{s:s}",
+                "msg", "The replica of a store had more than its store has now: it goes too"));
+        }
+        set_expected_results(title, jn_logs, NULL, NULL, 1);
+        world_t world = {.what = cases[i].what, .max_bytes = BIG};
+        seed = 41 + (uint32_t)i;
+        open_world(&world, i % 2? TRUE: FALSE, i == 1? TRUE: FALSE);
+        for(int n = 0; n < cases[i].records_before; n++) {
+            append(world.tranger, "tracks", "UNDONE", DAY1);
+        }
+        for(int nth = 0; nth < (cases[i].files? 2: 1); nth++) {      // the second one says only what is of it
+            in_root("rm -rf before && cp -a store before");
+            json_int_t size = cases[i].cut && strstr(cases[i].cut, "truncate")? 0: size_of(CONTENT);
+            uint32_t seed_before = seed;
+            for(int n = 0; n < 4; n++) {
+                append(world.tranger, "tracks", "UNDONE", DAY1);
+            }
+            size = size_of(CONTENT) - size;
+            tranger2_set_user_flag(world.tranger, "tracks", "IN_PLACE", DAY1, IN_PLACE_ROWS, 1, TRUE);  // it is no record
+            to_the_end(&world, FALSE);
+            world.is_end = FALSE;
+            cut_link(&world);
+            while((json_int_t)time_in_seconds() <= world.picture_epoch) {
+                usleep(20*1000);        // an epoch is a second
+            }
+            when_closed = cases[i].cut;
+            start_store_again(&world);
+            if(cases[i].same_sizes) {
+                seed = seed_before;
+            }
+            for(int n = 0; n < cases[i].records_after; n++) {
+                append(world.tranger, "tracks", "UNDONE", cases[i].same_sizes? DAY1 + 60: DAY1);
+            }
+            to_the_end(&world, FALSE);
+            json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+            result += expect_int("3. the files", (int)kw_get_int(0, jn_report, "undone_files", -1, KW_REQUIRED), cases[i].files);
+            result += expect_int("3. the records", (int)kw_get_int(0, jn_report, "undone_records", -1, KW_REQUIRED),
+                nth == 0? cases[i].records: 4);
+            result += expect_int("3. the bytes", (int)kw_get_int(0, jn_report, "undone_bytes", -1, KW_REQUIRED),
+                cases[i].files? (int)size: 0);
+            result += expect_int("3. the time", kw_get_int(0, jn_report, "undone_t", -1, KW_REQUIRED) > 0, cases[i].files > 0);
+            JSON_DECREF(jn_report)
+        }
+        result += expect_int("3. it is good", world.broken, FALSE);
+        close_world(&world);
+        result += test_json(NULL);
+    }
+    return result;
+}
+
 PRIVATE int test_finish(void)
 {
     int result = 0;
@@ -2800,7 +2894,9 @@ int main(int argc, char *argv[])
     helper_quote2doublequote(schema_files);
 
     int result = 0;
-    if(argc > 2 && strcmp(argv[1], "mutated") == 0) {
+    if(argc > 1 && strcmp(argv[1], "undone") == 0) {
+        result += test_undone();
+    } else if(argc > 2 && strcmp(argv[1], "mutated") == 0) {
         result += test_mutated(atoi(argv[2]), 1);
     } else if(argc > 1 && strcmp(argv[1], "finish") == 0) {
         result += test_finish();
@@ -2816,6 +2912,7 @@ int main(int argc, char *argv[])
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
+        result += test_undone();
         result += test_finish();
         result += test_master_in_replica();
         result += test_refused();
@@ -2830,6 +2927,7 @@ int main(int argc, char *argv[])
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
+        result += test_undone();
         result += test_finish();
         result += test_master_in_replica();
         result += test_refused();

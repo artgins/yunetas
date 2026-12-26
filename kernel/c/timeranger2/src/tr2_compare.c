@@ -27,6 +27,7 @@
 #include <unistd.h>
 #include <limits.h>
 #include <dirent.h>
+#include <endian.h>
 #include <sys/stat.h>
 
 #include <gobj.h>
@@ -51,6 +52,7 @@
 #define ROUNDS_AFTER        2
 #define ENTRIES_OF_A_UNIT   1000
 #define ROOT                "/"
+#define ROW_SIZE            32              // of a .md2: t, tm, offset and size, big-endian
 
 /***************************************************************
  *              Structures
@@ -778,6 +780,93 @@ PUBLIC json_t *tr2_comparing_report(tr2_comparing_t *comparing)
 PUBLIC json_t *tr2_comparing_different(tr2_comparing_t *comparing)
 {
     return comparing->different;
+}
+
+
+
+
+                    /***************************
+                     *      What a store lost
+                     ***************************/
+
+
+
+
+/***************************************************************************
+ *  The rows of the two sides are of one record. The flags are in the high bits of
+ *  t and tm, and they change in place
+ ***************************************************************************/
+PRIVATE BOOL is_same_row(int fd, int fd_now, json_int_t row)
+{
+    char bf[ROW_SIZE];
+    char bf_now[ROW_SIZE];
+    return (pread(fd, bf, ROW_SIZE, (off_t)(row*ROW_SIZE)) == ROW_SIZE &&
+        pread(fd_now, bf_now, ROW_SIZE, (off_t)(row*ROW_SIZE)) == ROW_SIZE &&
+        memcmp(bf + 3, bf_now + 3, 5) == 0 && memcmp(bf + 11, bf_now + 11, 5) == 0 &&
+        memcmp(bf + 16, bf_now + 16, 16) == 0)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Where the content of a row begins, and where it ends. -1: it cannot be read
+ ***************************************************************************/
+PRIVATE json_int_t row_content(int fd, json_int_t row, BOOL its_end)
+{
+    uint64_t fields[ROW_SIZE/sizeof(uint64_t)];
+    if(pread(fd, fields, ROW_SIZE, (off_t)(row*ROW_SIZE)) != ROW_SIZE) {
+        return -1;
+    }
+    return (json_int_t)(be64toh(fields[2]) + (its_end? be64toh(fields[3]): 0));
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC json_int_t tr2_count_undone(int tree, const char *rel, const char *path_now, json_int_t *bytes)
+{
+    struct stat st;
+    struct stat st_now;
+    json_int_t undone = 0;
+    *bytes = 0;
+    int fd_now = open(path_now, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd_now < 0) {
+        return (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)? 0: -1;     // its key was deleted
+    }
+    int fd = tr2_open_inside(tree, rel, &st);
+    if(fd < 0 || fstat(fd_now, &st_now) < 0) {
+        int err = errno;
+        if(fd >= 0) {
+            close(fd);
+        }
+        close(fd_now);
+        errno = err;
+        return -1;
+    }
+    json_int_t rows = (json_int_t)st.st_size/ROW_SIZE;
+    json_int_t rows_now = S_ISREG(st_now.st_mode)? (json_int_t)st_now.st_size/ROW_SIZE: 0;
+    if((st.st_ino != st_now.st_ino || st.st_dev != st_now.st_dev) && rows > 0) {
+        json_int_t same = 0;                        // the rows before it are the same
+        json_int_t other = MIN(rows, rows_now);     // this one, and what is after it, is not
+        if(other > 0 && is_same_row(fd, fd_now, other - 1)) {
+            same = other;
+        }
+        while(same < other) {
+            json_int_t row = same + (other - same)/2;
+            if(is_same_row(fd, fd_now, row)) {
+                same = row + 1;
+            } else {
+                other = row;
+            }
+        }
+        if(same > 0 || rows_now == 0) {     // with another first row, it is another key with its name
+            undone = rows - same;
+        }
+        if(undone > 0) {
+            *bytes = MAX(row_content(fd, rows - 1, TRUE) - row_content(fd, same, FALSE), 0);
+        }
+    }
+    close(fd);
+    close(fd_now);
+    return undone;
 }
 
 

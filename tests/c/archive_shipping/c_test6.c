@@ -784,6 +784,18 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     "test %lld -lt $(( $(du -sb second/db2 | cut -f1) + $(du -sb second/db1 | cut -f1)/2 ))", bytes, bytes),
                     "4. only what is different comes");
             }
+            {
+                json_t *jn_row = kept_row(gobj, SECOND_NODE, "db1");
+                check(kw_get_int(gobj, jn_row, "undone_records", 0, KW_REQUIRED) == 10 &&
+                    kw_get_int(gobj, jn_row, "undone_files", 0, KW_REQUIRED) == 10 &&
+                    kw_get_int(gobj, jn_row, "undone_bytes", 0, KW_REQUIRED) > 10*4000 &&
+                    kw_get_int(gobj, jn_row, "undone_t", 0, KW_REQUIRED) > (json_int_t)time(NULL) - 60,
+                    "4. the records that nobody took");
+                JSON_DECREF(jn_row)
+                jn_row = kept_row(gobj, SECOND_NODE, "db2");
+                check(kw_get_int(gobj, jn_row, "undone_t", 1, KW_REQUIRED) == 0, "4. nothing of the other one");
+                JSON_DECREF(jn_row)
+            }
             add_records(gobj, priv->promoted[0], 5);
             for(int i = 0; i < 2; i++) {
                 close_store(&priv->promoted[i]);

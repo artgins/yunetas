@@ -294,8 +294,10 @@ first part, with the hash of that part.
 - The next base after a start of the yuno of the store costs its list (some MB for 100,000 files), and the bytes that
   changed.
 - **The store can be shorter than its replica.** After a power cut, the store can lose its last records, and the replica has
-  them. The store is right: the replica cuts them. The keeper says it with a WARNING, with the number of files and of bytes. (Not done
-  yet: it comes with the gclass.)
+  them. The store is right: the replica takes what it has. The keeper says what goes with a WARNING, with the number of files, of records and
+  of bytes. It compares the rows of each `.md2` of the old tree with the ones of the new tree before it removes the old one. So
+  it counts them too when the store wrote other records after the cut. It does not count a key that is not in the store: nobody can
+  know if the power cut took it, or somebody deleted it.
 
 ### 7.3 What a peer can do
 
@@ -418,7 +420,7 @@ dead, and both write. It is not done.
 | `promotion_cause` | Why the last promotion that was asked for was not done |
 | `encrypted`, `min_read_version` | As in the manifest of a copy |
 | `expected_seconds`, `late` | Its seconds in `expected_replicas`, and if `behind_s` is more than them |
-| `undone_files`, `undone_bytes`, `undone_t` | The last time that a power cut left the store shorter than its replica, and the replica took it back (§7.2) |
+| `undone_files`, `undone_records`, `undone_bytes`, `undone_t` | The last time that a power cut took records from the store, and its replica had them (§7.2) |
 | `cause` | Why it is not `following` |
 
 `list-replicated` of `C_REPLICA_SENDER`, one row for each store with a journal:

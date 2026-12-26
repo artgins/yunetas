@@ -223,11 +223,12 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "The replicas are not promoted: nothing changed",
         "msg", "A pause cut the promotion of some replicas before it changed anything: ask for it again",
         "msg", "Alert: somebody has to look at it",
         "msg", "Alert: somebody has to look at it",
+        "msg", "The replica of a store had more than its store has now: it goes too",
         "msg", "A promotion that a stop cut cannot go on",
         "msg", "A replica cannot be opened: it is tried again later",
         "msg", "A promotion that a stop cut cannot go on",

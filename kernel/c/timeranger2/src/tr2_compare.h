@@ -61,6 +61,17 @@ PUBLIC json_t *tr2_comparing_report(tr2_comparing_t *comparing);         // your
 PUBLIC json_t *tr2_comparing_different(tr2_comparing_t *comparing);      // not yours: all the paths that differ
 
 /***************************************************************
+ *              What a store lost
+ ***************************************************************/
+/*
+ *  The records that the .md2 `rel` of an old tree of a replica has, and `path_now`, the
+ *  same one of the tree that takes its place, has not. The store can have other ones after
+ *  the ones that both have. 0 too when the key is not there, or it is another one with its
+ *  name. -1, with errno: it cannot be read
+ */
+PUBLIC json_int_t tr2_count_undone(int tree, const char *rel, const char *path_now, json_int_t *bytes);
+
+/***************************************************************
  *              The node of the store
  ***************************************************************/
 typedef struct tr2_answering_s tr2_answering_t;
