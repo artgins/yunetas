@@ -46,7 +46,7 @@ TELLER = "/yuneta/store/teller/"
 COPIES = "/yuneta/copies"
 JOURNALS = "/yuneta/store/journals"
 OWN = "tranger_treedb_yuneta_agent"
-FIELDS = sorted(["state", "yuno_id", "yuno_role", "yuno_name", "path", "why", "last_copy_id", "last_copy_t",
+FIELDS = sorted(["state", "yuno_id", "yuno_role", "yuno_name", "path", "why", "why_code", "last_copy_id", "last_copy_t",
     "last_copy_files", "last_copy_bytes", "last_try", "last_try_t", "last_try_cause", "copy_directory", "copy_at",
     "copies_kept", "journal_directory", "encrypted", "running", "open", "database", "gobj", "yuneta_version", "seen_t"])
 
@@ -125,7 +125,7 @@ async def main():
     yid = ids["x"]["id"]
     rows = await stores(ws, yuno_role="status_teller")
     check("1. never ran: %s" % rows, sorted(rows) == ["x", "y"] and all(
-        r["state"] == "unknown" and "it does when it runs" in r["why"] and not r["running"]
+        r["state"] == "unknown" and "it does when it runs" in r["why"] and r["why_code"] == "not_said" and not r["running"]
         and r["yuneta_version"] == "" for r in rows.values()))
     check("the yuno runs", await sandbox.run_and_wait(ws, yid) is not None)
     await until(ws, "1. it runs with no store: no row", lambda rows: rows == {}, id=yid)
@@ -138,14 +138,14 @@ async def main():
         check("2. %s %s: %s" % (cmd, name, r.get("comment")), r.get("result") == 0)
     rows = await until(ws, "2. three stores", lambda rows: len(rows) == 3, id=yid)
     a, b, c = (rows.get(TELLER + x) or {} for x in "abc")
-    check("2. a: %s" % a, a.get("state") == "no-copy" and "nobody asked" in a["why"] and a["gobj"] == "a"
+    check("2. a: %s" % a, a.get("state") == "no-copy" and "nobody asked" in a["why"] and a["why_code"] == "no_time" and a["gobj"] == "a"
         and a["database"] == "a" and a["copy_directory"] == COPIES and a["copies_kept"] == 1 and a["copy_at"] == ""
         and a["journal_directory"] == JOURNALS and os.path.isdir(JOURNALS + "/a")
         and a["running"] and a["open"] and a["last_try"] == "" and a["yuneta_version"]
         and abs(a["seen_t"] - time.time()) < 10)
-    check("2. b: %s" % b, b.get("state") == "no-copy" and "no copy_directory" in b["why"]
+    check("2. b: %s" % b, b.get("state") == "no-copy" and "no copy_directory" in b["why"] and b["why_code"] == "no_directory"
         and b["journal_directory"] == "")
-    check("2. c: %s" % c, c.get("state") == "cannot" and c["gobj"] == "" and "no C_TRANGER" in c["why"]
+    check("2. c: %s" % c, c.get("state") == "cannot" and c["gobj"] == "" and "no C_TRANGER" in c["why"] and c["why_code"] == "no_tranger"
         and c["journal_directory"] == "")
 
     #   3.
@@ -155,7 +155,7 @@ async def main():
     a = rows[TELLER + "a"]
     with open("%s/a/%s/manifest.json" % (COPIES, a["last_copy_id"])) as f:
         manifest = json.load(f)
-    check("3. what its manifest says: %s" % a, a["state"] == "copied" and a["why"] == ""
+    check("3. what its manifest says: %s" % a, a["state"] == "copied" and a["why"] == "" and a["why_code"] == ""
         and a["last_copy_t"] == manifest["t"] and a["last_copy_files"] == manifest["files"] > 0
         and a["last_copy_bytes"] == manifest["bytes"] > 0 and abs(a["last_try_t"] - time.time()) < 15)
 
@@ -167,7 +167,8 @@ async def main():
     rows = await until(ws, "4. it failed",
         lambda rows: (rows.get(TELLER + "d") or {}).get("last_try") == "failed", id=yid)
     d = rows[TELLER + "d"]
-    check("4. and its cause: %s" % d, d["state"] == "no-copy" and "failed" in d["why"] and d["last_try_cause"])
+    check("4. and its cause: %s" % d, d["state"] == "no-copy" and "failed" in d["why"]
+        and d["why_code"] == "failed" and d["last_try_cause"])
 
     #   5.
     own = await own_store(ws)
@@ -195,7 +196,8 @@ async def main():
     check("6. the card of an old yuno is accepted", got and got[-1]["kw"].get("result") == 0)
     rows = await stores(ws, id=y["id"])
     check("6. an old SDK: %s" % rows, list(rows) == ["y"] and rows["y"]["state"] == "unknown"
-        and rows["y"]["yuneta_version"] == "7.40.0" and "before 7.41.0" in rows["y"]["why"] and rows["y"]["running"])
+        and rows["y"]["yuneta_version"] == "7.40.0" and "before 7.41.0" in rows["y"]["why"]
+        and rows["y"]["why_code"] == "old_yuno" and rows["y"]["running"])
     status = {"busy": False, "health": "ok", "alerts": [], "min_sdk_version": "", "stores": {
         "not/absolute": {"database": "z"}, TELLER + "b": {"database": 7, "copy_directory": ["x"],
             "journal_directory": "not/absolute"}}}
@@ -205,6 +207,11 @@ async def main():
     check("6. what has another type is empty: %s" % rows, rows[TELLER + "b"]["database"] == ""
         and rows[TELLER + "b"]["copy_directory"] == "" and rows[TELLER + "b"]["journal_directory"] == ""
         and rows[TELLER + "b"]["state"] == "cannot")
+    status["stores"] = {TELLER + "b": {"database": "b", "gobj": "b", "copy_directory": COPIES, "copy_at": "03:00"}}
+    await ws_old.send(json.dumps({"event": "EV_YUNO_STATUS", "kw": status}))
+    rows = await until(ws, "6. its first copy has a time", lambda rows: rows[TELLER + "b"]["copy_at"], id=y["id"])
+    check("6. the time that did not come: %s" % rows, rows[TELLER + "b"]["state"] == "no-copy"
+        and rows[TELLER + "b"]["why_code"] == "first_pending" and "did not come" in rows[TELLER + "b"]["why"])
     await ws_old.close()
 
     #   7.

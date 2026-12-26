@@ -2659,6 +2659,7 @@ These are the fields of each row. The times are seconds (UTC), and 0 is no time:
 | `yuneta_version` | The SDK of its binary. Empty if the agent does not know it yet. |
 | `running`, `open` | The yuno runs, and it opened the store since it started. |
 | `state`, `why` | See above. `why` is empty when the store is `copied`. |
+| `why_code` | The same as `why` in one word, for a program (7.42.0+). See below. |
 | `path`, `database` | The directory of the store, and its name in a copy. |
 | `gobj` | The `C_TRANGER` that has it. Empty: none. |
 | `encrypted` | The store [encrypts its records](#guide-encrypt-store). |
@@ -2667,6 +2668,18 @@ These are the fields of each row. The times are seconds (UTC), and 0 is no time:
 | `last_copy_id`, `last_copy_t`, `last_copy_files`, `last_copy_bytes` | The newest copy. |
 | `last_try`, `last_try_t`, `last_try_cause` | `ok` or `failed`: how the last work of a copy ended, when, and why it failed. |
 | `seen_t` | When the yuno last said the store. |
+
+The text of `why` can change in a new version, and `why_code` does not:
+
+| `why_code` | `state` | What is missing |
+|---|---|---|
+| `no_directory` | `no-copy` | Its `C_TRANGER` has no `copy_directory`. |
+| `no_time` | `no-copy` | It has no `copy_at`, and nobody asked for a copy. |
+| `first_pending` | `no-copy` | The time of its first copy did not come yet. |
+| `failed` | `no-copy` | The last copy failed. `last_try_cause` says why. |
+| `no_tranger` | `cannot` | Its yuno opens it with no `C_TRANGER`. |
+| `old_yuno` | `unknown` | The binary of the yuno is of an SDK before 7.41.0. |
+| `not_said` | `unknown` | The yuno did not run since the agent knows its stores. |
 
 - Each yuno [says its stores](#c_yuno_stores) to the agent, and the agent keeps them on its disk (`yunos_stores`). So
   the stores of a yuno that does not run are in the list too.

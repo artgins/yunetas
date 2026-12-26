@@ -11331,6 +11331,7 @@ static const json_desc_t stores_desc[] = {
 {"yuno_name",       "string",   "",         "14"},
 {"path",            "string",   "",         "50"},
 {"why",             "string",   "",         "40"},
+{"why_code",        "string",   "",         "13"},
 {"last_copy_id",    "string",   "",         "20"},
 {"last_copy_t",     "integer",  "0",        "11"},
 {"last_copy_files", "integer",  "0",        "15"},
@@ -11405,22 +11406,29 @@ PRIVATE void complete_store_row(hgobj gobj, json_t *jn_row, const char *path)
 
     const char *state = "no-copy";
     const char *why = "";
+    const char *why_code = "";
     if(!empty_string(kw_get_str(gobj, jn_row, "last_copy_id", "", 0))) {
         state = "copied";
     } else if(empty_string(kw_get_str(gobj, jn_row, "gobj", "", 0))) {
         state = "cannot";
         why = "its yuno opens it with no C_TRANGER, that is who makes the copies";
+        why_code = "no_tranger";
     } else if(empty_string(copy_directory)) {
         why = "its C_TRANGER has no copy_directory";
+        why_code = "no_directory";
     } else if(strcmp(kw_get_str(gobj, jn_row, "last_try", "", 0), "failed") == 0) {
         why = "the last copy failed, see last_try_cause";
+        why_code = "failed";
     } else if(empty_string(kw_get_str(gobj, jn_row, "copy_at", "", 0))) {
         why = "its C_TRANGER has no copy_at, and nobody asked for a copy (copy-store)";
+        why_code = "no_time";
     } else {
         why = "the time of its first copy (copy_at) did not come yet";
+        why_code = "first_pending";
     }
     json_object_set_new(jn_row, "state", json_string(state));
     json_object_set_new(jn_row, "why", json_string(why));
+    json_object_set_new(jn_row, "why_code", json_string(why_code));
 }
 
 /***************************************************************************
@@ -11529,6 +11537,7 @@ PRIVATE json_t *cmd_list_stores(hgobj gobj, const char *cmd, json_t *kw, hgobj s
                 "its binary is of an SDK before " SDK_SAYS_STORES ", that does not say its stores" :
                 "it did not say its stores yet: it does when it runs"
             ));
+            json_object_set_new(jn_row_unknown, "why_code", json_string(old? "old_yuno": "not_said"));
             json_array_append_new(jn_unknown, jn_row_unknown);
         }
         add_store_rows(gobj, jn_rows, jn_row, json_object_get(jn_said, "stores"));
