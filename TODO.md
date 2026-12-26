@@ -874,6 +874,25 @@ out of this file with the release that has it.
   and uses only the newest one of each source and the count. With 14 copies for each source and
   hundreds of nodes, a row for each copy is a very big answer. It is a new parameter:
   what `list-copies` answers today stays.
+- **A restore test that nobody has to remember** (asked by the deploy center,
+  2026-12-26). From time to time the keeper restores the newest copy of a source in
+  a directory apart, compares it with the copy, and removes what it restored. The contract
+  agreed with the deploy center:
+    - `restore_test_days` (0, off, by default) and `restore_test_directory`. The test does
+      not start when that directory is inside the one of the copies.
+    - One copy at a time, in slices of the loop of the keeper. It asks for the room of that
+      copy, and when it does not fit it says why it was not tested.
+    - The result is of the SOURCE, because the copy that was tested goes before the next test:
+      `restored_t` (seconds), `restored_copy_id` and `restore_error`, in each row of that source
+      in `list-copies`.
+    - The comparison proves only that the bytes are the ones of the copy. A copy of a store is also
+      opened, and its topics are read. The keeper has no keys: an encrypted store has
+      `restore_state: "encrypted"`, neither good nor bad.
+    - The alert `restore_failed` ends with the next good test. `test-restore name=<source>` does
+      one now.
+    - What a test that was cut left is removed at the start, only inside `restore_test_directory`.
+- **`cause_code` in `list-replicas`** (asked by the deploy center, 2026-12-26): the cause of
+  a replica in one word, as `why_code` of `list-stores`, for a program that translates it.
 - **A sender that hangs keeps its channel in the keeper.** A sender whose
   machine or network died does not: each TCP socket has a keepalive
   (`set_tcp_socket_options()`), and the kernel closes the connection some 70 s
