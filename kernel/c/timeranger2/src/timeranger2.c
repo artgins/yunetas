@@ -1222,7 +1222,6 @@ PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see fee
  */
 #define KEYRING_TRANGERS    4       // the slots it starts with, and grows by
 #define CIPHER_MARKER       "__timeranger2__.encrypted"
-#define MIN_SDK_MARKER      "__timeranger2__.min_sdk"
 #define SDK_OF_ENCRYPTION   "7.36.0"    // the first SDK that reads an encrypted record
 #define SDK_OF_COMPRESSION  "7.36.0"    // and a compressed file
 #define KNOWN_GROUPS_DIR    ".timeranger2.groups"   // hidden: a directory of a store with another name is a topic

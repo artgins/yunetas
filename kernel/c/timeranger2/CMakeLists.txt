@@ -53,6 +53,7 @@ set (SRCS
     src/tr2_ship_base.h
     src/tr2_replica_sender.c
     src/tr2_replica_keeper.c
+    src/tr2_promotion.c
     src/tr2_listing.c
     src/tr2_stats.c
     src/tr2_sync.c

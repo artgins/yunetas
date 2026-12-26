@@ -1,7 +1,7 @@
 # Design: a live replica of a store, in another machine
 
-Status: **IN PROGRESS** (2026-12-26). The journal (§4), the two sides and their gclasses (§5 to §7.3), the lists and the alerts (§9)
-are made. The check (§7.4) and the promotion (§8) are a design. It answers the entry
+Status: **IN PROGRESS** (2026-12-26). The journal (§4), the two sides and their gclasses (§5 to §7.3), the promotion (§8), the lists and the alerts (§9)
+are made. The check (§7.4) is a design. It answers the entry
 *"A replica that is live, in another machine"* of `TODO.md` §5. The copy of a store
 (`DESIGN-store-copy.md`) stays as it is, and a replica does not replace it (§2).
 
@@ -329,12 +329,24 @@ of them (`*`: all the ones of the node), and does all or nothing:
 
 1. It looks at everything that can fail, for all the names, before it changes anything: the replica is whole, its directory of destination is in
    the configuration, is free and is on the same filesystem, this SDK can read the store (`min_read_version`). An encrypted store has a warning
-   in the answer: *"it needs its file of keys"*. **`dry=1` ends here**, and says the result for each name. Use it when the replica is new, and not
-   the day of the disaster.
-2. The keeper takes no more rounds of those stores. It applies what the logs have, and makes a checkpoint.
-3. It writes the list of the renames in the disk, and does them. A crash there goes on with the list at the next start.
-4. The answer has, for each name, the directory and the instant of the store (`t`). Each store is at its own instant. They are less than a
-   round apart when all of them were up to date.
+   in the answer: *"it needs its file of keys"*. So has a node that is connected: *"its yuno must be stopped"*. **`dry=1` ends here**, and says
+   the result for each name. Use it when the replica is new, and not the day of the disaster.
+2. The answer has, for each name, the directory where it goes and the instant of the store (`t`). Each store is at its own instant. They are less than a
+   round apart when all of them were up to date. **The answer says that the promotion begins.** To apply a log can take minutes, and the keeper
+   does it in slices of its loop. `list-replicas` says the end: `state` is `promoting`, and then `promoted`.
+3. The keeper takes no more rounds of those stores. It applies what the logs have, and makes a checkpoint. It looks again at everything of step 1.
+4. It writes the list of the renames in the disk (`<node>/.promotion.json`), and does them. A crash there goes on with the list at the next start, before
+   any replica of the node is open. A rename that fails takes the other ones back. If they cannot go back, the list stays, and
+   the next start ends the promotion.
+5. If something fails before the first rename, or all of them went back, the replicas go on as before, and `promotion_cause` of `list-replicas` has the
+   cause. The log has an ERROR.
+
+What needs room in the disk is written before the first rename: the list, and the mark of each replica (`promoted.new`). Then a full disk cannot stop a
+promotion in the middle.
+
+A promoted replica keeps only `store.json` and `promoted.json`, that says where its store went and at which instant. With it the keeper refuses the rounds of
+that store, also after it starts again. **`delete-replica`** forgets it, and the store of the promotion stays. The same command removes a
+replica that nobody wants.
 
 The directory of destination is of the configuration of the keeper, never of the command: who gives the command must not choose where
 files go.
@@ -357,7 +369,7 @@ DNS, the address of a gate). Prepare them before, and prove them.
 Its yuno starts too, and there are two stores that go on alone. Nobody in this design can stop a machine that nobody reaches. What the design does:
 
 - The keeper refuses the rounds of a store that was promoted. The sender of the first machine raises the alert `replica_promoted`:
-  *"another machine has the place of this store"*.
+  *"another machine has the place of the store 'treedb_myapp': what is written here goes nowhere"*.
 - The clients must go to the second machine only after the first yuno is stopped, or its machine is off.
 
 ### 8.2 The way back
@@ -371,6 +383,7 @@ that went on alone.** One of the two is the good one, and it is the promoted one
    store. To save it, when nothing of the store that was moved away is missing, move it to `<replicas_directory>/<node>/<database>/tree-1/store`, with no
    `replica.json`. The comparison with the base asks only for what is different. **What is not in the good store is removed then.**
 4. When it is up to date, promote it with the same command, at an hour that you choose, with the yuno of the second machine stopped. Then nothing is lost.
+5. In the keeper of the second machine, give `delete-replica` for each store. Then it takes the replicas of the first machine again.
 
 An automatic promotion needs a third machine that decides. With two machines, a network that is cut looks the same as a machine that is
 dead, and both write. It is not done.
@@ -382,14 +395,16 @@ dead, and both write. It is not done.
 | Field | |
 |---|---|
 | `node`, `node_uuid`, `name`, `origin` | As in `list-copies`: the directory of the store at its node joins the lists |
-| `state` | `base`: its files are on their way. `following`. `no-link`: its node is not connected. `failed`. `promoted`. `missing` |
+| `state` | `base`: its files are on their way. `following`. `no-link`: its node is not connected. `failed`. `promoting`. `promoted`. `missing` |
 | `t` | The instant that the replica has, in seconds of UTC: the end of its last round |
 | `behind_s` | **How many seconds of writes can be missing, at most.** 0: the link is open and there is no round after the one that it has. So a store that nobody writes has an old `t` and 0 here |
 | `seen_t` | When the node last was connected: now, if it is |
 | `epoch`, `round` | Where it is |
 | `files_left`, `bytes_left` | With `base`, what does not have yet |
 | `check`, `checked_t`, `different_files`, `different` | The last comparison of its bytes with the ones of the store (§7.4) |
-| `path`, `promoted_path` | The directory of the replica, and the one of its promotion |
+| `path` | The directory of the replica |
+| `promoted_path`, `promoted_t` | The directory of its store after the promotion, and when |
+| `promotion_cause` | Why the last promotion that was asked for was not done |
 | `encrypted`, `min_read_version` | As in the manifest of a copy |
 | `expected_seconds`, `late` | Its seconds in `expected_replicas`, and if `behind_s` is more than them |
 | `undone_files`, `undone_bytes`, `undone_t` | The last time that a power cut left the store shorter than its replica, and the replica took it back (§7.2) |

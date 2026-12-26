@@ -24,6 +24,8 @@
  *         And the crash at each step of a log that goes to the tree: a copy of the
  *         directory of the keeper is made before each one, and each copy must get to the
  *         last round by itself, also when its disk lost bytes.
+ *         And a replica that takes no more rounds, at any moment: it gets to its last
+ *         instant with no sender (tr2_replica_keeper_finish()).
  *      4. What is refused, and frames with random changes: the keeper refuses them, or
  *         takes them, and writes nothing out of its directory. After them, a good node
  *         has its replica again.
@@ -36,6 +38,7 @@
  *  test_store_replica <seed>...        only the case 1, with those seeds
  *  test_store_replica mutated <seed>   only the frames with changes, with that seed
  *  test_store_replica directed         only the cases 3, 4 and 5, with no changed frames
+ *  test_store_replica finish           only the one that takes no more rounds
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -112,6 +115,7 @@ typedef struct {
     BOOL power_cuts;            // `disk` has what a syncfs() took to it
     json_int_t stored_epoch;     // the last round that the keeper said that it has
     json_int_t stored_round;
+    BOOL is_opening;            // the keeper has not looked at its logs yet: its report has none
     BOOL can_fail;              // a side that failed begins again, and it is counted
     int failures;
     BOOL kill_at_failure;       // the first one: the keeper has not saved what it saw
@@ -406,6 +410,25 @@ PRIVATE void take_picture(world_t *world)
     }
     snprintf(picture, sizeof(picture), "pictures/%lld-%lld", (long long)epoch, (long long)round);
     write_lines("store", picture);
+
+    /*
+     *  The round that begins another epoch is the last one of the epoch of before,
+     *  and the journal does not say it any more
+     */
+    char path[PATH_MAX];
+    char directory[NAME_MAX];
+    snprintf(directory, sizeof(directory), "%lld", (long long)epoch);
+    build_path(path, sizeof(path), path_journals, "store", directory, "epoch.json", NULL);
+    json_t *jn_epoch = json_load_file(path, 0, NULL);
+    json_t *jn_after = json_object_get(jn_epoch, "after");
+    snprintf(picture, sizeof(picture), "pictures/%lld-%lld",
+        (long long)json_integer_value(json_object_get(jn_after, "epoch")),
+        (long long)json_integer_value(json_object_get(jn_after, "round")));
+    JSON_DECREF(jn_epoch)
+    build_path(path, sizeof(path), path_test, picture, NULL);
+    if(access(path, F_OK) != 0) {
+        write_lines("store", picture);
+    }
 }
 
 PRIVATE void open_store_and_journal(world_t *world)
@@ -441,6 +464,7 @@ PRIVATE void open_keeper(world_t *world)
         .checkpoint_bytes = 30*1024
     };
     world->keeper = tr2_open_replica_keeper(0, path_node, "store", &cfg, why);
+    world->is_opening = TRUE;
     if(!world->keeper) {
         went_wrong(world, "the keeper cannot be opened", why);
     }
@@ -609,7 +633,8 @@ PRIVATE void look_at_replica(world_t *world)
         if(!world->can_fail) {
             went_wrong(world, "the replica is broken", broken);
         }
-    } else if(is_instant && !has_log(world) && (epoch != world->seen_epoch || round != world->seen_round)) {
+    } else if(is_instant && !world->is_opening && !has_log(world) &&
+            (epoch != world->seen_epoch || round != world->seen_round)) {
         world->seen_epoch = epoch;
         world->seen_round = round;
         world->instants++;
@@ -865,8 +890,12 @@ PRIVATE void one_turn(world_t *world, int what)
             }
             break;
         case 4:
-            if(tr2_replica_keeper_step(world->keeper, SLICE_MS) == TR2_SHIP_FAILED) {
+            state = tr2_replica_keeper_step(world->keeper, SLICE_MS);
+            if(state == TR2_SHIP_FAILED) {
                 side_failed(world, TRUE, "the keeper failed", tr2_replica_keeper_why(world->keeper, &own_fault, &no_space));
+            }
+            if(state == TR2_SHIP_IDLE || has_log(world)) {
+                world->is_opening = FALSE;
             }
             look_at_replica(world);
             if(one_unit && world->troubles > 0 && !world->is_end && !world->broken && pick(12) == 0 && has_log(world)) {
@@ -943,7 +972,8 @@ PRIVATE void to_the_end(world_t *world, BOOL with_kill)
     if(with_kill) {
         kill_keeper(world);
     }
-    for(int turn = 0; turn < 400000 && !world->broken; turn++) {
+    uint64_t t_end = start_msectimer(yev_loop? 60*1000: 1);     // with a loop it waits for the disk
+    for(int turn = 0; (turn < 400000 || !test_msectimer(t_end)) && !world->broken; turn++) {
         one_turn(world, turn % 8 == 1? 0: turn % 8);
         if(turn % 64 != 0) {
             continue;
@@ -1649,6 +1679,99 @@ PRIVATE int test_ack(void)
  *  Only the keeper writes in the tree of a replica, also when a crash left it with
  *  one of its two files. A follower can read it
  ***************************************************************************/
+PRIVATE int test_finish(void)
+{
+    int result = 0;
+    int longer = 0;
+    int empty = 0;
+    int with_base = 0;
+    int ends = 0;
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    set_expected_results("3. a replica takes no more rounds", NULL, NULL, NULL, 1);
+    for(uint32_t i = 1; i <= 3 && result == 0; i++) {
+        world_t world = {.what = "it takes no more", .max_bytes = i == 2? 24*1024: BIG, .with_pictures = TRUE};
+        char picture[200];
+        char tree[PATH_MAX];
+        seed = 1000 + i;
+        open_world(&world, i % 2? TRUE: FALSE, i == 3? TRUE: FALSE);
+        for(int nth = 0; nth < 16 && result == 0; nth++) {
+            world.is_slow = nth % 4 != 0? TRUE: FALSE;
+            cut_link(&world);
+            kill_keeper(&world);
+            if(nth == 3) {
+                to_the_end(&world, FALSE);
+            }
+            world.is_end = FALSE;
+            BOOL new_base = (i != 2 && nth > 3 && nth % 3 == 0)? TRUE: FALSE;
+            if(new_base) {
+                in_root("rm -rf journals/*");       // the store begins another epoch, with a base
+                while((json_int_t)time(NULL) <= world.picture_epoch) {
+                    usleep(20*1000);        // an epoch is a second
+                }
+                start_store_again(&world);
+            }
+            for(int turn = 200 + pick(new_base || nth < 3? 1000: 3000); turn > 0 && !world.broken; turn--) {
+                int dice = pick(100);
+                if(dice < 1) {
+                    write_something(&world);
+                } else if(dice < 5) {
+                    one_turn(&world, 1);
+                } else {
+                    one_turn(&world, dice < 30? 0: 2 + pick(6));
+                }
+            }
+            json_t *jn_before = tr2_replica_keeper_report(world.keeper);
+            tr2_replica_keeper_finish(world.keeper);
+            uint64_t t_end = start_msectimer(20*1000);      // with a loop it waits for the disk
+            one_unit = FALSE;
+            while(!tr2_replica_keeper_is_finished(world.keeper) && !test_msectimer(t_end)) {
+                tr2_replica_keeper_step(world.keeper, SLICE_MS);
+                if(yev_loop) {
+                    yev_loop_run_once(yev_loop);
+                }
+            }
+            json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+            json_int_t epoch = kw_get_int(0, jn_report, "epoch", 0, KW_REQUIRED);
+            json_int_t round = kw_get_int(0, jn_report, "round", 0, KW_REQUIRED);
+            json_int_t epoch_before = kw_get_int(0, jn_before, "epoch", 0, KW_REQUIRED);
+            json_int_t round_before = kw_get_int(0, jn_before, "round", 0, KW_REQUIRED);
+            const char *path = kw_get_str(0, jn_report, "tree", "", KW_REQUIRED);
+            result += expect_int("3. it finished", tr2_replica_keeper_is_finished(world.keeper), TRUE);
+            result += expect_int("3. nothing is left in its log", kw_get_int(0, jn_report, "log_bytes", 1, KW_REQUIRED), 0);
+            result += expect_int("3. it does not lose an instant",
+                epoch > epoch_before || (epoch == epoch_before && round >= round_before), TRUE);
+            ends++;
+            longer += kw_get_int(0, jn_before, "log_bytes", 0, KW_REQUIRED) > 0? 1: 0;
+            with_base += (path[0] && strcmp(kw_get_str(0, jn_before, "state", "", KW_REQUIRED), "base") == 0)? 1: 0;
+            if(!path[0]) {
+                empty++;
+            } else {
+                snprintf(picture, sizeof(picture), "pictures/%lld-%lld", (long long)epoch, (long long)round);
+                snprintf(tree, sizeof(tree), "%s", path + strlen(path_test) + 1);
+                result += expect_int("3. it is the store of its instant", is_same(picture, tree), TRUE);
+            }
+            world.seen_epoch = epoch;
+            world.seen_round = round;
+            JSON_DECREF(jn_before)
+            JSON_DECREF(jn_report)
+            result += expect_int("3. it is good", world.broken, FALSE);
+            if(result < 0) {
+                printf("  the seed %u, the end %d\n", i, nth);
+            }
+        }
+        cut_link(&world);       // it is not promoted: it goes on
+        kill_keeper(&world);
+        to_the_end(&world, FALSE);
+        result += expect_int("3. it is good in the end", world.broken, FALSE);
+        close_world(&world);
+    }
+    printf("  %d ms: %d ends, %d with a log, %d in a base, %d with no tree yet\n",
+        (int)(time_in_milliseconds_monotonic() - t0), ends, longer, with_base, empty);
+    result += expect_int("3. there are all of them", longer > 5 && with_base > 1 && empty > 0 && empty < ends/2, TRUE);
+    result += test_json(NULL);
+    return result;
+}
+
 PRIVATE int test_master_in_replica(void)
 {
     static const char *commands[] = {
@@ -2102,11 +2225,14 @@ int main(int argc, char *argv[])
     int result = 0;
     if(argc > 2 && strcmp(argv[1], "mutated") == 0) {
         result += test_mutated(atoi(argv[2]), 1);
+    } else if(argc > 1 && strcmp(argv[1], "finish") == 0) {
+        result += test_finish();
     } else if(argc > 1 && strcmp(argv[1], "directed") == 0) {
         result += test_troubles();
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
+        result += test_finish();
         result += test_master_in_replica();
         result += test_refused();
         result += test_bad_lists();
@@ -2120,6 +2246,7 @@ int main(int argc, char *argv[])
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
+        result += test_finish();
         result += test_master_in_replica();
         result += test_refused();
         result += test_bad_lists();

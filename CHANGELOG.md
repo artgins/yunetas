@@ -36,6 +36,13 @@
     - `list-replicated` of the sender and `list-replicas` of the keeper say how far each replica is. Its field
       `behind_s` is the seconds of writes that can be missing, at most.
     - The new alerts are `replica_behind` and `replica_promoted` of the sender, and `replica_late` and `replica_failed` of the keeper.
+    - `promote-replica` of the keeper puts the replicas in the place of their stores, all the ones of a yuno together or none.
+      It goes to the directories of `promoted_directories`. A stop in the middle does not leave it half done. With `dry=1` it only
+      says if they can be promoted. `delete-replica` removes a replica, or forgets its promotion.
+
+        ```bash
+        ycommand -c 'command-yuno id=<id> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings dry=1'
+        ```
     - A replica does what the store does, also a delete by mistake. Keep the copies too.
 
 ### Changed

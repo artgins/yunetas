@@ -173,6 +173,20 @@ SDATAPM (DTP_STRING,    "replica_name", 0,              "",         "Only the re
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_promote_replica[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replicas"),
+SDATAPM (DTP_STRING,    "replica_names",SDF_REQUIRED,   0,          "The replicas of ALL the stores of the yuno, with commas between them, or *: all the ones of the node"),
+SDATAPM (DTP_BOOLEAN,   "dry",          0,              "0",        "Only say what cannot be promoted: nothing changes"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_replica[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replica"),
+SDATAPM (DTP_STRING,    "replica_name", SDF_REQUIRED,   0,          "The database of the store"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
@@ -184,6 +198,8 @@ SDATACM2 (DTP_SCHEMA,   "list-copies",      SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "check-copy",       SDF_AUTHZ_X,        0,              pm_check_copy,  cmd_copies,     "Read a copy again, in the background, and compare each file with what arrived. The result is in list-copies"),
 SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,        0,              pm_delete_copy, cmd_copies,     "Delete a copy, also one that is arriving. The other copies keep their files"),
 SDATACM2 (DTP_SCHEMA,   "list-replicas",    SDF_AUTHZ_X,        0,              pm_list_replicas,cmd_replicas,  "The live replicas of the stores of each node, what can be missing in each one, and the expected ones that never came"),
+SDATACM2 (DTP_SCHEMA,   "promote-replica",  SDF_AUTHZ_X,        0,              pm_promote_replica,cmd_replicas,"The replicas of a yuno take the place of its stores, all of them or none, each one in its directory of promoted_directories. The keeper takes no more of those stores. Its end is in list-replicas"),
+SDATACM2 (DTP_SCHEMA,   "delete-replica",   SDF_AUTHZ_X,        0,              pm_delete_replica,cmd_replicas,"Delete a replica: if its node brings it again, it begins from zero. Of one that was promoted, only forget it: its store stays"),
 SDATA_END()
 };
 
@@ -202,6 +218,7 @@ SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "The cop
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of each store or directory is read again and compared with what arrived. A damaged file raises the alert copy_damaged. 0: never"),
 SDATA (DTP_STRING,  "replicas_directory", SDF_RD,           "",         "Absolute directory where the live replicas of the stores are kept: <replicas_directory>/<node>/<name>/, another one than the two before. Empty: no replica is taken"),
 SDATA (DTP_DICT,    "expected_replicas", SDF_RD,            "{}",       "The replicas that must come, {\"<node>\": {\"<name>\": <seconds>}}: when what the store wrote in more than those last seconds can be missing in its replica, the alert replica_late"),
+SDATA (DTP_DICT,    "promoted_directories", SDF_RD,         "{}",       "Where the store of each replica goes with promote-replica, {\"<node>\": {\"<name>\": \"<absolute path>\"}}: a directory that is not there, in the disk of replicas_directory and out of it"),
 SDATA (DTP_LIST,    "allowed_nodes",    SDF_RD,             "[]",       "The node names whose batches are taken, [\"*\"] any. Required: empty, nothing is received"),
 SDATA (DTP_STRING,  "input_service",    SDF_RD,             "__input_side__", "The C_IOGATE service whose channels are the archive_senders"),
 SDATA (DTP_INTEGER, "max_files",        SDF_RD,             "100000",   "Most files a batch may declare (the first archive of an hourly topic holds two files per hour)"),
@@ -340,8 +357,9 @@ PRIVATE void mt_create(hgobj gobj)
         priv->gobj_replica_keeper = gobj_create_pure_child(
             gobj_name(gobj),
             C_REPLICA_KEEPER,
-            json_pack("{s:s, s:O, s:I, s:I, s:I}",
+            json_pack("{s:s, s:O, s:O, s:I, s:I, s:I}",
                 "replicas_directory", replicas_directory,
+                "promoted_directories", gobj_read_json_attr(gobj, "promoted_directories"),
                 "expected_replicas", gobj_read_json_attr(gobj, "expected_replicas"),
                 "min_free_percent", gobj_read_integer_attr(gobj, "min_free_percent"),
                 "max_sources_per_node", gobj_read_integer_attr(gobj, "max_sources_per_node"),

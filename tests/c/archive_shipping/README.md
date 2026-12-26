@@ -1,7 +1,7 @@
 # archive_shipping tests
 
 Tests the yunos `archive_sender` and `archive_keeper`, which ship the archive of
-`tranger2_archive_key_files()` to a backup, the copies of the stores (`test3`), and their live replicas (`test5`).
+`tranger2_archive_key_files()` to a backup, the copies of the stores (`test3`), and their live replicas (`test5`, `test6`).
 
 ## test1: the two yunos, end to end
 
@@ -186,10 +186,26 @@ compares each replica with its store (`diff -r`).
 - A bad configuration of the sender: two stores with the same name, a path that is not absolute, a name
   that is not UTF-8, and a directory that appears later.
 
+## test6: the promotion of the replicas
+
+`main_test6.c` + `c_test6.c`: three stores with their replicas, an `archive_keeper` with `promoted_directories`, and two
+`C_REPLICA_SENDER` (one for each machine) in one yuno, over `tcp://127.0.0.1:7914`.
+
+- What `promote-replica` answers with `dry`, and when a replica cannot be promoted. A directory that comes after the
+  answer: the promotion is not done, and the replicas go on.
+- A pause in the middle of a promotion: nothing changed.
+- Two replicas are promoted together, with records that only the log has. The third one goes on. The keeper refuses
+  the first stores, also after it starts again, and the sender has the alert `replica_promoted`.
+- A `C_TRANGER` is the master of each promoted store, with a journal, and writes in it.
+- The way back: the old stores are moved away, one of them to where its replica goes, so only what is different comes. The new
+  replicas are promoted to the first directories, and `delete-replica` forgets the first promotion.
+- A list of renames that a stop left: with a damaged one the replicas of that node fail, with their alert. With a good one the
+  promotion ends.
+
 ## Run
 
 ```bash
-ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the five tests
+ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the six tests
 ```
 
 The rsync part needs `/usr/bin/rsync` 3.2.3 or later (for `--mkpath`), and the

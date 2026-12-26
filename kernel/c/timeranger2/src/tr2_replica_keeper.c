@@ -170,6 +170,7 @@ struct tr2_replica_keeper_s {
     place_t good;           // the last one where the replica is one instant
     place_t until;
     BOOL now;               // the open log goes to the tree as soon as it can
+    BOOL finishing;         // it takes no more rounds
     uint64_t t_checkpoint;
 
     /*
@@ -1238,6 +1239,26 @@ PRIVATE BOOL close_open_log(tr2_replica_keeper_t *keeper)
 }
 
 /***************************************************************************
+ *  The open log ends in its last instant, and goes to the tree. With no instant in it,
+ *  nothing of it stays. Return 0, or -1 with errno
+ ***************************************************************************/
+PRIVATE int end_open_log(tr2_replica_keeper_t *keeper)
+{
+    if(keeper->open.good_size == 0) {
+        drop_open_log(keeper);
+        return 0;
+    }
+    if(ftruncate(keeper->open.fd, (off_t)keeper->open.good_size) < 0) {
+        return -1;
+    }
+    keeper->open.size = keeper->open.good_size;
+    keeper->end = keeper->open.good;
+    memset(&keeper->until, 0, sizeof(keeper->until));
+    keeper->now = TRUE;
+    return 0;
+}
+
+/***************************************************************************
  *  The base and its first rounds are in the disk: they are the replica from now
  ***************************************************************************/
 PRIVATE tr2_ship_t take_base(tr2_replica_keeper_t *keeper)
@@ -1431,6 +1452,11 @@ PRIVATE tr2_ship_t tree_unit(tr2_replica_keeper_t *keeper)
         case TREE_RECOVER:
             return recover_unit(keeper);
         case TREE_IDLE:
+            if(keeper->finishing && keeper->recv == RECV_OFF && keeper->open.number &&
+                    (!keeper->now || keeper->open.good_size == 0 || keeper->open.good_size != keeper->open.size) &&
+                    end_open_log(keeper) < 0) {
+                return keeper_failed(keeper, "a log cannot be cut", keeper->base, errno);
+            }
             if(close_open_log(keeper)) {
                 if(keeper->open_is_base) {
                     return take_base(keeper);
@@ -1565,16 +1591,10 @@ PRIVATE tr2_ship_t open_base(tr2_replica_keeper_t *keeper)
         return TR2_SHIP_IDLE;       // the tree goes on, and then it is asked again
     }
     if(keeper->open.number) {
-        if(keeper->open_is_base || keeper->open.good_size == 0) {
+        if(keeper->open_is_base) {
             drop_open_log(keeper);
-        } else {
-            if(ftruncate(keeper->open.fd, (off_t)keeper->open.good_size) < 0) {
-                return keeper_failed(keeper, "a log cannot be cut", keeper->base, errno);
-            }
-            keeper->open.size = keeper->open.good_size;
-            keeper->end = keeper->good;
-            memset(&keeper->until, 0, sizeof(keeper->until));
-            keeper->now = TRUE;
+        } else if(end_open_log(keeper) < 0) {
+            return keeper_failed(keeper, "a log cannot be cut", keeper->base, errno);
         }
         return TR2_SHIP_BUSY;
     }
@@ -2087,4 +2107,21 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
         "min_read_version", min_read_version? min_read_version: "",
         "base", keeper->arriving? tr2_arriving_report(keeper->arriving): json_null()
     );
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper)
+{
+    tr2_replica_keeper_no_link(keeper);
+    keeper->finishing = TRUE;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper)
+{
+    return (keeper->finishing && keeper->recv == RECV_OFF && keeper->state == TREE_IDLE && !keeper->open.number)? TRUE: FALSE;
 }

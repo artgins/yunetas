@@ -42,6 +42,7 @@ extern "C"{
 #define COPY_MANIFEST       "manifest.json"
 #define COPY_OWNER          "store.json"        // of which store are the copies of a directory
 #define COPY_READY          ".ready"            // in a copy_directory: a mark for each database, made again with each copy
+#define MIN_SDK_MARKER      "__timeranger2__.min_sdk"   // of a store: the oldest SDK that can open it
 #define NEW_PREFIX          ".new-"
 #define OLD_PREFIX          ".old-"
 

@@ -5,7 +5,7 @@
  *          Keep the live replicas of the stores that the replica_senders of
  *          other nodes send
  *
- *          The design is DESIGN-live-replica.md §7, in timeranger2. The layout
+ *          The design is DESIGN-live-replica.md §7 and §8, in timeranger2. The layout
  *          of a replica, its log, its base and what is taken from a peer are in
  *          tr2_replica.h. Here are the frames, the turns of the work, the times,
  *          the list and the alerts.
@@ -42,6 +42,14 @@
  *          connected (`seen_t`), and until when nothing was missing here
  *          (`whole_t`). What is missing, at most, is what was written after
  *          `whole_t`, or after the instant of the replica when that is later.
+ *
+ *          The promotion (tr2_replica.h, DESIGN-live-replica.md §8): some replicas of
+ *          a node take the place of their stores, all of them or none. The command
+ *          `promote-replica` cuts their links and answers at once. Each one
+ *          goes to its last instant with no more rounds, and when the last one is
+ *          there the renames are done, in one turn of the loop. `list-replicas` says how it went.
+ *          One that was promoted stays in the list with no keeper, and its node is
+ *          refused with "promoted": true. `delete-replica` forgets it.
  *
  *          The alerts: `replica_late`, a replica of `expected_replicas` with more
  *          seconds missing than its own. `replica_failed`, one that is not good, and
@@ -97,27 +105,44 @@ typedef struct {
     BOOL even;                      // its node has nothing more
     json_int_t bad_since_t;         // seconds, 0: it is good
     json_int_t bad_stored_t;        // its instant then, milliseconds
+
+    json_int_t try_number;          // of the begin of its link
+    BOOL promoting;
+    json_t *jn_promoted;            // tr2_promoted_replica(), it has no keeper then
+    char promotion_cause[TR2_SHIP_WHY_SIZE];    // why the last promotion that was asked for was not done
 } replica_t;
 
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+PRIVATE const char *text_of(json_t *jn_row, const char *field);
+PRIVATE BOOL is_plain_name(const char *name);
+PRIVATE replica_t *replica_of_source(hgobj gobj, const char *node, const char *name);
 PRIVATE void look_at_all(hgobj gobj);
 PRIVATE void look_at_replica(hgobj gobj, replica_t *replica);
 PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name);
 PRIVATE json_t *subdirectories(hgobj gobj, const char *directory);
 PRIVATE replica_t *add_replica(hgobj gobj, const char *node, const char *name, char *why);
+PRIVATE void try_open(hgobj gobj, replica_t *replica, char *why);
 PRIVATE void remove_replica(hgobj gobj, replica_t *replica);
 PRIVATE void close_all_replicas(hgobj gobj);
 PRIVATE void save_sources(hgobj gobj);
 PRIVATE void leave_link(hgobj gobj, replica_t *replica);
 PRIVATE void replica_failed(hgobj gobj, replica_t *replica);
+PRIVATE json_t *names_to_promote(hgobj gobj, const char *node, const char *names);
+PRIVATE json_t *promotion_rows(hgobj gobj, const char *node, json_t *jn_names);
+PRIVATE void begin_promotion(hgobj gobj, const char *node, json_t *jn_names);
+PRIVATE void refuse_link(hgobj gobj, replica_t *replica, const char *why);
+PRIVATE void queue_removal(hgobj gobj, const char *node, const char *name);
+PRIVATE void forget_alerts(hgobj gobj, const char *source, const char *why);
 
 /***************************************************************************
  *          Data: config, public data, private data
  ***************************************************************************/
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_replicas(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_promote_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -132,12 +157,28 @@ SDATAPM (DTP_STRING,    "replica_name", 0,              "",         "Only the re
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_promote_replica[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replicas"),
+SDATAPM (DTP_STRING,    "replica_names",SDF_REQUIRED,   0,          "The replicas of ALL the stores of the yuno, with commas between them, or *: all the ones of the node"),
+SDATAPM (DTP_BOOLEAN,   "dry",          0,              "0",        "Only say what cannot be promoted: nothing changes"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_replica[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replica"),
+SDATAPM (DTP_STRING,    "replica_name", SDF_REQUIRED,   0,          "The database of the store"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "list-replicas",    0,                  0,              pm_list_replicas,cmd_list_replicas,"The replicas"),
+SDATACM2 (DTP_SCHEMA,   "promote-replica",  0,                  0,              pm_promote_replica,cmd_promote_replica,"The replicas take the place of their stores"),
+SDATACM2 (DTP_SCHEMA,   "delete-replica",   0,                  0,              pm_delete_replica,cmd_delete_replica,"Delete a replica, or forget that it was promoted"),
 SDATA_END()
 };
 
@@ -148,6 +189,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_STRING,  "replicas_directory", SDF_RD,           "",         "Absolute directory of the replicas: <replicas_directory>/<node>/<name>/"),
 SDATA (DTP_DICT,    "expected_replicas", SDF_RD,            "{}",       "{\"<node>\": {\"<name>\": <seconds>}}: what can be missing in a replica"),
+SDATA (DTP_DICT,    "promoted_directories", SDF_RD,         "{}",       "{\"<node>\": {\"<name>\": \"<absolute path>\"}}: where the store of a replica goes when it is promoted"),
 SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent of the disk that a replica must leave free"),
 SDATA (DTP_INTEGER, "max_sources_per_node", SDF_RD,         "200",      "Replicas that a node can have here"),
 SDATA (DTP_INTEGER, "checkpoint_ms",    SDF_RD,             "10000",    "Milliseconds that the rounds wait in the log before they go to the tree"),
@@ -200,6 +242,10 @@ typedef struct _PRIVATE_DATA {
     BOOL sources_changed;
     uint64_t t_save;                // msectimer
     json_t *jn_alerts;              // "<why> <id>" -> true, the ones that were said
+
+    json_t *jn_promotion;           // {"node", "names"}, NULL: none is on
+    json_t *jn_removals;            // [{"node", "name"}], of what is left of a promoted or deleted replica
+    tr2_removal_t *removal;
 } PRIVATE_DATA;
 
 
@@ -225,6 +271,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->jn_channels = json_object();
     priv->jn_sources = json_object();
     priv->jn_alerts = json_object();
+    priv->jn_removals = json_array();
 
     /*
      *  CHILD subscription model
@@ -270,6 +317,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->jn_channels)
     JSON_DECREF(priv->jn_sources)
     JSON_DECREF(priv->jn_alerts)
+    JSON_DECREF(priv->jn_removals)
 }
 
 /***************************************************************************
@@ -309,6 +357,26 @@ PRIVATE int mt_start(hgobj gobj)
                 "msg",          "%s", "expected_replicas is {\"<node>\": {\"<name>\": <seconds>}}: nobody will say that these replicas are late",
                 "node",         "%s", node,
                 "expected",     "%j", jn_names,
+                NULL
+            );
+        }
+    }
+
+    json_object_foreach(gobj_read_json_attr(gobj, "promoted_directories"), node, jn_names) {
+        const char *name; json_t *jn_path;
+        BOOL good = json_object_size(jn_names) > 0? TRUE: FALSE;
+        json_object_foreach(jn_names, name, jn_path) {
+            if(!json_is_string(jn_path) || json_string_value(jn_path)[0] != '/') {
+                good = FALSE;
+            }
+        }
+        if(!good) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "promoted_directories is {\"<node>\": {\"<name>\": \"<absolute path>\"}}: these replicas cannot be promoted",
+                "node",         "%s", node,
+                "directories",  "%j", jn_names,
                 NULL
             );
         }
@@ -357,6 +425,7 @@ PRIVATE int mt_play(hgobj gobj)
         if(!build_path(path, sizeof(path), priv->replicas_directory, node, NULL)) {
             continue;   // Error already logged
         }
+        queue_removal(gobj, "", node);      // of the replicas that were deleted
         json_t *jn_names = subdirectories(gobj, path);
         size_t idx2; json_t *jn_name;
         json_array_foreach(jn_names, idx2, jn_name) {
@@ -365,14 +434,15 @@ PRIVATE int mt_play(hgobj gobj)
                     access(path, F_OK) != 0) {
                 continue;   // no replica
             }
-            if(!add_replica(gobj, node, name, why)) {
+            replica_t *replica = add_replica(gobj, node, name, why);
+            if(!replica || (!replica->keeper && !replica->jn_promoted)) {
                 gobj_log_error(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_SYSTEM,
-                    "msg",          "%s", "A replica cannot be opened",
+                    "msg",          "%s", "A replica cannot be opened: it is tried again later",
                     "node",         "%s", node,
                     "replica",      "%s", name,
-                    "cause",        "%s", why,
+                    "cause",        "%s", replica? text_of(replica->jn_failed, "cause"): why,
                     NULL
                 );
             }
@@ -466,6 +536,115 @@ PRIVATE json_t *cmd_list_replicas(hgobj gobj, const char *cmd, json_t *kw, hgobj
             gobj_yuno_role_plus_name(), (int)json_array_size(jn_rows), following, late),
         0,
         jn_rows,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  All of them, or none. The answer says that it begins, list-replicas how it ended
+ ***************************************************************************/
+PRIVATE json_t *cmd_promote_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char node_directory[PATH_MAX];
+    const char *node = kw_get_str(gobj, kw, "replica_node", "", 0);
+    BOOL dry = kw_get_bool(gobj, kw, "dry", 0, 0);
+    json_t *jn_comment = NULL;
+    json_t *jn_names = NULL;
+    json_t *jn_rows = NULL;
+    int result = -1;
+    if(!gobj_is_playing(gobj)) {
+        jn_comment = json_sprintf("%s: not playing, it promotes nothing", gobj_yuno_role_plus_name());
+    } else if(priv->jn_promotion) {
+        jn_comment = json_sprintf("%s: a promotion of replicas of the node '%s' is on, see list-replicas",
+            gobj_yuno_role_plus_name(), text_of(priv->jn_promotion, "node"));
+    } else if(!is_plain_name(node) ||
+            !build_path(node_directory, sizeof(node_directory), priv->replicas_directory, node, NULL) ||
+            json_array_size(jn_names = names_to_promote(gobj, node, kw_get_str(gobj, kw, "replica_names", "", 0))) == 0) {
+        jn_comment = json_sprintf("%s: no replica of the node '%s' has those names, see list-replicas",
+            gobj_yuno_role_plus_name(), node);
+    } else {
+        jn_rows = promotion_rows(gobj, node, jn_names);
+        int bad = tr2_look_at_promotion(node_directory, jn_rows);
+        int n = (int)json_array_size(jn_rows);
+        if(bad > 0) {
+            jn_comment = json_sprintf("%s: %d of %d replicas cannot be promoted, and nothing changed: see the cause of each one",
+                gobj_yuno_role_plus_name(), bad, n);
+        } else if(dry) {
+            result = 0;
+            jn_comment = json_sprintf("%s: the %d replicas can be promoted, and nothing changed",
+                gobj_yuno_role_plus_name(), n);
+        } else {
+            result = 0;
+            begin_promotion(gobj, node, jn_names);
+            jn_comment = json_sprintf("%s: the promotion of %d replicas is on, see list-replicas for its end",
+                gobj_yuno_role_plus_name(), n);
+        }
+        int idx; json_t *jn_row;
+        json_array_foreach(jn_rows, idx, jn_row) {
+            json_object_set_new(jn_row, "t", json_integer(number_of(jn_row, "t")/1000));
+        }
+    }
+    JSON_DECREF(jn_names)
+    return msg_iev_build_response(
+        gobj,
+        result,
+        jn_comment,
+        0,
+        jn_rows,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char node_directory[PATH_MAX];
+    const char *node = kw_get_str(gobj, kw, "replica_node", "", 0);
+    const char *name = kw_get_str(gobj, kw, "replica_name", "", 0);
+    replica_t *replica = replica_of_source(gobj, node, name);
+    json_t *jn_comment = NULL;
+    int result = -1;
+    if(!gobj_is_playing(gobj)) {
+        jn_comment = json_sprintf("%s: not playing, it deletes nothing", gobj_yuno_role_plus_name());
+    } else if(!replica) {
+        jn_comment = json_sprintf("%s: there is no such replica, see list-replicas", gobj_yuno_role_plus_name());
+    } else if(replica->promoting) {
+        jn_comment = json_sprintf("%s: the promotion of '%s' is on, see list-replicas",
+            gobj_yuno_role_plus_name(), replica->source);
+    } else {
+        BOOL promoted = replica->jn_promoted? TRUE: FALSE;
+        refuse_link(gobj, replica, "somebody deleted it in the keeper");
+        if(build_path(node_directory, sizeof(node_directory), priv->replicas_directory, node, NULL) &&
+                tr2_delete_replica(gobj, node_directory, name) == 0) {
+            result = 0;
+            jn_comment = promoted?
+                json_sprintf("%s: the promotion of '%s' is forgotten. Its store stays in '%s'",
+                    gobj_yuno_role_plus_name(), replica->source, text_of(replica->jn_promoted, "promoted_path")):
+                json_sprintf("%s: the replica '%s' is deleted, its files go in the background",
+                    gobj_yuno_role_plus_name(), replica->source);
+            forget_alerts(gobj, replica->source, "somebody deleted it");
+            json_object_del(priv->jn_sources, replica->source);
+            priv->sources_changed = TRUE;
+            queue_removal(gobj, "", node);
+            remove_replica(gobj, replica);
+            look_at_all(gobj);      // it can be an expected one
+        } else {
+            jn_comment = json_sprintf("%s: the replica '%s' cannot be deleted, see the log",
+                gobj_yuno_role_plus_name(), replica->source);
+        }
+    }
+    return msg_iev_build_response(
+        gobj,
+        result,
+        jn_comment,
+        0,
+        0,
         kw  // owned
     );
 }
@@ -687,7 +866,7 @@ PRIVATE void wake_replica(void *user_data)
 }
 
 /***************************************************************************
- *  Return 0, or -1 with the cause in `why`
+ *  Return 0, or -1 with the cause in `why`. With no error it can have no keeper: it was promoted
  ***************************************************************************/
 PRIVATE int open_replica(hgobj gobj, replica_t *replica, char *why)
 {
@@ -709,6 +888,18 @@ PRIVATE int open_replica(hgobj gobj, replica_t *replica, char *why)
         .user_data = replica
     };
     replica->t_open = 0;
+    if(tr2_go_on_with_promotion(gobj, node_directory) < 0) {
+        snprintf(why, TR2_SHIP_WHY_SIZE, "a stop cut the promotion of replicas of its node, and it cannot go on: see the log");
+        return -1;  // Error already logged
+    }
+    replica->jn_promoted = tr2_promoted_replica(node_directory, replica->name);
+    if(replica->jn_promoted) {
+        JSON_DECREF(replica->jn_failed)
+        replica->bad_since_t = 0;
+        forget_alerts(gobj, replica->source, "it was promoted");
+        queue_removal(gobj, replica->node, replica->name);
+        return 0;
+    }
     replica->keeper = tr2_open_replica_keeper(gobj, node_directory, replica->name, &cfg, why);
     if(!replica->keeper) {
         return -1;
@@ -718,6 +909,21 @@ PRIVATE int open_replica(hgobj gobj, replica_t *replica, char *why)
     return 0;
 }
 
+/***************************************************************************
+ *  It is tried again later when it cannot be opened, with the cause in `why`
+ ***************************************************************************/
+PRIVATE void try_open(hgobj gobj, replica_t *replica, char *why)
+{
+    if(open_replica(gobj, replica, why) < 0) {
+        JSON_DECREF(replica->jn_failed)
+        replica->jn_failed = json_pack("{s:s, s:s}", "state", "failed", "cause", why);
+        replica->t_open = start_msectimer(MAX_REOPEN_S*1000);
+    }
+}
+
+/***************************************************************************
+ *  NULL: no memory, in `why`
+ ***************************************************************************/
 PRIVATE replica_t *add_replica(hgobj gobj, const char *node, const char *name, char *why)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -732,10 +938,7 @@ PRIVATE replica_t *add_replica(hgobj gobj, const char *node, const char *name, c
     snprintf(replica->name, sizeof(replica->name), "%s", name);
     snprintf(replica->source, sizeof(replica->source), "%s/%s", node, name);
     dl_add(&priv->dl_replicas, replica);
-    if(open_replica(gobj, replica, why) < 0) {
-        remove_replica(gobj, replica);
-        return NULL;
-    }
+    try_open(gobj, replica, why);
     return replica;
 }
 
@@ -746,6 +949,7 @@ PRIVATE void remove_replica(hgobj gobj, replica_t *replica)
     tr2_close_replica_keeper(replica->keeper);
     replica->keeper = NULL;
     JSON_DECREF(replica->jn_failed)
+    JSON_DECREF(replica->jn_promoted)
     dl_delete(&priv->dl_replicas, replica, gbmem_free);
 }
 
@@ -759,6 +963,20 @@ PRIVATE void close_all_replicas(hgobj gobj)
     if(dl_size(&priv->dl_replicas) > 0) {
         save_sources(gobj);     // Error already logged
     }
+    if(priv->jn_promotion) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "A pause cut the promotion of some replicas before it changed anything: ask for it again",
+            "node",         "%s", text_of(priv->jn_promotion, "node"),
+            "replicas",     "%j", json_object_get(priv->jn_promotion, "names"),
+            NULL
+        );
+        JSON_DECREF(priv->jn_promotion)
+    }
+    tr2_close_removal(priv->removal);
+    priv->removal = NULL;
+    json_array_clear(priv->jn_removals);
     replica_t *replica;
     while((replica = dl_first(&priv->dl_replicas))) {
         remove_replica(gobj, replica);
@@ -814,6 +1032,23 @@ PRIVATE void refuse_begin(
 }
 
 /***************************************************************************
+ *  This machine has the place of that store: its yuno must know it
+ ***************************************************************************/
+PRIVATE void refuse_promoted(hgobj gobj, hgobj channel_gobj, const char *channel, replica_t *replica, json_t *jn_frame)
+{
+    char why[2*NAME_MAX + 200];
+    snprintf(why, sizeof(why), "the replica of '%s' was promoted, and its store is another one now", replica->name);
+    say_refused(gobj, channel, replica->node, replica->name, why);
+    answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:I, s:s, s:b}",
+        "cmd", "replica-refused",
+        "replica", replica->name,
+        "try", number_of(jn_frame, "try"),
+        "msg", why,
+        "promoted", 1
+    ));
+}
+
+/***************************************************************************
  *  The frames that it has for its node. Return FALSE: the link is not its link any
  *  more, because it closed under one of them, or because one refused the node
  ***************************************************************************/
@@ -852,6 +1087,28 @@ PRIVATE void leave_link(hgobj gobj, replica_t *replica)
     }
     replica->channel_gobj = NULL;
     replica->channel[0] = 0;
+}
+
+/***************************************************************************
+ *  Its link ends here, and its node can begin another one
+ ***************************************************************************/
+PRIVATE void refuse_link(hgobj gobj, replica_t *replica, const char *why)
+{
+    hgobj channel_gobj = replica->channel_gobj;
+    if(!channel_gobj) {
+        return;
+    }
+    say_refused(gobj, replica->channel, replica->node, replica->name, why);
+    if(replica->keeper) {
+        tr2_replica_keeper_no_link(replica->keeper);
+    }
+    leave_link(gobj, replica);
+    answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:I, s:s}",
+        "cmd", "replica-refused",
+        "replica", replica->name,
+        "try", replica->try_number,
+        "msg", why
+    ));
 }
 
 /***************************************************************************
@@ -895,6 +1152,12 @@ PRIVATE json_int_t look_at_late(hgobj gobj, const char *node, const char *name, 
     return even? -1: seconds - behind + 1;
 }
 
+PRIVATE void forget_alerts(hgobj gobj, const char *source, const char *why)
+{
+    say_alert(gobj, FALSE, "replica_late", source, json_string(why));
+    say_alert(gobj, FALSE, "replica_failed", source, json_string(why));
+}
+
 /***************************************************************************
  *  The timer comes in these milliseconds, or before
  ***************************************************************************/
@@ -916,13 +1179,14 @@ PRIVATE void look_in(hgobj gobj, json_int_t ms)
 PRIVATE void look_at_replica(hgobj gobj, replica_t *replica)
 {
     char why[TR2_SHIP_WHY_SIZE];
-    if(!replica->keeper && test_msectimer(replica->t_open)) {
+    if(!replica->keeper && !replica->jn_promoted && test_msectimer(replica->t_open)) {
         if(gobj_trace_level(gobj) & TRACE_REPLICAS) {
             gobj_trace_msg(gobj, "replica %s is opened again", replica->source);
         }
-        if(open_replica(gobj, replica, why) < 0) {
-            replica->t_open = start_msectimer(MAX_REOPEN_S*1000);   // no memory: already logged
-        }
+        try_open(gobj, replica, why);   // Error already logged
+    }
+    if(replica->jn_promoted) {
+        return;
     }
     json_t *jn_report = replica->keeper? tr2_replica_keeper_report(replica->keeper): json_incref(replica->jn_failed);
     json_int_t now = (json_int_t)time_in_seconds();
@@ -1051,20 +1315,29 @@ PRIVATE void on_begin(hgobj gobj, hgobj channel_gobj, const char *channel, const
             leave_link(gobj, replica);
         }
     }
+    BOOL is_new = replica? FALSE: TRUE;
     if(!replica) {
         replica = add_replica(gobj, node, name, why);
-    } else if(!replica->keeper && open_replica(gobj, replica, why) < 0) {
-        replica->t_open = start_msectimer(MAX_REOPEN_S*1000);
-        replica = NULL;
+    } else if(!replica->keeper && !replica->jn_promoted) {
+        try_open(gobj, replica, why);
     }
-    if(!replica) {
-        refuse_begin(gobj, channel_gobj, channel, node, jn_frame, why);
+    if(replica && replica->jn_promoted) {
+        refuse_promoted(gobj, channel_gobj, channel, replica, jn_frame);
+        return;
+    }
+    if(!replica || !replica->keeper || replica->promoting) {
+        refuse_begin(gobj, channel_gobj, channel, node, jn_frame,
+            replica && replica->promoting? "its promotion is on": why);
+        if(replica && is_new) {
+            remove_replica(gobj, replica);
+        }
         return;
     }
     if(replica->even) {
         leave_link(gobj, replica);      // it begins again in the same link
     }
     replica->channel_gobj = channel_gobj;
+    replica->try_number = number_of(jn_frame, "try");
     snprintf(replica->channel, sizeof(replica->channel), "%s", channel);
     if(gobj_trace_level(gobj) & TRACE_REPLICAS) {
         gobj_trace_msg(gobj, "replica %s begins", replica->source);
@@ -1131,6 +1404,243 @@ PRIVATE void work_replica(hgobj gobj, replica_t *replica)
     look_at_replica(gobj, replica);
 }
 
+
+
+
+
+                    /***************************
+                     *      The promotion
+                     ***************************/
+
+
+
+
+/***************************************************************************
+ *  "<name>,<name>" or "*": a list with each one once, yours
+ ***************************************************************************/
+PRIVATE void add_name(json_t *jn_names, const char *name)
+{
+    size_t idx; json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        if(strcmp(json_string_value(jn_name), name) == 0) {
+            return;
+        }
+    }
+    json_array_append_new(jn_names, json_string(name));
+}
+
+PRIVATE json_t *names_to_promote(hgobj gobj, const char *node, const char *names)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_names = json_array();
+    if(strcmp(names, "*") == 0) {
+        replica_t *replica = dl_first(&priv->dl_replicas);
+        while(replica) {
+            if(strcmp(replica->node, node) == 0 && !replica->jn_promoted) {
+                add_name(jn_names, replica->name);
+            }
+            replica = dl_next(replica);
+        }
+        return jn_names;
+    }
+    int n = 0;
+    const char **list = split2(names, ", ", &n);
+    for(int i = 0; i < n; i++) {
+        add_name(jn_names, list[i]);
+    }
+    split_free2(list);
+    return jn_names;
+}
+
+/***************************************************************************
+ *  A row for each one, for tr2_look_at_promotion() and tr2_promote_replicas(), yours
+ ***************************************************************************/
+PRIVATE json_t *promotion_rows(hgobj gobj, const char *node, json_t *jn_names)
+{
+    json_t *jn_paths = json_object_get(gobj_read_json_attr(gobj, "promoted_directories"), node);
+    json_t *jn_rows = json_array();
+    size_t idx; json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        const char *name = json_string_value(jn_name);
+        replica_t *replica = replica_of_source(gobj, node, name);
+        json_t *jn_report = (replica && replica->keeper)? tr2_replica_keeper_report(replica->keeper): NULL;
+        BOOL encrypted = is_true(jn_report, "encrypted");
+        const char *cause = text_of(jn_report, "cause");
+        if(!replica) {
+            cause = "there is no such replica";
+        } else if(replica->jn_promoted) {
+            cause = "it is promoted already";
+        } else if(!replica->keeper) {
+            cause = text_of(replica->jn_failed, "cause");
+            cause = cause[0]? cause: "it failed";
+        } else if(!cause[0] && !text_of(jn_report, "tree")[0]) {
+            cause = "its first base did not arrive whole";
+        }
+        json_int_t since_t = replica? missing_since(gobj, replica->source, number_of(jn_report, "t")): 0;
+        json_array_append_new(jn_rows, json_pack(
+            "{s:s, s:s, s:s, s:s, s:s, s:I, s:I, s:I, s:I, s:b, s:s, s:s}",
+            "node", node,
+            "name", name,
+            "origin", text_of(jn_report, "origin"),
+            "path", text_of(jn_report, "tree"),
+            "promoted_path", text_of(jn_paths, name),
+            "t", number_of(jn_report, "t"),
+            "epoch", number_of(jn_report, "epoch"),
+            "round", number_of(jn_report, "round"),
+            "behind_s", (!replica || replica->even)? 0: (json_int_t)time_in_seconds() - since_t,
+            "encrypted", encrypted,
+            "warning", (replica && replica->channel_gobj)?
+                (encrypted? "its node is connected: its yuno must be stopped. It is encrypted: it needs its file of keys":
+                    "its node is connected: its yuno must be stopped"):
+                (encrypted? "it is encrypted: it needs its file of keys": ""),
+            "cause", cause
+        ));
+        JSON_DECREF(jn_report)
+    }
+    return jn_rows;
+}
+
+/***************************************************************************
+ *  They take no more rounds, and go to their last instant
+ ***************************************************************************/
+PRIVATE void begin_promotion(hgobj gobj, const char *node, json_t *jn_names)    // not owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->jn_promotion = json_pack("{s:s, s:O}", "node", node, "names", jn_names);
+    size_t idx; json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        replica_t *replica = replica_of_source(gobj, node, json_string_value(jn_name));
+        if(replica && replica->keeper) {
+            replica->promoting = TRUE;
+            replica->promotion_cause[0] = 0;
+            refuse_link(gobj, replica, "its promotion is on");
+            tr2_replica_keeper_finish(replica->keeper);
+            has_work(replica);
+        }
+    }
+}
+
+/***************************************************************************
+ *  Done, or not: with no promotion they go on as before
+ ***************************************************************************/
+PRIVATE void end_promotion(hgobj gobj, const char *why)     // NULL: it is done
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char cause[TR2_SHIP_WHY_SIZE];
+    json_t *jn_promotion = priv->jn_promotion;
+    priv->jn_promotion = NULL;
+    size_t idx; json_t *jn_name;
+    json_array_foreach(json_object_get(jn_promotion, "names"), idx, jn_name) {
+        replica_t *replica = replica_of_source(gobj, text_of(jn_promotion, "node"), json_string_value(jn_name));
+        if(!replica) {
+            continue;   // all of them are there while they are promoted
+        }
+        replica->promoting = FALSE;
+        snprintf(replica->promotion_cause, sizeof(replica->promotion_cause), "%s", why? why: "");
+        if(!replica->jn_failed) {
+            tr2_close_replica_keeper(replica->keeper);
+            replica->keeper = NULL;
+            try_open(gobj, replica, cause);     // Error already logged
+        }
+        look_at_replica(gobj, replica);
+    }
+    JSON_DECREF(jn_promotion)
+}
+
+/***************************************************************************
+ *  After each slice: when all of them are in their last instant, the renames
+ ***************************************************************************/
+PRIVATE void go_on_with_promotion(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char why[TR2_SHIP_WHY_SIZE] = "";
+    char node_directory[PATH_MAX];
+    BOOL waits = FALSE;
+    const char *node = text_of(priv->jn_promotion, "node");
+    json_t *jn_rows = promotion_rows(gobj, node, json_object_get(priv->jn_promotion, "names"));
+    size_t idx; json_t *jn_row;
+    json_array_foreach(jn_rows, idx, jn_row) {
+        replica_t *replica = replica_of_source(gobj, node, text_of(jn_row, "name"));
+        if(!why[0] && text_of(jn_row, "cause")[0]) {
+            snprintf(why, sizeof(why), "%s: %s", text_of(jn_row, "name"), text_of(jn_row, "cause"));
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "The replicas are not promoted: nothing changed",
+                "node",         "%s", node,
+                "cause",        "%s", why,
+                NULL
+            );
+        } else if(replica && replica->keeper && !tr2_replica_keeper_is_finished(replica->keeper)) {
+            waits = TRUE;
+        }
+    }
+    if(!why[0] && waits) {
+        JSON_DECREF(jn_rows)
+        return;
+    }
+    int ret = why[0]? -1: 0;
+    if(ret == 0) {
+        json_array_foreach(jn_rows, idx, jn_row) {
+            replica_t *replica = replica_of_source(gobj, node, text_of(jn_row, "name"));
+            tr2_close_replica_keeper(replica->keeper);
+            replica->keeper = NULL;
+        }
+        ret = build_path(node_directory, sizeof(node_directory), priv->replicas_directory, node, NULL)?
+            tr2_promote_replicas(gobj, node_directory, jn_rows, why): -1;   // Error already logged
+    }
+    JSON_DECREF(jn_rows)
+    end_promotion(gobj, ret < 0? why: NULL);
+}
+
+/***************************************************************************
+ *  What is left of a promoted replica, <node>/<name>, or of the deleted ones, <node>
+ ***************************************************************************/
+PRIVATE void queue_removal(hgobj gobj, const char *node, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_array_append_new(priv->jn_removals, json_pack("{s:s, s:s}", "node", node, "name", name));
+    post_step(gobj);
+}
+
+/***************************************************************************
+ *  A slice. Return FALSE: nothing is left
+ ***************************************************************************/
+PRIVATE BOOL remove_what_is_left(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->removal && json_array_size(priv->jn_removals) > 0) {
+        json_t *jn_removal = json_incref(json_array_get(priv->jn_removals, 0));
+        json_array_remove(priv->jn_removals, 0);
+        char directory[PATH_MAX];
+        if(build_path(directory, sizeof(directory), priv->replicas_directory, text_of(jn_removal, "node"), NULL)) {
+            priv->removal = tr2_open_removal(gobj, directory, text_of(jn_removal, "name"));  // Error already logged
+        }
+        JSON_DECREF(jn_removal)
+    }
+    if(priv->removal && tr2_removal_step(priv->removal, SLICE_MS) != TR2_SHIP_BUSY) {
+        tr2_close_removal(priv->removal);       // Error already logged
+        priv->removal = NULL;
+    }
+    return (priv->removal || json_array_size(priv->jn_removals) > 0)? TRUE: FALSE;
+}
+
+
+
+
+                    /***************************
+                     *      The list
+                     ***************************/
+
+
+
+
 /***************************************************************************
  *  By node and name
  ***************************************************************************/
@@ -1183,7 +1693,14 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
 
     const char *state = text_of(jn_report, "state");
     const char *cause = text_of(jn_report, "cause");
-    if(!replica) {
+    if(replica && replica->jn_promoted) {
+        state = "promoted";
+        cause = "";
+        behind = 0;
+        jn_report = json_incref(replica->jn_promoted);
+    } else if(replica && replica->promoting) {
+        state = "promoting";
+    } else if(!replica) {
         state = "missing";
         cause = "its node never brought it";
     } else if(!replica->keeper || (!has_link && cause[0])) {
@@ -1216,6 +1733,9 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
         "late", seconds > 0 && behind > seconds,
         "cause", cause
     );
+    json_object_set_new(jn_row, "promoted_path", json_string(text_of(jn_report, "promoted_path")));
+    json_object_set_new(jn_row, "promoted_t", json_integer(number_of(jn_report, "promoted_t")));
+    json_object_set_new(jn_row, "promotion_cause", json_string(replica? replica->promotion_cause: ""));
     JSON_DECREF(jn_report)
     return jn_row;
 }
@@ -1358,6 +1878,9 @@ PRIVATE int ac_keep_replicas_step(hgobj gobj, gobj_event_t event, json_t *kw, hg
         dl_delete(&priv->dl_replicas, replica, NULL);
         dl_add(&priv->dl_replicas, replica);
         work_replica(gobj, replica);
+        if(priv->jn_promotion) {
+            go_on_with_promotion(gobj);
+        }
         replica = dl_first(&priv->dl_replicas);
         while(replica && !(replica->ready && replica->keeper)) {
             replica = dl_next(replica);
@@ -1365,6 +1888,9 @@ PRIVATE int ac_keep_replicas_step(hgobj gobj, gobj_event_t event, json_t *kw, hg
         if(replica) {
             post_step(gobj);
         }
+    }
+    if(remove_what_is_left(gobj)) {
+        post_step(gobj);
     }
 
     KW_DECREF(kw);

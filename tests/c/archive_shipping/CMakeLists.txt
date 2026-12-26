@@ -242,3 +242,42 @@ target_link_libraries(${binary5}
 # the test moves the clock of the alerts
 target_link_options(${binary5} PRIVATE "-Wl,--wrap=time_in_seconds")
 add_test("${current_directory_name}/test5" ${binary5})
+
+##############################################
+#   Binary 6: the promotion of the live replicas, and the way back
+##############################################
+set(binary6 "test_archive_shipping6")
+add_yuno_executable(${binary6}
+    main_test6.c
+    c_test6.c
+    c_test6.h
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
+)
+target_include_directories(${binary6} PRIVATE
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src
+)
+if(CONFIG_FULLY_STATIC)
+    set_target_properties(${binary6} PROPERTIES
+        LINK_SEARCH_START_STATIC TRUE
+        LINK_SEARCH_END_STATIC TRUE
+    )
+endif()
+target_link_libraries(${binary6}
+    ${MODULE_TEST}
+    ${YUNETAS_KERNEL_LIBS}
+    ${YUNETAS_EXTERNAL_LIBS}
+    ${YUNETAS_PCRE_LIBS}
+    ${JWT_LIBS}
+    ${OPENSSL_LIBS}
+    ${MBEDTLS_LIBS}
+    ${DEBUG_LIBS}
+)
+# the test moves the clock of the alerts
+target_link_options(${binary6} PRIVATE "-Wl,--wrap=time_in_seconds")
+add_test("${current_directory_name}/test6" ${binary6})

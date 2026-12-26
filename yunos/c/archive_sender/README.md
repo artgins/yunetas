@@ -597,7 +597,7 @@ With `enable_command_authz` in the yuno, the two commands need the permission `_
 | Alert | It starts when |
 |---|---|
 | `replica_behind` | The keeper does not have what the store wrote in the last `replica_alert_after` seconds. Its text has the cause |
-| `replica_promoted` | The keeper says that another machine has the place of this store. What this node writes goes nowhere |
+| `replica_promoted` | The keeper says that another machine has the place of this store. What this node writes goes nowhere. Stop the yuno of the store, and read [the way back](../archive_keeper/README.md#the-way-back-to-the-first-machine) in the README of archive_keeper |
 
 The `C_TRANGER` of the store has another one, `journal_failed`, when it cannot write its journal.
 

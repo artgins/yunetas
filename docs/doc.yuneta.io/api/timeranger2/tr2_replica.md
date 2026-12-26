@@ -17,7 +17,10 @@ The keeper has a replica in `<replicas_directory>/<node>/<name>/`:
 | `log/` | The rounds that arrived and are not in the tree yet |
 | `store.json` | The directory of the store at its node. A replica never changes its store |
 
-The design is in `kernel/c/timeranger2/DESIGN-live-replica.md`, §5 to §7. The functions are in
+A promoted replica has only `store.json` and `promoted.json`, because its tree is the store now. The list of the renames of a
+promotion is `<replicas_directory>/<node>/.promotion.json`.
+
+The design is in `kernel/c/timeranger2/DESIGN-live-replica.md`, §5 to §8. The functions are in
 `tr2_replica.h` of `kernel/c/timeranger2/src/`.
 
 (tr2_close_replica_keeper)=
@@ -76,6 +79,115 @@ Nothing.
 ```C
 tr2_close_replica_sender(priv->sender);
 priv->sender = NULL;
+```
+
+---
+
+(tr2_delete_replica)=
+## `tr2_delete_replica()`
+
+Takes a replica out of the replicas of its node. The store of a promoted one stays where it is.
+
+```C
+int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | Whose logs they are. |
+| `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
+| `name` | `const char *` | The name of the replica. |
+
+**Returns**
+
+0, or -1 (logged).
+
+**Notes**
+
+The replica gets another name with one `rename()`. Its files go later, with [`tr2_open_removal(gobj, <replicas_directory>, <node>)`](#tr2_open_removal).
+
+**Example**
+
+```C
+if(tr2_delete_replica(gobj, "/yuneta/store/replicas/node-b", "treedb_myapp") == 0) {
+    priv->removal = tr2_open_removal(gobj, "/yuneta/store/replicas", "node-b");
+}
+```
+
+---
+
+(tr2_go_on_with_promotion)=
+## `tr2_go_on_with_promotion()`
+
+Ends the promotion that a stop or a crash cut.
+
+```C
+int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | Whose logs they are. |
+| `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
+
+**Returns**
+
+1: it ended one. 0: there was none. -1: there is one, and it cannot end (logged). Then no replica of that node must be opened.
+
+**Notes**
+
+Call it at the start, before the replicas of the node are opened.
+
+**Example**
+
+```C
+if(tr2_go_on_with_promotion(gobj, "/yuneta/store/replicas/node-b") < 0) {
+    return -1;  // Error already logged
+}
+```
+
+---
+
+(tr2_look_at_promotion)=
+## `tr2_look_at_promotion()`
+
+Says if some replicas of a node can take the place of their stores. Nothing changes in the disk.
+
+```C
+int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
+| `jn_replicas` | `json_t *` | NOT owned. The replicas: `[{"name", "path", "promoted_path"}]`. `path` is the `tree` of [`tr2_replica_keeper_report()`](#tr2_replica_keeper_report), and `promoted_path` is where the store goes, absolute. Each one that cannot be promoted gets `cause`: why. |
+
+**Returns**
+
+How many of them cannot be promoted. 0: all of them can.
+
+**Notes**
+
+One that has a `cause` already is not looked at, and counts as one that cannot.
+
+A replica cannot be promoted when it has no `promoted_path`, when there is something there, when it is on another filesystem, or when its
+store needs a newer SDK.
+
+**Example**
+
+```C
+json_t *jn_replicas = json_pack("[{s:s, s:s, s:s}]",
+    "name", "treedb_myapp",
+    "path", "/yuneta/store/replicas/node-b/treedb_myapp/tree-1/store",
+    "promoted_path", "/yuneta/store/myapp/treedb_myapp"
+);
+int bad = tr2_look_at_promotion("/yuneta/store/replicas/node-b", jn_replicas);
 ```
 
 ---
@@ -200,6 +312,124 @@ priv->sender = tr2_open_replica_sender(gobj, &cfg);
 
 ---
 
+(tr2_promote_replicas)=
+## `tr2_promote_replicas()`
+
+Puts some replicas of a node in the place of their stores. All of them go there, or none does.
+
+```C
+int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | Whose logs they are. |
+| `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
+| `jn_replicas` | `json_t *` | NOT owned. As in [`tr2_look_at_promotion()`](#tr2_look_at_promotion). Each one can also have `origin`, `epoch`, `round`, `t` and `encrypted` of its report, for [`tr2_promoted_replica()`](#tr2_promoted_replica). |
+| `why` | `char *` | Of `TR2_SHIP_WHY_SIZE` bytes. Why it was not done. |
+
+**Returns**
+
+0, or -1 if nothing changed (logged), with `why`.
+
+**Notes**
+
+The keepers of the replicas finished ([`tr2_replica_keeper_is_finished()`](#tr2_replica_keeper_is_finished)) and are closed. The
+function blocks: it does some `rename()` and `fsync()` calls, and copies no file.
+
+It writes the list of the renames in the disk before the first one. After a crash, [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion)
+ends them. If a rename fails, it does the other ones back.
+
+The files that are left of a promoted replica go with [`tr2_open_removal(gobj, node_directory, name)`](#tr2_open_removal).
+
+**Example**
+
+```C
+char why[TR2_SHIP_WHY_SIZE];
+if(tr2_promote_replicas(gobj, "/yuneta/store/replicas/node-b", jn_replicas, why) < 0) {
+    // Error already logged: open the keepers again, the replicas are the ones of before
+}
+```
+
+---
+
+(tr2_promoted_replica)=
+## `tr2_promoted_replica()`
+
+Says if a replica was promoted, and where its store is.
+
+```C
+json_t *tr2_promoted_replica(const char *node_directory, const char *name);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
+| `name` | `const char *` | The name of the replica. |
+
+**Returns**
+
+`NULL` if it was not promoted. If it was, a json, yours:
+
+| Field | Description |
+|---|---|
+| `promoted_path`, `promoted_t` | Where its store went, and when, in seconds |
+| `origin`, `encrypted` | As in [`tr2_replica_keeper_report()`](#tr2_replica_keeper_report) |
+| `epoch`, `round`, `t` | The instant that the store had. `t` is in milliseconds |
+
+**Notes**
+
+The keeper of a promoted replica must not be opened, because its store is not there. The mark goes away with [`tr2_delete_replica()`](#tr2_delete_replica).
+
+**Example**
+
+```C
+json_t *jn_promoted = tr2_promoted_replica("/yuneta/store/replicas/node-b", "treedb_myapp");
+if(jn_promoted) {
+    const char *path = kw_get_str(gobj, jn_promoted, "promoted_path", "", KW_REQUIRED);
+    JSON_DECREF(jn_promoted)
+}
+```
+
+---
+
+(tr2_replica_keeper_finish)=
+## `tr2_replica_keeper_finish()`
+
+Says to the keeper that the replica takes no more rounds. What it has goes to its tree, up to its last instant.
+
+```C
+void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+Nothing.
+
+**Notes**
+
+The work is done in the next calls to [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step). First end its link with
+[`tr2_replica_keeper_no_link()`](#tr2_replica_keeper_no_link). To undo it, close the keeper and open it again.
+
+**Example**
+
+```C
+tr2_replica_keeper_no_link(priv->keeper);
+tr2_replica_keeper_finish(priv->keeper);
+```
+
+---
+
 (tr2_replica_keeper_frame)=
 ## `tr2_replica_keeper_frame()`
 
@@ -229,6 +459,37 @@ Call it after each [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step) and a
 json_t *jn_frame;
 while((jn_frame = tr2_replica_keeper_frame(priv->keeper))) {
     send_frame(gobj, jn_frame);
+}
+```
+
+---
+
+(tr2_replica_keeper_is_finished)=
+## `tr2_replica_keeper_is_finished()`
+
+Says if everything that the replica has is in its tree, after [`tr2_replica_keeper_finish()`](#tr2_replica_keeper_finish).
+
+```C
+BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+`TRUE`: the tree is the store at its last instant, and the keeper can be closed. `FALSE`: call [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step) again. A replica that is damaged never finishes: see the `cause` of [`tr2_replica_keeper_report()`](#tr2_replica_keeper_report).
+
+**Example**
+
+```C
+tr2_replica_keeper_step(priv->keeper, 20);
+if(tr2_replica_keeper_is_finished(priv->keeper)) {
+    tr2_close_replica_keeper(priv->keeper);
+    priv->keeper = NULL;
 }
 ```
 

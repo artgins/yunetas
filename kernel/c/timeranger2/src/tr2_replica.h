@@ -151,6 +151,52 @@ PUBLIC const char *tr2_replica_keeper_why(tr2_replica_keeper_t *keeper, BOOL *ow
  */
 PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper);
 
+/***************************************************************
+ *              The promotion of the replicas
+ ***************************************************************/
+/*
+ *  The replica takes no more rounds: what it has goes to its tree, up to its last
+ *  instant, in the next calls to tr2_replica_keeper_step(). To undo it, close the keeper and
+ *  open it again.
+ */
+PUBLIC void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper);
+PUBLIC BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper);
+
+/*
+ *  Can these replicas of a node take the place of their stores? Nothing changes.
+ *  `jn_replicas` is [{"name", "path" (the "tree" of its report), "promoted_path" (where its store goes)}],
+ *  and each one gets "cause": why it cannot. One that has it already is not looked at.
+ *  Return how many cannot.
+ */
+PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas);
+
+/*
+ *  All of them take the place of their stores, or none does. Each one can have "origin", "epoch",
+ *  "round", "t" and "encrypted", as in its report, for tr2_promoted_replica(). Their keepers finished, and
+ *  are closed. It blocks: some renames, with their fsync(). Return 0, or -1 (logged) with `why`
+ *  (TR2_SHIP_WHY_SIZE).
+ *  What is left of them goes with tr2_open_removal(gobj, node_directory, name).
+ */
+PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why);
+
+/*
+ *  Go on with the promotion that a stop cut, before the replicas of the node are open.
+ *  Return 1: it is done, 0: there was none, -1: it cannot be (logged)
+ */
+PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
+
+/*
+ *  {"promoted_path", "promoted_t" (seconds), "origin", "epoch", "round", "t" (milliseconds), "encrypted"},
+ *  yours. NULL: it is not promoted. Its keeper must not be opened: its store is not there.
+ */
+PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name);
+
+/*
+ *  Take a replica out. The store of a promoted one stays. Its files go with
+ *  tr2_open_removal(gobj, <replicas_directory>, <node>). Return 0, or -1 (logged)
+ */
+PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name);
+
 #ifdef __cplusplus
 }
 #endif

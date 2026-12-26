@@ -436,7 +436,7 @@ It gives one row for each replica, and one row for each one of `expected_replica
 |---|---|
 | `node`, `node_uuid` | The node, and its uuid |
 | `name`, `origin` | The database (with its prefix, if the sender has one), and the directory of the store in its node |
-| `state` | `following`: it has the changes as they come. `base`: its files are on their way. `no-link`: its node is not connected. `failed`: see `cause`. `missing`: it is expected and it never came |
+| `state` | `following`: it has the changes as they come. `base`: its files are on their way. `no-link`: its node is not connected. `failed`: see `cause`. `missing`: it is expected and it never came. `promoting` and `promoted`: see [the promotion](#archive-keeper-promotion) |
 | `behind_s` | **The seconds of writes that can be missing, at most.** 0: it has all that the store wrote |
 | `t` | The instant that the replica has. A store that nobody writes has an old `t`, and 0 in `behind_s` |
 | `seen_t` | When the node was last connected. Now, if it is |
@@ -446,8 +446,101 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `encrypted`, `min_read_version` | The store has encrypted records, and the oldest SDK that can read it |
 | `expected_seconds`, `late` | The seconds of `expected_replicas`, and if `behind_s` is more than them |
 | `cause` | Why it is not `following` |
+| `promoted_path`, `promoted_t` | With `promoted`: the directory of its store, and when it went there |
+| `promotion_cause` | Why the last promotion that somebody asked for was not done |
 
 With `enable_command_authz` in the yuno, the command needs the permission `__execute_command__`.
+
+(archive-keeper-promotion)=
+### `promote-replica`: the replica takes the place of its store
+
+When the machine of a store is lost, its replica can be the store. Prepare it before that day. Write in the configuration of the
+keeper to which directory each store goes:
+
+```json
+{
+    "global": {
+        "archive_keeper.promoted_directories": {
+            "node-b": {
+                "treedb_myapp": "/yuneta/store/myapp/treedb_myapp",
+                "tr_readings": "/yuneta/store/myapp/tr_readings"
+            }
+        }
+    }
+}
+```
+
+1. Stop the yuno of the stores in the first machine, or make sure that the machine is off.
+2. Ask if the replicas can be promoted. Nothing changes with `dry=1`.
+3. Promote them.
+4. Run `list-replicas` until their `state` is `promoted`.
+5. Start the yuno in this machine, and send its clients here.
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings dry=1'
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings'
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-replicas replica_node=node-b'
+```
+
+**Do not promote the replica of a yuno that goes on writing.** What it writes after that goes to no other machine, and nobody can join the
+two stores later. The answer has a `warning` when the node is connected.
+
+`replica_names` has the names with commas, or `*` for all the ones of the node that are not promoted yet. **Give all the stores of a yuno in one
+command.** The records of one store name the records of another. The keeper promotes all of them, or none.
+
+The answer has one row for each name:
+
+| Field | |
+|---|---|
+| `name`, `path` | The replica, and where it is now |
+| `promoted_path` | Where its store goes, from `promoted_directories` |
+| `t`, `behind_s` | The instant that it has, and the seconds of writes that can be missing |
+| `encrypted` | The store needs its file of keys in this machine |
+| `cause` | Why it cannot be promoted. Empty: it can |
+| `warning` | Its node is connected, or the store is encrypted |
+
+A replica cannot be promoted in these cases:
+
+- It is not whole: its first base did not end, or it is damaged.
+- The configuration has no directory for it.
+- There is something in that directory, or it is on another filesystem than `replicas_directory`.
+- The SDK of the keeper is older than the `min_read_version` of the store.
+
+The answer says that the promotion begins, not that it ended. First the keeper puts in the tree what the log has. In that time the `state` is
+`promoting`, and the keeper takes nothing more from the node. If something fails, nothing changes: each replica goes on as
+before, `promotion_cause` has the cause, and the log has an ERROR.
+
+A stop of the keeper or a power cut in the middle leaves no store between two places. If it comes before the first rename, nothing changed, and
+you must ask again. If it comes later, the keeper ends the promotion when it starts.
+
+From then on the keeper refuses the changes of the first machine for that store. If the first machine starts again, its sender raises the alert
+`replica_promoted`.
+
+A store is only one part of a yuno. The second machine also needs the binary of the yuno, its configuration, its certificates, the file
+of keys of an encrypted store, and the directories of files that its records name.
+
+#### The way back to the first machine
+
+The first store can have writes that never went out. **The promoted store is the good one.** Nobody can join the two.
+
+1. In the first machine, stop the yuno and move its store away. Look at what it has, and bring by hand what is missing.
+2. Make the replica in the other direction: an `archive_keeper` in the first machine, with `replicas_directory` and
+   `promoted_directories`, and a `journal_directory` and an `archive_sender` in the second one.
+3. If nothing of the old store is missing in the good one, you can save most of the first base. Before the sender starts, move the old store to
+   `<replicas_directory>/<node>/<name>/tree-1/store` in the first machine. The keeper asks only for the files that are different.
+   **It removes what the good store does not have.**
+4. When `behind_s` is 0, stop the yuno of the second machine, and promote the replica in the first one. Nothing is lost then.
+5. In the keeper of the second machine, run `delete-replica` for each store. It forgets the first promotion, and takes the replicas of the
+   first machine again.
+
+### `delete-replica`
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-replica replica_node=node-b replica_name=tr_readings'
+```
+
+It removes a replica. If its node is connected and still sends it, the replica begins again with a base. If the replica was promoted,
+the command forgets the promotion, and the store that was promoted stays. It does not delete a replica in the middle of its promotion.
 
 ### The alerts of the replicas
 
@@ -465,6 +558,7 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 |---|---|---|
 | `replicas_directory` | — | Absolute. Created if it is not there. Empty: the keeper takes no replica |
 | `expected_replicas` | `{}` | `{"<node>": {"<name>": <seconds>}}`. The alert `replica_late` needs it |
+| `promoted_directories` | `{}` | `{"<node>": {"<name>": "<absolute path>"}}`. Where a store goes with [`promote-replica`](#archive-keeper-promotion) |
 
 `min_free_percent`, `max_sources_per_node` and `stale_session_timeout` apply to the replicas too.
 
@@ -477,6 +571,8 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 | `check-copy` | Read a copy again |
 | `delete-copy` | Remove a copy |
 | `list-replicas` | [The live replicas](#archive-keeper-replicas) |
+| `promote-replica` | [A replica takes the place of its store](#archive-keeper-promotion) |
+| `delete-replica` | Remove a replica, or forget its promotion |
 
 Stats: `batches_stored`, `bytes_stored`, `batches_already` (offered and already
 here), `batches_refused` (batches, not frames: once per batch refused). For the
@@ -488,7 +584,7 @@ gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
 
 ## Tests
 
-`tests/c/archive_shipping/` has five tests:
+`tests/c/archive_shipping/` has six tests:
 
 - `test1` runs the two yunos end to end (see the README of archive_sender).
 - `test2` runs the keeper against a fake sender that writes the frames by
@@ -506,3 +602,5 @@ gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
   with a keeper that fails.
 - `test5` runs the keeper with a `C_REPLICA_SENDER` (see the README of archive_sender),
   and with frames of replicas that it writes by hand.
+- `test6` promotes the replicas of two stores, writes in the promoted stores, and does the way back. It also has
+  promotions that cannot be done, a pause in the middle of one, and one that a stop cut.
