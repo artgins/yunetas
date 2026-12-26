@@ -207,7 +207,7 @@ compares each replica with its store (`diff -r`).
 - The machine of the keeper stopped before it wrote when it saw the node: the replica is not late from 1970.
 - The second rename of a promotion fails, and the first store cannot go back (`--wrap=rename`). The promotion goes on by itself. The mark of
   a promoted replica cannot be made for some time: the keeper takes no rounds of that store until it is.
-- `delete-replica` with the node not connected: only with `force=1`.
+- `delete-replica` with the node not connected, or of a promoted replica with its store in its directory again: only with `force=1`.
 - The clock of the first node is one hour ahead when its link ends. The alert `replica_late` starts all the same.
 - A replica with a blank in its name, and a node with a `node_uuid` that is too long.
 

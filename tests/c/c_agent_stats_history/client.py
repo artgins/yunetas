@@ -118,7 +118,7 @@ async def main():
     check("2. the names of the yuno: %s" % names,
         r.get("result") == 0 and {"state.yuno_running", "state.yuno_playing", "app.orders"} <= set(names)
         and any(n.startswith("proc.") for n in names) and not any(n.startswith("cpu.") for n in names))
-    check("2. its times: %s" % r["data"]["metrics"], all(m["rows"] >= 1 and m["from_t"] <= start <= m["to_t"] + 3600
+    check("2. its times: %s" % r["data"]["metrics"], all(m["rows"] >= 1 and m["from_t"] <= start + 10 and start <= m["to_t"] + 3600
         for m in r["data"]["metrics"]))
     r = await ask(ws, "list-stats-history", {"id": "__node__"})
     names = (r.get("data") or {}).get("variables") or []

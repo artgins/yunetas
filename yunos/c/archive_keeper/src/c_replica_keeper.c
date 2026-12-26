@@ -135,6 +135,7 @@ typedef struct {
  ***************************************************************************/
 PRIVATE const char *text_of(json_t *jn_row, const char *field);
 PRIVATE BOOL is_plain_name(const char *name);
+PRIVATE BOOL has_files_left(hgobj gobj, const replica_t *replica);
 PRIVATE replica_t *replica_of_source(hgobj gobj, const char *node, const char *name);
 PRIVATE void look_at_all(hgobj gobj);
 PRIVATE void look_at_replica(hgobj gobj, replica_t *replica);
@@ -750,6 +751,10 @@ PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgob
     } else if(!replica->jn_promoted && !replica->channel_gobj && !force) {
         jn_comment = json_sprintf("%s: nothing is deleted. The replica has no link with the node '%s', and it can be the only "
             "good data of its store. To delete it, add force=1", gobj_yuno_role_plus_name(), node);
+    } else if(replica->jn_promoted && !force && has_files_left(gobj, replica)) {
+        jn_comment = json_sprintf("%s: nothing is deleted. The replica '%s' was promoted, and its directory has more files. If "
+            "somebody moved the store back, they are the store. To delete them, add force=1",
+            gobj_yuno_role_plus_name(), replica->source);
     } else {
         BOOL promoted = replica->jn_promoted? TRUE: FALSE;
         refuse_link(gobj, replica, "somebody deleted it in the keeper");
@@ -799,6 +804,22 @@ PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgob
 PRIVATE BOOL is_plain_name(const char *name)
 {
     return (name && name[0] && name[0] != '.' && !strchr(name, '/') && strlen(name) <= NAME_MAX)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A promotion leaves only its marks in the directory of the replica. It is looked at now, because
+ *  somebody can move the store back at any time
+ ***************************************************************************/
+PRIVATE BOOL has_files_left(hgobj gobj, const replica_t *replica)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char node_directory[PATH_MAX];
+    json_t *jn_promoted = build_path(node_directory, sizeof(node_directory), priv->replicas_directory, replica->node, NULL)?
+        tr2_promoted_replica(node_directory, replica->name): NULL;
+    BOOL has_files = (!jn_promoted || json_is_true(json_object_get(jn_promoted, "files_left")))? TRUE: FALSE;
+    JSON_DECREF(jn_promoted)
+    return has_files;
 }
 
 /***************************************************************************

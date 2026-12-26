@@ -111,6 +111,9 @@ The replica gets another name with one `rename()`. Its files go later, with [`tr
 While a promotion of replicas of the node did not end, the function deletes none of them: its `errno` is `EBUSY`. Call
 [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion) before it. The replica can be one of the promoted ones.
 
+The function removes all that the directory of the replica has. If somebody moved the store of a promoted replica back there, it goes too.
+So look first at `files_left` of [`tr2_promoted_replica()`](#tr2_promoted_replica).
+
 **Example**
 
 ```C
@@ -155,9 +158,12 @@ A promotion has two parts. In the first one the stores go to their places. If on
 ones that an older try left there. In the second one each replica gets its mark. From then on no store moves again, because its yuno can
 be using it. Only the marks are tried again.
 
-After the mark, the function removes what is left of the replica. If somebody moved the store back to the directory of its replica
-before that, the function returns -1 and removes nothing. Then `why` begins with *"a store is in the directory of its replica again"*, and it names the
-directory where the store must go.
+After the mark, the function removes what is left of the replica. It does that only when the store is in its place: the same directory that was moved,
+by its inode. If somebody moved the store before that, there are two cases:
+
+- The store is again exactly where the replica had it. The function returns -1, and `why` begins with *"a store is in the directory of its
+  replica again"*. It names the directory where the store must go.
+- The store is in another place. The promotion ends, and the function returns 1. It removes nothing of the replica, and logs a WARNING.
 
 **Example**
 
@@ -398,11 +404,12 @@ int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_repl
 | `gobj` | `hgobj` | Whose logs they are. |
 | `node_directory` | `const char *` | `<replicas_directory>/<node>`, absolute. |
 | `jn_replicas` | `json_t *` | NOT owned. As in [`tr2_look_at_promotion()`](#tr2_look_at_promotion). Each one can also have `origin`, `epoch`, `round`, `t` and `encrypted` of its report, for [`tr2_promoted_replica()`](#tr2_promoted_replica). |
-| `why` | `char *` | Of `TR2_SHIP_WHY_SIZE` bytes. Why it was not done. |
+| `why` | `char *` | Of `TR2_SHIP_WHY_SIZE` bytes. Why it was not done, or what is missing. |
 
 **Returns**
 
-0, or -1 (logged), with `why`. With -1 there are two cases:
+0, or -1 (logged), with `why`. With 0 the stores are in their places. If `why` is not empty then, the mark of a replica is missing
+(logged), and the next [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion) makes it. With -1 there are two cases:
 
 - Nothing changed: the replicas are the ones of before.
 - A rename failed, and another one did not go back. Then `why` begins with *"it is cut in the middle, and it goes on by itself"*, and the
@@ -457,6 +464,7 @@ If it was promoted, a json, yours:
 | `promoted_path`, `promoted_t` | Where its store went, and when, in seconds |
 | `origin`, `encrypted` | As in [`tr2_replica_keeper_report()`](#tr2_replica_keeper_report) |
 | `epoch`, `round`, `t` | The instant that the store had. `t` is in milliseconds |
+| `files_left` | `true`: the directory of the replica has more files than its marks. They can be the store, if somebody moved it back |
 
 **Notes**
 

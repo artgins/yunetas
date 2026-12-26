@@ -192,7 +192,7 @@ PRIVATE sdata_desc_t pm_delete_replica[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replica"),
 SDATAPM (DTP_STRING,    "replica_name", SDF_REQUIRED,   0,          "The database of the store"),
-SDATAPM (DTP_BOOLEAN,   "force",        0,              "0",        "Delete it also when its node is not connected: it can be the only good data of the store. A promoted one does not need it"),
+SDATAPM (DTP_BOOLEAN,   "force",        0,              "0",        "Delete it also when its node is not connected: it can be the only good data of the store. A promoted one needs it only when its directory has more files"),
 SDATA_END()
 };
 

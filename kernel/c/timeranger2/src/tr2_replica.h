@@ -205,7 +205,8 @@ PUBLIC BOOL tr2_is_good_promoted_path(const char *path);
  *  "round", "t" and "encrypted", as in its report, for tr2_promoted_replica(). Their keepers finished, and
  *  are closed. It blocks: some renames, with their fsync(). Return 0, or -1 (logged) with `why`
  *  (TR2_SHIP_WHY_SIZE): nothing changed, or a rename failed and another one could not go back. Then `why` says
- *  that it goes on by itself: with the next tr2_go_on_with_promotion(). A node has one promotion at a time:
+ *  that it goes on by itself: with the next tr2_go_on_with_promotion(). With 0 and a `why` (logged) the stores are in
+ *  their places and a mark is missing: that function makes it. A node has one promotion at a time:
  *  with one that did not end, no other one begins, and no replica of the node is deleted.
  *  What is left of them goes with tr2_open_removal(gobj, node_directory, name).
  */
@@ -220,14 +221,15 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
 PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory, json_t *jn_names, char *why);
 
 /*
- *  {"promoted_path", "promoted_t" (seconds), "origin", "epoch", "round", "t" (milliseconds), "encrypted"},
- *  yours. Its keeper must not be opened: its store is not there. NULL: it is not promoted, or nobody can know it
+ *  {"promoted_path", "promoted_t" (seconds), "origin", "epoch", "round", "t" (milliseconds), "encrypted",
+ *  "files_left"}, yours. "files_left": its directory has something more than its marks, and tr2_delete_replica()
+ *  removes it. Its keeper must not be opened: its store is not there. NULL: it is not promoted, or nobody can know it
  *  (not logged), with `errno` that is not 0.
  */
 PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name);
 
 /*
- *  Take a replica out. The store of a promoted one stays. Its files go with
+ *  Take a replica out, with all that its directory has. The store of a promoted one stays in its place. Its files go with
  *  tr2_open_removal(gobj, <replicas_directory>, <node>). Return 0, or -1 (logged): also with a
  *  promotion of its node that did not end
  */

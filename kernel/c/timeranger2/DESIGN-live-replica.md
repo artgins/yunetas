@@ -167,13 +167,13 @@ An epoch is a base and the rounds after it. A new one begins:
   can have its last round still to read. So the disk of a journal has a limit, two times that number, also when nobody reads it.
   `journal_max_bytes` is 1 MB at least. With less, a store with many keys lists all its files again in each round.
 
-The journal removes an old epoch with its `epoch.json` first. A sender that is still in that epoch finds that a round or a segment is
-missing. It then looks for that file. With no `epoch.json` the epoch is an old one, and the replica gets a base. With it, the journal is damaged,
-and the log has an ERROR. A file that nobody can read says nothing about the journal: the sender stops with its cause, and tries again later.
-
 In the second case nothing was lost between the two, so `epoch.json` says `"after": {"epoch", "round"}`. **A
 replica that is up to date goes on with the new epoch and does not look at the base.** Only one that was behind
 compares its files with the list.
+
+The journal removes an old epoch with its `epoch.json` first. A sender that is still in that epoch finds that a round or a segment is
+missing. It then looks for that file. With no `epoch.json` the epoch is an old one, and the replica gets a base. With it, the journal is damaged,
+and the log has an ERROR. A file that nobody can read says nothing about the journal: the sender stops with its cause, and tries again later.
 
 ## 5. The sender
 
@@ -382,9 +382,10 @@ of them (`*`: all the ones of the node), and does all or nothing:
    cause. The log has an ERROR.
 6. If one of them cannot go back, the list stays, and the promotion is cut in the middle. The replicas of the node are `failed`, with the
    cause, and the keeper goes on with the list by itself: each time that it opens one of them, 10 minutes later at most, and at its start. Then the promotion
-   ends, or it is undone as in step 5. The same is done with a mark that cannot be made when all the stores are in their places. Before each mark
-   the keeper looks at the directory of the replica, because what is left there is removed after it. If somebody moved the store back to it, the
-   keeper removes nothing. It says where the store must go, and the promotion waits.
+   ends, or it is undone as in step 5. The same is done with a mark that cannot be made when all the stores are in their places.
+   What is left of a replica is removed only when its store is in its place: the same directory that was moved, by its inode. If it is not there, somebody
+   moved it, and it can be in the directory of the replica. Then nothing is removed, with a WARNING. If the store is again exactly where the
+   replica had it, the promotion waits, and its cause says what to do.
 7. While a list is in the disk, the keeper promotes and deletes no other replica of the node. Another promotion writes its list over the first one, and
    the stores of the first one stay in the middle. The two commands go on with the list before anything else.
 
@@ -392,7 +393,8 @@ What needs room in the disk is written before the first rename: the list, and th
 promotion in the middle.
 
 A promoted replica keeps only `store.json` and `promoted.json`, that says where its store went and at which instant. With it the keeper refuses the rounds of
-that store, also after it starts again. **`delete-replica`** forgets it, and the store of the promotion stays. The same command removes a
+that store, also after it starts again. **`delete-replica`** forgets it, and the store of the promotion stays. If the directory of the replica has
+something more than the two files, that can be the store, and the command needs `force=1`. The same command removes a
 replica that nobody wants. If a replica has no link with its node, it can be all that is left of its store: then the command needs `force=1`.
 
 The directory of destination is of the configuration of the keeper, never of the command: who gives the command must not choose where
