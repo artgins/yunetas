@@ -599,15 +599,14 @@ PRIVATE void log_not_taken_out(hgobj gobj, const char *base, const char *entry)
 /***************************************************************************
  *  Take out the files of the keeper, by their names in the list of the renames, and nothing more:
  *  what came later can be the store, that somebody moved back. The directories get the names that
- *  tr2_open_removal() removes. Return 0, or -1 (logged): some of them are still there
+ *  tr2_open_removal() removes
  ***************************************************************************/
-PRIVATE int retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row)
+PRIVATE void retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row)
 {
     char from[PATH_MAX];
     char to[PATH_MAX];
     char old[NAME_MAX + 1];
     struct stat st;
-    int result = 0;
     int idx; json_t *jn_name;
     json_array_foreach(json_object_get(jn_row, "keeper_files"), idx, jn_name) {
         const char *file = json_string_value(jn_name);
@@ -625,15 +624,12 @@ PRIVATE int retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row)
         }
         if(ret < 0) {
             log_not_taken_out(gobj, base, file? file: "");
-            result = -1;
         }
     }
     if(parent_of(text_of(jn_row, "path"), from, sizeof(from)) == 0 && strcmp(from, base) != 0 &&
             rmdir(from) < 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST) {
         log_not_taken_out(gobj, base, from);
-        result = -1;
     }
-    return result;
 }
 
 /***************************************************************************
@@ -648,7 +644,7 @@ PRIVATE void say_what_is_left(hgobj gobj, const char *base, json_t *jn_row)
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "The directory of a promoted replica has files that its keeper did not make: they stay",
+            "msg",          "%s", "The directory of a promoted replica has more than its marks: it stays, and it can be the store",
             "directory",    "%s", base,
             "entry",        "%s", json_string_value(json_array_get(jn_names, 0)),
             "promoted_path","%s", text_of(jn_row, "promoted_path"),
@@ -747,12 +743,11 @@ PRIVATE promotion_t do_promotion(
             failed++;
             continue;
         }
-        BOOL retired = (has_paths &&
-            retire_files_of_keeper(gobj, base, jn_row) == 0)? TRUE: FALSE;      // before the mark, that takes it to the disk too
+        if(has_paths) {
+            retire_files_of_keeper(gobj, base, jn_row);     // before the mark, that takes it to the disk too
+        }
         if(has_paths && lstat(to, &st) == 0) {
-            if(retired) {
-                say_what_is_left(gobj, base, jn_row);
-            }
+            say_what_is_left(gobj, base, jn_row);
             continue;
         }
         if(!has_paths || rename_for_ever(from, to) < 0) {
@@ -772,9 +767,7 @@ PRIVATE promotion_t do_promotion(
             failed++;
             continue;
         }
-        if(retired) {
-            say_what_is_left(gobj, base, jn_row);
-        }
+        say_what_is_left(gobj, base, jn_row);
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,

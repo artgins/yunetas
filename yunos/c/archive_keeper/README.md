@@ -571,9 +571,9 @@ Do not use `delete-replica` to try it again. It ends the promotion too, and then
 If the `cause` says that *"a store is in the directory of its replica again"*, somebody moved a store back while its promotion was in the middle.
 The keeper removes nothing of that replica. Move the store to the directory that the `cause` names, and the promotion ends.
 
-The log can have the WARNING *"The directory of a promoted replica has files that its keeper did not make: they stay"*. The promotion
-ended, and `entry` is the first of those files. If somebody moved the store back before that, the files can be the store. Look at them before you
-start the yuno, and before you use `delete-replica`, that needs `force=1` then.
+The log can have the WARNING *"The directory of a promoted replica has more than its marks: it stays, and it can be the store"*. The promotion
+ended, and `entry` is the first file or directory that is left. If somebody moved the store back before that, it can be the store. Look at
+the directory before you start the yuno, and before you use `delete-replica`, that needs `force=1` then.
 
 Do not start the yuno before the `state` is `promoted`. While the promotion is in the middle, the keeper promotes and deletes no other replica of that node.
 

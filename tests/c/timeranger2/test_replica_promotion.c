@@ -49,7 +49,7 @@
 #define SOMEBODY_TOOK   "The files of a replica are not in its place, nor where it goes: somebody took them"
 #define NOT_IN_PLACE    "A promoted store is not in its place: its promotion does not go on"
 #define NOT_TAKEN_OUT   "Cannot take out what is left of a promoted replica: it keeps its disk"
-#define THEY_STAY       "The directory of a promoted replica has files that its keeper did not make: they stay"
+#define THEY_STAY       "The directory of a promoted replica has more than its marks: it stays, and it can be the store"
 #define NO_MARK         "The mark of a promoted replica cannot be made: it is tried again"
 #define NOT_DELETED     "Cannot delete a replica"
 #define CUT_IN_THE_MIDDLE "it is cut in the middle, and it goes on by itself: "
@@ -777,12 +777,9 @@ PRIVATE int test_no_mark(void)
     JSON_DECREF(jn_rows)
     result += test_json(NULL);
 
-    /*
-     *  The ERROR says it. That its keeper did not make the file is false
-     */
     set_expected_results("5. a file of the keeper that cannot be removed",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
-            "msg", PROMOTED, "msg", NOT_TAKEN_OUT, "msg", PROMOTED, "msg", PROMOTED), NULL, NULL, 1);
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", PROMOTED, "msg", NOT_TAKEN_OUT, "msg", THEY_STAY, "msg", PROMOTED, "msg", PROMOTED), NULL, NULL, 1);
     make_replicas();
     jn_rows = rows_to_promote();
     no_unlink = "/two/replica.json";
