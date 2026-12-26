@@ -95,6 +95,7 @@ typedef struct {
     json_int_t window;              // of the files of a base: bytes asked for and not received
     json_int_t checkpoint_ms;       // the rounds of this time wait in the log, and then go to the tree
     json_int_t checkpoint_bytes;    // or when they are these bytes
+    json_int_t check_again_ms;      // of a check: after them, what differs is looked at again. 0: a minute
     tr2_ship_wake_t wake;           // the disk has something: call tr2_replica_keeper_step()
     void *user_data;
 } tr2_replica_keeper_cfg_t;
@@ -147,9 +148,30 @@ PUBLIC const char *tr2_replica_keeper_why(tr2_replica_keeper_t *keeper, BOOL *ow
  *  "round", "t" (of the last instant that is whole and in the disk, milliseconds),
  *  "even" (the node had nothing more), "tree" (its directory), "log_bytes" (that wait to
  *  go to the tree), "cause", "encrypted", "min_read_version", "base" (the report of the
- *  base that arrives, or null)}. Return is yours.
+ *  base that arrives, or null), "check" (what the check that is on did until now, or null)}.
+ *  Return is yours.
  */
 PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper);
+
+/***************************************************************
+ *              The check of its bytes
+ ***************************************************************/
+/*
+ *  Compare the bytes of the replica with the ones of its store, that goes on: both
+ *  sides read their disk, in the calls to tr2_replica_keeper_step(), behind the rounds.
+ *  Without a link it waits. `repair`: what differs is asked for again, with a base.
+ *  Return 1: it is on, 0: the replica is not whole, so not now, -1: it cannot begin (logged).
+ */
+PUBLIC int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair);
+
+/*
+ *  The result, one time: {"files", "bytes", "changing_files" (somebody wrote them in all their
+ *  looks: nothing is known of them), "different_files", "different" (the first ones. "<path>/": a
+ *  directory that has not the same entries), "repair", "cause" ("", or why it did not end)}. NULL: no check
+ *  ended. A check whose tree is replaced by the one of a base ends with no result.
+ */
+PUBLIC json_t *tr2_replica_keeper_checked(tr2_replica_keeper_t *keeper);     // yours
+PUBLIC void tr2_replica_keeper_end_check(tr2_replica_keeper_t *keeper);      // with no result
 
 /***************************************************************
  *              The promotion of the replicas

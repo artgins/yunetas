@@ -36,10 +36,12 @@
 #include "tr2_journal.h"
 #include "tr2_ship_base.h"
 #include "tr2_replica.h"
+#include "tr2_compare.h"
 
 /***************************************************************
  *              Constants
  ***************************************************************/
+#define ANSWER_REST_MS  20          // of a check: the disk is of the store
 #define MISSING_MS      (60*1000)   // a file that is not there, and no round says why
 #define CATCH_UP_MS     1000        // while a base goes, the journal is read each time
 
@@ -168,6 +170,9 @@ struct tr2_replica_sender_s {
     uint64_t t_missing;
     BOOL even;              // the keeper has everything, and it was said
     json_int_t files_left;
+
+    tr2_answering_t *answering;     // what a check asks for
+    uint64_t t_answering;           // msectimer
 
     BOOL is_promoted;
     char why[TR2_SHIP_WHY_SIZE];
@@ -810,6 +815,8 @@ PRIVATE void forget_link(tr2_replica_sender_t *sender)
     }
     tr2_close_outgoing(sender->out);
     sender->out = NULL;
+    tr2_close_answering(sender->answering);
+    sender->answering = NULL;
     free_changes(sender->next);
     sender->next = NULL;
     free_changes(sender->going);
@@ -1411,6 +1418,29 @@ PUBLIC void tr2_close_replica_sender(tr2_replica_sender_t *sender)
 }
 
 /***************************************************************************
+ *  What a check of the keeper asks for, when there is nothing else to do. The
+ *  answer has the last round of the journal, so all of them were read
+ ***************************************************************************/
+PRIVATE json_t *answer_check(tr2_replica_sender_t *sender, int max_ms)
+{
+    if(!sender->answering || sender->state != SEND_NEXT || (sender->t_answering && !test_msectimer(sender->t_answering))) {
+        return NULL;
+    }
+    if(tr2_answering_step(sender->answering, max_ms) == TR2_SHIP_BUSY) {
+        sender->t_answering = start_msectimer(ANSWER_REST_MS);
+        return NULL;
+    }
+    json_t *jn_frame = tr2_answering_frame(sender->answering);
+    json_object_set_new(jn_frame, "epoch", json_integer(sender->epoch));
+    json_object_set_new(jn_frame, "round", json_integer(sender->round));
+    json_object_set_new(jn_frame, "replica", json_string(sender->name));
+    json_object_set_new(jn_frame, "try", json_integer(sender->try_number));
+    tr2_close_answering(sender->answering);
+    sender->answering = NULL;
+    return jn_frame;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC json_t *tr2_replica_sender_frame(
@@ -1426,11 +1456,17 @@ PUBLIC json_t *tr2_replica_sender_frame(
     while(1) {
         json_t *jn_frame = NULL;
         *size = 0;
+        *state = TR2_SHIP_IDLE;
         tr2_ship_t ret = sender_unit(sender, bf, bfsize, size, max_ms, &jn_frame);
         if(jn_frame) {
             json_object_set_new(jn_frame, "replica", json_string(sender->name));
             json_object_set_new(jn_frame, "try", json_integer(sender->try_number));
             *state = TR2_SHIP_CHUNK;
+            return jn_frame;
+        }
+        if(ret == TR2_SHIP_IDLE) {
+            jn_frame = answer_check(sender, max_ms);
+            *state = jn_frame? TR2_SHIP_CHUNK: TR2_SHIP_IDLE;
             return jn_frame;
         }
         if(ret != TR2_SHIP_BUSY || test_msectimer(t_slice)) {
@@ -1445,10 +1481,13 @@ PUBLIC json_t *tr2_replica_sender_frame(
  ***************************************************************************/
 PUBLIC json_int_t tr2_replica_sender_wait_ms(tr2_replica_sender_t *sender)
 {
-    if(!sender->t_missing || sender->state == SEND_FAILED) {
+    if(sender->state == SEND_FAILED) {
         return -1;
     }
-    return MAX((json_int_t)sender->t_missing - (json_int_t)time_in_milliseconds_monotonic(), 0);
+    json_int_t now = (json_int_t)time_in_milliseconds_monotonic();
+    json_int_t missing = sender->t_missing? MAX((json_int_t)sender->t_missing - now, 0): -1;
+    json_int_t check = (sender->answering && sender->state == SEND_NEXT)? MAX((json_int_t)sender->t_answering - now, 0): -1;
+    return (missing >= 0 && check >= 0)? MIN(missing, check): MAX(missing, check);
 }
 
 /***************************************************************************
@@ -1486,6 +1525,14 @@ PUBLIC int tr2_replica_sender_take(tr2_replica_sender_t *sender, json_t *kw)
     }
     if(strcmp(cmd, "replica-want") == 0 && sender->state == SEND_BASE && tr2_outgoing_want(sender->out, kw) == 0) {
         return 0;
+    }
+    if(strcmp(cmd, "replica-check") == 0) {
+        tr2_close_answering(sender->answering);
+        sender->answering = tr2_open_answering(sender->gobj, sender->store, kw);
+        sender->t_answering = 0;
+        if(sender->answering) {
+            return 0;
+        }
     }
     if(strcmp(cmd, "replica-whole") == 0 && sender->state == SEND_BASE) {
         sender->base_whole = TRUE;

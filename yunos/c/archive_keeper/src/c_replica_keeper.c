@@ -51,9 +51,17 @@
  *          One that was promoted stays in the list with no keeper, and its node is
  *          refused with "promoted": true. `delete-replica` forgets it.
  *
+ *          The check (§7.4): each `check_days`, or with `check-replica`, the bytes of a
+ *          replica are compared with the ones of its store. One replica at a time. A
+ *          check that did not end when this gobj is paused begins again. What it found
+ *          is in `.sources.json` (`checked_t`, `different_files`, `different`,
+ *          `changing_files`) until the next one. A check that repaired is followed by
+ *          another one, when the base is whole.
+ *
  *          The alerts: `replica_late`, a replica of `expected_replicas` with more
  *          seconds missing than its own. `replica_failed`, one that is not good, and
- *          no base repaired it in FAILED_ALERT_S.
+ *          no base repaired it in FAILED_ALERT_S. `replica_differs`, the last check of a
+ *          replica found what is not in its store.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -82,6 +90,7 @@
 #define REOPEN_S            60
 #define MAX_REOPEN_S        (10*60)
 #define ASK_WINDOW          (8*1024*1024)       // bytes of a base asked for and not received
+#define DAY_S               (24*60*60)
 
 /***************************************************************************
  *              Structures
@@ -105,6 +114,12 @@ typedef struct {
     BOOL even;                      // its node has nothing more
     json_int_t bad_since_t;         // seconds, 0: it is good
     json_int_t bad_stored_t;        // its instant then, milliseconds
+
+    BOOL check_asked;               // with a command, or after a repair
+    BOOL repair_asked;
+    BOOL checking;
+    BOOL rests;                     // of its check, between two slices
+    uint64_t t_check;               // msectimer: the last one did not end, so not before
 
     json_int_t try_number;          // of the begin of its link
     BOOL promoting;
@@ -135,6 +150,9 @@ PRIVATE void begin_promotion(hgobj gobj, const char *node, json_t *jn_names);
 PRIVATE void refuse_link(hgobj gobj, replica_t *replica, const char *why);
 PRIVATE void queue_removal(hgobj gobj, const char *node, const char *name);
 PRIVATE void forget_alerts(hgobj gobj, const char *source, const char *why);
+PRIVATE void say_what_differs(hgobj gobj, replica_t *replica);
+PRIVATE BOOL is_check_due(hgobj gobj, replica_t *replica);
+PRIVATE void look_at_check(hgobj gobj, replica_t *replica, json_t *jn_report);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -143,6 +161,7 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_replicas(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_promote_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -171,12 +190,21 @@ SDATAPM (DTP_STRING,    "replica_name", SDF_REQUIRED,   0,          "The databas
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_check_replica[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replica"),
+SDATAPM (DTP_STRING,    "replica_name", SDF_REQUIRED,   0,          "The database of the store"),
+SDATAPM (DTP_BOOLEAN,   "repair",       0,              "0",        "What differs comes again from the store"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "list-replicas",    0,                  0,              pm_list_replicas,cmd_list_replicas,"The replicas"),
+SDATACM2 (DTP_SCHEMA,   "check-replica",    0,                  0,              pm_check_replica,cmd_check_replica,"Compare the bytes of a replica with the ones of its store"),
 SDATACM2 (DTP_SCHEMA,   "promote-replica",  0,                  0,              pm_promote_replica,cmd_promote_replica,"The replicas take the place of their stores"),
 SDATACM2 (DTP_SCHEMA,   "delete-replica",   0,                  0,              pm_delete_replica,cmd_delete_replica,"Delete a replica, or forget that it was promoted"),
 SDATA_END()
@@ -194,6 +222,8 @@ SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent
 SDATA (DTP_INTEGER, "max_sources_per_node", SDF_RD,         "200",      "Replicas that a node can have here"),
 SDATA (DTP_INTEGER, "checkpoint_ms",    SDF_RD,             "10000",    "Milliseconds that the rounds wait in the log before they go to the tree"),
 SDATA (DTP_INTEGER, "checkpoint_bytes", SDF_RD,             "67108864", "Bytes of the log that make it go before"),
+SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the bytes of a replica are compared with the ones of its store. 0: never"),
+SDATA (DTP_INTEGER, "check_again_ms",   SDF_RD,             "60000",    "Milliseconds after which a check looks again at what differs"),
 SDATA (DTP_INTEGER, "stale_session_timeout", SDF_RD,        "60000",    "Milliseconds with no frame after which another channel of the same machine can bring the same source"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
@@ -208,7 +238,7 @@ enum {
     TRACE_REPLICAS  = 0x0001,
 };
 PRIVATE const trace_level_t s_user_trace_level[16] = {
-{"replicas",        "Trace the replicas that begin, that are left, that have all and that are opened again"},
+{"replicas",        "Trace the replicas that begin, that are left, that have all, that are checked and that are opened again"},
 {0, 0},
 };
 
@@ -224,21 +254,25 @@ SDATA_END()
  *              Private data
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
-    hgobj timer;
+    hgobj timer;                    // its accuracy is a second
+    hgobj timer0;                   // the rests of the checks
     const char *replicas_directory;
     BOOL started;                   // the directory of the replicas is good
     json_int_t min_free_percent;
     json_int_t max_sources_per_node;
     json_int_t checkpoint_ms;
     json_int_t checkpoint_bytes;
+    json_int_t check_days;
+    json_int_t check_again_ms;
     json_int_t stale_session_timeout;
 
     dl_list_t dl_replicas;          // of replica_t
     BOOL step_posted;
+    uint64_t t_rest;                // msectimer: when timer0 comes, 0: not set
     uint64_t t_look;                // msectimer: when the timer comes
 
     json_t *jn_channels;            // channel -> msectimer: it is stale then
-    json_t *jn_sources;             // "<node>/<name>" -> {"node_uuid", "first_t", "seen_t", "whole_t"}, SOURCES_FILE
+    json_t *jn_sources;             // "<node>/<name>" -> {"node_uuid", "first_t", "seen_t", "whole_t", and of its check}, SOURCES_FILE
     BOOL sources_changed;
     uint64_t t_save;                // msectimer
     json_t *jn_alerts;              // "<why> <id>" -> true, the ones that were said
@@ -267,6 +301,7 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    priv->timer0 = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
     dl_init(&priv->dl_replicas, gobj);
     priv->jn_channels = json_object();
     priv->jn_sources = json_object();
@@ -291,6 +326,8 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(max_sources_per_node,  gobj_read_integer_attr)
     SET_PRIV(checkpoint_ms,         gobj_read_integer_attr)
     SET_PRIV(checkpoint_bytes,      gobj_read_integer_attr)
+    SET_PRIV(check_days,            gobj_read_integer_attr)
+    SET_PRIV(check_again_ms,        gobj_read_integer_attr)
     SET_PRIV(stale_session_timeout, gobj_read_integer_attr)
 }
 
@@ -303,6 +340,8 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 
     IF_EQ_SET_PRIV(checkpoint_ms,           gobj_read_integer_attr)     // of the ones opened from now on
     ELIF_EQ_SET_PRIV(checkpoint_bytes,      gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(check_days,            gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(check_again_ms,        gobj_read_integer_attr)
     END_EQ_SET_PRIV()
 }
 
@@ -389,6 +428,7 @@ PRIVATE int mt_start(hgobj gobj)
     } else {
         JSON_DECREF(jn_sources)
     }
+    gobj_start(priv->timer0);
     priv->started = TRUE;
     return 0;
 }
@@ -401,8 +441,13 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    clear_timeout0(priv->timer0);
+    priv->t_rest = 0;
     close_all_replicas(gobj);
-    priv->started = FALSE;
+    if(priv->started) {
+        gobj_stop(priv->timer0);
+        priv->started = FALSE;
+    }
     return 0;
 }
 
@@ -462,6 +507,8 @@ PRIVATE int mt_pause(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    clear_timeout0(priv->timer0);
+    priv->t_rest = 0;
     close_all_replicas(gobj);
     return 0;
 }
@@ -536,6 +583,48 @@ PRIVATE json_t *cmd_list_replicas(hgobj gobj, const char *cmd, json_t *kw, hgobj
             gobj_yuno_role_plus_name(), (int)json_array_size(jn_rows), following, late),
         0,
         jn_rows,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The answer says that it begins, list-replicas what it found
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    BOOL repair = kw_get_bool(gobj, kw, "repair", 0, 0);
+    replica_t *replica = replica_of_source(gobj,
+        kw_get_str(gobj, kw, "replica_node", "", 0), kw_get_str(gobj, kw, "replica_name", "", 0));
+    json_t *jn_comment = NULL;
+    int result = -1;
+    if(!gobj_is_playing(gobj)) {
+        jn_comment = json_sprintf("%s: not playing, it checks nothing", gobj_yuno_role_plus_name());
+    } else if(!replica) {
+        jn_comment = json_sprintf("%s: there is no such replica, see list-replicas", gobj_yuno_role_plus_name());
+    } else if(replica->jn_promoted || replica->promoting) {
+        jn_comment = json_sprintf("%s: the replica '%s' is promoted, it is a store now",
+            gobj_yuno_role_plus_name(), replica->source);
+    } else {
+        result = 0;
+        replica->check_asked = TRUE;
+        replica->repair_asked = (replica->repair_asked || repair)? TRUE: FALSE;
+        replica->t_check = 0;
+        if(replica->checking && repair) {
+            tr2_replica_keeper_check(replica->keeper, TRUE);    // the one that is on
+        }
+        look_at_replica(gobj, replica);
+        jn_comment = json_sprintf("%s: the check of '%s' %s, see list-replicas for its end%s",
+            gobj_yuno_role_plus_name(), replica->source,
+            replica->checking? "is on": replica->channel_gobj? "waits for the one of another replica, or for its base":
+                "waits for the link of its node",
+            repair? ". What differs comes again from the store": "");
+    }
+    return msg_iev_build_response(
+        gobj,
+        result,
+        jn_comment,
+        0,
+        0,
         kw  // owned
     );
 }
@@ -741,7 +830,7 @@ PRIVATE json_t *known_source(hgobj gobj, const char *source)
         json_object_set_new(priv->jn_sources, source, jn_source);
         priv->sources_changed = TRUE;
     }
-    const char *times[] = {"first_t", "seen_t", "whole_t"};
+    const char *times[] = {"first_t", "seen_t", "whole_t", "checked_t"};
     for(size_t i = 0; i < ARRAY_SIZE(times); i++) {
         if(number_of(jn_source, times[i]) > now) {
             json_object_set_new(jn_source, times[i], json_integer(now));
@@ -884,6 +973,7 @@ PRIVATE int open_replica(hgobj gobj, replica_t *replica, char *why)
         .window = ASK_WINDOW,
         .checkpoint_ms = priv->checkpoint_ms,
         .checkpoint_bytes = priv->checkpoint_bytes,
+        .check_again_ms = priv->check_again_ms,
         .wake = wake_replica,
         .user_data = replica
     };
@@ -1156,6 +1246,7 @@ PRIVATE void forget_alerts(hgobj gobj, const char *source, const char *why)
 {
     say_alert(gobj, FALSE, "replica_late", source, json_string(why));
     say_alert(gobj, FALSE, "replica_failed", source, json_string(why));
+    say_alert(gobj, FALSE, "replica_differs", source, json_string(why));
 }
 
 /***************************************************************************
@@ -1170,6 +1261,21 @@ PRIVATE void look_in(hgobj gobj, json_int_t ms)
     if(!priv->t_look || t_look < priv->t_look) {
         priv->t_look = t_look;
         set_timeout(priv->timer, ms);
+    }
+}
+
+/***************************************************************************
+ *  It goes on in these milliseconds, less than a second
+ ***************************************************************************/
+PRIVATE void rest(hgobj gobj, replica_t *replica, json_int_t ms)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    replica->rests = TRUE;
+    uint64_t t_rest = start_msectimer((uint64_t)ms);
+    if(!priv->t_rest || t_rest < priv->t_rest) {
+        priv->t_rest = t_rest;
+        set_timeout0(priv->timer0, ms);
     }
 }
 
@@ -1234,11 +1340,111 @@ PRIVATE void look_at_replica(hgobj gobj, replica_t *replica)
         json_int_t wait_ms = tr2_replica_keeper_wait_ms(replica->keeper);
         if(wait_ms == 0) {
             has_work(replica);
+        } else if(wait_ms > 0 && wait_ms < 1000) {
+            rest(gobj, replica, wait_ms);
         } else if(wait_ms > 0) {
             look_in(gobj, wait_ms);
         }
+        look_at_check(gobj, replica, jn_report);
     }
+    say_what_differs(gobj, replica);
     JSON_DECREF(jn_report)
+}
+
+/***************************************************************************
+ *  What its last check found, also when it was before a restart
+ ***************************************************************************/
+PRIVATE void say_what_differs(hgobj gobj, replica_t *replica)
+{
+    json_t *jn_source = known_source(gobj, replica->source);
+    json_int_t files = number_of(jn_source, "different_files");
+    if(files <= 0) {
+        say_alert(gobj, FALSE, "replica_differs", replica->source, json_string("its last check found nothing"));
+        return;
+    }
+    const char *first = json_string_value(json_array_get(json_object_get(jn_source, "different"), 0));
+    say_alert(gobj, TRUE, "replica_differs", replica->source, json_sprintf(
+        "the replica of '%s' of the node '%s' has %d files or directories that are not as the ones of its store, "
+        "and one of the two disks can be damaged. The first one: '%s'. See list-replicas",
+        replica->name, replica->node, (int)files, first? first: ""));
+}
+
+/***************************************************************************
+ *  The check of its bytes
+ ***************************************************************************/
+PRIVATE void check_ended(hgobj gobj, replica_t *replica, json_t *jn_checked)    // not owned
+{
+    const char *cause = text_of(jn_checked, "cause");
+    replica->checking = FALSE;
+    look_in(gobj, 0);       // another one can wait for this
+    if(cause[0]) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The check of a replica did not end: it is tried again later",
+            "node",         "%s", replica->node,
+            "replica",      "%s", replica->name,
+            "cause",        "%s", cause,
+            NULL
+        );
+        replica->t_check = start_msectimer(LOOK_S*1000);
+        return;
+    }
+    if(gobj_trace_level(gobj) & TRACE_REPLICAS) {
+        gobj_trace_json(gobj, jn_checked, "replica %s checked", replica->source);
+    }
+    const char *fields[] = {"different_files", "different", "changing_files"};
+    for(size_t i = 0; i < ARRAY_SIZE(fields); i++) {
+        know(gobj, replica->source, fields[i], json_incref(json_object_get(jn_checked, fields[i])));
+    }
+    know(gobj, replica->source, "checked_t", json_integer((json_int_t)time_in_seconds()));
+    replica->t_check = 0;
+    replica->check_asked = (is_true(jn_checked, "repair") && number_of(jn_checked, "different_files") > 0)? TRUE: FALSE;
+    replica->repair_asked = FALSE;
+    save_sources(gobj);     // Error already logged
+}
+
+PRIVATE BOOL is_check_due(hgobj gobj, replica_t *replica)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(replica->check_asked) {
+        return TRUE;
+    }
+    json_t *jn_source = known_source(gobj, replica->source);
+    json_int_t since_t = MAX(number_of(jn_source, "checked_t"), number_of(jn_source, "first_t"));
+    return (priv->check_days > 0 && (json_int_t)time_in_seconds() - since_t >= priv->check_days*DAY_S)? TRUE: FALSE;
+}
+
+PRIVATE void look_at_check(hgobj gobj, replica_t *replica, json_t *jn_report)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_checked = tr2_replica_keeper_checked(replica->keeper);
+    if(jn_checked) {
+        check_ended(gobj, replica, jn_checked);
+        JSON_DECREF(jn_checked)
+    } else if(replica->checking && !json_is_object(json_object_get(jn_report, "check"))) {
+        replica->checking = FALSE;      // a base came: it begins again
+    }
+    if(replica->checking || replica->promoting || !replica->channel_gobj || !is_check_due(gobj, replica) ||
+            (replica->t_check && !test_msectimer(replica->t_check))) {
+        return;
+    }
+    replica_t *other = dl_first(&priv->dl_replicas);
+    while(other && !(other->checking && other->channel_gobj)) {     // one with no link waits for it
+        other = dl_next(other);
+    }
+    if(other) {
+        return;
+    }
+    int ret = tr2_replica_keeper_check(replica->keeper, replica->repair_asked);
+    if(ret > 0) {
+        replica->checking = TRUE;
+        has_work(replica);
+    } else if(ret < 0) {
+        replica->t_check = start_msectimer(LOOK_S*1000);    // Error already logged
+    }
 }
 
 /***************************************************************************
@@ -1379,6 +1585,7 @@ PRIVATE void replica_failed(hgobj gobj, replica_t *replica)
     replica->jn_failed = tr2_replica_keeper_report(replica->keeper);
     tr2_close_replica_keeper(replica->keeper);
     replica->keeper = NULL;
+    replica->checking = FALSE;
     replica->ready = FALSE;
     json_int_t seconds = REOPEN_S;
     for(int i = 0; i < replica->failures && seconds < MAX_REOPEN_S; i++) {
@@ -1733,6 +1940,17 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
         "late", seconds > 0 && behind > seconds,
         "cause", cause
     );
+    const char *check = !replica || replica->jn_promoted || number_of(jn_source, "checked_t") == 0? "":
+        number_of(jn_source, "different_files") > 0? "differs": "ok";
+    if(replica && replica->keeper && (replica->checking || is_check_due(gobj, replica))) {
+        check = (replica->checking && has_link)? "checking": "waits";
+    }
+    json_t *jn_different = json_object_get(jn_source, "different");
+    json_object_set_new(jn_row, "check", json_string(check));
+    json_object_set_new(jn_row, "checked_t", json_integer(number_of(jn_source, "checked_t")));
+    json_object_set_new(jn_row, "different_files", json_integer(number_of(jn_source, "different_files")));
+    json_object_set_new(jn_row, "different", json_is_array(jn_different)? json_incref(jn_different): json_array());
+    json_object_set_new(jn_row, "changing_files", json_integer(number_of(jn_source, "changing_files")));
     json_object_set_new(jn_row, "promoted_path", json_string(text_of(jn_report, "promoted_path")));
     json_object_set_new(jn_row, "promoted_t", json_integer(number_of(jn_report, "promoted_t")));
     json_object_set_new(jn_row, "promotion_cause", json_string(replica? replica->promotion_cause: ""));
@@ -1902,8 +2120,22 @@ PRIVATE int ac_keep_replicas_step(hgobj gobj, gobj_event_t event, json_t *kw, hg
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     if(gobj_is_playing(gobj)) {
-        look_at_all(gobj);
+        if(src == priv->timer0) {
+            priv->t_rest = 0;
+            replica_t *replica = dl_first(&priv->dl_replicas);
+            while(replica) {
+                if(replica->rests) {
+                    replica->rests = FALSE;
+                    has_work(replica);
+                }
+                replica = dl_next(replica);
+            }
+        } else {
+            look_at_all(gobj);
+        }
     }
 
     KW_DECREF(kw);
@@ -1967,6 +2199,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_REPLICA_FRAME,          ac_replica_frame,       0},
         {EV_KEEP_REPLICAS_STEP,     ac_keep_replicas_step,  0},
         {EV_TIMEOUT,                ac_timeout,             0},
+        {EV_STOPPED,                0,                      0},     // timer0: nothing waits for it
         {EV_REPLICA_CHANNEL_CLOSED, ac_channel_closed,      0},
         {0,0,0}
     };
@@ -1985,6 +2218,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_REPLICA_ANSWER,         EVF_OUTPUT_EVENT},
         {EV_KEEP_REPLICAS_STEP,     0},
         {EV_TIMEOUT,                0},
+        {EV_STOPPED,                0},
         {NULL, 0}
     };
 

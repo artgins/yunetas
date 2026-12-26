@@ -35,13 +35,20 @@
 
     - `list-replicated` of the sender and `list-replicas` of the keeper say how far each replica is. Its field
       `behind_s` is the seconds of writes that can be missing, at most.
-    - The new alerts are `replica_behind` and `replica_promoted` of the sender, and `replica_late` and `replica_failed` of the keeper.
+    - The new alerts are `replica_behind` and `replica_promoted` of the sender, and `replica_late`, `replica_failed` and `replica_differs` of the keeper.
     - `promote-replica` of the keeper puts the replicas in the place of their stores, all the ones of a yuno together or none.
       It goes to the directories of `promoted_directories`. A stop in the middle does not leave it half done. With `dry=1` it only
       says if they can be promoted. `delete-replica` removes a replica, or forgets its promotion.
 
         ```bash
         ycommand -c 'command-yuno id=<id> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings dry=1'
+        ```
+    - `check-replica` of the keeper compares the bytes of a replica with the ones of its store: each side reads its own disk.
+      The keeper does it alone each `check_days`. It repairs nothing if you do not ask for it, because the damaged disk can be the one of the
+      store:
+
+        ```bash
+        ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-replica replica_node=node-b replica_name=treedb_myapp repair=1'
         ```
     - A replica does what the store does, also a delete by mistake. Keep the copies too.
 

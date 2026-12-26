@@ -188,7 +188,8 @@ SDATA_END()
  *              Private data
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
-    hgobj timer;
+    hgobj timer;                    // its accuracy is a second
+    hgobj timer0;                   // the waits of less than a second
     hgobj gobj_output_side;
     BOOL link_open;
     const char *node_name;
@@ -202,6 +203,7 @@ typedef struct _PRIVATE_DATA {
     dl_list_t dl_replicas;          // of replica_t
     json_t *jn_not_taken;           // journals with a bad name, said already
     char *bf;                       // gbmem, chunk_size
+    uint64_t t_rest;                // msectimer: when timer0 comes, 0: not set
     uint64_t t_look;                // msectimer: the next look at the directories
     BOOL step_posted;
 } PRIVATE_DATA;
@@ -225,6 +227,7 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    priv->timer0 = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
     dl_init(&priv->dl_replicas, gobj);
     priv->jn_not_taken = json_object();
 
@@ -326,6 +329,7 @@ PRIVATE int mt_start(hgobj gobj)
         return -1;
     }
     gobj_subscribe_event(priv->gobj_output_side, 0, 0, gobj);
+    gobj_start(priv->timer0);
     return 0;
 }
 
@@ -337,11 +341,14 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    clear_timeout0(priv->timer0);
+    priv->t_rest = 0;
     end_all_replicas(gobj);
     turn_watchers(gobj, FALSE);
     if(priv->gobj_output_side) {
         gobj_unsubscribe_event(priv->gobj_output_side, 0, 0, gobj);
         priv->gobj_output_side = 0;
+        gobj_stop(priv->timer0);
     }
     priv->link_open = FALSE;        // its EV_ON_CLOSE does not come here any more
     gobj_change_state(gobj, ST_DISCONNECTED);
@@ -372,6 +379,8 @@ PRIVATE int mt_pause(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    clear_timeout0(priv->timer0);
+    priv->t_rest = 0;
     end_all_replicas(gobj);
     turn_watchers(gobj, FALSE);     // they are freed by the loop: while it turns
     if(priv->gobj_output_side) {
@@ -855,6 +864,7 @@ PRIVATE void look_at_times(hgobj gobj)
     json_int_t now_ms = (json_int_t)time_in_milliseconds_monotonic();
     json_int_t now = (json_int_t)time_in_seconds();
     json_int_t next = MAX((json_int_t)priv->t_look - now_ms, 1);
+    json_int_t rest = -1;           // of a check, or what is left to look at a file again
     int even = 0;
     replica_t *replica = dl_first(&priv->dl_replicas);
     while(replica) {
@@ -875,6 +885,8 @@ PRIVATE void look_at_times(hgobj gobj)
             json_int_t wait_ms = tr2_replica_sender_wait_ms(replica->sender);
             if(wait_ms == 0) {
                 replica->ready = TRUE;
+            } else if(wait_ms > 0 && wait_ms < 1000) {
+                rest = rest < 0? wait_ms: MIN(rest, wait_ms);
             } else if(wait_ms > 0) {
                 next = MIN(next, wait_ms);
             }
@@ -904,6 +916,10 @@ PRIVATE void look_at_times(hgobj gobj)
     gobj_write_integer_attr(gobj, "replicas", (json_int_t)dl_size(&priv->dl_replicas));
     gobj_write_integer_attr(gobj, "replicas_even", even);
     set_timeout(priv->timer, MAX(next, 100));
+    if(rest > 0 && (!priv->t_rest || start_msectimer((uint64_t)rest) < priv->t_rest)) {
+        priv->t_rest = start_msectimer((uint64_t)rest);
+        set_timeout0(priv->timer0, rest);
+    }
 
     if(priv->step_posted) {
         return;
@@ -1325,6 +1341,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(src == priv->timer0) {
+        priv->t_rest = 0;
+    }
     if(gobj_is_playing(gobj)) {
         if(test_msectimer(priv->t_look)) {
             look_at_journals(gobj);
@@ -1414,6 +1433,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                ac_on_open,             0},
         {EV_FS_CHANGED,             ac_fs_changed,          0},
         {EV_TIMEOUT,                ac_timeout,             0},
+        {EV_STOPPED,                0,                      0},     // timer0: nothing waits for it
         {EV_SEND_REPLICA_STEP,      ac_send_replica_step,   0},
         {0,0,0}
     };
@@ -1422,6 +1442,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_SEND_REPLICA_STEP,      ac_send_replica_step,   0},
         {EV_FS_CHANGED,             ac_fs_changed,          0},
         {EV_TIMEOUT,                ac_timeout,             0},
+        {EV_STOPPED,                0,                      0},     // timer0: nothing waits for it
         {EV_ON_CLOSE,               ac_on_close,            0},
         {0,0,0}
     };
@@ -1442,6 +1463,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_FS_CHANGED,             0},
         {EV_SEND_REPLICA_STEP,      0},
         {EV_TIMEOUT,                0},
+        {EV_STOPPED,                0},
         {NULL, 0}
     };
 

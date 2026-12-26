@@ -49,6 +49,7 @@
 #include "tr2_sync.h"
 #include "tr2_ship_base.h"
 #include "tr2_replica.h"
+#include "tr2_compare.h"
 
 /***************************************************************
  *              Constants
@@ -60,6 +61,8 @@
 #define TREE_PREFIX         "tree-"
 #define PART_PREFIX         ".part-"
 #define REPLICA_HEADER      1024
+#define COMPARE_REST_MS     20              // the disk is of the rounds
+#define COMPARE_AGAIN_MS    (60*1000)
 #define LIST_LINE_SIZE      (2*COPY_LINE_SIZE + 48*TR2_MAX_RANGES)  // a rename has two paths
 
 /***************************************************************
@@ -215,6 +218,14 @@ struct tr2_replica_keeper_s {
     tree_walk_t walk;
 
     /*
+     *  The check of its bytes
+     */
+    tr2_comparing_t *comparing;
+    BOOL repair;
+    uint64_t t_compare;
+    json_t *jn_checked;     // the result of the last one, until it is asked for
+
+    /*
      *  The recover
      */
     BOOL scan_on;           // the open log is being read
@@ -294,6 +305,9 @@ PRIVATE void forget_link(tr2_replica_keeper_t *keeper)
                 NULL
             );
         }
+    }
+    if(keeper->comparing) {
+        tr2_comparing_no_link(keeper->comparing);
     }
     keeper->even = FALSE;
     keeper->after_sync = RECV_OFF;
@@ -744,22 +758,35 @@ PRIVATE tr2_ship_t name_saved(tr2_replica_keeper_t *keeper)
 }
 
 /***************************************************************************
+ *  Without a result: it begins again when it is asked for
+ ***************************************************************************/
+PRIVATE void end_check(tr2_replica_keeper_t *keeper)
+{
+    tr2_close_comparing(keeper->comparing);
+    keeper->comparing = NULL;
+    keeper->t_compare = 0;
+}
+
+PRIVATE void check_is_over(tr2_replica_keeper_t *keeper, const char *cause)
+{
+    JSON_DECREF(keeper->jn_checked)
+    keeper->jn_checked = tr2_comparing_report(keeper->comparing);
+    json_object_set_new(keeper->jn_checked, "repair", json_boolean(keeper->repair));
+    if(cause[0]) {
+        json_object_set_new(keeper->jn_checked, "cause", json_string(cause));
+    }
+    end_check(keeper);
+}
+
+/***************************************************************************
  *  The tree is not what the rounds say. It stays, to take from it the files that
  *  are good for the next base. The logs stay until replica.json says it, for a crash
  *  before that to see the same
  ***************************************************************************/
-PRIVATE tr2_ship_t replica_is_broken(tr2_replica_keeper_t *keeper, const char *cause, const char *path)
+PRIVATE tr2_ship_t begin_with_another_base(tr2_replica_keeper_t *keeper, const char *cause, const char *path)
 {
     snprintf(keeper->broken, sizeof(keeper->broken), "%s: '%s'", cause, path);
-    gobj_log_error(keeper->gobj, 0,
-        "function",     "%s", __FUNCTION__,
-        "msgset",       "%s", MSGSET_TRANGER,
-        "msg",          "%s", "The replica of a store is not what the rounds of its journal say: it needs another base",
-        "replica",      "%s", keeper->base,
-        "cause",        "%s", cause,
-        "path",         "%s", path,
-        NULL
-    );
+    end_check(keeper);
     if(keeper->recv != RECV_OFF) {
         refuse(keeper, "the replica needs another base", keeper->broken);
     }
@@ -785,6 +812,20 @@ PRIVATE tr2_ship_t replica_is_broken(tr2_replica_keeper_t *keeper, const char *c
     keeper->resume_name = 0;
     keeper->first_log = keeper->next_log;
     return save_replica(keeper, TREE_BROKEN);
+}
+
+PRIVATE tr2_ship_t replica_is_broken(tr2_replica_keeper_t *keeper, const char *cause, const char *path)
+{
+    gobj_log_error(keeper->gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "The replica of a store is not what the rounds of its journal say: it needs another base",
+        "replica",      "%s", keeper->base,
+        "cause",        "%s", cause,
+        "path",         "%s", path,
+        NULL
+    );
+    return begin_with_another_base(keeper, cause, path);
 }
 
 /***************************************************************************
@@ -1265,6 +1306,7 @@ PRIVATE tr2_ship_t take_base(tr2_replica_keeper_t *keeper)
 {
     snprintf(keeper->base_id, sizeof(keeper->base_id), "%lld", (long long)keeper->base_at.epoch);
     snprintf(keeper->tree, sizeof(keeper->tree), TREE_PREFIX "%d", ++keeper->tree_number);
+    end_check(keeper);      // it was of the other tree
     keeper->at = keeper->base_at;
     keeper->first_log = keeper->closed.number;
     keeper->resume = 0;
@@ -1350,6 +1392,9 @@ PRIVATE tr2_ship_t end_recover(tr2_replica_keeper_t *keeper)
                 keeper->closed.good_size != keeper->closed.size) {
             return replica_is_broken(keeper, "the log that was going to the tree is damaged", keeper->base);
         }
+    }
+    if(!keeper->open.number) {
+        keeper->t_checkpoint = 0;       // it was of the log that is closed: with it, the caller never rests
     }
     if(keeper->closed.number) {
         begin_apply(keeper);
@@ -1939,6 +1984,8 @@ PUBLIC void tr2_close_replica_keeper(tr2_replica_keeper_t *keeper)
         return;
     }
     close_arriving(keeper);
+    end_check(keeper);
+    JSON_DECREF(keeper->jn_checked)
     close_list(&keeper->check);
     close_list(&keeper->list);
     tr2_walk_close(&keeper->walk);
@@ -1975,6 +2022,13 @@ PUBLIC int tr2_replica_keeper_take(tr2_replica_keeper_t *keeper, json_t *kw, con
     if(keeper->recv == RECV_OFF || json_integer_value(json_object_get(kw, "try")) != keeper->try_number) {
         return 0;       // of a time that ended
     }
+    if(cmd && strcmp(cmd, "replica-checked") == 0) {
+        if(keeper->comparing && tr2_comparing_answer(keeper->comparing, kw) < 0) {
+            check_is_over(keeper, "the answer of its node is not one");
+            return refuse(keeper, "its answer to a check is not one", "");
+        }
+        return 0;
+    }
     if(cmd && strcmp(cmd, "replica-bytes") == 0 && keeper->recv == RECV_ROUND) {
         return take_bytes(keeper, kw, data, size);
     }
@@ -2009,6 +2063,115 @@ PUBLIC void tr2_replica_keeper_no_link(tr2_replica_keeper_t *keeper)
 }
 
 /***************************************************************************
+ *  The check goes behind the rounds and their way to the tree
+ ***************************************************************************/
+PRIVATE BOOL can_check(tr2_replica_keeper_t *keeper)
+{
+    return (keeper->comparing && keeper->recv == RECV_READY && keeper->state == TREE_IDLE)? TRUE: FALSE;
+}
+
+PRIVATE json_int_t check_wait_ms(tr2_replica_keeper_t *keeper)
+{
+    if(!can_check(keeper)) {
+        return -1;
+    }
+    if(keeper->t_compare) {
+        return MAX((json_int_t)keeper->t_compare - (json_int_t)time_in_milliseconds_monotonic(), 0);
+    }
+    return tr2_comparing_wait_ms(keeper->comparing);
+}
+
+/***************************************************************************
+ *  The base compares the sizes and the times, so a file with another time comes
+ *  again. No round can change it before: the tree takes no more of them
+ ***************************************************************************/
+PRIVATE tr2_ship_t repair_from_store(tr2_replica_keeper_t *keeper)
+{
+    char path[PATH_MAX];
+    char first[PATH_MAX];
+    json_t *jn_different = tr2_comparing_different(keeper->comparing);
+    snprintf(first, sizeof(first), "%s", json_string_value(json_array_get(jn_different, 0)));
+    size_t idx; json_t *jn_path;
+    json_array_foreach(jn_different, idx, jn_path) {
+        const char *rel = json_string_value(jn_path);
+        if(rel[strlen(rel) - 1] == '/') {
+            continue;       // the base has all its entries
+        }
+        if(tree_path(keeper, rel, path, sizeof(path)) < 0 || (tr2_set_mtime(path, 1) < 0 && errno != ENOENT)) {
+            return keeper_failed(keeper, "a file that differs cannot be marked", rel, errno);
+        }
+        touch(keeper, &keeper->tree_run, path);
+    }
+    gobj_log_info(keeper->gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "The files of a replica that differ from the ones of its store come again",
+        "replica",      "%s", keeper->base,
+        "files",        "%d", (int)json_array_size(jn_different),
+        NULL
+    );
+    return begin_with_another_base(keeper, "its check found what is not in its store", first);
+}
+
+PRIVATE tr2_ship_t check_slice(tr2_replica_keeper_t *keeper, int max_ms)
+{
+    tr2_comparing_tree_is_at(keeper->comparing, keeper->at.epoch, keeper->at.round,
+        (keeper->even && !keeper->open.number && !keeper->closed.number)? TRUE: FALSE);
+    tr2_ship_t ret = tr2_comparing_step(keeper->comparing, max_ms);
+    keeper->t_compare = ret == TR2_SHIP_BUSY? start_msectimer(COMPARE_REST_MS): 0;
+    if(ret == TR2_SHIP_BUSY || ret == TR2_SHIP_IDLE) {
+        return TR2_SHIP_IDLE;
+    }
+    if(ret == TR2_SHIP_DONE && keeper->repair && json_array_size(tr2_comparing_different(keeper->comparing)) > 0) {
+        json_t *jn_checked = tr2_comparing_report(keeper->comparing);
+        json_object_set_new(jn_checked, "repair", json_true());
+        JSON_DECREF(keeper->jn_checked)
+        keeper->jn_checked = jn_checked;
+        return repair_from_store(keeper);
+    }
+    check_is_over(keeper, "");
+    return TR2_SHIP_IDLE;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair)
+{
+    char path[PATH_MAX];
+    if(keeper->comparing) {
+        keeper->repair = (keeper->repair || repair)? TRUE: FALSE;
+        return 1;
+    }
+    if(!keeper->tree[0] || keeper->broken[0] || keeper->state == TREE_FAILED || keeper->naming_base ||
+            keeper->finishing || tree_path(keeper, "", path, sizeof(path)) < 0) {
+        return 0;
+    }
+    json_int_t again_ms = keeper->cfg.check_again_ms;
+    keeper->comparing = tr2_open_comparing(keeper->gobj, path, again_ms > 0? again_ms: COMPARE_AGAIN_MS);
+    keeper->repair = repair;
+    return keeper->comparing? 1: -1;    // Error already logged
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC void tr2_replica_keeper_end_check(tr2_replica_keeper_t *keeper)
+{
+    end_check(keeper);
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC json_t *tr2_replica_keeper_checked(tr2_replica_keeper_t *keeper)
+{
+    json_t *jn_checked = keeper->jn_checked;
+    keeper->jn_checked = NULL;
+    return jn_checked;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC tr2_ship_t tr2_replica_keeper_step(tr2_replica_keeper_t *keeper, int max_ms)
@@ -2021,6 +2184,9 @@ PUBLIC tr2_ship_t tr2_replica_keeper_step(tr2_replica_keeper_t *keeper, int max_
             return TR2_SHIP_FAILED;
         }
         BOOL busy = (recv == TR2_SHIP_BUSY || tree == TR2_SHIP_BUSY)? TRUE: FALSE;
+        if(!busy && can_check(keeper) && (!keeper->t_compare || test_msectimer(keeper->t_compare))) {
+            return check_slice(keeper, max_ms);
+        }
         if(!busy || test_msectimer(t_slice)) {
             return busy? TR2_SHIP_BUSY: TR2_SHIP_IDLE;
         }
@@ -2035,6 +2201,11 @@ PUBLIC json_t *tr2_replica_keeper_frame(tr2_replica_keeper_t *keeper)
     json_t *jn_frame = json_incref(json_array_get(keeper->frames, 0));
     if(jn_frame) {
         json_array_remove(keeper->frames, 0);
+    } else if(can_check(keeper)) {
+        jn_frame = tr2_comparing_frame(keeper->comparing);
+        if(jn_frame) {
+            json_object_set_new(jn_frame, "try", json_integer(keeper->try_number));
+        }
     } else if(keeper->arriving) {
         jn_frame = tr2_arriving_want(keeper->arriving);
         if(jn_frame) {
@@ -2053,11 +2224,13 @@ PUBLIC json_t *tr2_replica_keeper_frame(tr2_replica_keeper_t *keeper)
  ***************************************************************************/
 PUBLIC json_int_t tr2_replica_keeper_wait_ms(tr2_replica_keeper_t *keeper)
 {
+    json_int_t check_ms = check_wait_ms(keeper);
     if(!keeper->t_checkpoint || keeper->state != TREE_IDLE || keeper->recv >= RECV_ROUND ||
             keeper->open.good_size != keeper->open.size) {
-        return -1;
+        return check_ms;
     }
-    return MAX((json_int_t)keeper->t_checkpoint - (json_int_t)time_in_milliseconds_monotonic(), 0);
+    json_int_t left = MAX((json_int_t)keeper->t_checkpoint - (json_int_t)time_in_milliseconds_monotonic(), 0);
+    return check_ms >= 0? MIN(left, check_ms): left;
 }
 
 /***************************************************************************
@@ -2092,7 +2265,7 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
     json_t *jn_origin = keeper->jn_origin;
     const char *origin = json_string_value(json_object_get(jn_origin, "directory"));
     const char *min_read_version = json_string_value(json_object_get(jn_origin, "min_read_version"));
-    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:s, s:I, s:s, s:b, s:s, s:o}",
+    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:s, s:I, s:s, s:b, s:s, s:o, s:o}",
         "name", keeper->name,
         "state", state,
         "origin", origin? origin: "",
@@ -2105,7 +2278,8 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
         "cause", keeper->state == TREE_FAILED? keeper->why: keeper->broken,
         "encrypted", json_is_true(json_object_get(jn_origin, "encrypted"))? 1: 0,
         "min_read_version", min_read_version? min_read_version: "",
-        "base", keeper->arriving? tr2_arriving_report(keeper->arriving): json_null()
+        "base", keeper->arriving? tr2_arriving_report(keeper->arriving): json_null(),
+        "check", keeper->comparing? tr2_comparing_report(keeper->comparing): json_null()
     );
 }
 
@@ -2115,6 +2289,7 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
 PUBLIC void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper)
 {
     tr2_replica_keeper_no_link(keeper);
+    end_check(keeper);
     keeper->finishing = TRUE;
 }
 

@@ -291,6 +291,9 @@ foreach(test ${SRCS})
 
 endforeach()
 
+#   The check of the bytes of a replica, in a directory of its own
+add_test("${current_directory_name}/test_store_replica_check" test_store_replica check)
+
 ##############################################
 #   What the tests share, for ctest -j
 ##############################################

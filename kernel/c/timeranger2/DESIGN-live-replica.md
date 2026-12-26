@@ -1,7 +1,7 @@
 # Design: a live replica of a store, in another machine
 
-Status: **IN PROGRESS** (2026-12-26). The journal (§4), the two sides and their gclasses (§5 to §7.3), the promotion (§8), the lists and the alerts (§9)
-are made. The check (§7.4) is a design. It answers the entry
+Status: **IN PROGRESS** (2026-12-26). The journal (§4), the two sides and their gclasses (§5 to §7), the promotion (§8), the lists and the alerts (§9)
+are made. It answers the entry
 *"A replica that is live, in another machine"* of `TODO.md` §5. The copy of a store
 (`DESIGN-store-copy.md`) stays as it is, and a replica does not replace it (§2).
 
@@ -308,13 +308,24 @@ cannot touch the replica of another node, nor its copies.
 ### 7.4 The check
 
 A comparison of the list looks at the size and the `mtime`, and not at the bytes. A disk that is damaged changes neither. So each
-`check_days` (30, as in the copies), or with `check-replica`, the keeper compares the bytes:
+`check_days` (30, as in the copies), or with `check-replica`, the keeper compares the bytes (`tr2_compare.c`):
 
-- It takes the files of the replica one after another, in slices, and asks the sender for the `sha256` of the same file, up to the same size
-  (`replica-check`, one frame for some files). The two read their own disk.
-- A file that somebody wrote meanwhile is left for the end. Its two hashes are of two instants.
+- It walks the tree of the replica in slices, and rests between two of them. The rounds go first. It asks the sender for the same paths
+  (`replica-check`, at most 100 of them and 64 MB in a frame), and each side reads its own disk.
+- Of a file, each side says the `sha256` of its first bytes, up to the size that it has in the replica. Of a directory, it says how many
+  files and directories it has. So a file that is missing in the replica is found too, because its directory has another number.
+- **What is different one time is not a difference.** The store goes on while the two sides read. The keeper looks at that path again, after
+  one minute and when the replica has the rounds that the store had written in the first look. It is a difference when each side says two times
+  the same, and nobody wrote that path between the two looks. Keys that come and go can leave the same number of them in a directory, so
+  each side says the time of its last change too (`ctime`, because timeranger2 gives its files the `mtime` that it wants). A file or a directory that changes in each look, 5 times, goes to `changing_files` and has no result.
 - **A difference is not repaired alone.** Nobody knows which of the two disks is the damaged one, and to bring the file of the store can remove the only
-  good one. The alert `replica_differs` says the files. `check-replica repair=1` brings them again from the store.
+  good one. The alert `replica_differs` says it, and `list-replicas` has the first 20 names. `check-replica repair=1` brings them again from
+  the store, with a base that asks only for them. Another check comes after it.
+- A link that is cut does not end a check. A new base ends it, because its tree is another one, and it begins again later. The keeper checks one replica
+  at a time.
+
+Its limit: if the journal of the store is more than one minute late, the keeper does not know it. A file that somebody wrote in that minute can be said to be
+different. The next check says that it is good.
 
 ## 8. The promotion
 

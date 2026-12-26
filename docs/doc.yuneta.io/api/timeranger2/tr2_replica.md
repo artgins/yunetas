@@ -253,6 +253,7 @@ tr2_replica_keeper_cfg_t cfg = {
     .window = 4*1024*1024,
     .checkpoint_ms = 60*1000,
     .checkpoint_bytes = 64*1024*1024,
+    .check_again_ms = 60*1000,      // tr2_replica_keeper_check()
     .wake = disk_has_something,     // it posts an event to the gobj
     .user_data = gobj
 };
@@ -393,6 +394,114 @@ if(jn_promoted) {
     const char *path = kw_get_str(gobj, jn_promoted, "promoted_path", "", KW_REQUIRED);
     JSON_DECREF(jn_promoted)
 }
+```
+
+---
+
+(tr2_replica_keeper_check)=
+## `tr2_replica_keeper_check()`
+
+Begins to compare the bytes of the replica with the ones of the store. Each side reads its own disk.
+
+```C
+int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+| `repair` | `BOOL` | `TRUE`: the files that are different come again from the store, with a base that asks only for them. |
+
+**Returns**
+
+`1`: it is on. If it was on before, `repair` is added to it. `0`: not now, because there is no replica yet, or a base is on its way.
+`-1`: it cannot begin (logged).
+
+**Notes**
+
+The work is done in the next calls to [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step), after the work of the
+rounds. Without a link the check waits, and it goes on with the next one. A new base ends it, with no result.
+
+A path that is different is looked at again after `check_again_ms` of the configuration. Something that is different two times has a WARNING,
+for the first 20 of them.
+
+Use `repair` only when you know that the damaged disk is the one of the replica.
+
+**Example**
+
+```C
+if(tr2_replica_keeper_check(priv->keeper, FALSE) == 0) {
+    priv->check_later = TRUE;       // a base is on its way
+}
+```
+
+---
+
+(tr2_replica_keeper_checked)=
+## `tr2_replica_keeper_checked()`
+
+Gives the result of a check that ended, one time.
+
+```C
+json_t *tr2_replica_keeper_checked(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+`NULL`: no check ended since the last call. Else a json, yours:
+
+| Field | Description |
+|---|---|
+| `files`, `bytes` | What the check read in the replica |
+| `different_files` | How many files and directories are different |
+| `different` | The first 20 of their names. A directory has `/` at the end |
+| `changing_files` | The files that changed in each look. They have no result |
+| `repair` | The check was asked with `repair` |
+| `cause` | Not empty: the check did not end, and this is why |
+
+**Example**
+
+```C
+json_t *jn_checked = tr2_replica_keeper_checked(priv->keeper);
+if(jn_checked && kw_get_int(gobj, jn_checked, "different_files", 0, KW_REQUIRED) > 0) {
+    raise_alert(gobj, kw_get_list(gobj, jn_checked, "different", 0, KW_REQUIRED));
+}
+JSON_DECREF(jn_checked)
+```
+
+---
+
+(tr2_replica_keeper_end_check)=
+## `tr2_replica_keeper_end_check()`
+
+Ends the check that is on, with no result. If there is none, it does nothing.
+
+```C
+void tr2_replica_keeper_end_check(tr2_replica_keeper_t *keeper);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `keeper` | `tr2_replica_keeper_t *` | The keeper, of [`tr2_open_replica_keeper()`](#tr2_open_replica_keeper). |
+
+**Returns**
+
+Nothing.
+
+**Example**
+
+```C
+tr2_replica_keeper_end_check(priv->keeper);     // the machine has other work now
 ```
 
 ---
@@ -556,6 +665,7 @@ A json, yours:
 | `cause` | Why it is `broken` or `failed` |
 | `encrypted`, `min_read_version` | As in the manifest of a copy |
 | `base` | The report of the base that arrives, or `null` |
+| `check` | How the check goes, with the fields of [`tr2_replica_keeper_checked()`](#tr2_replica_keeper_checked), or `null` if there is none |
 
 **Example**
 

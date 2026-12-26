@@ -446,10 +446,40 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `encrypted`, `min_read_version` | The store has encrypted records, and the oldest SDK that can read it |
 | `expected_seconds`, `late` | The seconds of `expected_replicas`, and if `behind_s` is more than them |
 | `cause` | Why it is not `following` |
+| `check`, `checked_t` | [The check of its bytes](#archive-keeper-check-replica): `ok`, `differs`, `checking`, `waits` or empty (none yet), and when the last one ended |
+| `different_files`, `different` | What the last check found: how many files and directories, and the first 20 names |
+| `changing_files` | The files that changed each time that the last check looked at them. They have no result |
 | `promoted_path`, `promoted_t` | With `promoted`: the directory of its store, and when it went there |
 | `promotion_cause` | Why the last promotion that somebody asked for was not done |
 
 With `enable_command_authz` in the yuno, the command needs the permission `__execute_command__`.
+
+(archive-keeper-check-replica)=
+### `check-replica`: are the bytes the same?
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-replica replica_node=node-b replica_name=tr_readings'
+```
+
+A disk can be damaged and say nothing. The size and the time of the file are the same, but its bytes are not. The check reads all the files of the
+replica, and the node reads the same ones of its store. The keeper compares the sums. The store and the replica go on, and `list-replicas`
+has the result.
+
+- The keeper does this check alone, `check_days` after the last one. It checks one replica at a time.
+- If the node is not connected, the check waits for it.
+- When something is different, the keeper looks at it again after one minute. A file that somebody wrote in that minute is not a difference.
+
+**The keeper does not repair what is different, because the damaged disk can be the one of the store.** If the alert `replica_differs` comes:
+
+1. Read the names in `different` of `list-replicas`. A name with `/` at the end is a directory with more or less files than the one of the store.
+2. Look for errors of the disk in the two machines: `dmesg -T | grep -iE 'i/o error|medium error'` and `smartctl -a /dev/<disk>`.
+3. If the disk of the replica is the damaged one, repair the replica. The different files come again from the store, and another check comes after it:
+
+    ```bash
+    ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-replica replica_node=node-b replica_name=tr_readings repair=1'
+    ```
+4. If the disk of the store is the damaged one, do not use `repair`. It puts the damaged file in the replica. The replica and
+   the copies have the good one. [Promote the replica](#archive-keeper-promotion), or stop the yuno of the store and put the file back.
 
 (archive-keeper-promotion)=
 ### `promote-replica`: the replica takes the place of its store
@@ -548,6 +578,7 @@ the command forgets the promotion, and the store that was promoted stays. It doe
 |---|---|---|
 | `replica_late` | `<node>/<name>` | `behind_s` is more than the seconds of `expected_replicas`, or the replica never came. If the machine of the node dies, only the keeper can say it |
 | `replica_failed` | `<node>/<name>` | The replica is not good for 5 minutes: its disk cannot be written, or a new base did not repair it. The text has the cause |
+| `replica_differs` | `<node>/<name>` | The last [check](#archive-keeper-check-replica) found files that are not as the ones of the store. It is over when another check finds nothing |
 
 A replica that cannot be written is closed, and the keeper opens it again after one minute, or when its sender begins again. The time is
 two times longer after each failure, up to 10 minutes. The other ones go on.
@@ -559,6 +590,7 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 | `replicas_directory` | — | Absolute. Created if it is not there. Empty: the keeper takes no replica |
 | `expected_replicas` | `{}` | `{"<node>": {"<name>": <seconds>}}`. The alert `replica_late` needs it |
 | `promoted_directories` | `{}` | `{"<node>": {"<name>": "<absolute path>"}}`. Where a store goes with [`promote-replica`](#archive-keeper-promotion) |
+| `check_days` | 30 | The days between two [checks](#archive-keeper-check-replica) of a replica. 0: never. The copies have the same attribute |
 
 `min_free_percent`, `max_sources_per_node` and `stale_session_timeout` apply to the replicas too.
 
@@ -571,6 +603,7 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 | `check-copy` | Read a copy again |
 | `delete-copy` | Remove a copy |
 | `list-replicas` | [The live replicas](#archive-keeper-replicas) |
+| `check-replica` | [Compare the bytes of a replica with the ones of its store](#archive-keeper-check-replica) |
 | `promote-replica` | [A replica takes the place of its store](#archive-keeper-promotion) |
 | `delete-replica` | Remove a replica, or forget its promotion |
 
@@ -584,7 +617,7 @@ gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
 
 ## Tests
 
-`tests/c/archive_shipping/` has six tests:
+`tests/c/archive_shipping/` has seven tests:
 
 - `test1` runs the two yunos end to end (see the README of archive_sender).
 - `test2` runs the keeper against a fake sender that writes the frames by
@@ -604,3 +637,4 @@ gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
   and with frames of replicas that it writes by hand.
 - `test6` promotes the replicas of two stores, writes in the promoted stores, and does the way back. It also has
   promotions that cannot be done, a pause in the middle of one, and one that a stop cut.
+- `test7` checks the bytes of two replicas: with a file that changed, with a link that is cut, with `repair`, and after 30 days.

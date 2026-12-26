@@ -1,7 +1,7 @@
 # archive_shipping tests
 
 Tests the yunos `archive_sender` and `archive_keeper`, which ship the archive of
-`tranger2_archive_key_files()` to a backup, the copies of the stores (`test3`), and their live replicas (`test5`, `test6`).
+`tranger2_archive_key_files()` to a backup, the copies of the stores (`test3`), and their live replicas (`test5` to `test7`).
 
 ## test1: the two yunos, end to end
 
@@ -202,10 +202,22 @@ compares each replica with its store (`diff -r`).
 - A list of renames that a stop left: with a damaged one the replicas of that node fail, with their alert. With a good one the
   promotion ends.
 
+## test7: the check of the replicas
+
+`main_test7.c` + `c_test7.c`: two stores with their replicas, over `tcp://127.0.0.1:7915`. A byte of a file of a replica changes, and the file
+keeps its size and its times.
+
+- Two checks that are asked for at once: one waits for the other.
+- `check-replica` with no link waits for it. It finds the file, and `list-replicas` and the alert `replica_differs` say it, also after the
+  keeper starts again. With `repair` the file comes again, and another check says that it is good.
+- 31 days later the keeper checks the two replicas, and nobody asked for it.
+- The link is cut while a check is on. A new base in the middle of a check: it begins again. A bad answer of the node ends the check, and it is tried again later.
+- A replica that is deleted has no alert, and one that is promoted has no check.
+
 ## Run
 
 ```bash
-ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the six tests
+ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the seven tests
 ```
 
 The rsync part needs `/usr/bin/rsync` 3.2.3 or later (for `--mkpath`), and the

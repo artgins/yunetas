@@ -1899,6 +1899,38 @@ it by hand, run the script.
 
 106. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
 
+### `tr2_compare.h` — 14 functions
+
+**Source:** `kernel/c/timeranger2/src/tr2_compare.h`
+
+1. **`tr2_open_comparing`** — `PUBLIC tr2_comparing_t *tr2_open_comparing(hgobj gobj, const char *tree, json_int_t again_ms)`
+
+2. **`tr2_close_comparing`** — `PUBLIC void tr2_close_comparing(tr2_comparing_t *comparing)`
+
+3. **`tr2_comparing_tree_is_at`** — `PUBLIC void tr2_comparing_tree_is_at(tr2_comparing_t *comparing, json_int_t epoch, json_int_t round, BOOL all)`
+
+4. **`tr2_comparing_step`** — `PUBLIC tr2_ship_t tr2_comparing_step(tr2_comparing_t *comparing, int max_ms)`
+
+5. **`tr2_comparing_wait_ms`** — `PUBLIC json_int_t tr2_comparing_wait_ms(tr2_comparing_t *comparing)`
+
+6. **`tr2_comparing_frame`** — `PUBLIC json_t *tr2_comparing_frame(tr2_comparing_t *comparing)`
+
+7. **`tr2_comparing_answer`** — `PUBLIC int tr2_comparing_answer(tr2_comparing_t *comparing, json_t *kw)`
+
+8. **`tr2_comparing_no_link`** — `PUBLIC void tr2_comparing_no_link(tr2_comparing_t *comparing)`
+
+9. **`tr2_comparing_report`** — `PUBLIC json_t *tr2_comparing_report(tr2_comparing_t *comparing)`
+
+10. **`tr2_comparing_different`** — `PUBLIC json_t *tr2_comparing_different(tr2_comparing_t *comparing)`
+
+11. **`tr2_open_answering`** — `PUBLIC tr2_answering_t *tr2_open_answering(hgobj gobj, int store, json_t *kw)`
+
+12. **`tr2_close_answering`** — `PUBLIC void tr2_close_answering(tr2_answering_t *answering)`
+
+13. **`tr2_answering_step`** — `PUBLIC tr2_ship_t tr2_answering_step(tr2_answering_t *answering, int max_ms)`
+
+14. **`tr2_answering_frame`** — `PUBLIC json_t *tr2_answering_frame(tr2_answering_t *answering)`
+
 ### `tr2_copy.h` — 27 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_copy.h`
@@ -2005,7 +2037,7 @@ it by hand, run the script.
 
 14. **`tr2_journal_store_closed`** — `PUBLIC void tr2_journal_store_closed(json_t *tranger)`
 
-### `tr2_replica.h` — 23 functions
+### `tr2_replica.h` — 26 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_replica.h`
 
@@ -2041,19 +2073,25 @@ it by hand, run the script.
 
 16. [**`tr2_replica_keeper_report`**](timeranger2/tr2_replica.md#tr2_replica_keeper_report) — `PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)`
 
-17. [**`tr2_replica_keeper_finish`**](timeranger2/tr2_replica.md#tr2_replica_keeper_finish) — `PUBLIC void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper)`
+17. [**`tr2_replica_keeper_check`**](timeranger2/tr2_replica.md#tr2_replica_keeper_check) — `PUBLIC int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair)`
 
-18. [**`tr2_replica_keeper_is_finished`**](timeranger2/tr2_replica.md#tr2_replica_keeper_is_finished) — `PUBLIC BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper)`
+18. [**`tr2_replica_keeper_checked`**](timeranger2/tr2_replica.md#tr2_replica_keeper_checked) — `PUBLIC json_t *tr2_replica_keeper_checked(tr2_replica_keeper_t *keeper)`
 
-19. [**`tr2_look_at_promotion`**](timeranger2/tr2_replica.md#tr2_look_at_promotion) — `PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas)`
+19. [**`tr2_replica_keeper_end_check`**](timeranger2/tr2_replica.md#tr2_replica_keeper_end_check) — `PUBLIC void tr2_replica_keeper_end_check(tr2_replica_keeper_t *keeper)`
 
-20. [**`tr2_promote_replicas`**](timeranger2/tr2_replica.md#tr2_promote_replicas) — `PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)`
+20. [**`tr2_replica_keeper_finish`**](timeranger2/tr2_replica.md#tr2_replica_keeper_finish) — `PUBLIC void tr2_replica_keeper_finish(tr2_replica_keeper_t *keeper)`
 
-21. [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) — `PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)`
+21. [**`tr2_replica_keeper_is_finished`**](timeranger2/tr2_replica.md#tr2_replica_keeper_is_finished) — `PUBLIC BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper)`
 
-22. [**`tr2_promoted_replica`**](timeranger2/tr2_replica.md#tr2_promoted_replica) — `PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name)`
+22. [**`tr2_look_at_promotion`**](timeranger2/tr2_replica.md#tr2_look_at_promotion) — `PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas)`
 
-23. [**`tr2_delete_replica`**](timeranger2/tr2_replica.md#tr2_delete_replica) — `PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name)`
+23. [**`tr2_promote_replicas`**](timeranger2/tr2_replica.md#tr2_promote_replicas) — `PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)`
+
+24. [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) — `PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)`
+
+25. [**`tr2_promoted_replica`**](timeranger2/tr2_replica.md#tr2_promoted_replica) — `PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name)`
+
+26. [**`tr2_delete_replica`**](timeranger2/tr2_replica.md#tr2_delete_replica) — `PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name)`
 
 ### `tr2_secret.h` — 7 functions
 
@@ -2457,7 +2495,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 364 functions**
+**Total: 381 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2898,7 +2936,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1271 functions** sorted alphabetically with their source header.
+All **1288 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3743,6 +3781,8 @@ All **1271 functions** sorted alphabetically with their source header.
 | [**`topic_desc_fkey_names`**](timeranger2/treedb.md#topic_desc_fkey_names) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`topic_desc_hook_names`**](timeranger2/treedb.md#topic_desc_hook_names) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`total_ram_in_kb`**](helpers/misc.md#total_ram_in_kb) | `helpers.h` | gobj-c (Core Framework) |
+| **`tr2_answering_frame`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_answering_step`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_arriving_data`**](timeranger2/tr2_ship.md#tr2_arriving_data) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_arriving_report`**](timeranger2/tr2_ship.md#tr2_arriving_report) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_arriving_step`**](timeranger2/tr2_ship.md#tr2_arriving_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
@@ -3750,14 +3790,24 @@ All **1271 functions** sorted alphabetically with their source header.
 | [**`tr2_arriving_why`**](timeranger2/tr2_ship.md#tr2_arriving_why) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_check_report`**](timeranger2/tr2_ship.md#tr2_check_report) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_check_step`**](timeranger2/tr2_ship.md#tr2_check_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_close_answering`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_arriving`**](timeranger2/tr2_ship.md#tr2_close_arriving) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_check`**](timeranger2/tr2_ship.md#tr2_close_check) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_close_comparing`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_listing`**](timeranger2/tr2_ship.md#tr2_close_listing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_outgoing`**](timeranger2/tr2_ship.md#tr2_close_outgoing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_removal`**](timeranger2/tr2_ship.md#tr2_close_removal) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_replica_keeper`**](timeranger2/tr2_replica.md#tr2_close_replica_keeper) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_close_replica_sender`**](timeranger2/tr2_replica.md#tr2_close_replica_sender) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | **`tr2_close_wr_files`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_answer`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_different`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_frame`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_no_link`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_report`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_step`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_tree_is_at`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
+| **`tr2_comparing_wait_ms`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_note`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_note_replaced`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_store_closed`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
@@ -3799,8 +3849,10 @@ All **1271 functions** sorted alphabetically with their source header.
 | **`tr2_note_replaced`** | `tr2_note.h` | timeranger2 (Time-Series DB) |
 | **`tr2_note_rewrites`** | `tr2_note.h` | timeranger2 (Time-Series DB) |
 | **`tr2_note_rewritten`** | `tr2_note.h` | timeranger2 (Time-Series DB) |
+| **`tr2_open_answering`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_open_arriving`**](timeranger2/tr2_ship.md#tr2_open_arriving) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_open_check`**](timeranger2/tr2_ship.md#tr2_open_check) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
+| **`tr2_open_comparing`** | `tr2_compare.h` | timeranger2 (Time-Series DB) |
 | **`tr2_open_inside`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_open_listing`**](timeranger2/tr2_ship.md#tr2_open_listing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_open_outgoing`**](timeranger2/tr2_ship.md#tr2_open_outgoing) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
@@ -3823,6 +3875,9 @@ All **1271 functions** sorted alphabetically with their source header.
 | [**`tr2_removal_step`**](timeranger2/tr2_ship.md#tr2_removal_step) | `tr2_ship.h` | timeranger2 (Time-Series DB) |
 | **`tr2_remove_unit`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_replace_store_json`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_replica_keeper_check`**](timeranger2/tr2_replica.md#tr2_replica_keeper_check) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_replica_keeper_checked`**](timeranger2/tr2_replica.md#tr2_replica_keeper_checked) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_replica_keeper_end_check`**](timeranger2/tr2_replica.md#tr2_replica_keeper_end_check) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_replica_keeper_finish`**](timeranger2/tr2_replica.md#tr2_replica_keeper_finish) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_replica_keeper_frame`**](timeranger2/tr2_replica.md#tr2_replica_keeper_frame) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_replica_keeper_is_finished`**](timeranger2/tr2_replica.md#tr2_replica_keeper_is_finished) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
