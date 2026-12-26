@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <dirent.h>
 #include <limits.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -47,6 +48,7 @@
 #define CANNOT_GO_BACK  "A replica cannot go back to its place: its promotion goes on by itself"
 #define SOMEBODY_TOOK   "The files of a replica are not in its place, nor where it goes: somebody took them"
 #define NOT_IN_PLACE    "A promoted store is not in its place: its promotion does not go on"
+#define NOT_TAKEN_OUT   "Cannot take out what is left of a promoted replica: it keeps its disk"
 #define THEY_STAY       "The directory of a promoted replica has files that its keeper did not make: they stay"
 #define NO_MARK         "The mark of a promoted replica cannot be made: it is tried again"
 #define NOT_DELETED     "Cannot delete a replica"
@@ -75,6 +77,8 @@ PRIVATE BOOL can_unlink = FALSE;        // it does not fail
 PRIVATE const char *no_rename = NULL;   // the end of a path: nothing is renamed to it
 PRIVATE const char *no_rename_from = NULL;  // nor from this one
 PRIVATE const char *no_look = NULL;     // nobody can see what is there
+PRIVATE const char *no_unlink = NULL;   // nobody can remove it
+PRIVATE BOOL no_readdir = FALSE;        // a directory that opens, and cannot be read
 
 /***************************************************************
  *              Helpers
@@ -160,6 +164,10 @@ int __real_unlink(const char *path);
 int __wrap_unlink(const char *path);
 int __wrap_unlink(const char *path)
 {
+    if(ends_with(path, no_unlink)) {
+        errno = EIO;
+        return -1;
+    }
     return can_call(TRUE)? __real_unlink(path): -1;
 }
 
@@ -167,6 +175,17 @@ int __wrap_fsync(int fd);
 int __wrap_fsync(int fd)
 {
     return can_call(FALSE)? 0: -1;       // no test takes the power of its machine
+}
+
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    if(no_readdir) {
+        errno = EIO;
+        return NULL;
+    }
+    return __real_readdir(dir);
 }
 
 int __real_mkdir(const char *path, mode_t mode);
@@ -283,30 +302,49 @@ PRIVATE int nothing_is_left(const char *what)
 PRIVATE const struct {
     const char *what;
     const char *command;
+    BOOL waits;             // it is where the replica had it, and nothing is in its place
     BOOL stays;             // the directory of the replica has something that its keeper did not make
     int stores;             // how many there are in the end
 } moves[] = {
     {"nobody touched it", "true",
-        FALSE, 1},
+        FALSE, FALSE, 1},
     {"a copy of it is in its replica", "mkdir -p kept/node/two/tree-2 && cp -a place/two kept/node/two/tree-2/store",
-        TRUE, 2},
+        FALSE, TRUE, 2},
     {"it is in another tree of its replica", "mkdir kept/node/two/tree-9 && mv place/two kept/node/two/tree-9/store",
-        TRUE, 1},
+        FALSE, TRUE, 1},
+    {"it is in its replica with a name that is not UTF-8", "mv place/two kept/node/two/$(printf 'se\\361al')",
+        FALSE, TRUE, 1},
     {"it is in its replica with its new name", "mkdir -p kept/node/two/tree-2 && mv place/two kept/node/two/tree-2/",
-        TRUE, 1},
+        FALSE, TRUE, 1},
     {"it is in its replica as a tree", "rm -rf kept/node/two/tree-2 && mv place/two kept/node/two/tree-2",
-        TRUE, 1},
+        FALSE, TRUE, 1},
+    {"it is where its replica had it", "mkdir -p kept/node/two/tree-2 && mv place/two kept/node/two/tree-2/store",
+        TRUE, FALSE, 1},
     {"it is in its replica, and its yuno made another one", "mkdir -p kept/node/two/tree-2 && "
-        "mv place/two kept/node/two/tree-2/store && mkdir place/two",
-        TRUE, 1},
+        "mv place/two kept/node/two/tree-2/store && mkdir place/two && "
+        "touch place/two/__timeranger2__.json",
+        FALSE, TRUE, 1},
     {"only what it has went back", "mkdir -p kept/node/two/tree-2/store && mv place/two/* kept/node/two/tree-2/store/",
-        TRUE, 1},
+        TRUE, FALSE, 1},
     {"its directory was made again", "mkdir -p kept/node/two/tree-2 && cp -a place/two kept/node/two/tree-2/ && "
         "rm -r place/two && mkdir place/two",
-        TRUE, 1},
+        FALSE, TRUE, 1},
     {"its yuno moved it", "mv place/two place/other",
-        FALSE, 1},
+        FALSE, FALSE, 1},
 };
+
+/***************************************************************************
+ *  A promotion that waits says where the store has to go, and then it ends
+ ***************************************************************************/
+PRIVATE int put_it_in_its_place(const char *what)
+{
+    int result = 0;
+    char why[TR2_SHIP_WHY_SIZE];
+    result += expect_int(what, tr2_go_on_with_promotion(0, path_node, NULL, why), -1);
+    result += expect_int(what, strncmp(why, "a store is in the directory of its replica again: move it to its place: ", 72), 0);
+    result += expect_int(what, in_root("mv -T kept/node/two/tree-2/store place/two"), 0);
+    return result;
+}
 
 PRIVATE int stores_of_two(void)     // in any place
 {
@@ -517,6 +555,9 @@ PRIVATE int test_each_crash(void)
             moved++;
             snprintf(command, sizeof(command), "3. a crash before the call %d, and then: %s", i, moves[m].what);
             result += expect_int(command, in_root(moves[m].command), 0);
+            if(moves[m].waits) {
+                result += put_it_in_its_place(command);
+            }
             result += expect_int(command, tr2_go_on_with_promotion(0, path_node, NULL, why), 1);
             result += expect_int(command, promoted(), N_REPLICAS);
             result += expect_int(command, with_files_left(), moves[m].stays? 1: 0);
@@ -668,6 +709,10 @@ PRIVATE int test_no_mark(void)
         char title[200];
         snprintf(title, sizeof(title), "5. in its place with no mark: %s", moves[i].what);
         json_t *jn_logs = json_pack("[{s:s}, {s:s}, {s:s}]", "msg", PROMOTED, "msg", NO_MARK, "msg", PROMOTED);
+        if(moves[i].waits) {
+            json_array_append_new(jn_logs, json_pack("{s:s}", "msg", NOT_IN_PLACE));
+            json_array_append_new(jn_logs, json_pack("{s:s}", "msg", CANNOT_GO_ON));
+        }
         if(moves[i].stays) {
             json_array_append_new(jn_logs, json_pack("{s:s}", "msg", THEY_STAY));
         }
@@ -680,6 +725,9 @@ PRIVATE int test_no_mark(void)
         result += expect_int("5. what is missing", strncmp(why, "the stores are in their places, but ", 36), 0);
         no_rename = NULL;
         result += expect_int(moves[i].command, in_root(moves[i].command), 0);
+        if(moves[i].waits) {
+            result += put_it_in_its_place(title);
+        }
         result += expect_int("5. it goes on", tr2_go_on_with_promotion(0, path_node, NULL, why), 1);
         result += expect_int(why, why[0], 0);
         json_t *jn_promoted = tr2_promoted_replica(path_node, "two");
@@ -692,6 +740,57 @@ PRIVATE int test_no_mark(void)
         JSON_DECREF(jn_rows)
         result += test_json(NULL);
     }
+
+    /*
+     *  The keeper could not remove an older tree. The store can go there too
+     */
+    set_expected_results("5. the store is in an older tree",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", PROMOTED, "msg", NO_MARK, "msg", PROMOTED, "msg", THEY_STAY, "msg", PROMOTED), NULL, NULL, 1);
+    make_replicas();
+    in_root("mkdir kept/node/two/tree-1");
+    jn_rows = rows_to_promote();
+    no_rename = "/two/promoted.json";
+    result += expect_int("5. with an older tree", tr2_promote_replicas(0, path_node, jn_rows, why), 0);
+    no_rename = NULL;
+    result += expect_int("5. to the older tree", in_root("mv place/two kept/node/two/tree-1/store"), 0);
+    result += expect_int("5. it goes on with it there", tr2_go_on_with_promotion(0, path_node, NULL, why), 1);
+    remove_what_is_out("two");
+    result += expect_int("5. nobody removed it", stores_of_two(), 1);
+    no_readdir = TRUE;
+    json_t *jn_unseen = tr2_promoted_replica(path_node, "two");
+    no_readdir = FALSE;
+    result += expect_int("5. a directory that cannot be read can have it", json_is_true(json_object_get(jn_unseen, "files_left"))? 1: 0, 1);
+    JSON_DECREF(jn_unseen)
+    JSON_DECREF(jn_rows)
+    result += test_json(NULL);
+
+    set_expected_results("5. a replica whose files cannot be read",
+        json_pack("[{s:s}]", "msg", NOT_PROMOTED), NULL, NULL, 1);
+    make_replicas();
+    jn_rows = rows_to_promote();
+    no_readdir = TRUE;
+    result += expect_int("5. it is not promoted", tr2_promote_replicas(0, path_node, jn_rows, why), -1);
+    no_readdir = FALSE;
+    result += expect_int("5. why not", strncmp(why, "its directory cannot be read: ", 30), 0);
+    result += expect_int("5. nothing moved", in_their_place(), 0);
+    JSON_DECREF(jn_rows)
+    result += test_json(NULL);
+
+    /*
+     *  The ERROR says it. That its keeper did not make the file is false
+     */
+    set_expected_results("5. a file of the keeper that cannot be removed",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", PROMOTED, "msg", NOT_TAKEN_OUT, "msg", PROMOTED, "msg", PROMOTED), NULL, NULL, 1);
+    make_replicas();
+    jn_rows = rows_to_promote();
+    no_unlink = "/two/replica.json";
+    result += expect_int("5. it is promoted all the same", tr2_promote_replicas(0, path_node, jn_rows, why), 0);
+    no_unlink = NULL;
+    result += expect_int("5. all of them", promoted() == N_REPLICAS && in_their_place() == N_REPLICAS, 1);
+    JSON_DECREF(jn_rows)
+    result += test_json(NULL);
     return result;
 }
 

@@ -161,10 +161,10 @@ be using it. Only the marks are tried again.
 The function also removes the files that the keeper had beside the store. Their names are in the list of the promotion, and the function removes nothing
 more. If somebody moved the store before that, the store is not lost:
 
-- The store is again exactly where the replica had it, and its place is empty. The function returns -1, and `why` begins with *"a store is in the
-  directory of its replica again"*. It names the directory where the store must go.
-- The store is in another part of the directory of the replica. The promotion ends, and the function returns 1. The store stays there, and the function
-  logs a WARNING. `files_left` of [`tr2_promoted_replica()`](#tr2_promoted_replica) is `true`.
+- The store is again exactly where the replica had it, and its place has nothing or is an empty directory. The function returns -1, and `why`
+  begins with *"a store is in the directory of its replica again"*. It names the directory where the store must go. The function removes the empty directory.
+- The store is in another part of the directory of the replica, or its place has something. The promotion ends, and the function returns 1. The store
+  of the replica stays there, and the function logs a WARNING. `files_left` of [`tr2_promoted_replica()`](#tr2_promoted_replica) is `true`.
 
 **Example**
 

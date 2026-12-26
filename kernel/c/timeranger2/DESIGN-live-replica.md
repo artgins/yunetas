@@ -386,7 +386,8 @@ of them (`*`: all the ones of the node), and does all or nothing:
    The list has the names of the files that the keeper had beside each store: its logs, and its files in the tree. After the promotion only those files are
    removed. What appears later in the directory of the replica stays there, with a WARNING, because it can be the store that somebody moved back. No
    look at the place of the store can replace this rule: a directory can be there with the same inode and have no store. If the store is
-   again exactly where the replica had it, and its place is empty, the promotion waits, and its cause says what to do.
+   again exactly where the replica had it, and its place has nothing or is an empty directory, the promotion waits, and its cause says what to
+   do. If its place has something, the promotion ends, and the store of the replica stays where it is.
 7. While a list is in the disk, the keeper promotes and deletes no other replica of the node. Another promotion writes its list over the first one, and
    the stores of the first one stay in the middle. The two commands go on with the list before anything else.
 

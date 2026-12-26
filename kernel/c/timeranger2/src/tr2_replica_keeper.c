@@ -59,7 +59,6 @@
 #define REPLICA_NEW_FILE    "replica.new"
 #define REPLICA_LOGS        "log"
 #define REPLICA_LOG_EXT     ".log"
-#define TREE_PREFIX         "tree-"
 #define PART_PREFIX         ".part-"
 #define REPLICA_HEADER      1024
 #define COMPARE_REST_MS     20              // the disk is of the rounds

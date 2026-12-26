@@ -505,7 +505,8 @@ PRIVATE int say_all_moved(const char *node_directory)
 }
 
 /***************************************************************************
- *  What is in the directory of a replica, but its marks: [name], yours. NULL: nobody can see it, with errno
+ *  What is in the directory of a replica, but its marks: [name], yours. NULL: nobody can see it, with errno.
+ *  A name that cannot be in a json is "?"
  ***************************************************************************/
 PRIVATE json_t *files_left_in(const char *base)
 {
@@ -514,21 +515,33 @@ PRIVATE json_t *files_left_in(const char *base)
         return NULL;
     }
     json_t *jn_names = json_array();
-    struct dirent *entry;
-    while((entry = readdir(dir)) != NULL) {
+    int err;
+    while(1) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        err = errno;
+        if(!entry) {
+            break;
+        }
         const char *file = entry->d_name;
         if(strcmp(file, ".") != 0 && strcmp(file, "..") != 0 && strcmp(file, COPY_OWNER) != 0 &&
                 strcmp(file, PROMOTED_FILE) != 0 && strncmp(file, OLD_PREFIX, strlen(OLD_PREFIX)) != 0) {
-            json_array_append_new(jn_names, json_string(file));
+            json_t *jn_file = json_string(file);
+            json_array_append_new(jn_names, jn_file? jn_file: json_string("?"));
         }
     }
     closedir(dir);
+    if(err) {
+        JSON_DECREF(jn_names)
+        errno = err;
+    }
     return jn_names;
 }
 
 /***************************************************************************
  *  What the keeper had to make the replica: its logs, and the files beside its store. Its names
- *  in the directory of the replica, yours. NULL: nobody can see it, with errno
+ *  in the directory of the replica, yours. NULL: nobody can see it, with errno. An older tree is not
+ *  in it (the keeper takes them out before): a person can put the store in <older tree>/store
  ***************************************************************************/
 PRIVATE json_t *files_of_keeper(const char *base, const char *store)
 {
@@ -551,7 +564,8 @@ PRIVATE json_t *files_of_keeper(const char *base, const char *store)
     int idx; json_t *jn_name;
     json_array_foreach(jn_names, idx, jn_name) {
         const char *name = json_string_value(jn_name);
-        if(strcmp(name, tree_name) != 0 && strcmp(name, PROMOTED_NEW_FILE) != 0) {
+        if(strncmp(name, TREE_PREFIX, strlen(TREE_PREFIX)) != 0 && strcmp(name, tree_name) != 0 &&
+                strcmp(name, PROMOTED_NEW_FILE) != 0) {
             json_array_append(jn_files, jn_name);
         }
     }
@@ -585,14 +599,15 @@ PRIVATE void log_not_taken_out(hgobj gobj, const char *base, const char *entry)
 /***************************************************************************
  *  Take out the files of the keeper, by their names in the list of the renames, and nothing more:
  *  what came later can be the store, that somebody moved back. The directories get the names that
- *  tr2_open_removal() removes
+ *  tr2_open_removal() removes. Return 0, or -1 (logged): some of them are still there
  ***************************************************************************/
-PRIVATE void retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row)
+PRIVATE int retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row)
 {
     char from[PATH_MAX];
     char to[PATH_MAX];
     char old[NAME_MAX + 1];
     struct stat st;
+    int result = 0;
     int idx; json_t *jn_name;
     json_array_foreach(json_object_get(jn_row, "keeper_files"), idx, jn_name) {
         const char *file = json_string_value(jn_name);
@@ -610,12 +625,15 @@ PRIVATE void retire_files_of_keeper(hgobj gobj, const char *base, json_t *jn_row
         }
         if(ret < 0) {
             log_not_taken_out(gobj, base, file? file: "");
+            result = -1;
         }
     }
     if(parent_of(text_of(jn_row, "path"), from, sizeof(from)) == 0 && strcmp(from, base) != 0 &&
             rmdir(from) < 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST) {
         log_not_taken_out(gobj, base, from);
+        result = -1;
     }
+    return result;
 }
 
 /***************************************************************************
@@ -723,17 +741,18 @@ PRIVATE promotion_t do_promotion(
         BOOL has_paths = (tr2_join_path(base, sizeof(base), node_directory, name) == 0 &&
             tr2_join_path(from, sizeof(from), base, PROMOTED_NEW_FILE) == 0 &&
             tr2_join_path(to, sizeof(to), base, PROMOTED_FILE) == 0)? TRUE: FALSE;
-        if(is_there(path) == 1 && is_there(promoted_path) == 0) {
+        if(is_there(path) == 1 && (is_there(promoted_path) == 0 || rmdir(promoted_path) == 0)) {   // rmdir(): it was empty
             say_why(why, "a store is in the directory of its replica again: move it to its place", promoted_path, 0);
             log_failed(gobj, "A promoted store is not in its place: its promotion does not go on", node_directory, why);
             failed++;
             continue;
         }
-        if(has_paths) {
-            retire_files_of_keeper(gobj, base, jn_row);     // before the mark, that takes it to the disk too
-        }
+        BOOL retired = (has_paths &&
+            retire_files_of_keeper(gobj, base, jn_row) == 0)? TRUE: FALSE;      // before the mark, that takes it to the disk too
         if(has_paths && lstat(to, &st) == 0) {
-            say_what_is_left(gobj, base, jn_row);
+            if(retired) {
+                say_what_is_left(gobj, base, jn_row);
+            }
             continue;
         }
         if(!has_paths || rename_for_ever(from, to) < 0) {
@@ -753,7 +772,9 @@ PRIVATE promotion_t do_promotion(
             failed++;
             continue;
         }
-        say_what_is_left(gobj, base, jn_row);
+        if(retired) {
+            say_what_is_left(gobj, base, jn_row);
+        }
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,

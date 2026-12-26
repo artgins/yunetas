@@ -45,6 +45,7 @@ extern "C"{
 #define MIN_SDK_MARKER      "__timeranger2__.min_sdk"   // of a store: the oldest SDK that can open it
 #define NEW_PREFIX          ".new-"
 #define OLD_PREFIX          ".old-"
+#define TREE_PREFIX         "tree-"             // in the directory of a replica
 
 /***************************************************************
  *              Structures
