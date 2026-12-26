@@ -391,7 +391,7 @@ PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL s
 }
 
 /***************************************************************************
- *
+ *  See the header
  ***************************************************************************/
 PUBLIC json_t *tr2_read_json_file(const char *path)
 {
@@ -399,8 +399,11 @@ PUBLIC json_t *tr2_read_json_file(const char *path)
     if(fd < 0) {
         return NULL;
     }
+    errno = 0;
     json_t *jn = json_loadfd(fd, 0, NULL);
+    int err = jn? 0: errno == EIO? EIO: EBADMSG;
     close(fd);
+    errno = err;
     return jn;
 }
 
@@ -454,11 +457,12 @@ PUBLIC json_t *tr2_list_copy_names(const char *base)
         return jn_names;
     }
     struct dirent *entry;
-    while((entry = readdir(dir)) != NULL) {
+    while((errno = 0, entry = readdir(dir)) != NULL) {
         if(tr2_is_copy_id(entry->d_name)) {
             json_array_append_new(jn_names, json_string(entry->d_name));
         }
     }
+    int err = errno;
     closedir(dir);
 
     size_t n = json_array_size(jn_names);
@@ -474,6 +478,7 @@ PUBLIC json_t *tr2_list_copy_names(const char *base)
         }
         GBMEM_FREE(sorted)
     }
+    errno = err;
     return jn_names;
 }
 

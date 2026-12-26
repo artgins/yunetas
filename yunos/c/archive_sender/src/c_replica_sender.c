@@ -875,7 +875,7 @@ PRIVATE void look_at_times(hgobj gobj)
                 (!replica->t_retry || test_msectimer(replica->t_retry))) {
             open_replica(gobj, replica);
         }
-        if(replica->t_retry && !replica->sender) {
+        if(priv->link_open && replica->t_retry && !replica->sender) {
             next = MIN(next, (json_int_t)replica->t_retry - now_ms);
         }
         if(replica->t_answer) {
@@ -1046,6 +1046,22 @@ PRIVATE void sender_failed(hgobj gobj, replica_t *replica)
 }
 
 /***************************************************************************
+ *  The keeper takes it again: somebody forgot the promotion there
+ ***************************************************************************/
+PRIVATE void look_at_promoted(hgobj gobj, replica_t *replica)
+{
+    if(replica->promoted) {
+        json_t *jn_report = tr2_replica_sender_report(replica->sender);
+        const char *state = text_of(jn_report, "state");
+        if(strcmp(state, "base") == 0 || strcmp(state, "following") == 0) {
+            say_alert(gobj, FALSE, &replica->promoted, "replica_promoted", replica->name,
+                json_string("the keeper takes what the store writes"));
+        }
+        JSON_DECREF(jn_report)
+    }
+}
+
+/***************************************************************************
  *  What the keeper has now, and what is missing there
  ***************************************************************************/
 PRIVATE void look_at_stored(hgobj gobj, replica_t *replica, json_t *jn_report)
@@ -1067,8 +1083,6 @@ PRIVATE void look_at_stored(hgobj gobj, replica_t *replica, json_t *jn_report)
         replica->since_t = 0;
         replica->failures = 0;
         replica->cause[0] = 0;
-        say_alert(gobj, FALSE, &replica->promoted, "replica_promoted", replica->name,
-            json_string("the keeper takes what the store writes"));
     } else if(replica->since_t == 0) {
         replica->since_t = (json_int_t)time_in_seconds();
     }
@@ -1285,6 +1299,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(replica->t_answer) {
                 wait_answer(gobj, replica);
             }
+            look_at_promoted(gobj, replica);
             replica->ready = TRUE;
         }
         look_at_times(gobj);

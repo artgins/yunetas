@@ -223,23 +223,35 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
-        "msg", "The replicas are not promoted: nothing changed",
-        "msg", "A pause cut the promotion of some replicas before it changed anything: ask for it again",
-        "msg", "Alert: somebody has to look at it",
-        "msg", "Alert: somebody has to look at it",
-        "msg", "The replica of a store had more than its store has now: it goes too",
-        "msg", "A promotion that a stop cut cannot go on",
-        "msg", "A replica cannot be opened: it is tried again later",
-        "msg", "A promotion that a stop cut cannot go on",
-        "msg", "A replica cannot be opened: it is tried again later",
-        "msg", "A promotion that a stop cut cannot go on",
-        "msg", "A replica cannot be opened: it is tried again later",
-        "msg", "Alert: somebody has to look at it",
-        "msg", "Alert: somebody has to look at it",
-        "msg", "Alert: somebody has to look at it",
-        "msg", "Alert: somebody has to look at it"
-    );
+    static const char *errors[] = {
+        "The replicas are not promoted: nothing changed",
+        "A pause cut the promotion of some replicas before it changed anything: ask for it again",
+        "A replica cannot go back to its place: its promotion goes on by itself",
+        "The promotion of the replicas is cut in the middle: it goes on by itself",
+        "Alert: somebody has to look at it",
+        "Alert: somebody has to look at it",
+        "The replica of a store had more than its store has now: it goes too",
+        "The mark of a promoted replica cannot be made: it is tried again",
+        "The mark of a promoted replica cannot be made: it is tried again",
+        "A promotion that a stop cut cannot go on",
+        "The mark of a promoted replica cannot be made: it is tried again",
+        "A promotion that a stop cut cannot go on",
+        "Alert: somebody has to look at it",
+        "A promotion that a stop cut cannot go on",
+        "A replica cannot be opened: it is tried again later",
+        "A promotion that a stop cut cannot go on",
+        "A replica cannot be opened: it is tried again later",
+        "A promotion that a stop cut cannot go on",
+        "A replica cannot be opened: it is tried again later",
+        "Alert: somebody has to look at it",
+        "Alert: somebody has to look at it",
+        "Alert: somebody has to look at it",
+        "Alert: somebody has to look at it",
+    };
+    json_t *errors_list = json_array();
+    for(size_t i = 0; i < ARRAY_SIZE(errors); i++) {
+        json_array_append_new(errors_list, json_pack("{s:s}", "msg", errors[i]));
+    }
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
         errors_list, // errors_list,
@@ -269,11 +281,15 @@ static void cleaning(void)
  *  Some messages depend on the moment
  ***************************************************************************/
 int refused_by_promotion = 0;
+int refused_by_uuid = 0;
 
 static int capture_what_has_an_order(void *v, int priority, const char *bf, size_t len)
 {
     if(strstr(bf, "\"Replica refused\"") && strstr(bf, "\"its promotion is on\"")) {
         refused_by_promotion++;
+    }
+    if(strstr(bf, "\"Replica refused\"") && strstr(bf, "its node_uuid is too long")) {
+        refused_by_uuid++;
     }
     const char *messages[] = {
         "\"tcp data sent while the connection closes, dropped\"",

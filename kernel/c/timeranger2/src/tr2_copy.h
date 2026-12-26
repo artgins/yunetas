@@ -161,11 +161,11 @@ PUBLIC int tr2_read_list_line(
 );
 
 PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync);  // jn not owned
-PUBLIC json_t *tr2_read_json_file(const char *path);
+PUBLIC json_t *tr2_read_json_file(const char *path);        // NULL: with errno. ENOENT: it is not there, EBADMSG: it is damaged
 
 PUBLIC BOOL tr2_is_copy_id(const char *name);
 PUBLIC BOOL tr2_is_copy(const char *base, const char *name);
-PUBLIC json_t *tr2_list_copy_names(const char *base);       // the oldest first, with names that are no copy
+PUBLIC json_t *tr2_list_copy_names(const char *base);       // the oldest first, with names that are no copy. errno is 0, or why it cannot be read
 PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id);
 
 /*

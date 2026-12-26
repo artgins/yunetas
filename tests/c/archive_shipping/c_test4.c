@@ -1000,15 +1000,21 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             {
                 char kept[PATH_MAX];
                 char same[PATH_MAX + 16];
-                build_path(kept, sizeof(kept), priv->base, "kept", NULL);
-                snprintf(same, sizeof(same), "%s//kept/", priv->base);
-                hgobj keeper = create_keeper(gobj, "keeper_same", kept, same, 1);
-                check(gobj_start(keeper) < 0, "8. the two directories are one");
-                check(gobj_play(keeper) < 0, "8. and it plays");
-                gobj_stop(keeper);
-                gobj_destroy(keeper);
+                const char *names[] = {"new", "kept"};      // one is not there yet
+                for(size_t i = 0; i < ARRAY_SIZE(names); i++) {
+                    build_path(kept, sizeof(kept), priv->base, names[i], NULL);
+                    snprintf(same, sizeof(same), "%s//%s/", priv->base, names[i]);
+                    hgobj keeper_same = create_keeper(gobj, "keeper_same", i == 0? "": kept, same, 1);
+                    if(i == 0) {
+                        gobj_write_str_attr(keeper_same, "replicas_directory", kept);
+                    }
+                    check(gobj_start(keeper_same) < 0, "8. the two directories are one");
+                    check(gobj_play(keeper_same) < 0, "8. and it plays");
+                    gobj_stop(keeper_same);
+                    gobj_destroy(keeper_same);
+                }
 
-                keeper = create_keeper(gobj, "keeper_relative", "", "kept", 1);
+                hgobj keeper = create_keeper(gobj, "keeper_relative", "", "kept", 1);
                 gobj_start(keeper);
                 gobj_play(keeper);
                 comes(priv->in, "c1", begin_of("a/1500", 5), NULL);

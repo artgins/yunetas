@@ -14,6 +14,7 @@
     ```
 
     - It is off by default. The journal has no data.
+    - A store with a symbolic link in it has no journal, because the replica does not get what is behind the link.
     - `journal-info` says how it goes. A journal that cannot be written raises the alert
       `journal_failed`, and the store goes on.
     - `tr2_journal.h` of timeranger2 has the functions, for a program with no `C_TRANGER`.
@@ -38,7 +39,8 @@
     - The new alerts are `replica_behind` and `replica_promoted` of the sender, and `replica_late`, `replica_failed` and `replica_differs` of the keeper.
     - `promote-replica` of the keeper puts the replicas in the place of their stores, all the ones of a yuno together or none.
       It goes to the directories of `promoted_directories`. A stop in the middle does not leave it half done. With `dry=1` it only
-      says if they can be promoted. `delete-replica` removes a replica, or forgets its promotion.
+      says if they can be promoted. `delete-replica` removes a replica, or forgets its promotion. With the node not connected, the
+      replica can be the only good data of its store, so the command needs `force=1`.
 
         ```bash
         ycommand -c 'command-yuno id=<id> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings dry=1'
@@ -55,6 +57,8 @@
     - `list-stores` of the agent has the field `journal_directory`: so it says which stores have neither a copy nor a
       replica.
     - A replica does what the store does, also a delete by mistake. Keep the copies too.
+- **`list-stores` of the agent has the field `why_code`**: why a store has no copy, in one word for a program, for example
+  `no_directory` or `first_pending`. The text of `why` can change, and the code does not.
 
 ### Changed
 
@@ -67,8 +71,10 @@
 
 - **A yuno crashed when it destroyed a gobj with a watcher of a directory, with the trace
   `create_delete`, `fs` or `liburing`.** It is the case of a `C_FS` or a `C_TRANGER` that stops and is destroyed at
-  once. The last log of the watcher came later, and it read the name of the gobj, that was freed.
+  once. The last log of the watcher, or of its timers, came later, and it read the name of the gobj, that was freed.
   With no trace it read nothing.
+- **`archive_keeper` with two paths of one directory that was not there yet** did not see that they were the same one, and mixed the batches
+  and the copies. It makes the directories first, and then compares them.
 
 ## v7.41.0 (2026-12-26)
 

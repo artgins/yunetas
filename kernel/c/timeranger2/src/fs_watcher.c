@@ -285,6 +285,22 @@ PUBLIC int fs_start_watcher_event(
 }
 
 /***************************************************************************
+ *  The owner of a watcher that stops can be destroyed before its read and
+ *  its timers end: no log names it
+ ***************************************************************************/
+PRIVATE void forget_owner(fs_event_t *fs_event)
+{
+    fs_event->gobj = NULL;
+    fs_event->yev_event->gobj = NULL;
+    if(fs_event->yev_pad) {
+        fs_event->yev_pad->gobj = NULL;
+    }
+    if(fs_event->yev_rescan) {
+        fs_event->yev_rescan->gobj = NULL;
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC int fs_stop_watcher_event(
@@ -307,14 +323,12 @@ PUBLIC int fs_stop_watcher_event(
          *  it once the walk is over.
          */
         fs_event->stop_requested = TRUE;
-        fs_event->gobj = NULL;      // see below
-        fs_event->yev_event->gobj = NULL;
+        forget_owner(fs_event);
         return 0;
     }
     if(yev_event_is_running(fs_event->yev_event)) {
         int ret = yev_stop_event(fs_event->yev_event);
-        fs_event->gobj = NULL;      // its owner can be destroyed before the read ends: no log names it
-        fs_event->yev_event->gobj = NULL;
+        forget_owner(fs_event);
         return ret;
     } else {
         fs_destroy_watcher_event(fs_event);

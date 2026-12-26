@@ -334,7 +334,7 @@ PRIVATE tr2_ship_t comparing_failed(tr2_comparing_t *comparing, const char *msg,
         "serrno",       "%s", err? strerror(err): "",
         NULL
     );
-    snprintf(comparing->why, sizeof(comparing->why), "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
+    tr2_say_why(comparing->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return TR2_SHIP_FAILED;
 }
 
@@ -819,25 +819,89 @@ PRIVATE json_int_t row_content(int fd, json_int_t row, BOOL its_end)
 }
 
 /***************************************************************************
+ *  A .md2 that is not there now. A power cut takes the newest one of its key: the one before it
+ *  is the same in the two trees. A purge takes the oldest ones, and a key that was deleted and
+ *  is made again has other rows
+ ***************************************************************************/
+PRIVATE BOOL is_lost_file(int tree, const char *rel, const char *path_now)
+{
+    char path[PATH_MAX];
+    char before[NAME_MAX + 1] = "";
+    BOOL has_newer = FALSE;
+    snprintf(path, sizeof(path), "%s", path_now);
+    char *name = strrchr(path, '/');
+    const char *rel_name = strrchr(rel, '/');
+    if(!name || !rel_name) {
+        return FALSE;
+    }
+    *name++ = 0;
+    DIR *dir = opendir(path);
+    struct dirent *entry;
+    while(dir && (entry = readdir(dir)) != NULL) {
+        size_t len = strlen(entry->d_name);
+        if(len > 4 && strcmp(entry->d_name + len - 4, ".md2") == 0) {
+            if(strcmp(entry->d_name, name) > 0) {
+                has_newer = TRUE;
+            } else if(strcmp(entry->d_name, before) > 0) {
+                snprintf(before, sizeof(before), "%s", entry->d_name);
+            }
+        }
+    }
+    if(dir) {
+        closedir(dir);
+    }
+    if(has_newer || !before[0]) {
+        return FALSE;
+    }
+
+    char rel_before[PATH_MAX];
+    struct stat st;
+    BOOL same = FALSE;
+    snprintf(rel_before, sizeof(rel_before), "%.*s%s", (int)(rel_name + 1 - rel), rel, before);
+    if(strlen(rel_before) != (size_t)(rel_name + 1 - rel) + strlen(before) ||
+            snprintf(path, sizeof(path), "%.*s%s", (int)(strrchr(path_now, '/') + 1 - path_now), path_now, before) >=
+                (int)sizeof(path)) {
+        return FALSE;
+    }
+    int fd = tr2_open_inside(tree, rel_before, &st);
+    int fd_now = fd < 0? -1: open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd_now >= 0) {
+        same = is_same_row(fd, fd_now, 0);
+        close(fd_now);
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    return same;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC json_int_t tr2_count_undone(int tree, const char *rel, const char *path_now, json_int_t *bytes)
 {
     struct stat st;
-    struct stat st_now;
+    struct stat st_now = {0};       // with no rows, if it is not there
     json_int_t undone = 0;
     *bytes = 0;
     int fd_now = open(path_now, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd_now < 0) {
-        return (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)? 0: -1;     // its key was deleted
+        if(errno != ENOENT && errno != ENOTDIR && errno != ELOOP) {
+            return -1;
+        }
+        if(!is_lost_file(tree, rel, path_now)) {
+            return 0;
+        }
     }
     int fd = tr2_open_inside(tree, rel, &st);
-    if(fd < 0 || fstat(fd_now, &st_now) < 0) {
+    if(fd < 0 || (fd_now >= 0 && fstat(fd_now, &st_now) < 0)) {
         int err = errno;
         if(fd >= 0) {
             close(fd);
         }
-        close(fd_now);
+        if(fd_now >= 0) {
+            close(fd_now);
+        }
         errno = err;
         return -1;
     }
@@ -865,7 +929,9 @@ PUBLIC json_int_t tr2_count_undone(int tree, const char *rel, const char *path_n
         }
     }
     close(fd);
-    close(fd_now);
+    if(fd_now >= 0) {
+        close(fd_now);
+    }
     return undone;
 }
 

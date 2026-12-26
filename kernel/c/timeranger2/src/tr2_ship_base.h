@@ -67,6 +67,13 @@ PUBLIC tr2_outgoing_t *tr2_open_outgoing_base(
 
 #define REPLICA_ACK_BYTES   (256*1024)  // the keeper says what it took of a round each so many bytes
 
+/*
+ *  Write a text. One that does not fit is cut, and never inside a UTF-8 character: no json
+ *  takes that
+ */
+PUBLIC void tr2_say(char *bf, size_t size, const char *format, ...) JANSSON_ATTRS((format(printf, 3, 4)));
+#define tr2_say_why(why, ...) tr2_say(why, TR2_SHIP_WHY_SIZE, __VA_ARGS__)
+
 PUBLIC BOOL tr2_is_no_space(int err);
 
 /*

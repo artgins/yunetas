@@ -278,9 +278,9 @@ made with the journal is the store has its own test,
   nobody writes sets no timer, and all that is written in a period is one round.
 - A journal that cannot begin raises the alert `journal_failed` one time, with the cause.
   The next try ends the alert. The same with a journal that fails when it works, and the
-  appends go on.
+  appends go on. `journal-info` has the cause of the two.
 - A stop ends the last round, and the next start has another epoch. An epoch with too many
-  bytes is followed by another one.
+  bytes is followed by another one. `journal_max_bytes` is 1 MB at least.
 - A replica writes no journal. A store given by its `path` alone has one.
 
 `test_c_tranger_retention` is a `C_TRANGER` with `keep_days`, and one without it. What a

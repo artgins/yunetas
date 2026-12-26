@@ -217,7 +217,7 @@ foreach(test ${SRCS})
         # Each step of the walk does one unit of work with the test's own
         # __wrap_test_msectimer(). __wrap_write() is a disk that is full, and the
         # controls of the test drop one kind of what the store says
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=write,--wrap=tr2_journal_note_changed,--wrap=tr2_journal_note_replaced,--wrap=tr2_journal_note_renamed,--wrap=tr2_journal_note_opened,--wrap=tr2_journal_note_rewritten")
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=write,--wrap=newfile,--wrap=fsync,--wrap=tr2_journal_note_changed,--wrap=tr2_journal_note_replaced,--wrap=tr2_journal_note_renamed,--wrap=tr2_journal_note_opened,--wrap=tr2_journal_note_rewritten")
     endif()
     if(test STREQUAL "test_store_replica")
         # As in test_store_journal: slices of one unit, and the controls. The
@@ -293,6 +293,7 @@ endforeach()
 
 #   The check of the bytes of a replica, in a directory of its own
 add_test("${current_directory_name}/test_store_replica_check" test_store_replica check)
+add_test("${current_directory_name}/test_store_replica_directed" test_store_replica directed)
 
 ##############################################
 #   What the tests share, for ctest -j

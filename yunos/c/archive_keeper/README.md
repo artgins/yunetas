@@ -400,7 +400,8 @@ second. The keeper makes the same changes in a second store. It does it when it 
 }
 ```
 
-`replicas_directory` must not be the directory of the batches or of the copies.
+`replicas_directory` must not be the directory of the batches or of the copies. The keeper makes the three directories if they are not there. If two
+of them are the same one, also by another path, the keeper does not start its work.
 
 ### Where the replicas go
 
@@ -441,7 +442,7 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `node`, `node_uuid` | The node, and its uuid |
 | `name`, `origin` | The database (with its prefix, if the sender has one), and the directory of the store in its node |
 | `state` | `following`: it has the changes as they come. `base`: its files are on their way. `no-link`: its node is not connected. `failed`: see `cause`. `missing`: it is expected and it never came. `promoting` and `promoted`: see [the promotion](#archive-keeper-promotion) |
-| `behind_s` | **The seconds of writes that can be missing, at most.** 0: it has all that the store wrote |
+| `behind_s` | **The seconds of writes that can be missing, at most.** 0: it has all the changes that its node has sent. Add to it the `journal_period` of the store (1 second) and the time of the link |
 | `t` | The instant that the replica has. A store that nobody writes has an old `t`, and 0 in `behind_s` |
 | `seen_t` | When the node was last connected. Now, if it is |
 | `epoch`, `round` | The last changes that it has |
@@ -453,7 +454,7 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `check`, `checked_t` | [The check of its bytes](#archive-keeper-check-replica): `ok`, `differs`, `checking`, `waits` or empty (none yet), and when the last one ended |
 | `different_files`, `different` | What the last check found: how many files and directories, and the first 20 names |
 | `changing_files` | The files that changed each time that the last check looked at them. They have no result |
-| `undone_files`, `undone_records`, `undone_bytes`, `undone_t` | The records that the store lost in a power cut and the replica had: in how many files, how many, their size, and when. `undone_t` is 0 if it never happened |
+| `undone_files`, `undone_records`, `undone_bytes`, `undone_t` | The records that the store lost in a power cut and the replica had: in how many files, how many, their size, and when. A key that is not in the store at all does not count. `undone_t` is 0 if it never happened |
 | `promoted_path`, `promoted_t` | With `promoted`: the directory of its store, and when it went there |
 | `promotion_cause` | Why the last promotion that somebody asked for was not done |
 
@@ -473,6 +474,7 @@ has the result.
 - The keeper does this check alone, `check_days` after the last one. It checks one replica at a time.
 - If the node is not connected, the check waits for it.
 - When something is different, the keeper looks at it again after one minute. A file that somebody wrote in that minute is not a difference.
+- If the node is connected and does not answer for 30 minutes, the check ends with no result. The keeper tries it again later.
 
 **The keeper does not repair what is different, because the damaged disk can be the one of the store.** If the alert `replica_differs` comes:
 
@@ -483,6 +485,9 @@ has the result.
     ```bash
     ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-replica replica_node=node-b replica_name=tr_readings repair=1'
     ```
+
+    You cannot promote the replica between the repair and the end of its new base. If the node is not connected, the last `check-replica` counts: without `repair=1`,
+    it takes back a repair that waits.
 4. If the disk of the store is the damaged one, do not use `repair`. It puts the damaged file in the replica. The replica and
    the copies have the good one. [Promote the replica](#archive-keeper-promotion), or stop the yuno of the store and put the file back.
 
@@ -506,10 +511,12 @@ keeper to which directory each store goes:
 ```
 
 1. Stop the yuno of the stores in the first machine, or make sure that the machine is off.
-2. Ask if the replicas can be promoted. Nothing changes with `dry=1`.
-3. Promote them.
-4. Run `list-replicas` until their `state` is `promoted`.
-5. Start the yuno in this machine, and send its clients here.
+2. If the first machine is still connected, run `list-replicas` until `behind_s` is 0 and `round` does not change for some seconds. The last
+   writes of the yuno arrive one or two seconds after its stop.
+3. Ask if the replicas can be promoted. Nothing changes with `dry=1`.
+4. Promote them.
+5. Run `list-replicas` until their `state` is `promoted`.
+6. Start the yuno in this machine, and send its clients here.
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings dry=1'
@@ -520,7 +527,8 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-replicas r
 **Do not promote the replica of a yuno that goes on writing.** What it writes after that goes to no other machine, and nobody can join the
 two stores later. The answer has a `warning` when the node is connected.
 
-`replica_names` has the names with commas, or `*` for all the ones of the node that are not promoted yet. **Give all the stores of a yuno in one
+`replica_names` has the names with commas or blanks, or `*` for all the ones of the node that are not promoted yet. If a name has a blank or a
+comma in it, give it alone. **Give all the stores of a yuno in one
 command.** The records of one store name the records of another. The keeper promotes all of them, or none.
 
 The answer has one row for each name:
@@ -539,14 +547,26 @@ A replica cannot be promoted in these cases:
 - It is not whole: its first base did not end, or it is damaged.
 - The configuration has no directory for it.
 - There is something in that directory, or it is on another filesystem than `replicas_directory`.
+- That directory is inside `replicas_directory`, or inside another store.
 - The SDK of the keeper is older than the `min_read_version` of the store.
 
 The answer says that the promotion begins, not that it ended. First the keeper puts in the tree what the log has. In that time the `state` is
-`promoting`, and the keeper takes nothing more from the node. If something fails, nothing changes: each replica goes on as
+`promoting`, and the keeper takes nothing more from the node. If something fails, the keeper puts back what it moved. Then each replica goes on as
 before, `promotion_cause` has the cause, and the log has an ERROR.
 
 A stop of the keeper or a power cut in the middle leaves no store between two places. If it comes before the first rename, nothing changed, and
 you must ask again. If it comes later, the keeper ends the promotion when it starts.
+
+If the disk fails so badly that the keeper cannot put a store back, the promotion stays in the middle. The `state` of the replicas of that node
+is `failed`, and `cause` says that the promotion cannot go on. Read the ERROR in the log, and correct the cause. The keeper tries it again by itself, every 10
+minutes at most, and ends the promotion. Do not start the yuno before their `state` is `promoted`.
+
+If the ERROR says that the list of the renames is damaged, the keeper cannot end the promotion alone. The list is
+`<replicas_directory>/<node>/.promotion.json`. Look where each store of the promotion is:
+
+- If no store moved, remove the list. The replicas go on as before.
+- If all the stores are in their `promoted_directories`, rename `promoted.new` to `promoted.json` in the directory of each replica, and then remove the list.
+- If only some of them moved, move the other ones too, and then do the same.
 
 From then on the keeper refuses the changes of the first machine for that store. If the first machine starts again, its sender raises the alert
 `replica_promoted`.
@@ -564,8 +584,10 @@ The first store can have writes that never went out. **The promoted store is the
 3. If nothing of the old store is missing in the good one, you can save most of the first base. Before the sender starts, move the old store to
    `<replicas_directory>/<node>/<name>/tree-1/store` in the first machine. The keeper asks only for the files that are different.
    **It removes what the good store does not have.**
-4. When `behind_s` is 0, stop the yuno of the second machine, and promote the replica in the first one. Nothing is lost then.
-5. In the keeper of the second machine, run `delete-replica` for each store. It forgets the first promotion, and takes the replicas of the
+4. When `behind_s` is 0, stop the yuno of the second machine. Wait until `behind_s` is 0 again and `round` does not change for some seconds. Then
+   promote the replica in the first machine. Nothing is lost.
+5. In the second machine, move the store of the first promotion to a directory with the date. If it stays in its place, the next promotion there is refused.
+6. In the keeper of the second machine, run `delete-replica` for each store. It forgets the first promotion, and takes the replicas of the
    first machine again.
 
 ### `delete-replica`
@@ -577,11 +599,14 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-replica 
 It removes a replica. If its node is connected and still sends it, the replica begins again with a base. If the replica was promoted,
 the command forgets the promotion, and the store that was promoted stays. It does not delete a replica in the middle of its promotion.
 
+**If the node is not connected, the replica can be the only good data of its store.** The command refuses it then, and says so. To
+delete it, add `force=1`.
+
 ### The alerts of the replicas
 
 | `why` | `id` | The alert |
 |---|---|---|
-| `replica_late` | `<node>/<name>` | `behind_s` is more than the seconds of `expected_replicas`, or the replica never came. If the machine of the node dies, only the keeper can say it |
+| `replica_late` | `<node>/<name>` | `behind_s` is more than the seconds of `expected_replicas`, or the replica never came. If the machine of the node dies, only the keeper can say it. With no link, the time counts from the last moment that the node was connected, by the clock of the keeper |
 | `replica_failed` | `<node>/<name>` | The replica is not good for 5 minutes: its disk cannot be written, or a new base did not repair it. The text has the cause |
 | `replica_differs` | `<node>/<name>` | The last [check](#archive-keeper-check-replica) found files that are not as the ones of the store. It is over when another check finds nothing |
 

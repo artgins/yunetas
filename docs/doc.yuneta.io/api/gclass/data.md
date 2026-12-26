@@ -596,7 +596,7 @@ name, give each one a `journal_directory`: the second one is refused.
 
 The changes go in rounds. The first write after a round starts a timer of `journal_period`
 milliseconds, 100 at least, and the round ends with it. A store that nobody writes has no timer. When
-the rounds take more than `journal_max_bytes`, the journal begins again with a new list of the files.
+the rounds take more than `journal_max_bytes`, 1 MB at least, the journal begins again with a new list of the files.
 
 The store of a treedb takes them from `global`, with the name of its service:
 
@@ -617,7 +617,10 @@ command-yuno id=<id> service=<tranger> command=journal-info
 `base_round` is `-1` until the list of the files is whole. A journal that cannot be written, for example with
 a full disk, raises the [alert](#c_yuno_alerts) `journal_failed`. The store goes on, and
 tries to begin another journal each 10 minutes. `last_failure` of `journal-info` has the report
-of the one that failed.
+of the one that failed, also when it did not begin.
+
+A store with a symbolic link has the same alert, and no journal. The store works with the link, but a
+second store does not get what is behind it. Put the real file or directory in the store.
 
 The cost is one open and one close more for each file and round. A store with 1000 files that change
 in each second pays 2 or 3 milliseconds for each round. With 10,000 files it pays 30 to 45, so give that

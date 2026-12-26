@@ -354,6 +354,7 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #define JOURNAL_REST_MS         5
 #define JOURNAL_RETRY_MS        (10*60*1000)    /* after a journal that failed */
 #define JOURNAL_PERIOD_MIN_MS   100
+#define JOURNAL_MIN_BYTES       (1024*1024)     /* with less, each round would list all the files again */
 
 /*
  *  The cost of a peer's rkey regex (match_topic_keys())
@@ -881,7 +882,7 @@ SDATA (DTP_STRING,      "copy_directory",   SDF_RD,             "",             
 SDATA (DTP_INTEGER,     "copies_kept",      SDF_RD,             "1",            "The copies of the store left when a new one is whole, the oldest ones are removed. 0: all of them stay"),
 SDATA (DTP_STRING,      "journal_directory",SDF_RD,             "",             "Where the store writes its journal, <journal_directory>/<database>: which files changed, in rounds, for archive_sender to keep a replica of the store in another machine. An absolute path that exists, neither inside the store nor holding it. Two stores with a database of the same name need two of them. Empty (the default): no journal. Configuration, never a parameter of a command"),
 SDATA (DTP_INTEGER,     "journal_period",   SDF_RD,             "1000",         "Milliseconds from the first write after a round of the journal to the end of the next round, 100 at least. What the replica can lose if the machine dies is this time and the one of the network"),
-SDATA (DTP_INTEGER,     "journal_max_bytes",SDF_RD,             "268435456",    "The size of the rounds of the journal: with more, it begins again with a new list of the files, and the one of before is removed at the next time. So the journal takes two times this in the disk, at most"),
+SDATA (DTP_INTEGER,     "journal_max_bytes",SDF_RD,             "268435456",    "The size of the rounds of the journal, 1048576 at least: with more, it begins again with a new list of the files, and the one of before is removed at the next time. So the journal takes two times this in the disk, at most"),
 SDATA (DTP_STRING,      "copy_at",          SDF_RD,             "",             "Make a copy of the store each day at this local time, \"HH:MM\". One that was missed because the yuno did not run is made after its start. Empty (the default): only copy-store makes them. A copy that fails raises the alert store_copy_failed, and is tried again in an hour"),
 SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
@@ -3381,12 +3382,14 @@ PRIVATE void open_journal(hgobj gobj)
     priv->journal = tranger2_open_journal(
         priv->tranger,
         gobj_read_str_attr(gobj, "journal_directory"),
-        gobj_read_integer_attr(gobj, "journal_max_bytes"),
+        MAX(gobj_read_integer_attr(gobj, "journal_max_bytes"), JOURNAL_MIN_BYTES),
         store_changed,
         gobj
     );
     if(!priv->journal) {
-        journal_not_made(gobj, gobj_log_last_message());    // Error already logged
+        JSON_DECREF(priv->journal_failure)
+        priv->journal_failure = json_pack("{s:b, s:s}", "failed", 1, "comment", gobj_log_last_message());
+        journal_not_made(gobj, kw_get_str(gobj, priv->journal_failure, "comment", "", KW_REQUIRED)); // Error already logged
         return;
     }
     start_journal_timer(gobj, JOURNAL_REST_MS);

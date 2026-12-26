@@ -266,21 +266,20 @@ struct tr2_check_s {
 
 
 /***************************************************************************
- *  A cause, whole or cut: never inside a UTF-8 character, a json does not take it
+ *  See tr2_ship_base.h
  ***************************************************************************/
-PRIVATE void say_why(char *why, const char *format, ...) JANSSON_ATTRS((format(printf, 2, 3)));
-PRIVATE void say_why(char *why, const char *format, ...)    // TR2_SHIP_WHY_SIZE
+PUBLIC void tr2_say(char *bf, size_t size, const char *format, ...)
 {
     va_list ap;
     va_start(ap, format);
-    int len = vsnprintf(why, TR2_SHIP_WHY_SIZE, format, ap);
+    int len = vsnprintf(bf, size, format, ap);
     va_end(ap);
-    if(len >= TR2_SHIP_WHY_SIZE) {
-        len = TR2_SHIP_WHY_SIZE - 1;
-        while(len > 0 && ((unsigned char)why[len - 1] & 0xC0) == 0x80) {
+    if(len >= (int)size) {
+        len = (int)size - 1;
+        while(len > 0 && ((unsigned char)bf[len - 1] & 0xC0) == 0x80) {
             len--;
         }
-        why[len > 0? len - 1: 0] = 0;
+        bf[len > 0? len - 1: 0] = 0;
     }
 }
 
@@ -413,7 +412,7 @@ PRIVATE tr2_ship_t outgoing_failed(tr2_outgoing_t *out, const char *msg, const c
             lstat(manifest_path, &st) < 0 && errno == ENOENT) {
         return TR2_SHIP_GONE;
     }
-    say_why(out->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
+    tr2_say_why(out->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return TR2_SHIP_FAILED;
 }
 
@@ -422,7 +421,7 @@ PRIVATE tr2_ship_t outgoing_failed(tr2_outgoing_t *out, const char *msg, const c
  ***************************************************************************/
 PRIVATE tr2_ship_t outgoing_changed(tr2_outgoing_t *out)
 {
-    say_why(out->why, "%s", out->rel);
+    tr2_say_why(out->why, "%s", out->rel);
     return TR2_SHIP_CHANGED;
 }
 
@@ -756,7 +755,7 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
             if(out->line_no == line) {
                 size_t len = strlen(name);
                 if(name[len - 1] == '/' || len >= sizeof(out->rel) || !tr2_path_is_inside(name)) {
-                    say_why(out->why, "the keeper asks for a line that is not a file: %lld", (long long)line);
+                    tr2_say_why(out->why, "the keeper asks for a line that is not a file: %lld", (long long)line);
                     JSON_DECREF(jn_line)
                     return TR2_SHIP_FAILED;
                 }
@@ -784,7 +783,7 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
                 return TR2_SHIP_IDLE;
             case TR2_FILE_FAILED:
             default:
-                say_why(out->why, "a file of the store cannot be read: '%s'", out->rel);
+                tr2_say_why(out->why, "a file of the store cannot be read: '%s'", out->rel);
                 return TR2_SHIP_FAILED;     // Error already logged
         }
         out->offset = 0;
@@ -853,7 +852,7 @@ PUBLIC tr2_ship_t tr2_outgoing_read(
                 case TR2_FILE_OPEN:
                 case TR2_FILE_FAILED:
                 default:
-                    say_why(out->why, "a file of the store was cut, and it cannot be known when: '%s'", out->rel);
+                    tr2_say_why(out->why, "a file of the store was cut, and it cannot be known when: '%s'", out->rel);
                     return TR2_SHIP_FAILED;     // Error already logged
             }
         }
@@ -967,7 +966,7 @@ PRIVATE tr2_ship_t arriving_failed(tr2_arriving_t *arriving, const char *msg, co
     arriving->state = ARRIVE_FAILED;
     arriving->own_fault = own_fault;
     arriving->no_space = tr2_is_no_space(err);
-    say_why(arriving->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
+    tr2_say_why(arriving->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return TR2_SHIP_FAILED;
 }
 
@@ -1102,16 +1101,16 @@ PUBLIC int tr2_own_kept_directory(const char *base, const char *directory, char 
     *own_fault = TRUE;
     if(!is_directory(base) && mkrdir(base, KEPT_MODE_DIR) < 0) {
         *no_space = tr2_is_no_space(errno);
-        say_why(why, "the directory of its copies cannot be made: '%s'", base);
+        tr2_say_why(why, "the directory of its copies cannot be made: '%s'", base);
         return -1;
     }
     if(tr2_join_path(path, sizeof(path), base, COPY_OWNER) < 0) {
-        say_why(why, "the path of its copies is too long");
+        tr2_say_why(why, "the path of its copies is too long");
         return -1;
     }
     int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     if(fd < 0 && errno != ENOENT) {
-        say_why(why, "the file that says of which store are its copies cannot be read, '%s': %s", path, strerror(errno));
+        tr2_say_why(why, "the file that says of which store are its copies cannot be read, '%s': %s", path, strerror(errno));
         return -1;
     }
     json_t *jn_owner = fd >= 0? json_loadfd(fd, 0, NULL): NULL;
@@ -1123,7 +1122,7 @@ PUBLIC int tr2_own_kept_directory(const char *base, const char *directory, char 
     if(owner) {
         if(strcmp(owner, directory) != 0) {
             *own_fault = FALSE;
-            say_why(why, "its copies are of another directory of that node, '%s': "
+            tr2_say_why(why, "its copies are of another directory of that node, '%s': "
                 "give them different names, or if it was moved delete '%s'", owner, path);
             ret = -1;
         }
@@ -1135,7 +1134,7 @@ PUBLIC int tr2_own_kept_directory(const char *base, const char *directory, char 
     unlink(path);   // damaged, or not there
     if(tr2_write_json_file(path, jn_owner, KEPT_MODE_FILE, TRUE) < 0) {
         *no_space = tr2_is_no_space(errno);
-        say_why(why, "the directory of its copies cannot be written: %s", strerror(errno));
+        tr2_say_why(why, "the directory of its copies cannot be written: %s", strerror(errno));
         ret = -1;
     }
     JSON_DECREF(jn_owner)
@@ -1390,31 +1389,31 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     char name[NAME_MAX + 1];
     const char *slash = copy? strrchr(copy, '/'): NULL;
     if(!slash || (size_t)(slash - copy) >= sizeof(name)) {
-        say_why(why, "its name is not <name>/<copy_id>");
+        tr2_say_why(why, "its name is not <name>/<copy_id>");
         return NULL;
     }
     snprintf(name, sizeof(name), "%.*s", (int)(slash - copy), copy);
     const char *copy_id = slash + 1;
     if(!tr2_is_plain_name(name) || !tr2_is_copy_id(copy_id)) {
-        say_why(why, "its name is not <name>/<copy_id>");
+        tr2_say_why(why, "its name is not <name>/<copy_id>");
         return NULL;
     }
     if(node_uuid && strlen(node_uuid) >= sizeof(((tr2_arriving_t *)0)->node_uuid)) {
-        say_why(why, "its node_uuid is too long");
+        tr2_say_why(why, "its node_uuid is too long");
         return NULL;
     }
     if(!tr2_is_sha256(list_sha256) || !json_is_integer(jn_list_size) || json_integer_value(jn_list_size) < 0) {
-        say_why(why, "its list has no size, or no sha256");
+        tr2_say_why(why, "its list has no size, or no sha256");
         return NULL;
     }
     if(!cfg->is_replica && atoll(copy_id) > (long long)time_in_seconds() + TR2_CLOCKS_APART_S) {
         // It would be the newest one, and never late, until that time comes
-        say_why(why, "its time, %s, has not come here: look at the clocks of the two machines", copy_id);
+        tr2_say_why(why, "its time, %s, has not come here: look at the clocks of the two machines", copy_id);
         return NULL;
     }
     json_t *jn_manifest = tr2_take_manifest(json_object_get(jn_begin, "manifest"), copy_id);
     if(!jn_manifest) {
-        say_why(why, "its manifest is not the one of a copy");
+        tr2_say_why(why, "its manifest is not the one of a copy");
         return NULL;
     }
 
@@ -1422,7 +1421,7 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     if(!arriving) {
         JSON_DECREF(jn_manifest)
         *own_fault = TRUE;
-        say_why(why, "no memory");
+        tr2_say_why(why, "no memory");
         return NULL;
     }
     arriving->gobj = gobj;
@@ -1447,15 +1446,15 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     snprintf(part, sizeof(part), PART_PREFIX "%s", copy_id);
     *own_fault = TRUE;
     if(!arriving->line || !arriving->bf || !arriving->olds || !arriving->wants || !arriving->to_mark || !arriving->dirs) {
-        say_why(why, "no memory");
+        tr2_say_why(why, "no memory");
     } else if(tr2_join_path(arriving->base, sizeof(arriving->base), node_directory, name) < 0 ||
             tr2_join_path(arriving->part, sizeof(arriving->part), arriving->base, part) < 0 ||
             tr2_join_path(arriving->tree, sizeof(arriving->tree), arriving->part, COPY_TREE) < 0) {
-        say_why(why, "the path of its copies is too long");
+        tr2_say_why(why, "the path of its copies is too long");
     } else if(cfg->max_sources > 0 && !is_directory(arriving->base) &&
             tr2_count_sources(node_directory) >= cfg->max_sources) {
         *own_fault = FALSE;
-        say_why(why, "its node has copies of %d stores and directories here, and no more are taken", cfg->max_sources);
+        tr2_say_why(why, "its node has copies of %d stores and directories here, and no more are taken", cfg->max_sources);
     } else if(tr2_own_kept_directory(arriving->base,
             json_string_value(json_object_get(jn_manifest, "directory")), why, own_fault, no_space) == 0) {
         if(tr2_is_copy(arriving->base, copy_id)) {
@@ -1468,12 +1467,12 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
             tr2_is_copy(arriving->base, newest))? TRUE: FALSE;
         if(older) {
             *own_fault = FALSE;
-            say_why(why, "there is a newer copy of it here, %s", newest);
+            tr2_say_why(why, "there is a newer copy of it here, %s", newest);
         }
         BOOL many = cfg->is_replica? FALSE: arrived_too_many(arriving->base, jn_names);
         if(!older && many) {
             *own_fault = FALSE;
-            say_why(why, "%d copies of it arrived in the last day, and no more are taken", MAX_COPIES_A_DAY);
+            tr2_say_why(why, "%d copies of it arrived in the last day, and no more are taken", MAX_COPIES_A_DAY);
         }
         JSON_DECREF(jn_names)
         if(!older && !many) {
@@ -1492,7 +1491,7 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
                 }
             }
             *no_space = tr2_is_no_space(errno);
-            say_why(why, "its directory cannot be made: '%s': %s", arriving->part, strerror(errno));
+            tr2_say_why(why, "its directory cannot be made: '%s': %s", arriving->part, strerror(errno));
         }
     }
     tr2_close_arriving(arriving);
@@ -1746,7 +1745,7 @@ PRIVATE int look_at_room(tr2_arriving_t *arriving, json_int_t bytes, json_int_t 
 PRIVATE void no_room(tr2_arriving_t *arriving, json_int_t bytes)
 {
     arriving_failed(arriving, "no room in the disk of the copies", arriving->base, ENOSPC);
-    say_why(arriving->why,
+    tr2_say_why(arriving->why,
         "no room in the disk of the copies: %lld bytes are to come, and %d%% of it and of its inodes has to stay free",
         (long long)bytes, arriving->cfg.min_free_percent
     );

@@ -136,11 +136,12 @@ int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
 
 **Returns**
 
-1: it ended one. 0: there was none. -1: there is one, and it cannot end (logged). Then no replica of that node must be opened.
+1: it ended one. 0: there was none. -1: there is one, and it cannot end (logged). Then open no replica of that node, and call the function
+again later.
 
 **Notes**
 
-Call it at the start, before the replicas of the node are opened.
+Call it each time before you open a replica of the node, and not only at the start of your program.
 
 **Example**
 
@@ -148,6 +149,38 @@ Call it at the start, before the replicas of the node are opened.
 if(tr2_go_on_with_promotion(gobj, "/yuneta/store/replicas/node-b") < 0) {
     return -1;  // Error already logged
 }
+```
+
+---
+
+(tr2_is_good_promoted_path)=
+## `tr2_is_good_promoted_path()`
+
+Says if a text is a path where the store of a replica can go. It looks only at the text, and not at the disk.
+
+```C
+BOOL tr2_is_good_promoted_path(const char *path);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `path` | `const char *` | The path. `NULL` is not good. |
+
+**Returns**
+
+`TRUE`: it is absolute, it has no `/` at its end, no `//`, and no name that begins with a `.`.
+
+**Notes**
+
+Use it with the paths of a configuration, to say at the start what is wrong. [`tr2_look_at_promotion()`](#tr2_look_at_promotion) looks at the disk.
+
+**Example**
+
+```C
+tr2_is_good_promoted_path("/yuneta/store/myapp/treedb_myapp");      // TRUE
+tr2_is_good_promoted_path("/yuneta/store/../treedb_myapp");         // FALSE
 ```
 
 ---
@@ -176,8 +209,12 @@ How many of them cannot be promoted. 0: all of them can.
 
 One that has a `cause` already is not looked at, and counts as one that cannot.
 
-A replica cannot be promoted when it has no `promoted_path`, when there is something there, when it is on another filesystem, or when its
-store needs a newer SDK.
+A replica cannot be promoted in these cases:
+
+- It has no `promoted_path`, or the path is not good.
+- There is something there, or it cannot be made.
+- It is on another filesystem, inside the directory of the replicas, or inside another store.
+- Its store needs a newer SDK.
 
 **Example**
 
@@ -205,6 +242,8 @@ typedef struct {
     json_int_t window;              // of the files of a base: bytes asked for and not received
     json_int_t checkpoint_ms;       // the rounds of this time wait in the log, and then go to the tree
     json_int_t checkpoint_bytes;    // or when they are these bytes
+    json_int_t check_again_ms;      // of a check: a path that is different is looked at again after them
+    json_int_t check_answer_ms;     // of a check: with no answer of its node in them, it ends with a cause. 0: 30 minutes
     tr2_ship_wake_t wake;           // the disk has something: call tr2_replica_keeper_step()
     void *user_data;
 } tr2_replica_keeper_cfg_t;
@@ -240,7 +279,8 @@ It makes no directory until the node sends its first frame. After the open, call
 [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step): the rounds that wait in the log go to the tree with no link.
 
 A tree with no `replica.json` is good too. Its files are compared with the ones of the store, and
-only the different ones are asked for.
+only the different ones are asked for. If `replica.json` is there and cannot be read, for example in a disk with errors, the function returns `NULL`. Open the replica
+again later.
 
 **Example**
 
@@ -333,7 +373,11 @@ int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_repl
 
 **Returns**
 
-0, or -1 if nothing changed (logged), with `why`.
+0, or -1 (logged), with `why`. With -1 there are two cases:
+
+- Nothing changed: the replicas are the ones of before.
+- A rename failed, and another one did not go back. Then `why` begins with *"it is cut in the middle, and it goes on by itself"*, and the
+  next [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion) ends it. It returns -1 until then, so nobody opens a replica that is in the middle.
 
 **Notes**
 
@@ -350,7 +394,7 @@ The files that are left of a promoted replica go with [`tr2_open_removal(gobj, n
 ```C
 char why[TR2_SHIP_WHY_SIZE];
 if(tr2_promote_replicas(gobj, "/yuneta/store/replicas/node-b", jn_replicas, why) < 0) {
-    // Error already logged: open the keepers again, the replicas are the ones of before
+    // Error already logged: open the keepers again, after tr2_go_on_with_promotion()
 }
 ```
 
@@ -422,7 +466,8 @@ int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair);
 **Notes**
 
 The work is done in the next calls to [`tr2_replica_keeper_step()`](#tr2_replica_keeper_step), after the work of the
-rounds. Without a link the check waits, and it goes on with the next one. A new base ends it, with no result.
+rounds. Without a link the check waits, and it goes on with the next one. A new base ends it, with no result. A node that is connected and does not
+answer in `check_answer_ms` ends it too, with `cause` in [`tr2_replica_keeper_checked()`](#tr2_replica_keeper_checked).
 
 A path that is different is looked at again after `check_again_ms` of the configuration. Something that is different two times has a WARNING,
 for the first 20 of them.

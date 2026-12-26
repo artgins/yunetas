@@ -5834,6 +5834,8 @@ PRIVATE int create_file(
                     "serrno",       "%s", strerror(errno),
                     NULL
                 );
+            } else {
+                tr2_touch_path(tranger, path_key);  // the file can fail
             }
             tr2_touch_parent(tranger, path_key);
         } else {
@@ -10519,6 +10521,7 @@ PRIVATE int rewrite_md_to_file(
     big_endian.__size__ = htonll(md_record->__size__);
 
     md_write_gen++;
+    note_rewritten(tranger, topic, key, get_time_t(md_record), FALSE, offset_, sizeof(md2_record_t));
     ssize_t ln = write( // write md
         md2_fd,
         &big_endian,
@@ -10548,7 +10551,6 @@ PRIVATE int rewrite_md_to_file(
         );
         return -1;
     }
-    note_rewritten(tranger, topic, key, get_time_t(md_record), FALSE, offset_, sizeof(md2_record_t));
 
     /*
      *  Update cache
@@ -19849,7 +19851,11 @@ PRIVATE off_t size_of_rows_with_content(
         return with_content;
     }
 
-    if(truncate(md2_path, with_content) < 0 || fsync(fd) < 0) {
+    BOOL is_cut = truncate(md2_path, with_content) == 0? TRUE: FALSE;
+    if(is_cut) {
+        tr2_note_changed(md2_path);
+    }
+    if(!is_cut || fsync(fd) < 0) {
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -19866,7 +19872,6 @@ PRIVATE off_t size_of_rows_with_content(
         );
         return -1;
     }
-    tr2_note_changed(md2_path);
     gobj_log_error(gobj, 0,
         "function",         "%s", __FUNCTION__,
         "msgset",           "%s", MSGSET_TRANGER,

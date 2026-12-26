@@ -22,6 +22,11 @@
  *          6. A list of renames that a stop left: one that is damaged, and one that is
  *             good.
  *
+ *          In 3 the second rename fails, and the way back of the first one too: the
+ *          promotion goes on by itself. In 5 the mark of a promoted replica cannot be
+ *          made: it takes no rounds until it is. A replica with a blank in its
+ *          name, and the clock of a node that is an hour ahead, are here too.
+ *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
  *          Copyright (c) 2026, ArtGins.
@@ -29,6 +34,7 @@
  ***********************************************************************/
 #include <string.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include "c_test6.h"
@@ -55,6 +61,40 @@ time_t __wrap_time_in_seconds(void);
 time_t __wrap_time_in_seconds(void)
 {
     return __real_time_in_seconds() + clock_ahead;
+}
+
+/***************************************************************************
+ *  The renames of a promotion (--wrap)
+ ***************************************************************************/
+PRIVATE const char *rename_to_fails = NULL;     // the end of its new name, one time
+PRIVATE const char *rename_from_fails = NULL;   // the end of its old name, one time
+PRIVATE const char *no_rename_to = NULL;        // each time: no room
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to);
+
+PRIVATE BOOL ends_with(const char *path, const char *end)
+{
+    size_t len = end? strlen(end): 0;
+    return (len > 0 && strlen(path) >= len && strcmp(path + strlen(path) - len, end) == 0)? TRUE: FALSE;
+}
+
+int __wrap_rename(const char *from, const char *to)
+{
+    if(ends_with(to, no_rename_to)) {
+        errno = ENOSPC;
+        return -1;
+    }
+    if(ends_with(to, rename_to_fails)) {
+        rename_to_fails = NULL;
+        errno = EIO;
+        return -1;
+    }
+    if(ends_with(from, rename_from_fails)) {
+        rename_from_fails = NULL;
+        errno = EIO;
+        return -1;
+    }
+    return __real_rename(from, to);
 }
 
 /***************************************************************************
@@ -101,6 +141,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t bytes_before;
     json_int_t round_before;
     json_t *kw_begin;               // the last replica-begin of the first db1, as the keeper received it
+    int bases_again;                // of the first node, when its promotion is forgotten
 } PRIVATE_DATA;
 
 
@@ -388,6 +429,41 @@ PRIVATE BOOL are_promoted(hgobj gobj, const char *node)
 }
 
 /***************************************************************************
+ *  delete-replica with no force. Return its result
+ ***************************************************************************/
+PRIVATE int delete_replica(hgobj gobj, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int result = -99;
+    json_t *jn_data = command(priv->keeper, "delete-replica",
+        json_pack("{s:s, s:s}", "replica_node", FIRST_NODE, "replica_name", name), &result);
+    JSON_DECREF(jn_data)
+    return result;
+}
+
+/***************************************************************************
+ *  The last begin of db1, with a node_uuid that is too long
+ ***************************************************************************/
+PRIVATE void begin_with_long_uuid(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char uuid[2*NAME_MAX];
+    memset(uuid, 'u', sizeof(uuid) - 1);
+    uuid[sizeof(uuid) - 1] = 0;
+    gbuffer_t *gbuf = (gbuffer_t *)(size_t)kw_get_int(gobj, priv->kw_begin, "gbuffer", 0, KW_REQUIRED);
+    const char *p = gbuffer_cur_rd_pointer(gbuf);
+    json_t *jn_frame = json_loadb(p, strnlen(p, gbuffer_leftbytes(gbuf)), 0, 0);
+    json_object_set_new(jn_frame, "node_uuid", json_string(uuid));
+    json_t *kw = kw_duplicate(gobj, priv->kw_begin);
+    gbuffer_t *gbuf_old = (gbuffer_t *)(size_t)kw_get_int(gobj, kw, "gbuffer", 0, KW_REQUIRED|KW_EXTRACT);
+    GBUFFER_DECREF(gbuf_old)
+    json_object_set_new(kw, "gbuffer", json_integer((json_int_t)(size_t)json2gbuf(NULL, jn_frame, JSON_COMPACT)));
+    gobj_send_event(priv->keeper, EV_ON_MESSAGE, kw, gobj);
+}
+
+/***************************************************************************
  *  The times of the two sides are looked at now
  ***************************************************************************/
 PRIVATE void time_goes(hgobj gobj, int seconds)
@@ -575,6 +651,11 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     size_t len = gbuffer_leftbytes(gbuf);
     const char *nul = memchr(p, 0, len);
     json_t *jn_frame = json_loadb(p, nul? (size_t)(nul - p): len, 0, 0);
+    if(priv->step == 11 && strcmp(kw_get_str(gobj, jn_frame, "cmd", "", 0), "replica-base") == 0) {
+        check(!has_alert("replica_promoted", kw_get_str(gobj, jn_frame, "replica", "", 0)),
+            "5. the alert is over when the keeper takes it again");
+        priv->bases_again++;
+    }
     if(strcmp(kw_get_str(gobj, jn_frame, "cmd", "", 0), "replica-begin") == 0 &&
             strcmp(kw_get_str(gobj, jn_frame, "replica", "", 0), "db1") == 0) {
         KW_DECREF(priv->kw_begin)
@@ -649,6 +730,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             promote_only(gobj, FIRST_NODE, "db1,db2", FALSE, -1, "1. its directory is there");
             in_base(gobj, "rmdir second/db2");
             check(row_says(kept_row(gobj, FIRST_NODE, "db1"), "state", "following"), "1. nothing changed");
+            begin_with_long_uuid(gobj);
+            check(refused_by_uuid == 1, "1. a node_uuid that is too long");
 
             promote_only(gobj, FIRST_NODE, "db1,db2,db1", FALSE, 0, "1. it begins");
             in_base(gobj, "mkdir second/db2");
@@ -683,7 +766,18 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             promote_only(gobj, FIRST_NODE, "db1,db2", FALSE, 0, "2. it begins");
             gobj_write_integer_attr(priv->replica_keeper, "checkpoint_ms", 600*1000);
             gobj_pause(priv->keeper);
+            check(in_base(gobj, "cp -r kept/test_node/db3 'kept/test_node/db 4'"), "2. a replica with a blank in its name");
             gobj_play(priv->keeper);
+            jn_rows = promote(gobj, FIRST_NODE, "db 4", TRUE, -1, "2. a name with a blank");
+            check(json_array_size(jn_rows) == 1, "2. it is one name");
+            jn_row = row_of(jn_rows, "name", "db 4", "cause", "the configuration does not say to which directory it goes: 'db 4'");
+            check(jn_row? TRUE: FALSE, "2. its row");
+            JSON_DECREF(jn_row)
+            check(delete_replica(gobj, "db 4") == -1 && in_base(gobj, "test -d 'kept/test_node/db 4'"),
+                "2. one with no link is not deleted");
+            command_ok(priv->keeper, "delete-replica",
+                json_pack("{s:s, s:s, s:b}", "replica_node", FIRST_NODE, "replica_name", "db 4", "force", 1));
+            check(in_base(gobj, "test ! -e 'kept/test_node/db 4'"), "2. and it is, with force");
             next_step(gobj);
             break;
 
@@ -712,6 +806,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             check(!all_even(gobj, 0), "3. the last records are in the log");
             gobj_write_integer_attr(priv->replica_keeper, "checkpoint_ms", 200);
+            rename_to_fails = "/second/db1";
+            rename_from_fails = "/second/db2";
             promote_only(gobj, FIRST_NODE, "db2 db1", FALSE, 0, "3. it begins");
             next_step(gobj);
             break;
@@ -720,6 +816,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(!are_promoted(gobj, FIRST_NODE) || !has_alert("replica_promoted", "db1") || !has_alert("replica_promoted", "db2")) {
                 break;
             }
+            check(!rename_to_fails && !rename_from_fails, "3. it was cut in the middle, and it went on");
+            check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "promotion_cause", ""), "3. no cause is left");
             check(in_base(gobj, "diff -r first/db1 second/db1 && diff -r first/db2 second/db2"), "3. the stores");
             check(row_says(sent_row(priv->sender, "db1"), "state", "promoted"), "3. the row of the sender");
             check(!has_alert("replica_promoted", "db3"), "3. the alert of another one");
@@ -808,11 +906,25 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     !is_even(gobj, priv->sender_back, SECOND_NODE, "db2", "second/db2")) {
                 break;
             }
+            no_rename_to = "/second_node/db1/promoted.json";
             promote_only(gobj, SECOND_NODE, "*", FALSE, 0, "5. the way back");
             next_step(gobj);
             break;
 
         case 10:
+            if(no_rename_to) {
+                if(row_says(kept_row(gobj, SECOND_NODE, "db1"), "state", "promoting")) {
+                    break;
+                }
+                check(row_says(kept_row(gobj, SECOND_NODE, "db1"), "state", "failed") &&
+                    row_says(kept_row(gobj, SECOND_NODE, "db1"), "cause",
+                        "a stop cut the promotion of replicas of its node, and it cannot go on: see the log"),
+                    "5. with no mark it is not a replica");
+                check(in_base(gobj, "test -d first/db1 && test ! -e kept/second_node/db1/tree-1/store"), "5. its store is in its place");
+                no_rename_to = NULL;
+                gobj_pause(priv->keeper);
+                gobj_play(priv->keeper);
+            }
             if(!are_promoted(gobj, SECOND_NODE)) {
                 break;
             }
@@ -825,6 +937,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 add_records(gobj, priv->stores[i], 5);
             }
             check(in_base(gobj, "test -d second/db1 && test ! -e kept/test_node/db1"), "5. a promotion is forgotten");
+            clock_ahead -= 3600;    // the clock of the node is an hour ahead of this one
             gobj_play(priv->sender);
             next_step(gobj);
             break;
@@ -834,6 +947,27 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             }
             check(!has_alert("replica_promoted", "db1") && !has_alert("replica_promoted", "db2"), "5. the alerts are over");
+            check(priv->bases_again >= 2, "5. with another base");
+            check(!has_alert("replica_late", "test_node/db1"), "5. it is not late");
+            gobj_pause(priv->sender);
+            next_step(gobj);
+            break;
+
+        case 12:
+            if(!row_says(kept_row(gobj, FIRST_NODE, "db1"), "state", "no-link")) {
+                break;
+            }
+            time_goes(gobj, 700);
+            check(has_alert("replica_late", "test_node/db1"), "5. it is late, and the clock of its node does not hide it");
+            check(delete_replica(gobj, "db1") == -1, "5. a node that is not connected");
+            gobj_play(priv->sender);
+            next_step(gobj);
+            break;
+
+        case 13:
+            if(!all_even(gobj, 0) || has_alert("replica_late", "test_node/db1")) {
+                break;
+            }
             command_ok(priv->keeper, "delete-replica", json_pack("{s:s, s:s}", "replica_node", FIRST_NODE, "replica_name", "db3"));
             jn_row = kept_row(gobj, FIRST_NODE, "db3");
             check(jn_row? FALSE: TRUE, "5. it is not in the list");
@@ -841,7 +975,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 12:
+        case 14:
             if(!all_even(gobj, 0) || !in_base(gobj, "test -z \"$(ls -d kept/*/.old-* kept/*/*/.old-* 2>/dev/null)\"")) {
                 break;
             }
@@ -855,7 +989,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             time_goes(gobj, 301);
             check(has_alert("replica_failed", "test_node/db1") && has_alert("replica_failed", "test_node/db3"),
                 "6. the alerts of a damaged list");
-            command_ok(priv->keeper, "delete-replica", json_pack("{s:s, s:s}", "replica_node", FIRST_NODE, "replica_name", "db1"));
+            check(delete_replica(gobj, "db1") == -1, "6. one that failed, with no link");
+            command_ok(priv->keeper, "delete-replica",
+                json_pack("{s:s, s:s, s:b}", "replica_node", FIRST_NODE, "replica_name", "db1", "force", 1));
             check(!has_alert("replica_failed", "test_node/db1") && has_alert("replica_failed", "test_node/db3"),
                 "6. the alert of one that is deleted");
             check(in_base(gobj, "cd kept/test_node && echo '{}' > db3/promoted.new && "
@@ -864,7 +1000,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 13:
+        case 15:
             if(!row_says(kept_row(gobj, FIRST_NODE, "db3"), "state", "promoted") ||
                     !is_even(gobj, priv->sender, FIRST_NODE, "db1", "first/db1") ||
                     !is_even(gobj, priv->sender, FIRST_NODE, "db2", "first/db2") ||
@@ -878,7 +1014,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 14:
+        case 16:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_back);
                 gobj_stop(priv->sender);

@@ -156,7 +156,7 @@ what it gives.
 
 `archive_keeper`, with a node that fails:
 
-- Its two directories are the same one, written in two ways. A directory that is not absolute.
+- Two of its directories are the same one, written in two ways, also when it is not there yet. A directory that is not absolute.
 - A name that is too long, and a part of a copy with no name.
 - One source more than `max_sources_per_node`.
 - The number `try` of the node, in what the keeper asks for and in what it refuses.
@@ -201,6 +201,11 @@ compares each replica with its store (`diff -r`).
   replicas are promoted to the first directories, and `delete-replica` forgets the first promotion.
 - A list of renames that a stop left: with a damaged one the replicas of that node fail, with their alert. With a good one the
   promotion ends.
+- The second rename of a promotion fails, and the first store cannot go back (`--wrap=rename`). The promotion goes on by itself. The mark of
+  a promoted replica cannot be made for some time: the keeper takes no rounds of that store until it is.
+- `delete-replica` with the node not connected: only with `force=1`.
+- The clock of the first node is one hour ahead when its link ends. The alert `replica_late` starts all the same.
+- A replica with a blank in its name, and a node with a `node_uuid` that is too long.
 
 ## test7: the check of the replicas
 
@@ -208,7 +213,7 @@ compares each replica with its store (`diff -r`).
 keeps its size and its times.
 
 - Two checks that are asked for at once: one waits for the other.
-- `check-replica` with no link waits for it. It finds the file, and `list-replicas` and the alert `replica_differs` say it, also after the
+- `check-replica` with no link waits for it, and the last one that is asked for counts. It finds the file, and `list-replicas` and the alert `replica_differs` say it, also after the
   keeper starts again. With `repair` the file comes again, and another check says that it is good.
 - 31 days later the keeper checks the two replicas, and nobody asked for it.
 - The link is cut while a check is on. A new base in the middle of a check: it begins again. A bad answer of the node ends the check, and it is tried again later.

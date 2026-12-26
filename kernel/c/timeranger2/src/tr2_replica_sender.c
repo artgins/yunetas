@@ -72,10 +72,11 @@ typedef struct {
     json_int_t round;
     json_int_t t;
     json_t *names;          // [["removed", path], ["renamed", from, to]], in their order
+    json_t *named;          // {path: [where it is in names, the first one first]}
     int renames;
     json_t *dirs;           // {path: true}
     json_t *files;          // {path: change_t *}
-    json_t *parents;        // {path: true}: directories that hold, or held, one of the others
+    json_t *parents;        // {path: {name: true}}: directories, and what of the others they hold or held
     json_int_t bytes;       // of the files
 } changes_t;
 
@@ -112,6 +113,8 @@ struct tr2_replica_sender_s {
     json_t *jn_manifest;    // of the store, with the fields of the one of a copy
     int store;              // its directory, open. -1: not yet
     BOOL lost;              // the journal does not go on: begin again
+    int journal_err;        // errno: a file of it is there, and it cannot be read
+    json_int_t lost_epoch;  // the journal does not go on from it, 0: none
     json_int_t damaged_epoch;   // of the journal, 0: none. No round after its damage can be read
 
     /*
@@ -169,6 +172,8 @@ struct tr2_replica_sender_s {
     BOOL was_cut;           // the file in hand, while it was read
     uint64_t t_missing;
     BOOL even;              // the keeper has everything, and it was said
+    uint64_t t_slice;       // msectimer: the call ends
+    BOOL more;              // the slice ended, and not the work
     json_int_t files_left;
 
     tr2_answering_t *answering;     // what a check asks for
@@ -191,7 +196,7 @@ struct tr2_replica_sender_s {
 PRIVATE tr2_ship_t sender_failed(tr2_replica_sender_t *sender, const char *msg, const char *path, int err)
 {
     sender->state = SEND_FAILED;
-    snprintf(sender->why, sizeof(sender->why), "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
+    tr2_say_why(sender->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return TR2_SHIP_FAILED;
 }
 
@@ -201,15 +206,6 @@ PRIVATE int compare_places(json_int_t epoch1, json_int_t round1, json_int_t epoc
         return epoch1 < epoch2? -1: 1;
     }
     return round1 < round2? -1: round1 > round2? 1: 0;
-}
-
-/***************************************************************************
- *  Is `path` the one of `directory`, or inside it?
- ***************************************************************************/
-PRIVATE BOOL is_under(const char *path, const char *directory)
-{
-    size_t len = strlen(directory);
-    return (strncmp(path, directory, len) == 0 && (path[len] == '/' || path[len] == 0))? TRUE: FALSE;
 }
 
 
@@ -245,6 +241,7 @@ PRIVATE void free_changes(changes_t *changes)
         free_change(change_of(jn_pointer));
     }
     JSON_DECREF(changes->names)
+    JSON_DECREF(changes->named)
     JSON_DECREF(changes->dirs)
     JSON_DECREF(changes->files)
     JSON_DECREF(changes->parents)
@@ -259,6 +256,7 @@ PRIVATE changes_t *new_changes(json_int_t epoch, json_int_t round, json_int_t t)
         changes->from_round = changes->round = round;
         changes->t = t;
         changes->names = json_array();
+        changes->named = json_object();
         changes->dirs = json_object();
         changes->files = json_object();
         changes->parents = json_object();
@@ -285,20 +283,37 @@ PRIVATE void add_parents(changes_t *changes, const char *path)
     snprintf(dir, sizeof(dir), "%s", path);
     while((slash = strrchr(dir, '/'))) {
         *slash = 0;
-        if(json_object_get(changes->parents, dir)) {
+        json_t *jn_names = json_object_get(changes->parents, dir);
+        BOOL is_there = jn_names? TRUE: FALSE;
+        if(!is_there) {
+            jn_names = json_object();
+            json_object_set_new(changes->parents, dir, jn_names);
+        }
+        json_object_set_new(jn_names, slash + 1, json_true());
+        if(is_there) {
             return;
         }
-        json_object_set_new(changes->parents, dir, json_true());
     }
 }
 
 /***************************************************************************
- *  A path went away, with all that it had. Few of them are a directory that
- *  has something here, and only those need the search
+ *  `path` (PATH_MAX) is with /`name` at its end until it is cut there again. FALSE: it has no room
  ***************************************************************************/
-PRIVATE void drop_path(changes_t *changes, const char *path)
+PRIVATE BOOL go_down(char *path, size_t len, const char *name)
 {
-    const char *name; json_t *jn_value; void *tmp;
+    if(snprintf(path + len, PATH_MAX - len, "/%s", name) >= (int)(PATH_MAX - len)) {
+        path[len] = 0;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A path went away, with all that it had. `path` has room for PATH_MAX, and is the same
+ *  at the end
+ ***************************************************************************/
+PRIVATE void drop_path(changes_t *changes, char *path)
+{
     change_t *change = change_of(json_object_get(changes->files, path));
     if(change) {
         changes->bytes -= bytes_of(change);
@@ -306,54 +321,74 @@ PRIVATE void drop_path(changes_t *changes, const char *path)
         json_object_del(changes->files, path);
     }
     json_object_del(changes->dirs, path);
-    if(!json_object_get(changes->parents, path)) {
+
+    json_t *jn_names = json_incref(json_object_get(changes->parents, path));
+    if(!jn_names) {
         return;
     }
-    json_object_foreach_safe(changes->files, tmp, name, jn_value) {
-        if(is_under(name, path)) {
-            changes->bytes -= bytes_of(change_of(jn_value));
-            free_change(change_of(jn_value));
-            json_object_del(changes->files, name);
+    json_object_del(changes->parents, path);
+    size_t len = strlen(path);
+    const char *name; json_t *jn_value;
+    json_object_foreach(jn_names, name, jn_value) {
+        if(go_down(path, len, name)) {
+            drop_path(changes, path);
+            path[len] = 0;
         }
     }
-    json_object_foreach_safe(changes->dirs, tmp, name, jn_value) {
-        if(is_under(name, path)) {
-            json_object_del(changes->dirs, name);
-        }
-    }
+    JSON_DECREF(jn_names)
 }
 
 /***************************************************************************
- *  What was under a name is under another one. Return 0, or -1: no memory
+ *  What was under a name is under another one. The two paths as in drop_path(). Return 0,
+ *  or -1: no memory, or a path that is too long
  ***************************************************************************/
-PRIVATE int move_path(changes_t *changes, const char *from, const char *to)
+PRIVATE int move_path(changes_t *changes, char *from, char *to)
 {
-    drop_path(changes, to);     // it has nothing of its own: what was there was removed before, and that was said
-    json_t *jn_dicts[] = {changes->files, changes->dirs, NULL};
-    size_t from_len = strlen(from);
+    json_t *jn_dicts[] = {changes->files, changes->dirs};
     int ret = 0;
-    for(int i = 0; jn_dicts[i]; i++) {
-        json_t *jn_moved = json_object();
-        const char *name; json_t *jn_value; void *tmp;
-        json_object_foreach_safe(jn_dicts[i], tmp, name, jn_value) {
-            char new_name[PATH_MAX];
-            if(!is_under(name, from)) {
-                continue;
-            }
-            if(snprintf(new_name, sizeof(new_name), "%s%s", to, name + from_len) >= (int)sizeof(new_name)) {
+    for(size_t i = 0; i < ARRAY_SIZE(jn_dicts); i++) {
+        json_t *jn_value = json_object_get(jn_dicts[i], from);
+        if(jn_value) {
+            if(json_object_set(jn_dicts[i], to, jn_value) < 0) {
                 ret = -1;
-                continue;
+            } else {
+                json_object_del(jn_dicts[i], from);
+                add_parents(changes, to);
             }
-            json_object_set(jn_moved, new_name, jn_value);
-            json_object_del(jn_dicts[i], name);
-            add_parents(changes, new_name);
         }
-        if(json_object_update(jn_dicts[i], jn_moved) < 0) {
+    }
+
+    json_t *jn_names = json_incref(json_object_get(changes->parents, from));
+    if(!jn_names) {
+        return ret;
+    }
+    json_object_del(changes->parents, from);
+    size_t from_len = strlen(from);
+    size_t to_len = strlen(to);
+    const char *name; json_t *jn_value;
+    json_object_foreach(jn_names, name, jn_value) {
+        if(!go_down(from, from_len, name) || !go_down(to, to_len, name) || move_path(changes, from, to) < 0) {
             ret = -1;
         }
-        JSON_DECREF(jn_moved)
+        from[from_len] = 0;
+        to[to_len] = 0;
     }
+    JSON_DECREF(jn_names)
     return ret;
+}
+
+/***************************************************************************
+ *  ["removed", path] or ["renamed", from, to]
+ ***************************************************************************/
+PRIVATE int add_name(changes_t *changes, const char *path, json_t *jn_name)     // jn_name owned
+{
+    json_t *jn_places = json_object_get(changes->named, path);
+    if(!jn_places) {
+        jn_places = json_array();
+        json_object_set_new(changes->named, path, jn_places);
+    }
+    return (json_array_append_new(jn_places, json_integer((json_int_t)json_array_size(changes->names))) < 0 ||
+        json_array_append_new(changes->names, jn_name) < 0)? -1: 0;
 }
 
 /***************************************************************************
@@ -450,16 +485,22 @@ PRIVATE int join_line(json_t *known, changes_t *changes, json_t *jn_line)
         add_parents(changes, path);
         return json_object_set_new(changes->dirs, path, json_true());
     }
+    char from[PATH_MAX];
+    char to[PATH_MAX];
     path = json_string_value(json_object_get(jn_line, "removed"));
-    if(path) {
-        drop_path(changes, path);
-        return json_array_append_new(changes->names, json_pack("[s, s]", "removed", path));
+    if(path && snprintf(from, sizeof(from), "%s", path) < (int)sizeof(from)) {
+        drop_path(changes, from);
+        return add_name(changes, from, json_pack("[s, s]", "removed", from));
     }
     path = json_string_value(json_object_get(jn_line, "renamed"));
-    const char *to = json_string_value(json_object_get(jn_line, "to"));
-    if(path && to && move_path(changes, path, to) == 0) {
-        changes->renames++;
-        return json_array_append_new(changes->names, json_pack("[s, s, s]", "renamed", path, to));
+    const char *new_path = json_string_value(json_object_get(jn_line, "to"));
+    if(path && new_path && snprintf(from, sizeof(from), "%s", path) < (int)sizeof(from) &&
+            snprintf(to, sizeof(to), "%s", new_path) < (int)sizeof(to)) {
+        drop_path(changes, to);     // it has nothing of its own: what was there was removed before, and that was said
+        if(move_path(changes, from, to) == 0) {
+            changes->renames++;
+            return add_name(changes, from, json_pack("[s, s, s]", "renamed", from, to));
+        }
     }
     return -1;
 }
@@ -482,17 +523,30 @@ PRIVATE int epoch_path(const tr2_replica_sender_t *sender, json_int_t epoch, con
 }
 
 /***************************************************************************
+ *  What is not there is one thing, and what cannot be read is another one: with that,
+ *  nobody can say that the journal ended. It is looked at behind each unit of work
+ ***************************************************************************/
+PRIVATE void look_at_errno(tr2_replica_sender_t *sender, int err)
+{
+    if(err != 0 && err != ENOENT && err != ENOTDIR && !sender->journal_err) {
+        sender->journal_err = err;
+    }
+}
+
+/***************************************************************************
  *  The newest epoch that says where it comes from, yours. NULL: none
  ***************************************************************************/
-PRIVATE json_t *read_newest_epoch(const tr2_replica_sender_t *sender)
+PRIVATE json_t *read_newest_epoch(tr2_replica_sender_t *sender)
 {
     char path[PATH_MAX];
     json_t *jn_epoch = NULL;
     json_t *jn_names = tr2_list_copy_names(sender->journal);
+    look_at_errno(sender, errno);
     for(size_t i = json_array_size(jn_names); i > 0 && !jn_epoch; i--) {
         json_int_t epoch = (json_int_t)atoll(json_string_value(json_array_get(jn_names, i - 1)));
         if(epoch_path(sender, epoch, JOURNAL_EPOCH, path, sizeof(path)) == 0) {
             jn_epoch = tr2_read_json_file(path);
+            look_at_errno(sender, jn_epoch? 0: errno);
         }
         if(json_integer_value(json_object_get(jn_epoch, "epoch")) != epoch) {
             JSON_DECREF(jn_epoch)
@@ -511,16 +565,16 @@ PRIVATE FILE *open_segment(tr2_replica_sender_t *sender, json_int_t epoch, int s
     char path[PATH_MAX];
     char name[32];
     snprintf(name, sizeof(name), "%06d" JOURNAL_SEGMENT_EXT, segment);
-    if(epoch_path(sender, epoch, name, path, sizeof(path)) < 0) {
-        return NULL;
-    }
-    FILE *file = fopen(path, "re");
+    FILE *file = epoch_path(sender, epoch, name, path, sizeof(path)) < 0? NULL: fopen(path, "re");
     if(!file) {
+        look_at_errno(sender, errno);
         return NULL;
     }
     json_t *jn_first = NULL;
     if(fgets(sender->line, COPY_LINE_SIZE, file) && strchr(sender->line, '\n')) {
         jn_first = json_loads(sender->line, 0, NULL);
+    } else if(ferror(file)) {
+        look_at_errno(sender, EIO);
     }
     json_t *jn_round = json_object_get(jn_first, "round");
     BOOL good = (json_integer_value(json_object_get(jn_first, "segment")) == segment &&
@@ -617,11 +671,13 @@ PRIVATE read_round_t open_next_segment(tr2_replica_sender_t *sender)
         return ROUND_NONE;
     }
     if(after_epoch != sender->epoch || after_round < sender->round) {
+        sender->lost_epoch = sender->epoch;
         return ROUND_LOST;
     }
     if(after_round == sender->round) {
         file = open_segment(sender, epoch, 1, &first);
         if(!file) {
+            sender->lost_epoch = sender->epoch;
             return ROUND_LOST;      // it was made before its epoch.json
         }
         read_from(sender, file, epoch, 1, 0);
@@ -683,6 +739,10 @@ PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes
             sender->damaged_epoch = sender->epoch;
             return ROUND_LOST;
         }
+        if(ferror(sender->file)) {
+            look_at_errno(sender, EIO);
+            return ROUND_NONE;
+        }
         clearerr(sender->file);
         fseek(sender->file, begin, SEEK_SET);
         read_round_t ret = open_next_segment(sender);
@@ -708,24 +768,56 @@ PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes
 
 
 /***************************************************************************
+ *  The first one of `names`, from `first`, that is of a path or of a directory over it. The
+ *  size of `names`: none
+ ***************************************************************************/
+PRIVATE size_t next_name(const changes_t *changes, const char *path, size_t first)
+{
+    char dir[PATH_MAX];
+    size_t found = json_array_size(changes->names);
+    snprintf(dir, sizeof(dir), "%s", path);
+    while(1) {
+        json_t *jn_places = json_object_get(changes->named, dir);
+        size_t low = 0;
+        size_t high = json_array_size(jn_places);
+        while(low < high) {
+            size_t middle = low + (high - low)/2;
+            if((size_t)json_integer_value(json_array_get(jn_places, middle)) < first) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        json_t *jn_place = json_array_get(jn_places, low);
+        if(jn_place) {
+            found = MIN(found, (size_t)json_integer_value(jn_place));
+        }
+        char *slash = strrchr(dir, '/');
+        if(!slash) {
+            return found;
+        }
+        *slash = 0;
+    }
+}
+
+/***************************************************************************
  *  Where is now the file that was `rel` in the last round sent? FALSE: it is not
  *  there any more
  ***************************************************************************/
 PRIVATE BOOL find_now(const changes_t *changes, const char *rel, char *path, size_t size)
 {
     snprintf(path, size, "%s", rel);
-    int idx; json_t *jn_name;
-    json_array_foreach(changes->names, idx, jn_name) {
+    size_t idx = 0;
+    json_t *jn_name;
+    while((jn_name = json_array_get(changes->names, idx = next_name(changes, path, idx)))) {
         const char *name = json_string_value(json_array_get(jn_name, 1));
         const char *to = json_string_value(json_array_get(jn_name, 2));
-        if(!is_under(path, name)) {
-            continue;
-        }
         char new_path[PATH_MAX];
         if(!to || snprintf(new_path, sizeof(new_path), "%s%s", to, path + strlen(name)) >= (int)sizeof(new_path)) {
             return FALSE;
         }
         snprintf(path, size, "%s", new_path);
+        idx++;
     }
     const change_t *change = change_of(json_object_get(changes->files, path));
     return (change && change->whole)? FALSE: TRUE;
@@ -793,6 +885,9 @@ PRIVATE tr2_file_t open_store_file(
         }
         if(!find_now(sender->next, rel, path, sizeof(path))) {
             path[0] = 0;
+        } else if(test_msectimer(sender->t_slice)) {
+            sender->more = TRUE;
+            return TR2_FILE_WAIT;
         }
     }
 }
@@ -909,7 +1004,14 @@ PRIVATE tr2_ship_t send_begin(tr2_replica_sender_t *sender, json_t **pjn_frame)
  ***************************************************************************/
 PRIVATE tr2_ship_t locate(tr2_replica_sender_t *sender)
 {
-    if(sender->at_epoch > sender->damaged_epoch &&
+    json_t *jn_epoch = read_newest_epoch(sender);
+    json_t *jn_after = json_object_get(jn_epoch, "after");
+    // with no end of its own, the store can have now other bytes than the ones of its last rounds
+    BOOL goes_on = (json_integer_value(json_object_get(jn_epoch, "epoch")) == sender->at_epoch || (
+        json_integer_value(json_object_get(jn_after, "epoch")) == sender->at_epoch &&
+        json_integer_value(json_object_get(jn_after, "round")) >= sender->at_round))? TRUE: FALSE;
+    JSON_DECREF(jn_epoch)
+    if(goes_on && sender->at_epoch > MAX(sender->damaged_epoch, sender->lost_epoch) &&
             open_at(sender, sender->at_epoch, sender->at_round, SEND_NEXT)) {
         return TR2_SHIP_BUSY;
     }
@@ -925,8 +1027,12 @@ PRIVATE tr2_ship_t skip_round(tr2_replica_sender_t *sender)
     BOOL is_base = sender->after_skip == SEND_BASE_LIST? TRUE: FALSE;
     json_int_t epoch = sender->epoch;
     if(sender->round < sender->skip_round) {
-        if(read_round(sender, NULL) == ROUND_READ && sender->epoch == epoch) {
+        read_round_t ret = read_round(sender, NULL);
+        if(ret == ROUND_READ && sender->epoch == epoch) {
             return TR2_SHIP_BUSY;
+        }
+        if(is_base && ret == ROUND_NONE) {
+            return sender_failed(sender, "the journal has not the round of its base", sender->journal, 0);
         }
         if(is_base || sender->damaged_epoch >= epoch) {
             return begin_again(sender);
@@ -1032,7 +1138,7 @@ PRIVATE tr2_ship_t send_base(
     if(ret == TR2_SHIP_FAILED && sender->state != SEND_FAILED) {
         return sender_failed(sender, "the base cannot be sent", tr2_outgoing_why(sender->out), 0);
     }
-    return ret == TR2_SHIP_IDLE && !sender->t_catch_up? TR2_SHIP_BUSY: ret;
+    return ret == TR2_SHIP_IDLE && (!sender->t_catch_up || sender->more)? TR2_SHIP_BUSY: ret;
 }
 
 /***************************************************************************
@@ -1189,6 +1295,9 @@ PRIVATE tr2_ship_t send_data(tr2_replica_sender_t *sender, char *bf, size_t bfsi
             sender->files_left--;
             sender->iter = json_object_iter_next(sender->going->files, sender->iter);
         }
+        if(test_msectimer(sender->t_slice)) {
+            break;      // thousands of files can be gone, with not one byte to send
+        }
     }
     if(sender->lost) {
         return begin_again(sender);
@@ -1204,7 +1313,7 @@ PRIVATE tr2_ship_t send_data(tr2_replica_sender_t *sender, char *bf, size_t bfsi
         *pjn_frame = bytes_frame(sender, bf, used);
         return TR2_SHIP_BUSY;
     }
-    return wait? TR2_SHIP_IDLE: TR2_SHIP_BUSY;
+    return wait && !sender->more? TR2_SHIP_IDLE: TR2_SHIP_BUSY;
 }
 
 /***************************************************************************
@@ -1452,12 +1561,18 @@ PUBLIC json_t *tr2_replica_sender_frame(
     tr2_ship_t *state
 )
 {
-    uint64_t t_slice = start_msectimer((uint64_t)max_ms);
+    sender->t_slice = start_msectimer((uint64_t)max_ms);
     while(1) {
         json_t *jn_frame = NULL;
         *size = 0;
         *state = TR2_SHIP_IDLE;
+        sender->more = FALSE;
         tr2_ship_t ret = sender_unit(sender, bf, bfsize, size, max_ms, &jn_frame);
+        if(sender->journal_err && sender->state != SEND_FAILED) {
+            JSON_DECREF(jn_frame)   // it can say that the keeper has everything
+            *size = 0;
+            ret = sender_failed(sender, "the journal of the store cannot be read", sender->journal, sender->journal_err);
+        }
         if(jn_frame) {
             json_object_set_new(jn_frame, "replica", json_string(sender->name));
             json_object_set_new(jn_frame, "try", json_integer(sender->try_number));
@@ -1469,7 +1584,7 @@ PUBLIC json_t *tr2_replica_sender_frame(
             *state = jn_frame? TR2_SHIP_CHUNK: TR2_SHIP_IDLE;
             return jn_frame;
         }
-        if(ret != TR2_SHIP_BUSY || test_msectimer(t_slice)) {
+        if(ret != TR2_SHIP_BUSY || test_msectimer(sender->t_slice)) {
             *state = ret;
             return NULL;
         }

@@ -2039,7 +2039,7 @@ it by hand, run the script.
 
 14. **`tr2_journal_store_closed`** — `PUBLIC void tr2_journal_store_closed(json_t *tranger)`
 
-### `tr2_replica.h` — 26 functions
+### `tr2_replica.h` — 27 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_replica.h`
 
@@ -2087,13 +2087,15 @@ it by hand, run the script.
 
 22. [**`tr2_look_at_promotion`**](timeranger2/tr2_replica.md#tr2_look_at_promotion) — `PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas)`
 
-23. [**`tr2_promote_replicas`**](timeranger2/tr2_replica.md#tr2_promote_replicas) — `PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)`
+23. [**`tr2_is_good_promoted_path`**](timeranger2/tr2_replica.md#tr2_is_good_promoted_path) — `PUBLIC BOOL tr2_is_good_promoted_path(const char *path)`
 
-24. [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) — `PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)`
+24. [**`tr2_promote_replicas`**](timeranger2/tr2_replica.md#tr2_promote_replicas) — `PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)`
 
-25. [**`tr2_promoted_replica`**](timeranger2/tr2_replica.md#tr2_promoted_replica) — `PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name)`
+25. [**`tr2_go_on_with_promotion`**](timeranger2/tr2_replica.md#tr2_go_on_with_promotion) — `PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)`
 
-26. [**`tr2_delete_replica`**](timeranger2/tr2_replica.md#tr2_delete_replica) — `PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name)`
+26. [**`tr2_promoted_replica`**](timeranger2/tr2_replica.md#tr2_promoted_replica) — `PUBLIC json_t *tr2_promoted_replica(const char *node_directory, const char *name)`
+
+27. [**`tr2_delete_replica`**](timeranger2/tr2_replica.md#tr2_delete_replica) — `PUBLIC int tr2_delete_replica(hgobj gobj, const char *node_directory, const char *name)`
 
 ### `tr2_secret.h` — 7 functions
 
@@ -2175,31 +2177,33 @@ it by hand, run the script.
 
 29. [**`tr2_close_check`**](timeranger2/tr2_ship.md#tr2_close_check) — `PUBLIC void tr2_close_check(tr2_check_t *check)`
 
-### `tr2_ship_base.h` — 11 functions
+### `tr2_ship_base.h` — 12 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_ship_base.h`
 
 1. **`tr2_open_outgoing_base`** — `PUBLIC tr2_outgoing_t *tr2_open_outgoing_base( hgobj gobj, const char *epoch_path, const char *name, json_t *jn_manifest, tr2_open_file_t open_file, void *user_data )`
 
-2. **`tr2_is_no_space`** — `PUBLIC BOOL tr2_is_no_space(int err)`
+2. **`tr2_say`** — `PUBLIC void tr2_say(char *bf, size_t size, const char *format, ...) JANSSON_ATTRS((format(printf, 3, 4)))`
 
-3. **`tr2_is_plain_name`** — `PUBLIC BOOL tr2_is_plain_name(const char *name)`
+3. **`tr2_is_no_space`** — `PUBLIC BOOL tr2_is_no_space(int err)`
 
-4. **`tr2_is_good_path`** — `PUBLIC BOOL tr2_is_good_path(const char *rel)`
+4. **`tr2_is_plain_name`** — `PUBLIC BOOL tr2_is_plain_name(const char *name)`
 
-5. **`tr2_is_sha256`** — `PUBLIC BOOL tr2_is_sha256(const char *text)`
+5. **`tr2_is_good_path`** — `PUBLIC BOOL tr2_is_good_path(const char *rel)`
 
-6. **`tr2_own_kept_directory`** — `PUBLIC int tr2_own_kept_directory(const char *base, const char *directory, char *why, BOOL *own_fault, BOOL *no_space)`
+6. **`tr2_is_sha256`** — `PUBLIC BOOL tr2_is_sha256(const char *text)`
 
-7. **`tr2_count_sources`** — `PUBLIC int tr2_count_sources(const char *node_directory)`
+7. **`tr2_own_kept_directory`** — `PUBLIC int tr2_own_kept_directory(const char *base, const char *directory, char *why, BOOL *own_fault, BOOL *no_space)`
 
-8. **`tr2_take_manifest`** — `PUBLIC json_t *tr2_take_manifest(json_t *jn_said, const char *copy_id)`
+8. **`tr2_count_sources`** — `PUBLIC int tr2_count_sources(const char *node_directory)`
 
-9. **`tr2_set_mtime`** — `PUBLIC int tr2_set_mtime(const char *path, json_int_t mtime)`
+9. **`tr2_take_manifest`** — `PUBLIC json_t *tr2_take_manifest(json_t *jn_said, const char *copy_id)`
 
-10. **`tr2_write_all`** — `PUBLIC int tr2_write_all(int fd, const char *bf, size_t size, off_t offset)`
+10. **`tr2_set_mtime`** — `PUBLIC int tr2_set_mtime(const char *path, json_int_t mtime)`
 
-11. **`tr2_look_at_room`** — `PUBLIC int tr2_look_at_room(const char *path, json_int_t bytes, json_int_t files, double percent)`
+11. **`tr2_write_all`** — `PUBLIC int tr2_write_all(int fd, const char *bf, size_t size, off_t offset)`
+
+12. **`tr2_look_at_room`** — `PUBLIC int tr2_look_at_room(const char *path, json_int_t bytes, json_int_t files, double percent)`
 
 ### `tr2_stats.h` — 9 functions
 
@@ -2497,7 +2501,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 382 functions**
+**Total: 384 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2938,7 +2942,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1289 functions** sorted alphabetically with their source header.
+All **1291 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3822,6 +3826,7 @@ All **1289 functions** sorted alphabetically with their source header.
 | **`tr2_is_copy_id`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_copy_tree`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_good_path`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
+| [**`tr2_is_good_promoted_path`**](timeranger2/tr2_replica.md#tr2_is_good_promoted_path) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_never_copied`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_no_space`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_plain_name`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
@@ -3897,6 +3902,7 @@ All **1289 functions** sorted alphabetically with their source header.
 | [**`tr2_replica_sender_why`**](timeranger2/tr2_replica.md#tr2_replica_sender_why) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
 | **`tr2_retire_copy`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_revive_tranger`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_say`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_free`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_json_dumps`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_json_loadb`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |

@@ -137,6 +137,8 @@ say what there is at the end of the round, so a path that was renamed has its ne
   `journal_period`.
 - A store with a journal that cannot be written (a full disk) goes on. It says it with an ERROR
   and the alert `journal_failed`, and begins a new epoch when it can write again. It tries it each 10 minutes.
+- A symbolic link in the store, or anything that is neither a file nor a directory, is the same failure. The store works with it, but its
+  replica does not get what is behind it.
 
 ### 4.3 The base
 
@@ -163,6 +165,7 @@ An epoch is a base and the rounds after it. A new one begins:
   journal was there, or what a crash left after the last round.
 - **When the segments are more than `journal_max_bytes`** (256 MB, in 16 segments). The epoch of before stays until the next change, because the sender
   can have its last round still to read. So the disk of a journal has a limit, two times that number, also when nobody reads it.
+  `journal_max_bytes` is 1 MB at least. With less, a store with many keys lists all its files again in each round.
 
 In the second case nothing was lost between the two, so `epoch.json` says `"after": {"epoch", "round"}`. **A
 replica that is up to date goes on with the new epoch and does not look at the base.** Only one that was behind
@@ -195,6 +198,15 @@ round, and then it fails and says the file. The program must call `tranger2_file
 
 **A journal that is damaged** in one line cannot be read after it. The sender says it, and waits for the next epoch. A start of the yuno of the store
 makes one.
+
+**A file of the journal that is there and cannot be read** (its permissions, a disk with errors) is not a journal that ended. The sender fails with
+the cause, and tries it again later. It does not say to the keeper that it has all.
+
+**Where the replica goes on.** The epoch of the replica must be the newest one, or the one before it that `after` names. With any other epoch the sender goes to
+the base at once, because the rounds between the two can be gone.
+
+Each call of the sender ends in its time, also when a round has 100,000 files that are gone. The names are in a tree of directories, so a
+rename of a directory with thousands of files looks only at them.
 
 The sender keeps nothing on the disk. It removes nothing from the journal, and one journal can have several
 readers.
@@ -241,7 +253,7 @@ looked at before, in the same place. Its work with no link and no timer is in `t
 ```
 <replicas_directory>/<node>/<database>/
     store.json          whose replica it is: the directory of the store at its node
-    replica.json        which tree is the replica, and its instant: epoch, round, t
+    replica.json        which tree is the replica, its instant (epoch, round, t), and the tree that was the replica before it
     tree-3/store/       the replica
     log/00000068.log    the rounds that arrived and are not in the tree yet
     .part-1798246267/   the files of a base, until it has them all
@@ -272,8 +284,11 @@ The keeper does not write it. With a hole in it, it has its good size, and nobod
 of the log is an error.
 
 **A replica that is not what the journal says is broken.** The keeper says it with an ERROR, forgets its instant, and asks for a base. The tree stays: its files are
-compared with the list, and only the bad ones come again. The same is done with a log that cannot be read, a `replica.json` that is damaged, and
-a tree with no `replica.json`.
+compared with the list, and only the bad ones come again. The same is done with a log that is damaged, a `replica.json` that is damaged, and
+a tree with no `replica.json`. A `replica.json` that is there and cannot be read (a disk with errors) is another thing: the replica does not open, and
+the keeper tries it again later. Nothing is forgotten.
+
+**A round that no disk has.** The sender says how many bytes a round has, before they come. With more than the whole disk of the keeper, the round is refused.
 
 **Why a log, and not only the files.** With no log, a power cut in the machine of the replica leaves some files with their last
 round and others without it. If the first machine is lost at the same time, that is all there is. And one
@@ -293,11 +308,14 @@ first part, with the hash of that part.
 - **The disk of one store is enough**, plus the files that changed: the two trees share the others.
 - The next base after a start of the yuno of the store costs its list (some MB for 100,000 files), and the bytes that
   changed.
+- **A base that did not end does not stop the rounds.** The link can be cut in the middle of a base, and then the journal can still have the
+  rounds after the replica of before. The sender goes on from there, and what came of the base is removed when the replica takes a round.
 - **The store can be shorter than its replica.** After a power cut, the store can lose its last records, and the replica has
   them. The store is right: the replica takes what it has. The keeper says what goes with a WARNING, with the number of files, of records and
   of bytes. It compares the rows of each `.md2` of the old tree with the ones of the new tree before it removes the old one. So
-  it counts them too when the store wrote other records after the cut. It does not count a key that is not in the store: nobody can
-  know if the power cut took it, or somebody deleted it.
+  it counts them too when the store wrote other records after the cut. `replica.json` names the old tree until they are counted, so a stop of the keeper
+  loses no number. When the power cut took the whole last file of a key, its records count. A key that is not in the store at all does not
+  count: nobody can know if the power cut took it, or somebody deleted it.
 
 ### 7.3 What a peer can do
 
@@ -325,6 +343,8 @@ A comparison of the list looks at the size and the `mtime`, and not at the bytes
   the store, with a base that asks only for them. Another check comes after it.
 - A link that is cut does not end a check. A new base ends it, because its tree is another one, and it begins again later. The keeper checks one replica
   at a time.
+- A node that is connected and does not answer for 30 minutes ends the check, with a cause. The keeper tries it again later. So one node does not stop the
+  checks of the other ones.
 
 Its limit: if the journal of the store is more than one minute late, the keeper does not know it. A file that somebody wrote in that minute can be said to be
 different. The next check says that it is good.
@@ -341,25 +361,27 @@ records of another. With some of them new and the others empty, the yuno is wors
 of them (`*`: all the ones of the node), and does all or nothing:
 
 1. It looks at everything that can fail, for all the names, before it changes anything: the replica is whole, its directory of destination is in
-   the configuration, is free and is on the same filesystem, this SDK can read the store (`min_read_version`). An encrypted store has a warning
+   the configuration, is free, is on the same filesystem and is not inside another store, this SDK can read the store (`min_read_version`). An encrypted store has a warning
    in the answer: *"it needs its file of keys"*. So has a node that is connected: *"its yuno must be stopped"*. **`dry=1` ends here**, and says
    the result for each name. Use it when the replica is new, and not the day of the disaster.
 2. The answer has, for each name, the directory where it goes and the instant of the store (`t`). Each store is at its own instant. They are less than a
    round apart when all of them were up to date. **The answer says that the promotion begins.** To apply a log can take minutes, and the keeper
    does it in slices of its loop. `list-replicas` says the end: `state` is `promoting`, and then `promoted`.
 3. The keeper takes no more rounds of those stores. It applies what the logs have, and makes a checkpoint. It looks again at everything of step 1.
-4. It writes the list of the renames in the disk (`<node>/.promotion.json`), and does them. A crash there goes on with the list at the next start, before
-   any replica of the node is open. A rename that fails takes the other ones back. If they cannot go back, the list stays, and
-   the next start ends the promotion.
+4. It writes the list of the renames in the disk (`<node>/.promotion.json`), and does them. After a crash there, the keeper goes on with the list
+   before it opens any replica of the node. A rename that fails takes the other ones back.
 5. If something fails before the first rename, or all of them went back, the replicas go on as before, and `promotion_cause` of `list-replicas` has the
    cause. The log has an ERROR.
+6. If one of them cannot go back, the list stays, and the promotion is cut in the middle. The replicas of the node are `failed`, with the
+   cause, and the keeper goes on with the list by itself: each time that it opens one of them, 10 minutes later at most, and at its start. The same is done with a
+   mark that cannot be made when all the stores are in their places.
 
 What needs room in the disk is written before the first rename: the list, and the mark of each replica (`promoted.new`). Then a full disk cannot stop a
 promotion in the middle.
 
 A promoted replica keeps only `store.json` and `promoted.json`, that says where its store went and at which instant. With it the keeper refuses the rounds of
 that store, also after it starts again. **`delete-replica`** forgets it, and the store of the promotion stays. The same command removes a
-replica that nobody wants.
+replica that nobody wants. If the node of a replica is not connected, the replica can be all that is left of its store: then the command needs `force=1`.
 
 The directory of destination is of the configuration of the keeper, never of the command: who gives the command must not choose where
 files go.
@@ -395,8 +417,10 @@ that went on alone.** One of the two is the good one, and it is the promoted one
 3. Configure the replica in the other direction: the journal in the second machine, and the keeper in the first one. The first base brings the whole
    store. To save it, when nothing of the store that was moved away is missing, move it to `<replicas_directory>/<node>/<database>/tree-1/store`, with no
    `replica.json`. The comparison with the base asks only for what is different. **What is not in the good store is removed then.**
-4. When it is up to date, promote it with the same command, at an hour that you choose, with the yuno of the second machine stopped. Then nothing is lost.
-5. In the keeper of the second machine, give `delete-replica` for each store. Then it takes the replicas of the first machine again.
+4. At an hour that you choose, stop the yuno of the second machine, wait until its last round is in the replica, and promote it with the same
+   command. Then nothing is lost.
+5. In the second machine, move its store away, and give `delete-replica` to its keeper for each store. Then it takes the replicas of the first machine again, and
+   can promote them.
 
 An automatic promotion needs a third machine that decides. With two machines, a network that is cut looks the same as a machine that is
 dead, and both write. It is not done.
@@ -441,8 +465,8 @@ have neither a copy nor a replica.
 |---|---|---|
 | `journal_failed` | the yuno of the store | The journal cannot be written |
 | `replica_behind` | the sender | The keeper does not have the rounds of the last `replica_alert_after` seconds (600) |
-| `replica_promoted` | the sender | The keeper has promoted that store |
-| `replica_late` | the keeper | The `behind_s` of a replica of `expected_replicas` is more than its seconds, or it never came |
+| `replica_promoted` | the sender | The keeper has promoted that store. It ends when the keeper takes that store again |
+| `replica_late` | the keeper | The `behind_s` of a replica of `expected_replicas` is more than its seconds, or it never came. When the node is not connected, the time counts from the last moment that it was, by the clock of the keeper: the one of the node can be ahead |
 | `replica_differs` | the keeper | The check found a file with other bytes (§7.4) |
 | `replica_failed` | the keeper | It is not good for 5 minutes: a round does not match and the base does not repair it, or its disk is full |
 

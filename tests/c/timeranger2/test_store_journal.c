@@ -24,6 +24,10 @@
  *         than what is noted one by one, a file that begins with a hole, and a
  *         topic renamed after an append.
  *     10. What the open of a topic cuts after a power cut.
+ *     11. Half done: a directory whose first file cannot be made, a row written
+ *         in half, a cut with an fsync() that fails. The replica is the store.
+ *         A read of a user flag, that opens a file to write, makes no round.
+ *     12. A symbolic link in the store: the journal ends, and it says which one.
  *
  *  Each step of the walk is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
@@ -88,6 +92,9 @@ PRIVATE char path_journals[PATH_MAX];
 PRIVATE BOOL one_unit = FALSE;      // each step of the walk does one unit
 PRIVATE int writes_to_fail = 0;     // the disk is full from this write() of the journal
 PRIVATE int changes = 0;            // the times that the journal said that there is something
+PRIVATE BOOL no_new_file = FALSE;   // no file of the store can be made
+PRIVATE BOOL no_fsync = FALSE;
+PRIVATE BOOL half_rows = FALSE;     // a write in a md2 file is of the half of its bytes
 
 typedef enum {
     SAY_ALL = 0, DROP_CHANGED, DROP_REPLACED, DROP_RENAMED, DROP_OPENED, DROP_REWRITTEN
@@ -101,6 +108,11 @@ BOOL __real_test_msectimer(uint64_t value);
 BOOL __wrap_test_msectimer(uint64_t value);
 ssize_t __real_write(int fd, const void *bf, size_t size);
 ssize_t __wrap_write(int fd, const void *bf, size_t size);
+int __real_newfile(const char *path, int rpermission, BOOL overwrite);
+int __wrap_newfile(const char *path, int rpermission, BOOL overwrite);
+int __real_fsync(int fd);
+int __wrap_fsync(int fd);
+void tr2_note_replaced(const char *path);   // tr2_note.h is not installed
 void __real_tr2_journal_note_changed(const char *path);
 void __wrap_tr2_journal_note_changed(const char *path);
 void __real_tr2_journal_note_replaced(const char *path);
@@ -121,17 +133,38 @@ ssize_t __wrap_write(int fd, const void *bf, size_t size)
 {
     char link[64];
     char path[PATH_MAX];
-    if(writes_to_fail > 0) {
+    if(writes_to_fail > 0 || half_rows) {
         snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
         ssize_t len = readlink(link, path, sizeof(path) - 1);
         path[len > 0? len: 0] = 0;
-        if(strstr(path, ".rounds") && --writes_to_fail == 0) {
+        if(half_rows && strstr(path, ".md2")) {
+            return __real_write(fd, bf, size/2);
+        }
+        if(writes_to_fail > 0 && strstr(path, ".rounds") && --writes_to_fail == 0) {
             writes_to_fail = 1;     // and all the next ones
             errno = ENOSPC;
             return size > 10 && __real_write(fd, bf, size/2) > 0? (ssize_t)(size/2): -1;
         }
     }
     return __real_write(fd, bf, size);
+}
+
+int __wrap_newfile(const char *path, int rpermission, BOOL overwrite)
+{
+    if(no_new_file) {
+        errno = ENOSPC;
+        return -1;
+    }
+    return __real_newfile(path, rpermission, overwrite);
+}
+
+int __wrap_fsync(int fd)
+{
+    if(no_fsync) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
 }
 
 void __wrap_tr2_journal_note_changed(const char *path)
@@ -1133,6 +1166,93 @@ PRIVATE int test_repair(void)
 }
 
 /***************************************************************************
+ *  Case 11: what the store did before something failed is said too
+ ***************************************************************************/
+PRIVATE int test_half_done(void)
+{
+    int result = 0;
+    reader_t reader = {0};
+    set_expected_results("11. half done", json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        "msg", "Cannot create json file",
+        "msg", "Cannot open file to write",
+        "msg", "Cannot re-write record metadata, short write: the file size limit or the disk is full",
+        "msg", "Cannot cut from a md2 file the rows whose content was lost: the file is damaged",
+        "msg", "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
+    ), NULL, NULL, 1);
+    json_t *tranger = fill_store(FALSE, FALSE);
+    close_store(tranger);
+    in_root("cd store/tracks/keys/K003 && truncate -s -20 2000-01-04.json && touch -d 2001-01-01 2000-01-04.json "
+        "&& touch -d 2001-01-02 2000-01-04.md2");
+    tranger = open_store(path_test, "store", TRUE, FALSE);
+    tranger2_open_topic(tranger, "alarms", TRUE);
+    append(tranger, "alarms", "HALF", DAY1);
+    tranger2_journal_t *journal = tranger2_open_journal(tranger, path_journals, BIG, NULL, NULL);
+    tranger2_journal_step(journal, 0);
+    result += expect_int("11. the base", read_base(&reader, "replica", in_report(journal, "epoch")), 0);
+
+    tranger2_read_user_flag(tranger, "alarms", "HALF", DAY1, 1);
+    result += expect_int("11. a read makes no round", tranger2_journal_round(journal), 0);
+
+    no_new_file = TRUE;
+    result += expect_int("11. no file for a new key", append(tranger, "alarms", "NEWKEY", DAY1) < 0, TRUE);
+    no_new_file = FALSE;
+    result += expect_int("11. its directory is there", in_root("test -d store/alarms/keys/NEWKEY"), 0);
+    result += expect_int("11. the round", tranger2_journal_round(journal), 1);
+
+    half_rows = TRUE;
+    result += expect_int("11. half of a row", tranger2_write_user_flag(tranger, "alarms", "HALF", DAY1, 1, 5) < 0, TRUE);
+    half_rows = FALSE;
+    result += expect_int("11. the round", tranger2_journal_round(journal), 1);
+
+    no_fsync = TRUE;
+    tranger2_open_topic(tranger, "tracks", TRUE);
+    no_fsync = FALSE;
+    result += expect_int("11. the round", tranger2_journal_round(journal), 1);
+    result += expect_int("11. they are read", read_rounds(&reader, reader.epoch), 0);
+    result += expect_int("11. it is the store", same_as_store("replica", TRUE), 0);
+    close_reader(&reader);
+    tranger2_close_journal(journal);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  Case 12: a replica would not have what is behind a link
+ ***************************************************************************/
+PRIVATE int test_link_in_store(void)
+{
+    #define MSG_LINK "The journal of the store cannot be written, the store has something that is neither a file nor a directory"
+    int result = 0;
+    set_expected_results("12. a link in the store", json_pack("[{s:s, s:s}, {s:s, s:s}]",
+        "msg", MSG_LINK,
+        "path", "tracks",
+        "msg", MSG_LINK,
+        "path", "alarms/keys/AWAY"
+    ), NULL, NULL, 1);
+    json_t *tranger = fill_store(FALSE, FALSE);
+    in_root("mv store/tracks tracks.away && ln -s ../tracks.away store/tracks");
+    tranger2_journal_t *journal = tranger2_open_journal(tranger, path_journals, BIG, NULL, NULL);
+    result += expect_int("12. there is no list without it", tranger2_journal_step(journal, 0), -1);
+    result += expect_int("12. it is over", tranger2_journal_round(journal), -1);
+    tranger2_close_journal(journal);
+
+    in_root("rm store/tracks && mv tracks.away store/tracks");
+    journal = tranger2_open_journal(tranger, path_journals, BIG, NULL, NULL);
+    result += expect_int("12. it is good again", tranger2_journal_step(journal, 0), 0);
+    in_root("ln -s /tmp store/alarms/keys/AWAY");
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_test, "store", "alarms", NULL);
+    tr2_note_replaced(path);
+    result += expect_int("12. a new directory with a link in it", tranger2_journal_round(journal), -1);
+    tranger2_close_journal(journal);
+    in_root("rm store/alarms/keys/AWAY");
+    close_store(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -1170,6 +1290,8 @@ int main(int argc, char *argv[])
     result += test_disk_full();
     result += test_what_is_said();
     result += test_repair();
+    result += test_half_done();
+    result += test_link_in_store();
     if(result == 0) {
         rmrdir(path_test);
     }

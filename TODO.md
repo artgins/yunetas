@@ -735,11 +735,14 @@ out of this file with the release that has it.
     - The alerts of a node that disconnects do not end: nobody knows if they did.
       `node_lost` says the loss, and the agent says its open alerts when it is back.
     - The email names the node of the alert.
-- **A replica that is live, in another machine.** Since 7.41.0 the copies of the stores go to
-  another machine (`archive_sender`, `archive_keeper`). A replica that follows its master is the next
-  step: `kernel/c/timeranger2/DESIGN-live-replica.md`. `replicate-node` and `upgrade-node` answer
-  *"not implemented"*. There is one master. A store with several masters is not a
+- **The live replica: what comes later** (`kernel/c/timeranger2/DESIGN-live-replica.md` §12). Programs in
+  the machine of the replica that hear the new records. The daily copy made from the replica, so the data goes one
+  time by the network. No comparison with the base after an orderly stop of the yuno. `replicate-node` and `upgrade-node` of
+  the agent answer *"not implemented"*. There is one master. A store with several masters is not a
   target of Yuneta (`philosophy/typed_graph_model.md`).
+- **A command of the agent that starts the copy of its own stores.** Today a person writes `copy_directory` and `copy_at` in
+  `/yuneta/agent/yuneta_agent.json` and restarts the agent. In a sealed node nobody can write that file. Proposed: a
+  command that sets the two attributes and saves them.
 - **The way back of a copy with no SSH, and the client certificates of the nodes.** A sealed node
   has no SSH, so today nobody can bring a copy to it. And somebody makes the certificate of each
   node by hand. `kernel/c/timeranger2/DESIGN-store-copy.md` §7.11 has the two.
@@ -948,6 +951,11 @@ out of this file with the release that has it.
   CLI at a ROPC-disabled IdP before this lands.**
 - **`EVF_AUTHZ_INJECT` is declared but not enforced**: no gate exists for
   `gobj_send_event` (`gobj.h` ~333).
+
+- **The history of the logins grows with no end** (`users_accesses`, in the store of `C_AUTHZ`). In a control center with
+  many agents it has more than 1 GB. `"tranger_authz.keep_days": {"users_accesses": 365}` in `global` deletes the old files, but the
+  store has one file for each year and key (`filename_mask` `%Y`), so two years stay at least. Proposed: a file for each month, and a default
+  number of days.
 
 ### gui_agent
 

@@ -96,6 +96,7 @@ typedef struct {
     json_int_t checkpoint_ms;       // the rounds of this time wait in the log, and then go to the tree
     json_int_t checkpoint_bytes;    // or when they are these bytes
     json_int_t check_again_ms;      // of a check: after them, what differs is looked at again. 0: a minute
+    json_int_t check_answer_ms;     // of a check: with no answer of its node in them, it ends with a cause. 0: 30 minutes
     tr2_ship_wake_t wake;           // the disk has something: call tr2_replica_keeper_step()
     void *user_data;
 } tr2_replica_keeper_cfg_t;
@@ -194,17 +195,25 @@ PUBLIC BOOL tr2_replica_keeper_is_finished(tr2_replica_keeper_t *keeper);
 PUBLIC int tr2_look_at_promotion(const char *node_directory, json_t *jn_replicas);
 
 /*
+ *  Is it a path where a store can go? Absolute, with no '/' at its end, no "//", no name that begins
+ *  with a '.'. It only looks at the text.
+ */
+PUBLIC BOOL tr2_is_good_promoted_path(const char *path);
+
+/*
  *  All of them take the place of their stores, or none does. Each one can have "origin", "epoch",
  *  "round", "t" and "encrypted", as in its report, for tr2_promoted_replica(). Their keepers finished, and
  *  are closed. It blocks: some renames, with their fsync(). Return 0, or -1 (logged) with `why`
- *  (TR2_SHIP_WHY_SIZE).
+ *  (TR2_SHIP_WHY_SIZE): nothing changed, or a rename failed and another one could not go back. Then `why` says
+ *  that it goes on by itself: with the next tr2_go_on_with_promotion().
  *  What is left of them goes with tr2_open_removal(gobj, node_directory, name).
  */
 PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why);
 
 /*
  *  Go on with the promotion that a stop cut, before the replicas of the node are open.
- *  Return 1: it is done, 0: there was none, -1: it cannot be (logged)
+ *  Return 1: it is done, 0: there was none, -1: it cannot be (logged). With -1 open none of them, and call
+ *  it again later.
  */
 PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory);
 

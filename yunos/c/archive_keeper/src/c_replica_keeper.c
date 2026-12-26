@@ -228,6 +228,7 @@ SDATA (DTP_INTEGER, "checkpoint_ms",    SDF_RD,             "10000",    "Millise
 SDATA (DTP_INTEGER, "checkpoint_bytes", SDF_RD,             "67108864", "Bytes of the log that make it go before"),
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the bytes of a replica are compared with the ones of its store. 0: never"),
 SDATA (DTP_INTEGER, "check_again_ms",   SDF_RD,             "60000",    "Milliseconds after which a check looks again at what differs"),
+SDATA (DTP_INTEGER, "check_answer_ms",  SDF_RD,             "1800000",  "Milliseconds without an answer of the node after which a check ends. It is tried again later, and the checks of the other replicas go on"),
 SDATA (DTP_INTEGER, "stale_session_timeout", SDF_RD,        "60000",    "Milliseconds with no frame after which another channel of the same machine can bring the same source"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
@@ -268,6 +269,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t checkpoint_bytes;
     json_int_t check_days;
     json_int_t check_again_ms;
+    json_int_t check_answer_ms;
     json_int_t stale_session_timeout;
 
     dl_list_t dl_replicas;          // of replica_t
@@ -332,6 +334,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(checkpoint_bytes,      gobj_read_integer_attr)
     SET_PRIV(check_days,            gobj_read_integer_attr)
     SET_PRIV(check_again_ms,        gobj_read_integer_attr)
+    SET_PRIV(check_answer_ms,       gobj_read_integer_attr)
     SET_PRIV(stale_session_timeout, gobj_read_integer_attr)
 }
 
@@ -346,6 +349,7 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(checkpoint_bytes,      gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(check_days,            gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(check_again_ms,        gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(check_answer_ms,       gobj_read_integer_attr)
     END_EQ_SET_PRIV()
 }
 
@@ -409,7 +413,7 @@ PRIVATE int mt_start(hgobj gobj)
         const char *name; json_t *jn_path;
         BOOL good = json_object_size(jn_names) > 0? TRUE: FALSE;
         json_object_foreach(jn_names, name, jn_path) {
-            if(!json_is_string(jn_path) || json_string_value(jn_path)[0] != '/') {
+            if(!tr2_is_good_promoted_path(json_string_value(jn_path))) {
                 good = FALSE;
             }
         }
@@ -611,7 +615,7 @@ PRIVATE json_t *cmd_check_replica(hgobj gobj, const char *cmd, json_t *kw, hgobj
     } else {
         result = 0;
         replica->check_asked = TRUE;
-        replica->repair_asked = (replica->repair_asked || repair)? TRUE: FALSE;
+        replica->repair_asked = (repair || (replica->checking && replica->repair_asked))? TRUE: FALSE;
         replica->t_check = 0;
         if(replica->checking && repair) {
             tr2_replica_keeper_check(replica->keeper, TRUE);    // the one that is on
@@ -700,6 +704,7 @@ PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgob
     char node_directory[PATH_MAX];
     const char *node = kw_get_str(gobj, kw, "replica_node", "", 0);
     const char *name = kw_get_str(gobj, kw, "replica_name", "", 0);
+    BOOL force = kw_get_bool(gobj, kw, "force", 0, 0);
     replica_t *replica = replica_of_source(gobj, node, name);
     json_t *jn_comment = NULL;
     int result = -1;
@@ -710,6 +715,9 @@ PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgob
     } else if(replica->promoting) {
         jn_comment = json_sprintf("%s: the promotion of '%s' is on, see list-replicas",
             gobj_yuno_role_plus_name(), replica->source);
+    } else if(!replica->jn_promoted && !replica->channel_gobj && !force) {
+        jn_comment = json_sprintf("%s: nothing is deleted. The node '%s' is not connected, and this can be the only good data "
+            "of its store. To delete it, add force=1", gobj_yuno_role_plus_name(), node);
     } else {
         BOOL promoted = replica->jn_promoted? TRUE: FALSE;
         refuse_link(gobj, replica, "somebody deleted it in the keeper");
@@ -978,6 +986,7 @@ PRIVATE int open_replica(hgobj gobj, replica_t *replica, char *why)
         .checkpoint_ms = priv->checkpoint_ms,
         .checkpoint_bytes = priv->checkpoint_bytes,
         .check_again_ms = priv->check_again_ms,
+        .check_answer_ms = priv->check_answer_ms,
         .wake = wake_replica,
         .user_data = replica
     };
@@ -990,6 +999,7 @@ PRIVATE int open_replica(hgobj gobj, replica_t *replica, char *why)
     if(replica->jn_promoted) {
         JSON_DECREF(replica->jn_failed)
         replica->bad_since_t = 0;
+        replica->promotion_cause[0] = 0;
         forget_alerts(gobj, replica->source, "it was promoted");
         queue_removal(gobj, replica->node, replica->name);
         return 0;
@@ -1208,10 +1218,14 @@ PRIVATE void refuse_link(hgobj gobj, replica_t *replica, const char *why)
 /***************************************************************************
  *  What can be missing of a source: what was written after this time, in seconds
  ***************************************************************************/
-PRIVATE json_int_t missing_since(hgobj gobj, const char *source, json_int_t stored_ms)
+PRIVATE json_int_t missing_since(hgobj gobj, const char *source, const replica_t *replica, json_int_t stored_ms)
 {
     json_t *jn_source = known_source(gobj, source);
-    json_int_t t = MAX(number_of(jn_source, "whole_t"), stored_ms/1000);
+    json_int_t t = stored_ms/1000;
+    if(!replica || !replica->channel_gobj) {
+        t = MIN(t, number_of(jn_source, "seen_t"));     // of the clock of its node, that can be ahead
+    }
+    t = MAX(t, number_of(jn_source, "whole_t"));
     if(t == 0) {
         t = number_of(jn_source, "first_t");    // nothing is here
     }
@@ -1342,7 +1356,7 @@ PRIVATE void look_at_replica(hgobj gobj, replica_t *replica)
     }
 
     json_int_t late = look_at_late(gobj, replica->node, replica->name, even,
-        missing_since(gobj, replica->source, stored_t));
+        missing_since(gobj, replica->source, replica, stored_t));
     if(late > 0) {
         look_in(gobj, late*1000);
     }
@@ -1483,7 +1497,7 @@ PRIVATE void look_at_all(hgobj gobj)
             char source[2*NAME_MAX + 2];
             snprintf(source, sizeof(source), "%s/%s", node, name);
             if(json_integer_value(jn_seconds) > 0 && !replica_of_source(gobj, node, name)) {
-                json_int_t late = look_at_late(gobj, node, name, FALSE, missing_since(gobj, source, 0));
+                json_int_t late = look_at_late(gobj, node, name, FALSE, missing_since(gobj, source, NULL, 0));
                 if(late > 0) {
                     look_in(gobj, late*1000);
                 }
@@ -1505,6 +1519,10 @@ PRIVATE void on_begin(hgobj gobj, hgobj channel_gobj, const char *channel, const
     const char *node_uuid = text_of(jn_frame, "node_uuid");
     if(!is_plain_name(name)) {
         refuse_begin(gobj, channel_gobj, channel, node, jn_frame, "its name is not one");
+        return;
+    }
+    if(strlen(node_uuid) > NAME_MAX) {
+        refuse_begin(gobj, channel_gobj, channel, node, jn_frame, "its node_uuid is too long");
         return;
     }
     replica_t *replica = replica_of_source(gobj, node, name);
@@ -1563,8 +1581,9 @@ PRIVATE void on_begin(hgobj gobj, hgobj channel_gobj, const char *channel, const
     if(tr2_replica_keeper_take(replica->keeper, jn_frame, NULL, 0) < 0) {
         send_frames(gobj, replica);     // it has the one that refuses it
         if(!build_path(path, sizeof(path), priv->replicas_directory, node, name, NULL) || !is_directory(path)) {
+            forget_alerts(gobj, replica->source, "nothing of it is here");
             json_object_del(priv->jn_sources, replica->source);
-            remove_replica(gobj, replica);      // nothing of it is here
+            remove_replica(gobj, replica);
             return;
         }
     } else if(strcmp(node_uuid, text_of(known_source(gobj, replica->source), "node_uuid")) != 0) {
@@ -1663,6 +1682,10 @@ PRIVATE json_t *names_to_promote(hgobj gobj, const char *node, const char *names
         }
         return jn_names;
     }
+    if(replica_of_source(gobj, node, names)) {
+        add_name(jn_names, names);      // with a blank or a comma in it
+        return jn_names;
+    }
     int n = 0;
     const char **list = split2(names, ", ", &n);
     for(int i = 0; i < n; i++) {
@@ -1696,7 +1719,7 @@ PRIVATE json_t *promotion_rows(hgobj gobj, const char *node, json_t *jn_names)
         } else if(!cause[0] && !text_of(jn_report, "tree")[0]) {
             cause = "its first base did not arrive whole";
         }
-        json_int_t since_t = replica? missing_since(gobj, replica->source, number_of(jn_report, "t")): 0;
+        json_int_t since_t = replica? missing_since(gobj, replica->source, replica, number_of(jn_report, "t")): 0;
         json_array_append_new(jn_rows, json_pack(
             "{s:s, s:s, s:s, s:s, s:s, s:I, s:I, s:I, s:I, s:b, s:s, s:s}",
             "node", node,
@@ -1785,7 +1808,10 @@ PRIVATE void go_on_with_promotion(hgobj gobj)
     json_array_foreach(jn_rows, idx, jn_row) {
         replica_t *replica = replica_of_source(gobj, node, text_of(jn_row, "name"));
         if(!why[0] && text_of(jn_row, "cause")[0]) {
-            snprintf(why, sizeof(why), "%s: %s", text_of(jn_row, "name"), text_of(jn_row, "cause"));
+            const char *name = text_of(jn_row, "name");
+            const char *cause = text_of(jn_row, "cause");
+            snprintf(why, sizeof(why), "%s: %.*s", name,
+                utf8_prefix_len(cause, (int)(sizeof(why) - strlen(name)) - 3), cause);
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
@@ -1905,7 +1931,7 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
     }
     json_t *jn_base = json_object_get(jn_report, "base");
     json_int_t now = (json_int_t)time_in_seconds();
-    json_int_t since_t = missing_since(gobj, source, number_of(jn_report, "t"));
+    json_int_t since_t = missing_since(gobj, source, replica, number_of(jn_report, "t"));
     json_int_t behind = (replica && replica->even)? 0: now - since_t;
     json_int_t seconds = expected_seconds(gobj, node, name);
     BOOL has_link = (replica && replica->channel_gobj)? TRUE: FALSE;

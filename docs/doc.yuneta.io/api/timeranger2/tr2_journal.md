@@ -144,6 +144,9 @@ int tranger2_journal_round(tranger2_journal_t *journal);
 failed. The failure is logged one time. A journal that failed is over: close it, and open another
 one later.
 
+A journal fails when its disk is full, for example. It fails too when the store has something that is neither
+a file nor a directory, for example a symbolic link: a replica does not get what is behind it.
+
 **Notes**
 
 - The round goes in one go. With 1000 files it takes 2 or 3 milliseconds, and with 10,000 files
@@ -225,7 +228,7 @@ tranger2_journal_t *tranger2_open_journal(
 |---|---|---|
 | `tranger` | `json_t *` | The TimeRanger database. It must be the master. |
 | `journal_directory` | `const char *` | An absolute path that exists. It must not be inside the store, or hold it. The directory of the database is of the first store that has its journal there. |
-| `max_bytes` | `json_int_t` | The size of the rounds of an epoch. With more, another epoch begins, and the one before it is removed at the next time. |
+| `max_bytes` | `json_int_t` | The size of the rounds of an epoch. With more, another epoch begins, and the one before it is removed at the next time. Give 1 MB or more: each epoch lists all the files of the store. |
 | `changed` | `tranger2_journal_changed_t` | Called at the first write after a round. It can be `NULL`. |
 | `user_data` | `void *` | The parameter of `changed`. |
 

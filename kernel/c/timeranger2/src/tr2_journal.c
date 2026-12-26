@@ -225,6 +225,15 @@ PRIVATE int journal_failed(tranger2_journal_t *journal, const char *msg, const c
 }
 
 /***************************************************************************
+ *  A symbolic link, for example: the store works with it, and a replica
+ *  would not have what is behind
+ ***************************************************************************/
+PRIVATE int cannot_be_said(tranger2_journal_t *journal, const char *rel)
+{
+    return journal_failed(journal, "The journal of the store cannot be written, the store has something that is neither a file nor a directory", rel, 0);
+}
+
+/***************************************************************************
  *  Look at a file of the store: 0, or -1 with errno
  ***************************************************************************/
 PRIVATE int look_at(const tranger2_journal_t *journal, const char *rel, look_t *look)
@@ -791,7 +800,9 @@ PRIVATE int add_tree(tranger2_journal_t *journal, const char *rel)
             if(ret == 0 && tr2_walk_enter(walk) < 0) {
                 ret = journal_failed(journal, "The journal of the store cannot be written, a directory cannot be opened", walk->rel, errno);
             }
-        } else if(S_ISREG(look.mode) && !tr2_is_unfinished_file(walk->rel)) {
+        } else if(!S_ISREG(look.mode)) {
+            ret = cannot_be_said(journal, walk->rel);
+        } else if(!tr2_is_unfinished_file(walk->rel)) {
             ret = add_file(journal, walk->rel, &look, NULL);
         }
     }
@@ -997,7 +1008,11 @@ PRIVATE void list_walked_entry(tranger2_journal_t *journal)
         return;     // it went away after the directory was read, and that was noted
     }
     BOOL is_dir = S_ISDIR(look.mode)? TRUE: FALSE;
-    if(!is_dir && (!S_ISREG(look.mode) || tr2_is_unfinished_file(rel))) {
+    if(!is_dir && !S_ISREG(look.mode)) {
+        cannot_be_said(journal, rel);
+        return;     // Error already logged
+    }
+    if(!is_dir && tr2_is_unfinished_file(rel)) {
         return;
     }
     snprintf(name, sizeof(name), "%s%s", rel, is_dir? "/": "");
@@ -1316,7 +1331,7 @@ PRIVATE int add_noted(tranger2_journal_t *journal, const char *rel, const noted_
         return tr2_is_unfinished_file(rel)? 0: add_file(journal, rel, &look, noted);
     }
     if(!S_ISDIR(look.mode)) {
-        return journal_failed(journal, "The journal of the store cannot be written, the store has something that is neither a file nor a directory", rel, 0);
+        return cannot_be_said(journal, rel);    // Error already logged
     }
     if(add_directory(journal, rel) < 0) {
         return -1;  // Error already logged
@@ -1376,6 +1391,9 @@ PUBLIC int tranger2_journal_round(tranger2_journal_t *journal)
     JSON_DECREF(jn_names)
     if(ret < 0) {
         return -1;  // Error already logged
+    }
+    if(journal->lines == 0) {
+        return 0;   // files that were only opened
     }
 
     journal->round++;

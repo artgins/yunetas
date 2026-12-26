@@ -51,6 +51,8 @@ PRIVATE int waits = 0;                  // the times that a timer was set
 PRIVATE BOOL short_slices = FALSE;
 PRIVATE int slices = 0;
 PRIVATE hgobj retry_timer = 0;          // the one that was set for minutes
+PRIVATE json_int_t max_bytes_asked = 0; // of the last journal
+PRIVATE BOOL short_epochs = FALSE;
 
 /***************************************************************
  *              Prototypes
@@ -59,6 +61,10 @@ void __real_set_timeout0(hgobj gobj, json_int_t msec);
 void __wrap_set_timeout0(hgobj gobj, json_int_t msec);
 int __real_tranger2_journal_step(tranger2_journal_t *journal, int max_ms);
 int __wrap_tranger2_journal_step(tranger2_journal_t *journal, int max_ms);
+tranger2_journal_t *__real_tranger2_open_journal(json_t *tranger, const char *journal_directory,
+    json_int_t max_bytes, tranger2_journal_changed_t changed, void *user_data);
+tranger2_journal_t *__wrap_tranger2_open_journal(json_t *tranger, const char *journal_directory,
+    json_int_t max_bytes, tranger2_journal_changed_t changed, void *user_data);
 uint64_t __real_start_msectimer(uint64_t milliseconds);
 uint64_t __wrap_start_msectimer(uint64_t milliseconds);
 
@@ -76,6 +82,13 @@ int __wrap_tranger2_journal_step(tranger2_journal_t *journal, int max_ms)
     int ret = __real_tranger2_journal_step(journal, max_ms);
     in_short_slice = FALSE;
     return ret;
+}
+
+tranger2_journal_t *__wrap_tranger2_open_journal(json_t *tranger, const char *journal_directory,
+    json_int_t max_bytes, tranger2_journal_changed_t changed, void *user_data)
+{
+    max_bytes_asked = max_bytes;
+    return __real_tranger2_open_journal(tranger, journal_directory, short_epochs? 2000: max_bytes, changed, user_data);
 }
 
 void __wrap_set_timeout0(hgobj gobj, json_int_t msec)
@@ -171,6 +184,14 @@ PRIVATE json_int_t info(hgobj store, const char *path)
     }
     JSON_DECREF(jn_resp)
     return value;
+}
+
+PRIVATE BOOL last_failure_has(hgobj store, const char *text)
+{
+    json_t *jn_resp = gobj_command(store, "journal-info", json_object(), store);
+    BOOL has = strstr(kw_get_str(0, jn_resp, "data`last_failure`comment", "", 0), text)? TRUE: FALSE;
+    JSON_DECREF(jn_resp)
+    return has;
 }
 
 PRIVATE BOOL has_journal(hgobj store)
@@ -278,6 +299,7 @@ PRIVATE void do_test(hgobj yuno)
     gobj_start(store);
     check_int("3. it has none", has_journal(store), FALSE);
     check_int("3. the alert", alerts(yuno, "journal_directory cannot be resolved"), 1);
+    check_int("3. journal-info says why", last_failure_has(store, "journal_directory cannot be resolved"), TRUE);
     add_records(store, "K4", 1);
     run_loop(150);
     check_int("3. one alert", alerts(yuno, ""), 1);
@@ -296,6 +318,7 @@ PRIVATE void do_test(hgobj yuno)
     check_int("4. it ended", has_journal(store), FALSE);
     check_int("4. the alert", alerts(yuno, "The journal of the store cannot be written"), 1);
     check_int("4. the failure", info(store, "last_failure`epoch") > 0, TRUE);
+    check_int("4. and why", last_failure_has(store, "The journal of the store cannot be written"), TRUE);
     add_records(store, "K6", 1);    // the store goes on: it looks at each append
     in_root("mv away journals");
     try_now();
@@ -306,8 +329,10 @@ PRIVATE void do_test(hgobj yuno)
     gobj_destroy(store);
 
     /*----------------------------------*/
-    store = create_store("store", TRUE, path_journals, 2000, yuno);
+    store = create_store("store", TRUE, path_journals, 0, yuno);
+    short_epochs = TRUE;
     gobj_start(store);
+    check_int("6. never an epoch for each round", max_bytes_asked, 1024*1024);
     wait_base(store);
     epoch = info(store, "journal`epoch");
     for(int i = 0; i < 30; i++) {
@@ -319,6 +344,7 @@ PRIVATE void do_test(hgobj yuno)
     check_int("6. another epoch", info(store, "journal`epoch") > epoch, TRUE);
     wait_base(store);
     check_int("6. the two", in_root("test $(ls journals/" STORE_NAME " | wc -l) = 3"), 0);
+    short_epochs = FALSE;
 
     /*----------------------------------*/
     hgobj replica = create_store("replica", FALSE, path_journals, BIG, yuno);

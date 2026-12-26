@@ -25,27 +25,34 @@
  *         directory of the keeper is made before each one, and each copy must get to the
  *         last round by itself, also when its disk lost bytes.
  *         And a store that a power cut left with no last records: the replica says
- *         how many it had more, also when the store wrote other ones since then.
+ *         how many it had more, also when the store wrote other ones since then, and
+ *         when the keeper stops before it counts them.
+ *         And a base that does not end, at each of its steps, before the journal goes on from
+ *         the replica.
  *         And a replica that takes no more rounds, at any moment: it gets to its last
  *         instant with no sender (tr2_replica_keeper_finish()).
  *      4. What is refused, and frames with random changes: the keeper refuses them, or
  *         takes them, and writes nothing out of its directory. After them, a good node
  *         has its replica again.
  *      5. The sender, with a keeper that says what is not for its moment, and with a file
- *         of the store that is not there and no round says it.
+ *         of the store that is not there and no round says it. A journal that is there
+ *         and cannot be read, one with an old epoch, and thousands of files that are gone.
  *      6. The check of its bytes (tr2_replica_keeper_check()): each damage of the two disks
- *         is found, only it, and it is repaired when it is asked for. In the cases 1,
+ *         is found, only it, and it is repaired when it is asked for. A node that does
+ *         not answer does not keep it on for ever. In the cases 1,
  *         with writes, cuts and kills, a check is always on, and it finds nothing.
  *
  *  One of each three steps is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
  *
- *  test_store_replica                  the cases 1 to 5
- *  test_store_replica check            the case 6 (it is another test of ctest)
+ *  test_store_replica                  the cases 1 and 2, and the changed frames of the 4
+ *  test_store_replica directed         the cases 3, 4 and 5 (it is another test of ctest)
+ *  test_store_replica check            the case 6 (another one)
  *  test_store_replica <seed>...        only the case 1, with those seeds
  *  test_store_replica mutated <seed>   only the frames with changes, with that seed
- *  test_store_replica directed         only the cases 3, 4 and 5, with no changed frames
  *  test_store_replica finish           only the one that takes no more rounds
+ *  test_store_replica undone           only what a power cut took
+ *  test_store_replica journal          only the journal that cannot be read, or has other epochs
  *  test_store_replica check <seed>...  only the one with writes, with those seeds
  *  test_store_replica frames           only the frames of a check that are not good
  *
@@ -77,12 +84,14 @@
 
 #define APP         "test_store_replica"
 #define DATABASE    "tr_store_replica"
-#define CHECK_DATABASE  "tr_store_replica_check"    // the two can run at once
+#define CHECK_DATABASE  "tr_store_replica_check"        // the three can run at once
+#define DIRECTED_DATABASE "tr_store_replica_directed"
 #define BIG         (256*1024*1024)
 #define MAX_FRAMES  40      // on their way
 #define SLICE_MS    1
 #define IN_PLACE_ROWS   200
 #define A_MINUTE    (1000*1000) // of the check, see minute_since
+#define AN_ANSWER   (30*A_MINUTE)
 
 /***************************************************************
  *              Structures
@@ -160,6 +169,7 @@ PRIVATE BOOL show = TRUE;
 PRIVATE BOOL keep_disk = FALSE;     // each syncfs() makes a copy of `node`
 PRIVATE json_t *jn_on_disk = NULL;  // and says here the names of its files
 PRIVATE BOOL all_timers_over = FALSE;
+PRIVATE BOOL is_silent = FALSE;         // the time of a node to answer a check is over
 PRIVATE uint64_t minute_since = 0;  // a minute went by for what was before it
 PRIVATE int sync_to_fail = 0;       // 1: the next one, 2: the one after it... 0: none
 PRIVATE BOOL is_full = FALSE;       // the disk
@@ -189,14 +199,18 @@ void __wrap_tr2_journal_note_opened(const char *path, int fd);
 /***************************************************************
  *  The timers of a slice, and the ones of a second, are always over. The others
  *  are of something that did not happen. The minute of a check is over when what was
- *  written before it got to the keeper: a minute is much longer than that
+ *  written before it got to the keeper: a minute is much longer than that. The time that a node
+ *  has to answer is over only if a case says it
  ***************************************************************/
 BOOL __wrap_test_msectimer(uint64_t value)
 {
+    uint64_t now = time_in_milliseconds_monotonic();
+    if(value > now + AN_ANSWER/2) {
+        return is_silent;
+    }
     if(all_timers_over && value > 0) {
         return TRUE;
     }
-    uint64_t now = time_in_milliseconds_monotonic();
     if(value > now + A_MINUTE/2 && value <= now + A_MINUTE && minute_since > 0) {
         return value - A_MINUTE < minute_since? TRUE: FALSE;
     }
@@ -489,7 +503,8 @@ PRIVATE void open_keeper(world_t *world)
         .window = 100*1024,
         .checkpoint_ms = world->is_slow || (world->troubles > 0 && !world->is_end && pick(3) == 0)? 1000*1000: 1,
         .checkpoint_bytes = 30*1024,
-        .check_again_ms = A_MINUTE
+        .check_again_ms = A_MINUTE,
+        .check_answer_ms = AN_ANSWER
     };
     world->keeper = tr2_open_replica_keeper(0, path_node, "store", &cfg, why);
     world->is_opening = TRUE;
@@ -1792,6 +1807,7 @@ PRIVATE int test_undone(void)
 {
     #define CUT "rm -rf store && mv before store && rm -rf journals/*"
     #define CONTENT "store/tracks/keys/UNDONE/2000-01-01.json"
+    #define NEXT_CONTENT "store/tracks/keys/UNDONE/2000-01-02.json"
     static const struct {
         const char *what;
         const char *cut;            // NULL: a start with no power cut
@@ -1800,19 +1816,24 @@ PRIVATE int test_undone(void)
         int files;
         int records;                // that the replica had more
         BOOL same_sizes;            // only the times are other ones
+        BOOL next_day;              // the replica had them in another file
     } cases[] = {
-        {"the store has less", CUT, 3, 0, 1, 4, FALSE},
-        {"the store wrote other ones", CUT, 2, 9, 1, 4, FALSE},
-        {"the store wrote other ones, with the same sizes", CUT, 3, 5, 1, 4, TRUE},
-        {"the store wrote the same number", CUT, 1, 4, 1, 4, FALSE},
-        {"a file with no bytes", CUT " && truncate -s 0 store/tracks/keys/UNDONE/*", 1, 0, 1, 5, FALSE},
-        {"a key that the store does not have", CUT, 0, 0, 0, 0, FALSE},
-        {"another key with its name", CUT, 0, 1, 0, 0, FALSE},
-        {"a start with no power cut", "rm -rf journals/*", 3, 2, 0, 0, FALSE},
+        {"the store has less", CUT, 3, 0, 1, 4, FALSE, FALSE},
+        {"the store wrote other ones", CUT, 2, 9, 1, 4, FALSE, FALSE},
+        {"the store wrote other ones, with the same sizes", CUT, 3, 5, 1, 4, TRUE, FALSE},
+        {"the store wrote the same number", CUT, 1, 4, 1, 4, FALSE, FALSE},
+        {"a file with no bytes", CUT " && truncate -s 0 store/tracks/keys/UNDONE/*", 1, 0, 1, 5, FALSE, FALSE},
+        {"a file that is not there", CUT, 3, 0, 1, 4, FALSE, TRUE},
+        {"a file that is not there, and the store writes in the one before", CUT, 3, 2, 1, 4, FALSE, TRUE},
+        {"a key that was made again with an older file", "rm -rf journals/* store/tracks/keys/UNDONE", 3, 2, 0, 0, TRUE, TRUE},
+        {"a key that the store does not have", CUT, 0, 0, 0, 0, FALSE, FALSE},
+        {"another key with its name", CUT, 0, 1, 0, 0, FALSE, FALSE},
+        {"a start with no power cut", "rm -rf journals/*", 3, 2, 0, 0, FALSE, FALSE},
     };
     int result = 0;
     for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
         char title[200];
+        const char *content = cases[i].next_day? NEXT_CONTENT: CONTENT;
         snprintf(title, sizeof(title), "3. a power cut: %s", cases[i].what);
         json_t *jn_logs = json_array();
         for(int nth = 0; nth < (cases[i].files? 2: 0); nth++) {
@@ -1828,12 +1849,12 @@ PRIVATE int test_undone(void)
         }
         for(int nth = 0; nth < (cases[i].files? 2: 1); nth++) {      // the second one says only what is of it
             in_root("rm -rf before && cp -a store before");
-            json_int_t size = cases[i].cut && strstr(cases[i].cut, "truncate")? 0: size_of(CONTENT);
+            json_int_t size = cases[i].cut && strstr(cases[i].cut, "truncate")? 0: size_of(content);
             uint32_t seed_before = seed;
             for(int n = 0; n < 4; n++) {
-                append(world.tranger, "tracks", "UNDONE", DAY1);
+                append(world.tranger, "tracks", "UNDONE", cases[i].next_day? DAY1 + ONE_DAY: DAY1);
             }
-            size = size_of(CONTENT) - size;
+            size = size_of(content) - size;
             tranger2_set_user_flag(world.tranger, "tracks", "IN_PLACE", DAY1, IN_PLACE_ROWS, 1, TRUE);  // it is no record
             to_the_end(&world, FALSE);
             world.is_end = FALSE;
@@ -2175,6 +2196,12 @@ PRIVATE int test_bad_lists(void)
     result += expect_int("4. nothing is out of its place",
         in_root("test ! -e out && test ! -e ../out && test ! -e ../../out && test ! -e /tmp/out && test -z \"$(find node -name out)\""), 0);
 
+    say(world.keeper, begin_frame(path_store, epoch));
+    result += expect_answer("4. a round that no disk has", say(world.keeper, json_pack("{s:s, s:i, s:I, s:I, s:I, s:I, s:i, s:i, s:I}",
+        "cmd", "replica-round", "try", 1, "from_epoch", world.picture_epoch, "from_round", world.picture_round,
+        "epoch", world.picture_epoch, "round", world.picture_round + 1, "t", 1, "files", 1, "bytes", (json_int_t)1 << 60)),
+        "more bytes than the disk");
+
     /*
      *  A file with a hole and no bytes
      */
@@ -2342,6 +2369,323 @@ PRIVATE int test_sender(void)
     JSON_DECREF(jn_report)
     close_world(&world);
     result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  A file of the journal that is there and cannot be read: the sender does not say that
+ *  the keeper has all, and does not ask for a base. It goes on when it can be read
+ ***************************************************************************/
+PRIVATE int test_journal_not_read(void)
+{
+    static const struct {
+        const char *what;
+        const char *path;       // in the journals
+        BOOL is_new;            // the test makes it
+        BOOL after_begin;
+        BOOL is_following;
+    } cases[] = {
+        {"its next segment", "store/*/000002.rounds", TRUE, FALSE, TRUE},
+        {"its segment", "store/*/000001.rounds", FALSE, TRUE, FALSE},
+        {"its epoch", "store/*/epoch.json", FALSE, FALSE, FALSE},
+        {"its directory", "store", FALSE, FALSE, FALSE},
+    };
+    int result = 0;
+    set_expected_results("5. the journal cannot be read", NULL, NULL, NULL, 1);
+    world_t world = {.what = "the journal cannot be read", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 19;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    int bases = world.bases;
+    for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+        char command[200];
+        world.is_end = FALSE;
+        if(!cases[i].is_following) {
+            cut_link(&world);
+        }
+        if(cases[i].after_begin) {
+            result += expect_answer("5. it begins", next_cmd(&world), "replica-begin");
+        }
+        snprintf(command, sizeof(command), cases[i].is_new? "touch $(ls -d journals/store/*/)000002.rounds && chmod 0 journals/%s":
+            "chmod 0 journals/%s", cases[i].path);
+        result += expect_int(command, in_root(command), 0);
+        if(cases[i].after_begin) {
+            answer_sender(&world, at_frame(world.picture_epoch, world.picture_round));
+        }
+        result += expect_answer(cases[i].what, next_cmd(&world), "failed: the journal of the store cannot be read");
+        snprintf(command, sizeof(command), cases[i].is_new? "rm -f journals/%s": "chmod 0770 journals/%s", cases[i].path);
+        result += expect_int(command, in_root(command), 0);
+        cut_link(&world);
+        append(world.tranger, "tracks", "K000", DAY1);
+        to_the_end(&world, FALSE);
+        result += expect_int("5. it goes on", world.broken, FALSE);
+    }
+    result += expect_int("5. with no other base", world.bases, bases);
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  An epoch of before that the journal still has, with rounds after the ones of the
+ *  replica: no epoch goes on from them. It is asked one time, and a base comes
+ ***************************************************************************/
+PRIVATE int test_old_epoch(void)
+{
+    static char bf[40*1024];
+    int result = 0;
+    set_expected_results("5. an old epoch", NULL, NULL, NULL, 1);
+    world_t world = {.what = "an old epoch", .max_bytes = BIG};
+    seed = 7;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    world.is_end = FALSE;
+    cut_link(&world);
+    while((json_int_t)time_in_seconds() <= world.picture_epoch) {
+        usleep(20*1000);        // an epoch is a second
+    }
+    in_root("rm -rf old_epoch");
+    when_closed = "cp -a journals/store old_epoch";
+    start_store_again(&world);
+    in_root("cp -a old_epoch/1* journals/store/");
+    int begins = 0;
+    for(int turn = 0; turn < 4000; turn++) {
+        size_t size;
+        tr2_ship_t state;
+        json_t *jn_frame = world.to_keeper.n < MAX_FRAMES?
+            tr2_replica_sender_frame(world.sender, bf, sizeof(bf), &size, SLICE_MS, &state): NULL;
+        if(jn_frame) {
+            begins += strcmp(json_string_value(json_object_get(jn_frame, "cmd")), "replica-begin") == 0? 1: 0;
+            send_frame(&world.to_keeper, jn_frame, bf, size);
+        }
+        for(int what = 3; what < 7; what++) {
+            one_turn(&world, what);
+        }
+        one_turn(&world, 0);
+    }
+    result += expect_int("5. it does not begin again and again", begins <= 2, TRUE);
+    to_the_end(&world, FALSE);
+    result += expect_int("5. it is good", world.broken, FALSE);
+    close_world(&world);
+    in_root("rm -rf old_epoch");
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  A round whose files are not there any more has no bytes to send, and it is long
+ *  work: each call ends in its time
+ ***************************************************************************/
+PRIVATE int test_purged_files(void)
+{
+    #define N_PURGED 400
+    #define N_WAITING 100       // rounds, before the one that says that they are gone
+    static char bf[256*1024];
+    int result = 0;
+    set_expected_results("5. a round of files that are gone", NULL, NULL, NULL, 1);
+    world_t world = {.what = "files that are gone", .max_bytes = BIG};
+    seed = 23;
+    open_world(&world, FALSE, FALSE);
+    char key[32];
+    for(int nth = 0; nth < 2; nth++) {      // the second one is a round with all of them
+        for(int i = 0; i < N_PURGED; i++) {
+            snprintf(key, sizeof(key), "PURGED%d", i);
+            append(world.tranger, "tracks", key, DAY1);
+            append(world.tranger, "tracks", key, DAY1 + 2*ONE_DAY);
+        }
+        if(nth == 0) {
+            to_the_end(&world, FALSE);
+            world.is_end = FALSE;
+        }
+    }
+    tranger2_journal_round(world.journal);
+    while(tranger2_journal_has_work(world.journal)) {
+        one_turn(&world, 0);
+    }
+    size_t size;
+    tr2_ship_t state;
+    json_t *jn_frame = NULL;
+    for(int n = 0; n < 100000 && !jn_frame; n++) {
+        jn_frame = tr2_replica_sender_frame(world.sender, bf, 1000, &size, SLICE_MS, &state);
+    }
+    result += expect_answer("5. the round", kw_get_str(0, jn_frame, "cmd", "", 0), "replica-round");
+    send_frame(&world.to_keeper, jn_frame, bf, size);
+    for(int i = 0; i < N_WAITING; i++) {
+        append(world.tranger, "tracks", "K000", DAY1);
+        tranger2_journal_round(world.journal);
+        while(tranger2_journal_has_work(world.journal)) {
+            one_turn(&world, 0);
+        }
+    }
+    for(int i = 0; i < N_PURGED; i++) {
+        snprintf(key, sizeof(key), "PURGED%d", i);
+        tranger2_delete_key_files(world.tranger, "tracks", key, DAY1 + ONE_DAY);
+    }
+    tranger2_journal_round(world.journal);
+    while(tranger2_journal_has_work(world.journal)) {
+        one_turn(&world, 0);
+    }
+    int calls = 0;
+    int calls_first = 0;    // until it read the round that says it, that has a file more of each key
+    int n_idle = 0;
+    BOOL is_end = FALSE;
+    json_t *jn_report = tr2_replica_sender_report(world.sender);
+    json_int_t files_left = kw_get_int(0, jn_report, "files_left", 0, KW_REQUIRED);
+    JSON_DECREF(jn_report)
+    all_timers_over = TRUE;
+    while(calls < 100000 && !is_end && n_idle < 2) {
+        jn_frame = world.to_keeper.n < MAX_FRAMES?
+            tr2_replica_sender_frame(world.sender, bf, sizeof(bf), &size, SLICE_MS, &state): NULL;
+        calls++;
+        n_idle += (!jn_frame && state == TR2_SHIP_IDLE)? 1: 0;
+        if(!calls_first) {
+            jn_report = tr2_replica_sender_report(world.sender);
+            calls_first = kw_get_int(0, jn_report, "files_left", 0, KW_REQUIRED) > files_left + N_PURGED/2? calls: 0;
+            JSON_DECREF(jn_report)
+        }
+        if(jn_frame) {
+            is_end = json_object_get(jn_frame, "end")? TRUE: FALSE;
+            send_frame(&world.to_keeper, jn_frame, bf, size);
+        }
+        for(int what = 3; what < 7; what++) {
+            one_turn(&world, what);
+        }
+    }
+    all_timers_over = FALSE;
+    result += expect_int("5. no call says that it waits, with work to do", n_idle, 0);
+    result += expect_int("5. in many calls", calls > N_PURGED, TRUE);
+    result += expect_int("5. in many calls, for one file", calls_first > N_WAITING, TRUE);
+    to_the_end(&world, FALSE);
+    result += expect_int("5. it is good", world.broken, FALSE);
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  A base that does not end, at each of its steps, and then the journal goes on from the
+ *  replica: the next rounds are of the replica, and nothing of the base stays
+ ***************************************************************************/
+PRIVATE int test_base_left(void)
+{
+    int result = 0;
+    int left = 0;
+    set_expected_results("3. a base that does not end", NULL, NULL, NULL, 1);
+    world_t world = {.what = "a base that does not end", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 29;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    for(int frames = 0; frames < 16 && !world.broken; frames++) {
+        world.is_end = FALSE;
+        cut_link(&world);
+        append(world.tranger, "tracks", "K000", DAY1);
+        tranger2_journal_round(world.journal);
+        take_picture(&world);
+        int bases = world.bases;
+        int taken = 0;
+        BOOL is_asked = FALSE;
+        for(int turn = 0; turn < 40000 && !world.broken && !(world.bases > bases && taken >= frames); turn++) {
+            json_t *jn_frame = world.to_sender.n > 0? world.to_sender.frames[0].kw: NULL;
+            if(!is_asked && jn_frame && strcmp(kw_get_str(0, jn_frame, "cmd", "", 0), "replica-at") == 0) {
+                json_object_set_new(jn_frame, "epoch", json_integer(1));    // the journal has not that place
+                is_asked = TRUE;
+            }
+            int waiting = world.to_keeper.n;
+            one_turn(&world, turn % 8 == 1? 0: turn % 8);
+            taken += (turn % 8 == 3 && world.bases > bases && world.to_keeper.n < waiting)? 1: 0;
+        }
+        json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+        BOOL is_base = strcmp(kw_get_str(0, jn_report, "state", "", KW_REQUIRED), "base") == 0? TRUE: FALSE;
+        JSON_DECREF(jn_report)
+        result += expect_int("3. a base began", world.bases > bases, TRUE);
+        left += is_base? 1: 0;
+        cut_link(&world);
+        append(world.tranger, "tracks", "K001", DAY1);
+        to_the_end(&world, FALSE);
+        result += expect_int("3. the replica goes on", world.broken, FALSE);
+    }
+    printf("  %d bases that did not end\n", left);
+    result += expect_int("3. there are all of them", left > 5, TRUE);
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  The cause of a replica that is not good has the name of a key, and it is cut
+ ***************************************************************************/
+PRIVATE int test_long_name(void)
+{
+    int result = 0;
+    for(int prefix = 0; prefix < 2; prefix++) {     // one of them is cut inside a character
+        set_expected_results("3. a cause with a long name", json_pack("[{s:s}]", "msg", NEW_BASE), NULL, NULL, 1);
+        world_t world = {.what = "a long name", .max_bytes = BIG, .can_fail = TRUE};
+        char key[240];
+        char command[PATH_MAX];
+        seed = 7;
+        open_world(&world, FALSE, FALSE);
+        snprintf(key, sizeof(key), "%s", prefix? "x": "");
+        while(strlen(key) < 230) {
+            snprintf(key + strlen(key), sizeof(key) - strlen(key), "%s", "\xc3\xb1");
+        }
+        append(world.tranger, "tracks", key, DAY1);
+        to_the_end(&world, FALSE);
+        snprintf(command, sizeof(command), "truncate -s -1 node/store/tree-*/store/tracks/keys/%s/2000-01-01.md2", key);
+        result += expect_int("3. it is spoiled", in_root(command), 0);
+        append(world.tranger, "tracks", key, DAY1);
+        to_the_end(&world, FALSE);
+        result += expect_int("3. it is good again", world.broken, FALSE);
+        result += expect_int("3. it failed one time", world.failures, 1);
+        close_world(&world);
+        result += test_json(NULL);
+    }
+    return result;
+}
+
+/***************************************************************************
+ *  A stop of the keeper when a base took the place of the replica: before it counts what a
+ *  power cut took, or after it
+ ***************************************************************************/
+PRIVATE int test_undone_with_stop(void)
+{
+    int result = 0;
+    for(int after = 0; after < 2; after++) {
+        set_expected_results(after? "3. a stop after the count of a power cut": "3. a stop before the count of a power cut",
+            json_pack("[{s:s}]", "msg", "The replica of a store had more than its store has now: it goes too"), NULL, NULL, 1);
+        world_t world = {.what = "a stop, and a count", .max_bytes = BIG};
+        seed = 41;
+        open_world(&world, FALSE, FALSE);
+        for(int n = 0; n < 3; n++) {
+            append(world.tranger, "tracks", "UNDONE", DAY1);
+        }
+        in_root("rm -rf before && cp -a store before");
+        for(int n = 0; n < 4; n++) {
+            append(world.tranger, "tracks", "UNDONE", DAY1);
+        }
+        to_the_end(&world, FALSE);
+        world.is_end = FALSE;
+        cut_link(&world);
+        while((json_int_t)time_in_seconds() <= world.picture_epoch) {
+            usleep(20*1000);        // an epoch is a second
+        }
+        when_closed = CUT;
+        start_store_again(&world);
+        BOOL is_there = FALSE;
+        for(int turn = 0; turn < 100000 && !is_there && !world.broken; turn++) {
+            one_turn(&world, turn % 8 == 1? 0: turn % 8);
+            is_there = in_root(after? "test -e node/store/tree-2 -a ! -e node/store/tree-1":
+                "grep -q '\"tree\": \"tree-2\"' node/store/replica.json 2>/dev/null") == 0? TRUE: FALSE;
+        }
+        result += expect_int("3. the base took its place", is_there, TRUE);
+        kill_keeper(&world);
+        to_the_end(&world, FALSE);
+        json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+        result += expect_int("3. the records", (int)kw_get_int(0, jn_report, "undone_records", -1, KW_REQUIRED), after? 0: 4);
+        JSON_DECREF(jn_report)
+        result += expect_int("3. it is good", world.broken, FALSE);
+        close_world(&world);
+        result += test_json(NULL);
+    }
     return result;
 }
 
@@ -2520,6 +2864,22 @@ PRIVATE int test_check_frames(void)
         cut_link(&world);
     }
     tr2_replica_keeper_end_check(world.keeper);
+
+    /*
+     *  A node that does not answer
+     */
+    result += expect_int("6. it asks", asked_of_check(&world) != NULL, TRUE);
+    tr2_replica_keeper_step(world.keeper, SLICE_MS);
+    json_int_t answer_ms = tr2_replica_keeper_wait_ms(world.keeper);
+    result += expect_int("6. it waits for the answer", answer_ms > AN_ANSWER/2 && answer_ms <= AN_ANSWER, TRUE);
+    is_silent = TRUE;
+    tr2_replica_keeper_step(world.keeper, SLICE_MS);
+    is_silent = FALSE;
+    json_t *jn_silent = tr2_replica_keeper_checked(world.keeper);
+    result += expect_answer("6. it waits no more", kw_get_str(0, jn_silent, "cause", "", 0), "does not answer");
+    result += expect_int("6. nothing is waited for", tr2_replica_keeper_wait_ms(world.keeper) == -1, TRUE);
+    JSON_DECREF(jn_silent)
+    cut_link(&world);
 
     for(size_t i = 0; i < ARRAY_SIZE(asked) + 2; i++) {
         BOOL is_path = i < ARRAY_SIZE(asked)? TRUE: FALSE;
@@ -2885,8 +3245,9 @@ int main(int argc, char *argv[])
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
 
     BOOL only_check = (argc > 1 && strcmp(argv[1], "check") == 0)? TRUE: FALSE;
+    BOOL only_directed = (argc > 1 && strcmp(argv[1], "directed") == 0)? TRUE: FALSE;
     build_path(path_test, sizeof(path_test), getenv("HOME"), "tests_yuneta",
-        only_check? CHECK_DATABASE: DATABASE, NULL);
+        only_check? CHECK_DATABASE: only_directed? DIRECTED_DATABASE: DATABASE, NULL);
     build_path(path_store, sizeof(path_store), path_test, "store", NULL);
     build_path(path_journals, sizeof(path_journals), path_test, "journals", NULL);
     build_path(path_node, sizeof(path_node), path_test, "node", NULL);
@@ -2896,6 +3257,13 @@ int main(int argc, char *argv[])
     int result = 0;
     if(argc > 1 && strcmp(argv[1], "undone") == 0) {
         result += test_undone();
+        result += test_undone_with_stop();
+    } else if(argc > 1 && strcmp(argv[1], "journal") == 0) {
+        result += test_journal_not_read();
+        result += test_old_epoch();
+        result += test_purged_files();
+        result += test_base_left();
+        result += test_long_name();
     } else if(argc > 2 && strcmp(argv[1], "mutated") == 0) {
         result += test_mutated(atoi(argv[2]), 1);
     } else if(argc > 1 && strcmp(argv[1], "finish") == 0) {
@@ -2907,32 +3275,28 @@ int main(int argc, char *argv[])
         result += argc == 2? test_check(): 0;
     } else if(argc > 1 && strcmp(argv[1], "frames") == 0) {
         result += test_check_frames();
-    } else if(argc > 1 && strcmp(argv[1], "directed") == 0) {
+    } else if(only_directed) {
         result += test_troubles();
         result += test_disks();
         result += test_every_crash();
         result += test_ack();
         result += test_undone();
+        result += test_undone_with_stop();
+        result += test_base_left();
+        result += test_long_name();
         result += test_finish();
         result += test_master_in_replica();
         result += test_refused();
         result += test_bad_lists();
         result += test_sender();
+        result += test_journal_not_read();
+        result += test_old_epoch();
+        result += test_purged_files();
     } else {
         result += test_random(argc, argv);
     }
     if(argc == 1) {
         result += test_controls();
-        result += test_troubles();
-        result += test_disks();
-        result += test_every_crash();
-        result += test_ack();
-        result += test_undone();
-        result += test_finish();
-        result += test_master_in_replica();
-        result += test_refused();
-        result += test_bad_lists();
-        result += test_sender();
         result += test_mutated(1, 4);
     }
     if(result == 0) {

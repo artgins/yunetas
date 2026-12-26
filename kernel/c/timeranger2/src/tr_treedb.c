@@ -19030,6 +19030,26 @@ PRIVATE BOOL files_type_allowed(
 }
 
 /***************************************************************************
+ *  mkrdir() made some of .blobs/<d1>/<d2>, the directory `path` of a blob
+ ***************************************************************************/
+PRIVATE void touch_blob_dirs(json_t *tranger, const char *path)
+{
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", path);
+    size_t root_len = strlen(json_string_value(json_object_get(tranger, "directory")));
+    char *p;
+    do {
+        if(is_directory(dir)) {
+            tr2_touch_path(tranger, dir);
+        }
+        p = strrchr(dir, '/');
+        if(p) {
+            *p = 0;
+        }
+    } while(p && strlen(dir) >= root_len);
+}
+
+/***************************************************************************
  *  Write the blob: to a temporary name first, renamed when complete, so
  *  an interrupted write never leaves a half file under the final name.
  ***************************************************************************/
@@ -19044,14 +19064,14 @@ PRIVATE int write_blob(
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", path);
     char *p = strrchr(dir, '/');
-    BOOL new_dir = FALSE;
     if(p) {
         *p = 0;
         if(!is_directory(dir)) {
-            if(mkrdir(dir, (int)kw_get_int(gobj, tranger, "xpermission", 02770, 0))<0) {
+            int made = mkrdir(dir, (int)kw_get_int(gobj, tranger, "xpermission", 02770, 0));
+            touch_blob_dirs(tranger, dir);  // the file can fail
+            if(made < 0) {
                 return -1;  // Error already logged
             }
-            new_dir = TRUE;
         }
     }
 
@@ -19112,16 +19132,6 @@ PRIVATE int write_blob(
     }
     tr2_touch_path(tranger, path);
     tr2_touch_path(tranger, dir);
-    if(new_dir) {
-        /*
-         *  mkrdir() makes up to three: .blobs/<d1>/<d2>
-         */
-        size_t root_len = strlen(json_string_value(json_object_get(tranger, "directory")));
-        while((p = strrchr(dir, '/')) != NULL && (size_t)(p - dir) >= root_len) {
-            *p = 0;
-            tr2_touch_path(tranger, dir);
-        }
-    }
     return 0;
 }
 

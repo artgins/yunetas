@@ -109,7 +109,8 @@ foreach(test ${SRCS})
         # The test ends the wait of the next try when it wants, and its slices
         # can do one unit of work
         target_link_options(${binary} PRIVATE
-            "-Wl,--wrap=set_timeout0" "-Wl,--wrap=tranger2_journal_step" "-Wl,--wrap=start_msectimer")
+            "-Wl,--wrap=set_timeout0" "-Wl,--wrap=tranger2_journal_step" "-Wl,--wrap=start_msectimer"
+            "-Wl,--wrap=tranger2_open_journal")
     endif()
     if(test STREQUAL "test_c_tranger_copy")
         # The test makes the long waits of the timer short, and the slices too

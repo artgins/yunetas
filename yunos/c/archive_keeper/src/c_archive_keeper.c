@@ -192,6 +192,7 @@ PRIVATE sdata_desc_t pm_delete_replica[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "replica_node", SDF_REQUIRED,   0,          "The node of the replica"),
 SDATAPM (DTP_STRING,    "replica_name", SDF_REQUIRED,   0,          "The database of the store"),
+SDATAPM (DTP_BOOLEAN,   "force",        0,              "0",        "Delete it also when its node is not connected: it can be the only good data of the store. A promoted one does not need it"),
 SDATA_END()
 };
 
@@ -437,6 +438,13 @@ PRIVATE int mt_start(hgobj gobj)
         gobj_read_str_attr(gobj, "copies_directory"),
         gobj_read_str_attr(gobj, "replicas_directory")
     };
+    for(size_t i = 0; i < ARRAY_SIZE(directories); i++) {
+        // two paths of one directory are seen when it is there
+        if(!empty_string(directories[i]) && directories[i][0] == '/' && !is_directory(directories[i]) &&
+                mkrdir(directories[i], 02770) < 0) {
+            return -1;  // Error already logged
+        }
+    }
     for(size_t i = 0; i < ARRAY_SIZE(directories); i++) {
         const char *other = directories[(i + 1) % ARRAY_SIZE(directories)];
         if(is_same_directory(directories[i], other)) {
@@ -691,7 +699,7 @@ PRIVATE BOOL is_plain_name(const char *name)
 }
 
 /***************************************************************************
- *  The same directory can have two paths, and it can be not there yet
+ *  The same directory can have two paths
  ***************************************************************************/
 PRIVATE BOOL is_same_directory(const char *path1, const char *path2)
 {

@@ -688,7 +688,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             }
             change_a_byte(gobj, "db1");
-            ask_for_check(gobj, "db1", FALSE, 0, "2. with no link");
+            ask_for_check(gobj, "db1", TRUE, 0, "2. with no link, and repair");
+            ask_for_check(gobj, "db1", FALSE, 0, "2. with no link, and no repair: the last one counts");
             check(check_is(gobj, "db1", "waits"), "2. the check waits for the link");
             gobj_play(priv->sender);
             next_step(gobj);

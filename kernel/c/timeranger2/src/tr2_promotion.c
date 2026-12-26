@@ -141,7 +141,7 @@ PRIVATE int file_of(char *path, size_t size, const char *node_directory, const c
  ***************************************************************************/
 PRIVATE int say_why(char *why, const char *msg, const char *path, int err)
 {
-    snprintf(why, TR2_SHIP_WHY_SIZE, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
+    tr2_say_why(why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return -1;
 }
 
@@ -217,6 +217,33 @@ PRIVATE BOOL is_sdk_good(const char *tree, char *needed, size_t size)
 }
 
 /***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC BOOL tr2_is_good_promoted_path(const char *path)
+{
+    return (path && path[0] == '/' && path[1] && strlen(path) < PATH_MAX && path[strlen(path) - 1] != '/' &&
+        !strstr(path, "//") && !strstr(path, "/."))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Is `directory`, with no links in it, inside a store?
+ ***************************************************************************/
+PRIVATE BOOL is_in_a_store(const char *directory)
+{
+    char above[PATH_MAX];
+    char path[PATH_MAX];
+    struct stat st;
+    snprintf(above, sizeof(above), "%s", directory);
+    while(above[0]) {
+        if(tr2_join_path(path, sizeof(path), above, "__timeranger2__.json") == 0 && lstat(path, &st) == 0) {
+            return TRUE;
+        }
+        *strrchr(above, '/') = 0;
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  Return 0, or -1 with the cause in `why`
  ***************************************************************************/
 PRIVATE int look_at_row(const char *node_directory, json_t *jn_replicas, int idx, char *why)
@@ -234,7 +261,7 @@ PRIVATE int look_at_row(const char *node_directory, json_t *jn_replicas, int idx
     if(!to[0]) {
         return say_why(why, "the configuration does not say to which directory it goes", text_of(jn_row, "name"), 0);
     }
-    if(to[0] != '/' || strlen(to) >= PATH_MAX || to[strlen(to) - 1] == '/' || strstr(to, "//") || strstr(to, "/.")) {
+    if(!tr2_is_good_promoted_path(to)) {
         return say_why(why, "the directory where it goes is not a good absolute path", to, 0);
     }
     for(int i = 0; i < idx; i++) {
@@ -264,6 +291,9 @@ PRIVATE int look_at_row(const char *node_directory, json_t *jn_replicas, int idx
     }
     if(is_same_or_inside(real_nearest, real_replicas)) {
         return say_why(why, "the directory where it goes is inside the one of the replicas", to, 0);
+    }
+    if(is_in_a_store(real_nearest)) {
+        return say_why(why, "the directory where it goes is inside another store", to, 0);
     }
     if(!is_sdk_good(from, needed, sizeof(needed))) {
         return say_why(why, "this SDK is too old for that store, it needs", needed, 0);
@@ -348,7 +378,7 @@ PRIVATE int rename_all(hgobj gobj, json_t *jn_replicas, char *why, BOOL *undone)
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "A replica cannot go back to its place: its promotion goes on at the next start",
+                "msg",          "%s", "A replica cannot go back to its place: its promotion goes on by itself",
                 "replica",      "%s", from,
                 "promoted_path","%s", to,
                 "errno",        "%d", errno,
@@ -411,15 +441,33 @@ PRIVATE void retire_the_rest(hgobj gobj, const char *node_directory, const char 
 }
 
 /***************************************************************************
- *  The marks that were not used
+ *  The list of the renames, and the marks that were not used. Return -1 (logged): the
+ *  list is still there
  ***************************************************************************/
-PRIVATE void forget_promotion(const char *node_directory, json_t *jn_replicas)
+PRIVATE int forget_promotion(hgobj gobj, const char *node_directory, json_t *jn_replicas)
 {
     const char *files[] = {PROMOTION_FILE, PROMOTION_NEW_FILE};
     char path[PATH_MAX];
     for(size_t i = 0; i < ARRAY_SIZE(files); i++) {
-        if(tr2_join_path(path, sizeof(path), node_directory, files[i]) == 0) {
-            unlink(path);
+        struct stat st;
+        BOOL has_path = tr2_join_path(path, sizeof(path), node_directory, files[i]) == 0? TRUE: FALSE;
+        if(has_path && lstat(path, &st) < 0 && errno == ENOENT) {
+            continue;   // a disk that is read only now says another thing in its unlink()
+        }
+        if(!has_path || unlink(path) < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "The list of the renames of a promotion cannot be removed",
+                "directory",    "%s", node_directory,
+                "file",         "%s", files[i],
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            if(i == 0) {
+                return -1;
+            }
         }
     }
     sync_directory(node_directory);
@@ -429,35 +477,54 @@ PRIVATE void forget_promotion(const char *node_directory, json_t *jn_replicas)
             unlink(path);
         }
     }
+    return 0;
 }
 
 /***************************************************************************
- *  With .promotion.json in the disk. Return 0, or -1 with the cause in `why`
+ *  With .promotion.json in the disk. The stores in their places and a mark that cannot be
+ *  made is PROMOTION_NO_MARK (logged). The other ones have the cause in `why`
  ***************************************************************************/
-PRIVATE int do_promotion(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)
+typedef enum {
+    PROMOTION_DONE = 0,
+    PROMOTION_UNDONE,
+    PROMOTION_CUT,          // some stores are in their places, or its list stays: it goes on
+    PROMOTION_NO_MARK
+} promotion_t;
+
+PRIVATE promotion_t do_promotion(hgobj gobj, const char *node_directory, json_t *jn_replicas, char *why)
 {
     BOOL undone;
-    if(rename_all(gobj, jn_replicas, why, &undone) < 0) {
-        if(undone) {
-            forget_promotion(node_directory, jn_replicas);
+    BOOL has_mark = FALSE;      // made after the last rename: a store can be anywhere now
+    int idx; json_t *jn_row;
+    json_array_foreach(jn_replicas, idx, jn_row) {
+        char path[PATH_MAX];
+        struct stat st;
+        if(file_of(path, sizeof(path), node_directory, text_of(jn_row, "name"), PROMOTED_FILE) == 0 &&
+                lstat(path, &st) == 0) {
+            has_mark = TRUE;
         }
-        return -1;
+    }
+    if(!has_mark && rename_all(gobj, jn_replicas, why, &undone) < 0) {
+        return (undone && forget_promotion(gobj, node_directory, jn_replicas) == 0)? PROMOTION_UNDONE: PROMOTION_CUT;
     }
 
     int failed = 0;
-    int idx; json_t *jn_row;
     json_array_foreach(jn_replicas, idx, jn_row) {
         const char *name = text_of(jn_row, "name");
         char from[PATH_MAX];
         char to[PATH_MAX];
         struct stat st;
-        if(file_of(from, sizeof(from), node_directory, name, PROMOTED_NEW_FILE) < 0 ||
-                file_of(to, sizeof(to), node_directory, name, PROMOTED_FILE) < 0 ||
-                (lstat(to, &st) < 0 && rename_for_ever(from, to) < 0)) {
+        BOOL has_paths = (file_of(from, sizeof(from), node_directory, name, PROMOTED_NEW_FILE) == 0 &&
+            file_of(to, sizeof(to), node_directory, name, PROMOTED_FILE) == 0)? TRUE: FALSE;
+        if(has_paths && lstat(to, &st) == 0) {
+            retire_the_rest(gobj, node_directory, name);    // Error already logged
+            continue;
+        }
+        if(!has_paths || rename_for_ever(from, to) < 0) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "The mark of a promoted replica cannot be made: it is tried again at the next start",
+                "msg",          "%s", "The mark of a promoted replica cannot be made: it is tried again",
                 "directory",    "%s", node_directory,
                 "replica",      "%s", name,
                 "errno",        "%d", errno,
@@ -465,9 +532,9 @@ PRIVATE int do_promotion(hgobj gobj, const char *node_directory, json_t *jn_repl
                 NULL
             );
             failed++;
-        } else {
-            retire_the_rest(gobj, node_directory, name);    // Error already logged
+            continue;
         }
+        retire_the_rest(gobj, node_directory, name);    // Error already logged
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,
@@ -478,10 +545,11 @@ PRIVATE int do_promotion(hgobj gobj, const char *node_directory, json_t *jn_repl
             NULL
         );
     }
-    if(failed == 0) {
-        forget_promotion(node_directory, NULL);
+    if(failed > 0) {
+        return PROMOTION_NO_MARK;
     }
-    return 0;
+    forget_promotion(gobj, node_directory, NULL);   // Error already logged. With the marks, its list does nothing more
+    return PROMOTION_DONE;
 }
 
 /***************************************************************************
@@ -497,7 +565,7 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
     if(tr2_look_at_promotion(node_directory, jn_replicas) > 0) {
         json_array_foreach(jn_replicas, idx, jn_row) {
             if(text_of(jn_row, "cause")[0]) {
-                snprintf(why, TR2_SHIP_WHY_SIZE, "%s: %s", text_of(jn_row, "name"), text_of(jn_row, "cause"));
+                tr2_say_why(why, "%s: %s", text_of(jn_row, "name"), text_of(jn_row, "cause"));
                 break;
             }
         }
@@ -509,6 +577,7 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
      *  What needs room in the disk
      */
     int ret = 0;
+    promotion_t promotion = PROMOTION_UNDONE;
     json_int_t now = (json_int_t)time_in_seconds();
     json_t *jn_renames = json_array();
     json_array_foreach(jn_replicas, idx, jn_row) {
@@ -543,16 +612,21 @@ PUBLIC int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *
         ret = say_why(why, "it cannot be written where the replicas are", node_directory, errno);
     }
     JSON_DECREF(jn_promotion)
-    if(ret < 0) {
-        forget_promotion(node_directory, jn_renames);
-    } else {
-        ret = do_promotion(gobj, node_directory, jn_renames, why);
+    if(ret == 0) {
+        promotion = do_promotion(gobj, node_directory, jn_renames, why);
+    } else if(forget_promotion(gobj, node_directory, jn_renames) < 0) {
+        promotion = PROMOTION_CUT;
     }
     JSON_DECREF(jn_renames)
-    if(ret < 0) {
+    if(promotion == PROMOTION_UNDONE) {
         log_failed(gobj, no_promotion, node_directory, why);
+    } else if(promotion == PROMOTION_CUT) {
+        char cause[TR2_SHIP_WHY_SIZE];
+        snprintf(cause, sizeof(cause), "%s", why);
+        tr2_say_why(why, "it is cut in the middle, and it goes on by itself: %s", cause);
+        log_failed(gobj, "The promotion of the replicas is cut in the middle: it goes on by itself", node_directory, why);
     }
-    return ret;
+    return (promotion == PROMOTION_UNDONE || promotion == PROMOTION_CUT)? -1: 0;
 }
 
 /***************************************************************************
@@ -563,8 +637,16 @@ PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)
     char path[PATH_MAX];
     char why[TR2_SHIP_WHY_SIZE] = "";
     struct stat st;
-    if(tr2_join_path(path, sizeof(path), node_directory, PROMOTION_FILE) < 0 || lstat(path, &st) < 0) {
+    if(tr2_join_path(path, sizeof(path), node_directory, PROMOTION_FILE) < 0) {
         return 0;
+    }
+    if(lstat(path, &st) < 0) {
+        if(errno == ENOENT || errno == ENOTDIR) {
+            return 0;
+        }
+        say_why(why, "nobody can see if there is a list of renames", path, errno);
+        log_failed(gobj, "A promotion that a stop cut cannot go on", node_directory, why);
+        return -1;
     }
     json_t *jn_promotion = tr2_read_json_file(path);
     json_t *jn_renames = json_object_get(jn_promotion, "replicas");
@@ -577,7 +659,11 @@ PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory)
         }
     }
     if(ret == 0) {
-        ret = do_promotion(gobj, node_directory, jn_renames, why);
+        promotion_t promotion = do_promotion(gobj, node_directory, jn_renames, why);
+        if(promotion == PROMOTION_NO_MARK) {
+            say_why(why, "the mark of a promoted replica cannot be made", node_directory, 0);
+        }
+        ret = promotion == PROMOTION_DONE? 0: -1;
     }
     JSON_DECREF(jn_promotion)
     if(ret < 0) {

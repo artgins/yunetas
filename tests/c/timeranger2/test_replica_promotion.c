@@ -15,7 +15,9 @@
  *          3. A crash before each call that changes the disk: the state of that
  *             moment is copied, and later each one goes on as at a start. All the
  *             replicas are in their place, or none.
- *          4. Each one of those calls fails, one time and for ever.
+ *          4. Each one of those calls fails, one time and for ever. A rename that fails
+ *             when another one cannot go back, and a mark that cannot be made: it goes
+ *             on later.
  *          5. A list of renames that is damaged, and a replica that is deleted.
  *
  *          Copyright (c) 2026, ArtGins.
@@ -40,6 +42,8 @@
 #define APP             "test_replica_promotion"
 #define NOT_PROMOTED    "The replicas are not promoted: nothing changed"
 #define PROMOTED        "A replica has the place of its store now"
+#define CANNOT_GO_ON    "A promotion that a stop cut cannot go on"
+#define CUT_IN_THE_MIDDLE "it is cut in the middle, and it goes on by itself: "
 #define N_REPLICAS      3
 #define MAX_CALLS       200
 
@@ -61,6 +65,7 @@ PRIVATE BOOL copy_each_one = FALSE;     // to `crash/<n>`, before the call
 PRIVATE int fail_from = 0;              // 1: the first one. 0: none
 PRIVATE int fail_to = 0;
 PRIVATE BOOL can_unlink = FALSE;        // it does not fail
+PRIVATE const char *no_rename = NULL;   // the end of a path: nothing is renamed to it
 
 /***************************************************************
  *              Helpers
@@ -118,6 +123,11 @@ int __real_rename(const char *from, const char *to);
 int __wrap_rename(const char *from, const char *to);
 int __wrap_rename(const char *from, const char *to)
 {
+    size_t len = no_rename? strlen(no_rename): 0;
+    if(len > 0 && strlen(to) > len && strcmp(to + strlen(to) - len, no_rename) == 0) {
+        errno = ENOSPC;
+        return -1;
+    }
     return can_call(FALSE)? __real_rename(from, to): -1;
 }
 
@@ -249,6 +259,10 @@ PRIVATE int test_causes(void)
         {"its place is under a file", "rmdir place; touch place", "", "the directory where it goes cannot be made"},
         {"its place cannot be written", "chmod 555 place", "", "the directory where it goes cannot be made"},
         {"its place is of the replicas", "true", "ROOT/kept/x/two", "the directory where it goes is inside the one of the replicas"},
+        {"its place is in a store", "mkdir place/a; touch place/__timeranger2__.json", "ROOT/place/a/b/two",
+            "the directory where it goes is inside another store"},
+        {"its place is in a store by a link", "touch other/__timeranger2__.json; rmdir place; ln -s other place", "",
+            "the directory where it goes is inside another store"},
         {"its place is of the replicas by a link", "rmdir place; ln -s kept place", "", "the directory where it goes is inside the one of the replicas"},
         {"its files are not there", "rm -r kept/node/two/tree-2/store", "", "its files are not there"},
         {"its files are a link", "mv kept/node/two/tree-2/store other/x; ln -s ../../../../other/x kept/node/two/tree-2/store", "", "its files are not there"},
@@ -421,16 +435,20 @@ PRIVATE int test_each_failure(void)
         snprintf(what, sizeof(what), "4. the call %d fails%s%s", 1 + i/3,
             for_ever? ", and all the next ones": "", can_unlink? " but unlink()": "");
         int n = in_their_place();
+        BOOL has_list = in_root("test -e kept/node/.promotion.json") == 0? TRUE: FALSE;
         if(ret < 0) {
             failed++;
             half += n != 0? 1: 0;
             result += expect_int(what, why[0] != 0, 1);
+            result += expect_int(what, n == 0 || has_list, 1);
+            result += expect_int(what, strncmp(why, CUT_IN_THE_MIDDLE, strlen(CUT_IN_THE_MIDDLE)) == 0, has_list);
             if(!for_ever) {
                 result += expect_int(what, n, 0);       // all of them came back
                 result += expect_int(what, in_root("test -e kept/node/.promotion.json") != 0, 1);
             }
         } else {
             result += expect_int(what, n, N_REPLICAS);
+            result += expect_int(what, promoted() == N_REPLICAS || has_list, 1);
         }
         result += go_on(what);
         if(is_over) {
@@ -443,43 +461,75 @@ PRIVATE int test_each_failure(void)
     return result;
 }
 
+/***************************************************************************
+ *  A promoted replica with no mark must not be opened: its store is not there
+ ***************************************************************************/
+PRIVATE int test_no_mark(void)
+{
+    int result = 0;
+    char why[TR2_SHIP_WHY_SIZE];
+    #define NO_MARK "The mark of a promoted replica cannot be made: it is tried again"
+    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
+    set_expected_results("5. a mark that cannot be made",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", PROMOTED, "msg", NO_MARK, "msg", PROMOTED,
+            "msg", NO_MARK, "msg", CANNOT_GO_ON, "msg", PROMOTED),
+        NULL, NULL, 1);
+    make_replicas();
+    json_t *jn_rows = rows_to_promote();
+    no_rename = "/two/promoted.json";
+    result += expect_int("5. the stores are in their place", tr2_promote_replicas(0, path_node, jn_rows, why), 0);
+    result += expect_int("5. in their place", in_their_place(), N_REPLICAS);
+    result += expect_int("5. two marks", promoted(), N_REPLICAS - 1);
+    result += expect_int("5. it is not done", tr2_go_on_with_promotion(0, path_node), -1);
+    no_rename = NULL;
+    result += expect_int("5. its yuno moved it", in_root("mv new/deep/3 other/3"), 0);
+    result += expect_int("5. it is done", tr2_go_on_with_promotion(0, path_node), 1);
+    result += expect_int("5. the marks", promoted(), N_REPLICAS);
+    result += expect_int("5. nobody touched it", in_root("test -d other/3/tracks && test ! -e new/deep/3"), 0);
+    result += nothing_is_left("5. what the promotion needed");
+    JSON_DECREF(jn_rows)
+    result += test_json(NULL);
+    return result;
+}
+
 PRIVATE int test_others(void)
 {
     int result = 0;
-    #define CANNOT_GO_ON "A promotion that a stop cut cannot go on"
+    gobj_log_del_handler("test_capture");
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
-    set_expected_results("5. a list that is damaged, and a replica that is deleted",
+    set_expected_results("6. a list that is damaged, and a replica that is deleted",
         json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", CANNOT_GO_ON, "msg", CANNOT_GO_ON, "msg", CANNOT_GO_ON, "msg", CANNOT_GO_ON,
             "msg", "Cannot delete a replica"),
         NULL, NULL, 1);
     make_replicas();
     in_root("echo '{' > kept/node/.promotion.json");
-    result += expect_int("5. it is no json", tr2_go_on_with_promotion(0, path_node), -1);
+    result += expect_int("6. it is no json", tr2_go_on_with_promotion(0, path_node), -1);
     in_root("mkdir other/x; echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"../node/one\\\", \\\"path\\\": \\\"$PWD/other/x\\\", "
         "\\\"promoted_path\\\": \\\"$PWD/other/y\\\"}]}\" > kept/node/.promotion.json");
-    result += expect_int("5. a bad name", tr2_go_on_with_promotion(0, path_node), -1);
-    result += expect_int("5. nothing of it", in_root("test -d other/x && test ! -e other/y"), 0);
+    result += expect_int("6. a bad name", tr2_go_on_with_promotion(0, path_node), -1);
+    result += expect_int("6. nothing of it", in_root("test -d other/x && test ! -e other/y"), 0);
     in_root("mkdir other/y; echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"one\\\", \\\"path\\\": \\\"$PWD/other/x\\\", "
         "\\\"promoted_path\\\": \\\"$PWD/other/y\\\"}]}\" > kept/node/.promotion.json");
-    result += expect_int("5. something is where it goes", tr2_go_on_with_promotion(0, path_node), -1);
-    result += expect_int("5. the two are there", in_root("test -d other/x && test -d other/y"), 0);
+    result += expect_int("6. something is where it goes", tr2_go_on_with_promotion(0, path_node), -1);
+    result += expect_int("6. the two are there", in_root("test -d other/x && test -d other/y"), 0);
     in_root("echo '{\"replicas\": [{\"name\": \"one\", \"path\": \"/is not there\", \"promoted_path\": \"/nor this\"}]}' > "
         "kept/node/.promotion.json");
-    result += expect_int("5. a replica that is in no place", tr2_go_on_with_promotion(0, path_node), -1);
-    result += expect_int("5. nothing changed", in_their_place(), 0);
+    result += expect_int("6. a replica that is in no place", tr2_go_on_with_promotion(0, path_node), -1);
+    result += expect_int("6. nothing changed", in_their_place(), 0);
 
     in_root("rm -f kept/node/.promotion.json; echo '{' > kept/node/three/promoted.json");
     json_t *jn_promoted = tr2_promoted_replica(path_node, "three");
-    result += expect_int("5. a damaged mark is a mark", jn_promoted? 1: 0, 1);
+    result += expect_int("6. a damaged mark is a mark", jn_promoted? 1: 0, 1);
     JSON_DECREF(jn_promoted)
-    result += expect_int("5. a name that is not one", tr2_promoted_replica(path_node, "../node/three")? 1: 0, 0);
+    result += expect_int("6. a name that is not one", tr2_promoted_replica(path_node, "../node/three")? 1: 0, 0);
 
-    result += expect_int("5. it is deleted", tr2_delete_replica(0, path_node, "two"), 0);
-    result += expect_int("5. it is not there", in_root("test ! -e kept/node/two"), 0);
-    result += expect_int("5. its files go", remove_the_rest(path_kept, "node"), 0);
-    result += expect_int("5. only the others are there", in_root("test \"$(ls -A kept/node | tr '\\n' ' ')\" = 'one three '"), 0);
-    result += expect_int("5. it is not there any more", tr2_delete_replica(0, path_node, "two"), -1);
+    result += expect_int("6. it is deleted", tr2_delete_replica(0, path_node, "two"), 0);
+    result += expect_int("6. it is not there", in_root("test ! -e kept/node/two"), 0);
+    result += expect_int("6. its files go", remove_the_rest(path_kept, "node"), 0);
+    result += expect_int("6. only the others are there", in_root("test \"$(ls -A kept/node | tr '\\n' ' ')\" = 'one three '"), 0);
+    result += expect_int("6. it is not there any more", tr2_delete_replica(0, path_node, "two"), -1);
     result += test_json(NULL);
     return result;
 }
@@ -518,6 +568,7 @@ int main(int argc, char *argv[])
     result += test_each_crash();
     result += test_each_failure();
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);
+    result += test_no_mark();
     result += test_others();
     if(result == 0) {
         rmrdir(path_test);

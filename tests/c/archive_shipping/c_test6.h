@@ -36,6 +36,7 @@ GOBJ_DECLARE_GCLASS(C_TEST6);
 PUBLIC int register_c_test6(void);
 
 extern int refused_by_promotion;    // how many times the log says it
+extern int refused_by_uuid;
 
 #ifdef __cplusplus
 }
