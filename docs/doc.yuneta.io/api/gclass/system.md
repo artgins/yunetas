@@ -154,6 +154,12 @@ These are the alerts of the SDK:
 | `C_COPY_KEEPER` | `copy_late` | `<node>/<name>` | [No copy came](#archive-keeper-copies) in the hours of `expected_copies` (7.41.0+). It is over when a new one is whole. |
 | `C_COPY_KEEPER` | `copy_damaged` | `<node>/<name>/<copy_id>` | The check of a kept copy found damaged files (7.41.0+). It is over when that copy goes away. |
 | `C_COPY_KEEPER` | `copies_disk_low` | `<node>/<name>` | A copy was refused, because the disk of the keeper has no room for it (7.41.0+). It is over when a copy of that source is whole, or when none was refused for that in 3 hours. |
+| `C_TRANGER` | `journal_failed` | The database | [The journal of the store](#c-tranger-journal-directory) cannot be written, so its replica does not have what is written now (7.42.0+). It is over when another journal begins. The `C_TRANGER` tries again each 10 minutes. |
+| `C_REPLICA_SENDER` | `replica_behind` | The store | [The keeper](#archive-sender-replicas) does not have what the store wrote in the last `replica_alert_after` seconds (7.42.0+). It is over when the keeper has it. |
+| `C_REPLICA_SENDER` | `replica_promoted` | The store | The replica of the store [has its place](#archive-keeper-promotion) in another machine (7.42.0+). What this node writes goes nowhere. It is over when the keeper forgets the promotion. |
+| `C_REPLICA_KEEPER` | `replica_late` | `<node>/<name>` | [The replica](#archive-keeper-replicas) is older than the seconds of `expected_replicas`, or it never came (7.42.0+). It is over when it has what the store wrote. |
+| `C_REPLICA_KEEPER` | `replica_failed` | `<node>/<name>` | The replica is not good for 5 minutes, and a new base did not repair it (7.42.0+). It is over when it is good again. |
+| `C_REPLICA_KEEPER` | `replica_differs` | `<node>/<name>` | [The check of its bytes](#archive-keeper-check-replica) found files that are not as the ones of the store (7.42.0+). It is over when another check finds nothing. |
 | `C_CONTROLCENTER` | `node_lost` | The uuid of the node | The agent of an accepted node is not connected for `timeout_node_lost` seconds (default 600). |
 
 ```bash
