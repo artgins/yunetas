@@ -51,4 +51,4 @@ is missing, it is not the one of the store, or the record is of a group and
 
 - [`list_queue_msgs2`](list_queue_msgs2.md) — msg2db **queue** listing.
 - [`treedb_list`](treedb_list.md) — sibling tool for **TreeDB** graph databases.
-- [`utils/c/msg2db_list/README.md`](https://github.com/artgins/yunetas/blob/7.41.0/utils/c/msg2db_list/README.md).
+- [`utils/c/msg2db_list/README.md`](https://github.com/artgins/yunetas/blob/7.42.0/utils/c/msg2db_list/README.md).

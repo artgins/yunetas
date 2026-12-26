@@ -24,4 +24,4 @@ tr2migrate /yuneta/store/old/tracks /yuneta/store/myapp/tracks --key-file=/yunet
 
 ## See also
 
-- [`utils/c/tr2migrate/README.md`](https://github.com/artgins/yunetas/blob/7.41.0/utils/c/tr2migrate/README.md).
+- [`utils/c/tr2migrate/README.md`](https://github.com/artgins/yunetas/blob/7.42.0/utils/c/tr2migrate/README.md).
