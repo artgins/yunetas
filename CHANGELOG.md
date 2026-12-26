@@ -1,5 +1,12 @@
 # **Changelog**
 
+## Unreleased
+
+### Tests
+
+- The tests of `yuneta_agent22` waited 2 seconds for the answer of each command. A machine with load can answer later, and then
+  `test_c_agent22_write_tty` failed. Now they wait for the answer.
+
 ## v7.42.1 (2026-12-26)
 
 What the test suite of 7.42.0 found in three nodes with older kernels (Debian 12, Debian 13 and Rocky 9).

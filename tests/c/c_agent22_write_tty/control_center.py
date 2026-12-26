@@ -547,10 +547,16 @@ def main():
         kw.update(extra)
         send(s, "EV_MT_COMMAND", kw)
         got = []
+        # What comes in 2 s. A machine with load can answer later: a command
+        # with an answer waits for it, and write-tty has none
         end = time.time() + 2
+        last = time.time() + 30
+        answered = kw["__command__"].startswith("write-tty")
         try:
-            while time.time() < end:
-                got.append(recv(s, max(0.1, end - time.time())))
+            while time.time() < (end if answered else last):
+                got.append(recv(s, max(0.1, (end if answered else last) - time.time())))
+                if got[-1].get("event") == "EV_MT_COMMAND_ANSWER":
+                    answered = True
         except socket.timeout:
             pass
         except (ConnectionError, ssl.SSLError, OSError) as e:
