@@ -536,6 +536,19 @@ PRIVATE void look_at_errno(tr2_replica_sender_t *sender, int err)
 }
 
 /***************************************************************************
+ *  The journal removes this file of an old epoch before the other ones
+ ***************************************************************************/
+PRIVATE BOOL is_epoch_there(tr2_replica_sender_t *sender, json_int_t epoch)
+{
+    char path[PATH_MAX];
+    if(epoch_path(sender, epoch, JOURNAL_EPOCH, path, sizeof(path)) == 0 && access(path, F_OK) == 0) {
+        return TRUE;
+    }
+    look_at_errno(sender, errno);
+    return FALSE;
+}
+
+/***************************************************************************
  *  The newest epoch that says where it comes from, yours. NULL: none
  ***************************************************************************/
 PRIVATE json_t *read_newest_epoch(tr2_replica_sender_t *sender)
@@ -747,6 +760,14 @@ PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes
             next = open_next_segment(sender);
             // the rounds that go before the next one are not here, the second time too
             damaged = (next == ROUND_DAMAGED || (next == ROUND_MORE && before == ROUND_MORE))? TRUE: FALSE;
+            if(damaged && !is_epoch_there(sender, sender->epoch)) {
+                sender->lost_epoch = sender->epoch;     // the journal removed it, it is not damaged
+                next = ROUND_LOST;
+                damaged = FALSE;
+            }
+            if(sender->journal_err) {
+                return ROUND_NONE;      // what cannot be read can be the next one
+            }
         }
         if(damaged) {
             gobj_log_error(sender->gobj, 0,

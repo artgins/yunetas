@@ -112,6 +112,8 @@ int __real_newfile(const char *path, int rpermission, BOOL overwrite);
 int __wrap_newfile(const char *path, int rpermission, BOOL overwrite);
 int __real_fsync(int fd);
 int __wrap_fsync(int fd);
+int __real_rmrdir(const char *path);
+int __wrap_rmrdir(const char *path);
 void tr2_note_replaced(const char *path);   // tr2_note.h is not installed
 void __real_tr2_journal_note_changed(const char *path);
 void __wrap_tr2_journal_note_changed(const char *path);
@@ -846,6 +848,23 @@ PRIVATE int test_with_writes(void)
 }
 
 /***************************************************************************
+ *  An old epoch goes with its epoch.json first: who reads its other files knows it by that
+ ***************************************************************************/
+PRIVATE int epochs_removed = 0;
+PRIVATE int epochs_removed_badly = 0;
+
+int __wrap_rmrdir(const char *path)
+{
+    char epoch_file[PATH_MAX];
+    build_path(epoch_file, sizeof(epoch_file), path, "epoch.json", NULL);
+    if(strncmp(path, path_journals, strlen(path_journals)) == 0) {
+        epochs_removed++;
+        epochs_removed_badly += access(epoch_file, F_OK) == 0? 1: 0;
+    }
+    return __real_rmrdir(path);
+}
+
+/***************************************************************************
  *  Cases 4, 5 and 6
  ***************************************************************************/
 PRIVATE int test_epochs(void)
@@ -878,6 +897,8 @@ PRIVATE int test_epochs(void)
         }
     }
     result += expect_int("4. there are some", epochs > 3, TRUE);
+    result += expect_int("4. the old ones were removed", epochs_removed >= epochs - 2, TRUE);
+    result += expect_int("4. their epoch.json first", epochs_removed_badly, 0);
     result += expect_int("4. an epoch has some segments", in_root(
         "test $(ls journals/store/*/*.rounds | wc -l) -gt 8"), 0);
     tranger2_journal_step(journal, 0);

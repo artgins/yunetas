@@ -45,6 +45,7 @@
 #define CANNOT_GO_ON    "A promotion that a stop cut cannot go on"
 #define CANNOT_GO_BACK  "A replica cannot go back to its place: its promotion goes on by itself"
 #define SOMEBODY_TOOK   "The files of a replica are not in its place, nor where it goes: somebody took them"
+#define NOT_IN_PLACE    "A promoted store is not in its place: its promotion does not go on"
 #define NO_MARK         "The mark of a promoted replica cannot be made: it is tried again"
 #define NOT_DELETED     "Cannot delete a replica"
 #define CUT_IN_THE_MIDDLE "it is cut in the middle, and it goes on by itself: "
@@ -544,6 +545,41 @@ PRIVATE int test_no_mark(void)
     result += expect_int("5. each one where it was",
         in_root("test -d other/one/tracks && test ! -e new/a/one && test -d place/two/tracks && test -d new/deep/3/tracks"), 0);
     result += nothing_is_left("5. and what it needed");
+    JSON_DECREF(jn_rows)
+    result += test_json(NULL);
+
+    /*
+     *  What is left of a promoted replica is removed, so not with its store in it
+     */
+    set_expected_results("5. somebody took two stores back to their replicas",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", PROMOTED, "msg", NO_MARK, "msg", PROMOTED,
+            "msg", NOT_IN_PLACE, "msg", NOT_IN_PLACE, "msg", CANNOT_GO_ON,
+            "msg", NOT_IN_PLACE, "msg", CANNOT_GO_ON,
+            "msg", PROMOTED),
+        NULL, NULL, 1);
+    make_replicas();
+    jn_rows = rows_to_promote();
+    no_rename = "/two/promoted.json";
+    result += expect_int("5. once more, in their place", tr2_promote_replicas(0, path_node, jn_rows, why), 0);
+    no_rename = NULL;
+    result += expect_int("5. two go back", in_root("mv place/two kept/node/two/tree-2/store && "
+        "mkdir kept/node/one/tree-1 && mv new/a/one kept/node/one/tree-1/store"), 0);
+    result += expect_int("5. it does not go on", tr2_go_on_with_promotion(0, path_node, NULL, why), -1);
+    result += expect_int("5. what to do", strncmp(why,
+        "a store is in the directory of its replica again: move it to its place: ", 72), 0);
+    result += expect_int("5. nobody removes them",
+        in_root("test -d kept/node/two/tree-2/store/tracks && test -d kept/node/one/tree-1/store/tracks"), 0);
+    result += expect_int("5. two has no mark", in_root("test ! -e kept/node/two/promoted.json"), 0);
+    result += expect_int("5. they go to their places", in_root("mv kept/node/two/tree-2/store place/two && "
+        "mv kept/node/one/tree-1/store new/a/one && rmdir kept/node/one/tree-1"), 0);
+    no_look = "/two/tree-2/store";
+    result += expect_int("5. nobody can see it", tr2_go_on_with_promotion(0, path_node, NULL, why), -1);
+    result += expect_int("5. it says that", strncmp(why, "nobody can see if a store is in the directory of its replica again: ", 68), 0);
+    no_look = NULL;
+    result += expect_int("5. it goes on", tr2_go_on_with_promotion(0, path_node, NULL, why), 1);
+    result += expect_int("5. each one has its mark, and its place", promoted() == N_REPLICAS && in_their_place() == N_REPLICAS, 1);
+    result += nothing_is_left("5. nor what it needed");
     JSON_DECREF(jn_rows)
     result += test_json(NULL);
     return result;

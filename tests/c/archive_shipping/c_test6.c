@@ -19,8 +19,8 @@
  *          5. The replicas of the second node are promoted to the first directories.
  *             delete-replica forgets the first promotion, and the first node has its
  *             replicas again. Also of one that was not promoted, with its link.
- *          6. A list of renames that a stop left: one that is damaged, and one that is
- *             good.
+ *          6. A list of renames that a stop left: one that is damaged, some that are
+ *             good, that promote-replica and delete-replica end, and one that cannot be removed.
  *
  *          In 3 the second rename fails, and the way back of the first one too: the
  *          promotion goes on by itself. In 5 the mark of a promoted replica cannot be
@@ -76,6 +76,20 @@ PRIVATE BOOL ends_with(const char *path, const char *end)
 {
     size_t len = end? strlen(end): 0;
     return (len > 0 && strlen(path) >= len && strcmp(path + strlen(path) - len, end) == 0)? TRUE: FALSE;
+}
+
+PRIVATE const char *no_unlink = NULL;           // each time: a disk that is read only now
+PRIVATE int unlinks_refused = 0;
+int __real_unlink(const char *path);
+int __wrap_unlink(const char *path);
+int __wrap_unlink(const char *path)
+{
+    if(ends_with(path, no_unlink)) {
+        unlinks_refused++;
+        errno = EROFS;
+        return -1;
+    }
+    return __real_unlink(path);
 }
 
 int __wrap_rename(const char *from, const char *to)
@@ -1018,15 +1032,60 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(in_base(gobj, "cd kept/test_node && echo '{}' > db3/promoted.new && "
                 "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db3\\\", \\\"path\\\": \\\"$(echo $PWD/db3/tree-*/store)\\\", "
                 "\\\"promoted_path\\\": \\\"$PWD/../../second/db3\\\"}]}\" > .promotion.json"), "6. a good list");
-            check(delete_replica(gobj, "db3", FALSE) == 0 && in_base(gobj, "test ! -e kept/test_node/db3"),
-                "6. the promotion ended before: it is not the only good data");
+            jn_rows = promote(gobj, FIRST_NODE, "db3,db9", FALSE, -1, "6. one ended, and the other one is not there");
+            check(json_array_size(jn_rows) == 1 && row_says(json_incref(json_array_get(jn_rows, 0)), "name", "db9"),
+                "6. the one that ended is not refused");
+            JSON_DECREF(jn_rows)
+            check(row_says(kept_row(gobj, FIRST_NODE, "db3"), "state", "promoted"), "6. it is promoted");
             check(in_base(gobj, "diff -r first/db3 second/db3"), "6. the store of a promotion that went on");
+            check(delete_replica(gobj, "db3", FALSE) == 0, "6. its promotion is forgotten");
             check(delete_replica(gobj, "db1", TRUE) == 0, "6. one that failed, with no link");
             check(!has_alert("replica_failed", "test_node/db1"), "6. the alert of one that is deleted");
             next_step(gobj);
             break;
 
         case 15:
+            if(!all_even(gobj, 0) || has_alert("replica_failed", "test_node/db2") || has_alert("replica_failed", "test_node/db3")) {
+                break;
+            }
+            gobj_pause(priv->sender);       // with no link nobody else asks to open them
+            gobj_pause(priv->keeper);
+            check(in_base(gobj, "cd kept/test_node && chmod 0 db1 db2 && echo '{}' > db3/promoted.new && "
+                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db3\\\", \\\"path\\\": \\\"$PWD/db3/moved\\\", "
+                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended3\\\"}]}\" > .promotion.moved"), "6. a list that stays");
+            in_base(gobj, "cp kept/test_node/.promotion.moved list");
+            gobj_play(priv->keeper);
+            check(row_says(kept_row(gobj, FIRST_NODE, "db3"), "state", "promoted"), "6. its mark is made");
+            check(row_says(kept_row(gobj, FIRST_NODE, "db1"), "state", "failed"), "6. one that cannot be opened");
+            check(in_base(gobj, "test ! -e kept/test_node/.promotion.moved && mv list kept/test_node/.promotion.moved"),
+                "6. its list is there again");
+            unlinks_refused = 0;
+            no_unlink = "/.promotion.moved";
+            promote_only(gobj, FIRST_NODE, "db1", FALSE, -1, "6. with a list that stays");
+            next_step(gobj);
+            break;
+
+        case 16:
+            if(priv->polls < 2500/POLL_MS) {
+                break;      // the timer of the keeper is of seconds
+            }
+            check(unlinks_refused == STORES, "6. one time by the command, one by each closed replica, and no more");
+            no_unlink = NULL;
+            check(in_base(gobj, "cd kept/test_node && rm .promotion.moved && chmod 02770 db1 db2 && "
+                "echo '{}' > db1/promoted.new && echo '{}' > db2/promoted.new && "
+                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db1\\\", \\\"path\\\": \\\"$(echo $PWD/db1/tree-*/store)\\\", "
+                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended1\\\"}, "
+                "{\\\"name\\\": \\\"db2\\\", \\\"path\\\": \\\"$(echo $PWD/db2/tree-*/store)\\\", "
+                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended2\\\"}]}\" > .promotion.json"), "6. one more list");
+            check(delete_replica(gobj, "db1", FALSE) == 0 && in_base(gobj, "test ! -e kept/test_node/db1"),
+                "6. the promotion ended before: it is not the only good data");
+            check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "state", "promoted"), "6. the other one of its list");
+            check(delete_replica(gobj, "db2", FALSE) == 0 && delete_replica(gobj, "db3", FALSE) == 0, "6. they are forgotten too");
+            gobj_play(priv->sender);
+            next_step(gobj);
+            break;
+
+        case 17:
             if(!all_even(gobj, 0) || has_alert("replica_failed", "test_node/db2") || has_alert("replica_failed", "test_node/db3")) {
                 break;
             }
@@ -1042,13 +1101,17 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "promotion_cause", ""), "6. nothing to say of another one");
             check(row_begins(kept_row(gobj, FIRST_NODE, "db2"), "cause",
                 "nobody can see if it was promoted: "), "6. one that nobody can see");
-            check(in_base(gobj, "chmod 02770 kept/test_node/db2 && rmdir second/taken"), "6. it can be seen again");
+            check(in_base(gobj, "rmdir second/taken && chmod 02770 kept/test_node/db2 && cd kept/test_node && echo '{}' > db2/promoted.new && "
+                "echo \"{\\\"replicas\\\": [{\\\"name\\\": \\\"db2\\\", \\\"path\\\": \\\"$(echo $PWD/db2/tree-*/store)\\\", "
+                "\\\"promoted_path\\\": \\\"$PWD/../../second/ended3\\\"}]}\" > .promotion.json"), "6. it can be seen again");
+            promote_only(gobj, FIRST_NODE, "db2", FALSE, 0, "6. the same command again ends its promotion");
+            check(row_says(kept_row(gobj, FIRST_NODE, "db2"), "state", "promoted"), "6. it is promoted too");
             gobj_pause(priv->sender);
             gobj_pause(priv->keeper);
             next_step(gobj);
             break;
 
-        case 16:
+        case 18:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_back);
                 gobj_stop(priv->sender);

@@ -560,10 +560,17 @@ you must ask again. If it comes later, the keeper ends the promotion when it sta
 
 If the disk fails so badly that the keeper cannot put a store back, the promotion stays in the middle. The `state` of the replicas of that node
 is `failed`, and `cause` says that the promotion cannot go on, and why. Correct the cause. The keeper tries it again by itself, every 10
-minutes at most. `promote-replica` and `delete-replica` try it at once. The promotion ends, or it is undone:
+minutes at most. To try it at once, run the same `promote-replica` again. The promotion ends, or it is undone:
 
-- If the `state` is `promoted`, start the yuno.
+- If the `state` is `promoted`, start the yuno. When `promote-replica` ends the promotion itself, it answers *"the replicas are promoted. A
+  promotion that was cut in the middle ended now, see list-replicas"*.
 - If `promotion_cause` has a cause, the replicas go on as before. Correct the cause and promote them again.
+
+Do not use `delete-replica` to try it again. It ends the promotion too, and then it forgets that the replica was promoted.
+
+If the `cause` says that *"a store is in the directory of its replica again"*, somebody moved a store back while its promotion was in the middle.
+The keeper removes nothing of that replica. Move the store to the directory that the `cause` names, and the promotion ends. If you want the store in
+its replica again, let the promotion end first.
 
 Do not start the yuno before the `state` is `promoted`. While the promotion is in the middle, the keeper promotes and deletes no other replica of that node.
 

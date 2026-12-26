@@ -2446,8 +2446,7 @@ PRIVATE int test_journal_not_read(void)
 }
 
 /***************************************************************************
- *  What goes after the last round of a segment says that the round before it is another one, and
- *  that one is not there. The rounds are lost: the replica does not wait for them for ever
+ *  A round, and the segment that goes after it, that are written between two reads
  ***************************************************************************/
 PRIVATE int test_segment_while_read(void)
 {
@@ -2475,6 +2474,76 @@ PRIVATE int test_segment_while_read(void)
     return result;
 }
 
+/***************************************************************************
+ *  The sender is in the last but two epoch, and what goes after is not there, or cannot be read: the
+ *  journal removes the epoch now, or its disk fails. The journal is not damaged
+ ***************************************************************************/
+PRIVATE int test_removed_epoch(void)
+{
+    static const struct {
+        const char *what;
+        const char *when_opened;    // before it opens the second segment of its epoch
+        const char *answers[4];
+        const char *state;
+        BOOL needs_base;
+    } cases[] = {
+        {"nothing more happens", "true",
+            {"replica-round", "replica-bytes", "nothing", NULL}, "following", FALSE},
+        {"its epoch.json went, and the other files not yet", "rm journals/store/%lld/epoch.json",
+            {"replica-round", "replica-bytes", "nothing", NULL}, "following", FALSE},
+        {"half of it went", "cd journals/store/%lld && rm epoch.json 000002.rounds",
+            {"replica-begin", NULL}, "waiting", TRUE},
+        {"all of it went", "rm -r journals/store/%lld",
+            {"replica-begin", NULL}, "waiting", TRUE},
+        {"its next segment cannot be read", "chmod 0 journals/store/%lld/000002.rounds",
+            {"failed: the journal of the store cannot be read", NULL}, "failed", FALSE},
+    };
+    int result = 0;
+    for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+        char title[200];
+        char command[1000];
+        snprintf(title, sizeof(title), "5. a removed epoch: %s", cases[i].what);
+        set_expected_results(title, NULL, NULL, NULL, 1);
+        world_t world = {.what = "a removed epoch", .max_bytes = BIG};
+        seed = 19;
+        open_world(&world, FALSE, FALSE);
+        to_the_end(&world, FALSE);
+        cut_link(&world);
+        result += expect_answer("5. it begins", next_cmd(&world), "replica-begin");
+        answer_sender(&world, at_frame(world.picture_epoch, world.picture_round));
+        result += expect_answer("5. it has all", next_cmd(&world), "replica-even");
+        snprintf(command, sizeof(command), "cd journals/store/1*/ && E=%lld && R=%lld && cp -r . ../$((E+1)) && "
+            "sed -i \"s/\\\"epoch\\\": *$E/\\\"epoch\\\": $((E+1)), \\\"after\\\": {\\\"epoch\\\": $E, \\\"round\\\": $((R+2))}/\" "
+                "../$((E+1))/epoch.json && grep -q '\"after\"' ../$((E+1))/epoch.json && "
+            "echo '{\"round\": '$((R+1))', \"t\": 1798000000000}' >> 000001.rounds && "
+            "echo '{\"segment\": 2, \"round\": '$((R+1))'}' > 000002.rounds && "
+            "echo '{\"round\": '$((R+2))', \"t\": 1798000000000}' >> 000002.rounds",
+            (long long)world.picture_epoch, (long long)world.picture_round);
+        result += expect_int(command, in_root(command), 0);
+        snprintf(command, sizeof(command), cases[i].when_opened, (long long)world.picture_epoch);
+        when_opened = command;
+        for(int n = 0; cases[i].answers[n]; n++) {
+            result += expect_answer(title, next_cmd(&world), cases[i].answers[n]);
+        }
+        result += expect_int("5. it was while it read", when_opened == NULL, TRUE);
+        result += expect_state(&world, "5. its state", cases[i].state);
+        if(cases[i].needs_base) {       // what is left of its epoch is not tried again
+            json_t *jn_at = at_frame(world.picture_epoch, world.picture_round);
+            json_object_set_new(jn_at, "try", json_integer(2));
+            answer_sender(&world, jn_at);
+            result += expect_answer("5. the base of the later epoch", next_cmd(&world), "replica-base");
+        }
+        when_opened = NULL;
+        close_world(&world);
+        result += test_json(NULL);
+    }
+    return result;
+}
+
+/***************************************************************************
+ *  What goes after the last round of a segment says that the round before it is another one, and
+ *  that one is not there. The rounds are lost: the replica does not wait for them for ever
+ ***************************************************************************/
 PRIVATE int test_damaged_segment(void)
 {
     #define NEXT_SEGMENT " > 000002.rounds"
@@ -3476,6 +3545,7 @@ int main(int argc, char *argv[])
         result += test_journal_not_read();
         result += test_damaged_segment();
         result += test_segment_while_read();
+        result += test_removed_epoch();
         result += test_old_epoch();
         result += test_purged_files();
         result += test_base_left();
@@ -3508,6 +3578,7 @@ int main(int argc, char *argv[])
         result += test_journal_not_read();
         result += test_damaged_segment();
         result += test_segment_while_read();
+        result += test_removed_epoch();
         result += test_old_epoch();
         result += test_purged_files();
     } else {

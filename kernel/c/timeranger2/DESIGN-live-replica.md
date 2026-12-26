@@ -167,6 +167,10 @@ An epoch is a base and the rounds after it. A new one begins:
   can have its last round still to read. So the disk of a journal has a limit, two times that number, also when nobody reads it.
   `journal_max_bytes` is 1 MB at least. With less, a store with many keys lists all its files again in each round.
 
+The journal removes an old epoch with its `epoch.json` first. A sender that is still in that epoch finds that a round or a segment is
+missing. It then looks for that file. With no `epoch.json` the epoch is an old one, and the replica gets a base. With it, the journal is damaged,
+and the log has an ERROR. A file that nobody can read says nothing about the journal: the sender stops with its cause, and tries again later.
+
 In the second case nothing was lost between the two, so `epoch.json` says `"after": {"epoch", "round"}`. **A
 replica that is up to date goes on with the new epoch and does not look at the base.** Only one that was behind
 compares its files with the list.
@@ -378,7 +382,9 @@ of them (`*`: all the ones of the node), and does all or nothing:
    cause. The log has an ERROR.
 6. If one of them cannot go back, the list stays, and the promotion is cut in the middle. The replicas of the node are `failed`, with the
    cause, and the keeper goes on with the list by itself: each time that it opens one of them, 10 minutes later at most, and at its start. Then the promotion
-   ends, or it is undone as in step 5. The same is done with a mark that cannot be made when all the stores are in their places.
+   ends, or it is undone as in step 5. The same is done with a mark that cannot be made when all the stores are in their places. Before each mark
+   the keeper looks at the directory of the replica, because what is left there is removed after it. If somebody moved the store back to it, the
+   keeper removes nothing. It says where the store must go, and the promotion waits.
 7. While a list is in the disk, the keeper promotes and deletes no other replica of the node. Another promotion writes its list over the first one, and
    the stores of the first one stay in the middle. The two commands go on with the list before anything else.
 

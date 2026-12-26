@@ -594,7 +594,7 @@ PRIVATE int forget_promotion(hgobj gobj, const char *node_directory, json_t *jn_
 
 /***************************************************************************
  *  With its list in the disk. The stores in their places and a mark that cannot be made
- *  is PROMOTION_NO_MARK (logged). The other ones have the cause in `why`
+ *  is PROMOTION_NO_MARK (logged). Each one but PROMOTION_DONE has the cause in `why`
  ***************************************************************************/
 typedef enum {
     PROMOTION_DONE = 0,
@@ -631,6 +631,19 @@ PRIVATE promotion_t do_promotion(
         struct stat st;
         BOOL has_paths = (file_of(from, sizeof(from), node_directory, name, PROMOTED_NEW_FILE) == 0 &&
             file_of(to, sizeof(to), node_directory, name, PROMOTED_FILE) == 0)? TRUE: FALSE;
+        int there = is_there(text_of(jn_row, "path"));
+        if(there != 0) {        // what is left of the replica is removed: not with the store in it
+            if(there > 0) {
+                say_why(why, "a store is in the directory of its replica again: move it to its place",
+                    text_of(jn_row, "promoted_path"), 0);
+            } else {
+                say_why(why, "nobody can see if a store is in the directory of its replica again",
+                    text_of(jn_row, "path"), errno);
+            }
+            log_failed(gobj, "A promoted store is not in its place: its promotion does not go on", node_directory, why);
+            failed++;
+            continue;
+        }
         if(has_paths && lstat(to, &st) == 0) {
             retire_the_rest(gobj, node_directory, name);    // Error already logged
             continue;
@@ -646,6 +659,9 @@ PRIVATE promotion_t do_promotion(
                 "serrno",       "%s", strerror(errno),
                 NULL
             );
+            if(failed == 0) {
+                say_why(why, "the stores are in their places, but the mark of a promoted replica cannot be made", node_directory, 0);
+            }
             failed++;
             continue;
         }
@@ -779,9 +795,6 @@ PUBLIC int tr2_go_on_with_promotion(hgobj gobj, const char *node_directory, json
             json_array_append(jn_names, json_object_get(jn_row, "name"));
         }
         promotion = do_promotion(gobj, node_directory, jn_renames, all_moved, why);
-        if(promotion == PROMOTION_NO_MARK) {
-            say_why(why, "the stores are in their places, but the mark of a promoted replica cannot be made", node_directory, 0);
-        }
     } else if(!why[0]) {
         say_why(why, "the list of its renames is damaged", path, 0);
     }

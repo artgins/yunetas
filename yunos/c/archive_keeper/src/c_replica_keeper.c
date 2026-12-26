@@ -151,7 +151,7 @@ PRIVATE json_t *names_to_promote(hgobj gobj, const char *node, const char *names
 PRIVATE json_t *promotion_rows(hgobj gobj, const char *node, json_t *jn_names);
 PRIVATE void begin_promotion(hgobj gobj, const char *node, json_t *jn_names);
 PRIVATE int settle_promotion(hgobj gobj, const char *node, const char *node_directory, char *why);
-PRIVATE int settle_promotion_now(hgobj gobj, const char *node, char *why);
+PRIVATE int settle_promotion_now(hgobj gobj, const char *node, json_t *jn_ended, char *why);
 PRIVATE void join_cause(char *why, const char *what, const char *cause);
 PRIVATE void know_promotion_cause(hgobj gobj, const char *node, const char *name, const char *cause);
 PRIVATE void refuse_link(hgobj gobj, replica_t *replica, const char *why);
@@ -659,6 +659,8 @@ PRIVATE json_t *cmd_promote_replica(hgobj gobj, const char *cmd, json_t *kw, hgo
     json_t *jn_comment = NULL;
     json_t *jn_names = NULL;
     json_t *jn_rows = NULL;
+    json_t *jn_ended = json_array();
+    const char *ended = "";
     int result = -1;
     if(!gobj_is_playing(gobj)) {
         jn_comment = json_sprintf("%s: not playing, it promotes nothing", gobj_yuno_role_plus_name());
@@ -670,16 +672,25 @@ PRIVATE json_t *cmd_promote_replica(hgobj gobj, const char *cmd, json_t *kw, hgo
             json_array_size(jn_names = names_to_promote(gobj, node, kw_get_str(gobj, kw, "replica_names", "", 0))) == 0) {
         jn_comment = json_sprintf("%s: no replica of the node '%s' has those names, see list-replicas",
             gobj_yuno_role_plus_name(), node);
-    } else if(!dry && settle_promotion_now(gobj, node, why) < 0) {
+    } else if(!dry && settle_promotion_now(gobj, node, jn_ended, why) < 0) {
         jn_comment = json_sprintf("%s: nothing is promoted. The promotion before this one did not end: %s",
             gobj_yuno_role_plus_name(), why);
     } else {
+        for(size_t i = json_array_size(jn_names); i > 0; i--) {
+            if(json_str_in_list(gobj, jn_ended, json_string_value(json_array_get(jn_names, i - 1)), FALSE)) {
+                json_array_remove(jn_names, i - 1);
+                ended = ". A promotion that was cut in the middle ended now, see list-replicas";
+            }
+        }
         jn_rows = promotion_rows(gobj, node, jn_names);
         int bad = tr2_look_at_promotion(node_directory, jn_rows);
         int n = (int)json_array_size(jn_rows);
-        if(bad > 0) {
-            jn_comment = json_sprintf("%s: %d of %d replicas cannot be promoted, and nothing changed: see the cause of each one",
-                gobj_yuno_role_plus_name(), bad, n);
+        if(n == 0) {
+            result = 0;
+            jn_comment = json_sprintf("%s: the replicas are promoted%s", gobj_yuno_role_plus_name(), ended);
+        } else if(bad > 0) {
+            jn_comment = json_sprintf("%s: %d of %d replicas cannot be promoted, and nothing of them changed: see the cause of each one%s",
+                gobj_yuno_role_plus_name(), bad, n, ended);
         } else if(dry) {
             result = 0;
             jn_comment = json_sprintf("%s: the %d replicas can be promoted, and nothing changed",
@@ -687,14 +698,15 @@ PRIVATE json_t *cmd_promote_replica(hgobj gobj, const char *cmd, json_t *kw, hgo
         } else {
             result = 0;
             begin_promotion(gobj, node, jn_names);
-            jn_comment = json_sprintf("%s: the promotion of %d replicas is on, see list-replicas for its end",
-                gobj_yuno_role_plus_name(), n);
+            jn_comment = json_sprintf("%s: the promotion of %d replicas is on, see list-replicas for its end%s",
+                gobj_yuno_role_plus_name(), n, ended);
         }
         int idx; json_t *jn_row;
         json_array_foreach(jn_rows, idx, jn_row) {
             json_object_set_new(jn_row, "t", json_integer(number_of(jn_row, "t")/1000));
         }
     }
+    JSON_DECREF(jn_ended)
     JSON_DECREF(jn_names)
     return msg_iev_build_response(
         gobj,
@@ -723,7 +735,7 @@ PRIVATE json_t *cmd_delete_replica(hgobj gobj, const char *cmd, json_t *kw, hgob
     int result = -1;
     int settled = 0;
     if(gobj_is_playing(gobj) && replica && !replica->promoting) {
-        settled = settle_promotion_now(gobj, node, why);    // Error already logged
+        settled = settle_promotion_now(gobj, node, NULL, why);  // Error already logged
     }
     if(!gobj_is_playing(gobj)) {
         jn_comment = json_sprintf("%s: not playing, it deletes nothing", gobj_yuno_role_plus_name());
@@ -1839,18 +1851,23 @@ PRIVATE int settle_promotion(hgobj gobj, const char *node, const char *node_dire
     json_t *jn_names = json_array();
     int ret = tr2_go_on_with_promotion(gobj, node_directory, jn_names, why);
     if(ret >= 0 && json_array_size(jn_names) > 0) {
+        BOOL changed = FALSE;   // with a list that cannot be removed, the same promotion ends in each look
         size_t idx; json_t *jn_name;
         json_array_foreach(jn_names, idx, jn_name) {
+            const replica_t *named = replica_of_source(gobj, node, json_string_value(jn_name));
+            changed = (named && !named->jn_promoted)? TRUE: changed;
             know_promotion_cause(gobj, node, json_string_value(jn_name), why);
         }
-        replica_t *replica = dl_first(&priv->dl_replicas);
+        replica_t *replica = changed? dl_first(&priv->dl_replicas): NULL;
         while(replica) {
             if(strcmp(replica->node, node) == 0 && !replica->keeper && !replica->jn_promoted) {
                 replica->t_open = start_msectimer(0);
             }
             replica = dl_next(replica);
         }
-        look_in(gobj, 0);
+        if(changed) {
+            look_in(gobj, 0);
+        }
         ret = 1;
     }
     JSON_DECREF(jn_names)
@@ -1858,9 +1875,10 @@ PRIVATE int settle_promotion(hgobj gobj, const char *node, const char *node_dire
 }
 
 /***************************************************************************
- *  Before a command that changes replicas of a node: the ones that waited are open now
+ *  Before a command that changes replicas of a node: the ones that waited are open now.
+ *  `jn_ended` (not owned, or NULL) gets the ones that are promoted now, and before they were not
  ***************************************************************************/
-PRIVATE int settle_promotion_now(hgobj gobj, const char *node, char *why)
+PRIVATE int settle_promotion_now(hgobj gobj, const char *node, json_t *jn_ended, char *why)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -1875,6 +1893,9 @@ PRIVATE int settle_promotion_now(hgobj gobj, const char *node, char *why)
     while(replica) {
         if(strcmp(replica->node, node) == 0 && !replica->keeper && !replica->jn_promoted) {
             try_open(gobj, replica, cause);     // Error already logged
+            if(jn_ended && replica->jn_promoted) {
+                json_array_append_new(jn_ended, json_string(replica->name));
+            }
         }
         replica = dl_next(replica);
     }

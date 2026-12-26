@@ -200,8 +200,9 @@ compares each replica with its store (`diff -r`).
 - The way back: the old stores are moved away, one of them to where its replica goes, so only what is different comes. The new
   replicas are promoted to the first directories, and `delete-replica` forgets the first promotion.
 - A list of renames that a stop left: with a damaged one the replicas of that node fail, with their alert, and none of them is
-  promoted or deleted. With a good one, `delete-replica` ends the promotion before it deletes. With one that cannot be done, the promotion is
-  undone and `promotion_cause` says why.
+  promoted or deleted. With a good one, `delete-replica` ends the promotion before it deletes, and `promote-replica` says which ones
+  are promoted now. With one that cannot be done, the promotion is undone and `promotion_cause` says why. With one that cannot be removed
+  (`--wrap=unlink`), the closed replicas of the node are not opened again each second.
 - A replica whose directory nobody can read is in the list, with its cause.
 - The machine of the keeper stopped before it wrote when it saw the node: the replica is not late from 1970.
 - The second rename of a promotion fails, and the first store cannot go back (`--wrap=rename`). The promotion goes on by itself. The mark of

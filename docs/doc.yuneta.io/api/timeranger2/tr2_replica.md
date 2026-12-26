@@ -155,6 +155,10 @@ A promotion has two parts. In the first one the stores go to their places. If on
 ones that an older try left there. In the second one each replica gets its mark. From then on no store moves again, because its yuno can
 be using it. Only the marks are tried again.
 
+After the mark, the function removes what is left of the replica. If somebody moved the store back to the directory of its replica
+before that, the function returns -1 and removes nothing. Then `why` begins with *"a store is in the directory of its replica again"*, and it names the
+directory where the store must go.
+
 **Example**
 
 ```C
@@ -402,7 +406,7 @@ int tr2_promote_replicas(hgobj gobj, const char *node_directory, json_t *jn_repl
 
 - Nothing changed: the replicas are the ones of before.
 - A rename failed, and another one did not go back. Then `why` begins with *"it is cut in the middle, and it goes on by itself"*, and the
-  next [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion) ends it. It returns -1 until then, so nobody opens a replica that is in the middle.
+  next [`tr2_go_on_with_promotion()`](#tr2_go_on_with_promotion) ends it, or undoes it. It returns -1 until then, so nobody opens a replica that is in the middle.
 
 **Notes**
 

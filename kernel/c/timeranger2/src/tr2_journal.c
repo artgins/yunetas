@@ -910,8 +910,8 @@ PRIVATE int write_epoch(tranger2_journal_t *journal)
 }
 
 /***************************************************************************
- *  Take out the epochs of before `keep`. What cannot be removed is tried
- *  again by the next one
+ *  Take out the epochs of before `keep`, their epoch.json first: without it, who reads the
+ *  other files knows that they go. What cannot be removed is tried again by the next one
  ***************************************************************************/
 PRIVATE json_int_t remove_epochs(tranger2_journal_t *journal, json_int_t keep)
 {
@@ -920,10 +920,13 @@ PRIVATE json_int_t remove_epochs(tranger2_journal_t *journal, json_int_t keep)
     int idx; json_t *jn_name;
     json_array_foreach(jn_names, idx, jn_name) {
         char path[PATH_MAX];
+        char epoch_file[PATH_MAX];
         json_int_t epoch = (json_int_t)atoll(json_string_value(jn_name));
         newest = MAX(newest, epoch);
-        if(epoch < keep && tr2_join_path(path, sizeof(path), journal->base, json_string_value(jn_name)) == 0) {
-            rmrdir(path);   // a failure is logged by it
+        if(epoch < keep && tr2_join_path(path, sizeof(path), journal->base, json_string_value(jn_name)) == 0 &&
+                tr2_join_path(epoch_file, sizeof(epoch_file), path, JOURNAL_EPOCH) == 0) {
+            unlink(epoch_file);     // a failure is logged by the next one
+            rmrdir(path);           // a failure is logged by it
         }
     }
     JSON_DECREF(jn_names)

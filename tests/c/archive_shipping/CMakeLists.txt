@@ -279,7 +279,7 @@ target_link_libraries(${binary6}
     ${DEBUG_LIBS}
 )
 # the test moves the clock of the alerts, and some renames of a promotion fail
-target_link_options(${binary6} PRIVATE "-Wl,--wrap=time_in_seconds,--wrap=rename")
+target_link_options(${binary6} PRIVATE "-Wl,--wrap=time_in_seconds,--wrap=rename,--wrap=unlink")
 add_test("${current_directory_name}/test6" ${binary6})
 
 ##############################################
