@@ -23,7 +23,7 @@ Yunetas has two installation methods. Your task decides which method you use:
   [`yunetas menuconfig`](#configure-menuconfig).
 
 > ℹ️ The PyPI package `yunetas` (`pipx install yunetas`) is the CLI for
-> management and builds. Its current version is 1.7.9. It is not the C
+> management and builds. Its current version is 1.8.0. It is not the C
 > framework runtime, which is at 7.x. The `.deb` contains the two of them. A
 > build from source uses the CLI to drive the build.
 
@@ -1975,6 +1975,14 @@ yunetas sync-configs -n --host my.host.com   # or target one batches dir explici
 a realm_id of that agent. A node with several realms thus deploys all of them
 in one pass. The name of a batches directory is its realm_id, which is the
 deploy FQDN. If the agent does not answer, the tool matches one hostname only.
+
+With no registered project, `sync` pushes only the binaries and says so (CLI
+1.8.0+). Give it `--batches-dir <dir>` to push the configurations of a
+directory too:
+
+```bash
+yunetas sync --batches-dir /path/to/ops-repo
+```
 
 `upgrade-yunos` does four operations:
 

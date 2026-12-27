@@ -311,6 +311,19 @@ several realms deploys all the relevant ones in one pass (a batches dir is
 named after its realm_id, the deploy FQDN). If the agent cannot be reached it
 uses a single hostname match instead.
 
+A node that only has the package of the SDK often has no registered project.
+There, `sync` says first that it pushes no configs. Then it pushes only the
+binaries (CLI 1.8.0+). Up to CLI 1.7.9 it exited with `1` and pushed nothing. To
+push both, give the directory of the configs:
+
+```bash
+yunetas sync                                  # no project: only the binaries
+yunetas sync --batches-dir /path/to/ops-repo  # the binaries, then its configs
+```
+
+`sync-configs` with no registered project and no `--batches-dir` is an error,
+and so is `sync --host <host>`. Both ask for configs that are not there.
+
 `upgrade-yunos` takes an optional rollback snapshot (idempotent by name,
 default `pre-upgrade-<YYYYMMDD>`, `--no-snap` to skip. If a snap is already
 active it reuses that one instead of shooting another), lists the new yuno rows

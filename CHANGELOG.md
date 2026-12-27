@@ -1,5 +1,12 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed
+
+- **The `yunetas` CLI 1.8.0:** `yunetas sync` on a node with no registered project says that it pushes no configs, and pushes the binaries.
+  It exited with 1 before it pushed them.
+
 ## v7.42.2 (2026-12-27)
 
 A group of tasks can run in batches: several at once, with a limit of failures. And a small fix of `C_TCP`.
