@@ -7,7 +7,7 @@ description: >-
 
 # Dialogs and notifications
 
-**Source code:** [`src/shell_modals.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js)
+**Source code:** [`src/shell_modals.js`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js)
 
 Every function takes the shell as its first parameter.
 
@@ -36,17 +36,17 @@ again.close();      // it goes
 ```
 
 (js_yui_shell_show_info)=
-### [`yui_shell_show_info(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L248)
+### [`yui_shell_show_info(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L248)
 
 Shows a message of information.
 
 (js_yui_shell_show_warning)=
-### [`yui_shell_show_warning(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L252)
+### [`yui_shell_show_warning(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L252)
 
 Shows a warning.
 
 (js_yui_shell_show_error)=
-### [`yui_shell_show_error(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L256)
+### [`yui_shell_show_error(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L256)
 
 Shows an error.
 
@@ -55,7 +55,7 @@ Shows an error.
 ## Modal
 
 (js_yui_shell_show_modal)=
-## [`yui_shell_show_modal(shell, content, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L293)
+## [`yui_shell_show_modal(shell, content, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L293)
 
 Puts an overlay in the layer of the modals. `content` accepts a string, which
 the function draws inside a box, or an element, which it draws as it is.
@@ -220,26 +220,59 @@ yui_shell_confirm_danger(shell, "delete account", {
 "remove this connection?": "Remove this connection?",
 ```
 
+**A key can carry parameters** (since gobj-ui 7.42.3), for example a number in
+the title and in a button. Each key takes them in an option with its name and
+`_params`:
+
+| Key | Its parameters |
+|---|---|
+| `message` | `opts.message_params` |
+| `opts.title` | `opts.title_params` |
+| `opts.ok_label` | `opts.ok_label_params` |
+| `opts.yes_label`, `opts.no_label` | `opts.yes_label_params`, `opts.no_label_params` |
+| `opts.confirm_label`, `opts.cancel_label` | `opts.confirm_label_params`, `opts.cancel_label_params` |
+
+```js
+yui_shell_confirm_yesno(shell, "the nodes restart", {
+    t:         t,
+    title:     "update nodes",  title_params: {count: 273},      // Update 273 nodes
+    yes_label: "update n",      yes_label_params: {count: 273},  // Update 273
+    no_label:  "cancel"
+});
+```
+
+```js
+// en.js of the app: i18next takes the plural from `count`
+"update nodes": "Update {{count}} nodes",
+"update nodes_one": "Update {{count}} node",
+"update n": "Update {{count}}",
+```
+
+A value is text and never markup. `R&D` is shown as it is. A text with
+parameters does not follow a change of language while the dialog is open. The
+background of the dialog covers the page, so a user cannot change the language
+at that time.
+
 `yui_install_ask_once()` (the offer to install the app) asks
 `"install this app"` when the app gives no `opts.message`, and answers with
 `"install"` and `"not now"`. Before 7.25.16 its default question was
 `"Install this app?"`.
 
 (js_yui_shell_confirm_ok)=
-### [`yui_shell_confirm_ok(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L813)
+### [`yui_shell_confirm_ok(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L851)
 
 Shows a message with one button. The promise gives `undefined` back.
 `opts.ok_label` changes the label. The default is `"ok"`.
 
 (js_yui_shell_confirm_yesno)=
-### [`yui_shell_confirm_yesno(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L824)
+### [`yui_shell_confirm_yesno(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L862)
 
 Asks a question with two answers. The promise gives `true` for yes.
 `opts.yes_label` and `opts.no_label` change the labels. The defaults are
 `"yes"` and `"no"`.
 
 (js_yui_shell_confirm_yesnocancel)=
-### [`yui_shell_confirm_yesnocancel(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L867)
+### [`yui_shell_confirm_yesnocancel(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L905)
 
 Asks a question with three answers. The promise gives `"yes"`, `"no"` or
 `"cancel"`. The labels are `opts.yes_label`, `opts.no_label` and
@@ -249,7 +282,7 @@ Use it when the third answer is a real one. A question such as *"play all"* has
 three answers and not two: add, replace, or cancel.
 
 (js_yui_shell_confirm_danger)=
-### [`yui_shell_confirm_danger(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.2/src/shell_modals.js#L849)
+### [`yui_shell_confirm_danger(shell, message, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.42.3/src/shell_modals.js#L887)
 
 Asks a **destructive** question. The promise gives `true` only when the user
 presses the red button. `opts.confirm_label` and `opts.cancel_label` change the

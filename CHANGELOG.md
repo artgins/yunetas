@@ -8,6 +8,10 @@
   the "←" of a page below a link can go to that link (`tail_is_page` of `C_YUI_NODE`). Without the two options, nothing changes.
 - **gobj-ui 7.42.2**: a long text in a table of `yui_table_create()` ends with an ellipsis. It stopped at the border of the cell,
   with no mark that there was more. gui_agent 1.9.1, gui_treedb 1.6.7 and the project templates take it.
+- **gobj-ui 7.42.3**: a confirmation can carry a number in its title and in its buttons, as "Update 273" (`title_params`,
+  `yes_label_params` and the others of `yui_shell_confirm_*()`). And a table that is destroyed before it is built is not built after:
+  when the reader changed view very fast, the old table was drawn again in its place. gui_agent 1.9.2, gui_treedb 1.6.8 and the
+  project templates take it.
 
 ### Fixed
 
