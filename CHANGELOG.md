@@ -6,7 +6,8 @@
 
 - **gobj-ui 7.42.1**: a navigation can say where the "←" of the page that it opens goes (`back` of `yui_shell_navigate()`), and
   the "←" of a page below a link can go to that link (`tail_is_page` of `C_YUI_NODE`). Without the two options, nothing changes.
-  gui_agent 1.9.0, gui_treedb 1.6.6 and the project templates take it.
+- **gobj-ui 7.42.2**: a long text in a table of `yui_table_create()` ends with an ellipsis. It stopped at the border of the cell,
+  with no mark that there was more. gui_agent 1.9.1, gui_treedb 1.6.7 and the project templates take it.
 
 ### Tests
 
