@@ -16,7 +16,8 @@ An account that deploys on a closed leaf can stop and start the yunos, and can a
 - **The role `agent-deploy` has `kill-yuno` and `run-yuno`.** With the gate on, **every user with that role can now stop and start
   the yunos of the node**, from the first start of the new agent. Before, it needed `agent-operate` too, so a deploy center that had
   only `agent-deploy` was not able to remove a yuno that runs: `delete-yuno` refuses it. `agent-operate` does not change, and
-  `disable-yuno`, `pause-yuno` and `command-yuno` stay only there. A node with the gate off, the default, sees no change.
+  `disable-yuno`, `pause-yuno` and `command-yuno` stay only there. A node with the gate off, the default, sees no change. Update a staging
+  node first.
 
 ### Changed
 
