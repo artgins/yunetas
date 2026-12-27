@@ -2577,6 +2577,24 @@ role in their `role` parameter. `create-user` makes a local account only. To
 create the account in Keycloak and in the local treedb with one call, use
 `register-idp-user` (§7.3).
 
+**`update-user` with a `role` replaces all the roles of the user.** The user
+keeps only the role of the command. To add one role and keep the others, link
+the user to the role in the treedb of the users:
+
+```bash
+# add a role: the user keeps the ones it has
+ycommand -c 'command-yuno id=<yuno> service=treedb_authzs command=link-nodes parent_ref=roles^operator^users child_ref=users^alice@example.com'
+
+# take one role away
+ycommand -c 'command-yuno id=<yuno> service=treedb_authzs command=unlink-nodes parent_ref=roles^operator^users child_ref=users^alice@example.com'
+
+# read the roles before and after
+ycommand -c 'command-yuno id=<yuno> service=authz command=user-roles username=alice@example.com'
+```
+
+For the agent itself, the service goes in the option of `ycommand`:
+`ycommand --yuno_service=treedb_authzs -c 'link-nodes ...'`.
+
 The `credentials` field of a user is **hidden** in the topic schema. A normal
 read answers `null` for it, and that is the filter, not an empty password.
 
