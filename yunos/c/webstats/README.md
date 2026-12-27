@@ -179,6 +179,8 @@ Events in:
 - `EV_TIMEOUT`: the schedule. In `ST_LOOKING_UP`, the lookup timer.
 - `EV_LOG_LINES`, `EV_LOG_EOF`, `EV_LOG_ERROR`: from the readers.
 - `EV_NEXT_FILE`: posted to itself.
+- In every state, while mails wait (§9.2): `EV_ON_OPEN`, `EV_ON_CLOSE`,
+  `EV_ON_OPEN_ERROR`, `EV_ON_ID_NAK`, from the link of the email service.
 - In `ST_LOOKING_UP`: `EV_ON_OPEN`, `EV_ON_MESSAGE`, `EV_ON_CLOSE` (from the
   lookup client), `EV_STOPPED` (from its C_TCP), and `EV_NEXT_LOOKUP` /
   `EV_LOOKUP_DONE` (posted to itself).
@@ -1050,9 +1052,19 @@ this path. The body goes as a string, not as a `gbuffer`. `emailsender`
 changes a `gbuffer` into `body` in any case, and a string does not touch the kw
 auto-decref trap.
 
-If the yuno cannot reach `emailsender`, it logs the failure and keeps the
-report in `daily_stats`. Thus you can send the mail again with
-`report-day date=… send=1`.
+If the link to `emailsender` is down, the mail waits in memory (`jn_mails`) and
+goes at the `EV_ON_OPEN` of the link. Up to 10 mails wait, and they go in order.
+A WARNING says each mail that starts to wait, and each one that is lost: the
+oldest of more than 10, and the ones that wait when the yuno pauses. Up to
+7.42.4 the yuno did not look at the answer of `emailsender`, and the mail was
+lost.
+
+The yuno subscribes to all the events of the link, only while mails wait. The
+lookup client of `ST_LOOKING_UP` publishes `EV_ON_OPEN` and `EV_ON_CLOSE` too,
+so the actions look at `src`.
+
+The report of a finished day is in `daily_stats` in any case. Thus you can send
+a lost mail again with `report-day report_date=… send=1`.
 
 ## 10. The nginx side
 

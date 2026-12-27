@@ -71,6 +71,7 @@ PRIVATE char variable_config[]= "\
                 'send_email': false,                                \n\
                 'email_to': 'reader@example.com',                   \n\
                 'email_service': 'c_test',                          \n\
+                'keep_days': 0,                                     \n\
                 'top_n': 4,                                         \n\
                 'max_vhosts': 5,                                    \n\
                 'max_visitors': 2,                                  \n\

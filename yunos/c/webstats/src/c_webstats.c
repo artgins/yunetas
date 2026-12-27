@@ -62,6 +62,7 @@
 #define MAX_KEY_LEN         512     // of a key taken from a line: a path, a referer, an agent
 #define CUT_MARK            "\xE2\x80\xA6"  // U+2026, the ellipsis: the end of a key that was cut
 #define MAX_QUOTES          16      // more than the widest generation needs
+#define MAX_MAILS_WAITING   10      // reports that wait for the email service: one a day, the oldest is lost
 #define WHOIS_MAX_REDIRECTS 3       // RIPE sends one hop to the right registry
 
 /*
@@ -192,6 +193,8 @@ PRIVATE void apply_fail2ban(hgobj gobj);
 PRIVATE int accumulate_access_line(hgobj gobj, const char *line);
 PRIVATE int accumulate_error_line(hgobj gobj, const char *line);
 PRIVATE int send_report(hgobj gobj);
+PRIVATE void send_mails(hgobj gobj, hgobj gobj_emailsender);
+PRIVATE void forget_mails(hgobj gobj);
 PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report);
 PRIVATE gbuffer_t *break_tag_lines(gbuffer_t *src);
 PRIVATE const char *latency_str(double v, char *bf, size_t bfsize);
@@ -413,6 +416,9 @@ typedef struct _PRIVATE_DATA {
     char target_date[DATE_SIZE];    // the day of this run
     BOOL send_when_done;
 
+    json_t *jn_mails;               // [{date, email}]: the reports the email service has not taken
+    hgobj gobj_waited_emailsender;  // subscribed to it while mails wait: its EV_ON_OPEN sends them
+
     /*
      *  The lookups of the top clients. One at a time: the address being
      *  looked up is always the first of jn_whois_pending.
@@ -527,6 +533,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     drop_run_state(gobj);
     JSON_DECREF(priv->jn_whois)
     JSON_DECREF(priv->jn_whois_pending)
+    JSON_DECREF(priv->jn_mails)
 }
 
 /***************************************************************************
@@ -584,6 +591,18 @@ PRIVATE int mt_pause(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+
+    if(json_array_size(priv->jn_mails) > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SERVICE,
+            "msg",          "%s", "Pausing with reports not sent: they are lost",
+            "reports",      "%d", (int)json_array_size(priv->jn_mails),
+            "oldest",       "%s", kw_get_str(gobj, json_array_get(priv->jn_mails, 0), "date", "", KW_REQUIRED),
+            NULL
+        );
+    }
+    forget_mails(gobj);
 
     close_store(gobj);
 
@@ -5395,7 +5414,8 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
 }
 
 /***************************************************************************
- *  Hand the report to the email service.
+ *  Hand the report to the email service. A report that the service does not
+ *  take (its link is down) waits, and goes when the link opens.
  *
  *  The body travels as a string and not as a gbuffer: emailsender turns a
  *  gbuffer into the same string anyway, and a string does not touch the kw
@@ -5507,7 +5527,97 @@ PRIVATE int send_report(hgobj gobj)
         json_object_set_new(kw_email, "from", json_string(email_from));
     }
 
-    return gobj_send_event(gobj_emailsender, EV_SEND_EMAIL, kw_email, gobj);
+    if(!priv->jn_mails) {
+        priv->jn_mails = json_array();
+    }
+    json_array_append_new(priv->jn_mails, json_pack("{s:s, s:o}",
+        "date", priv->target_date,
+        "email", kw_email           // owned
+    ));
+    send_mails(gobj, gobj_emailsender);
+    if(json_array_size(priv->jn_mails) == 0) {
+        return 0;
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SERVICE,
+        "msg",          "%s", "The email service does not take the report: it waits for its link",
+        "service",      "%s", email_service,
+        "date",         "%s", priv->target_date,
+        "waiting",      "%d", (int)json_array_size(priv->jn_mails),
+        NULL
+    );
+    if(!priv->gobj_waited_emailsender) {
+        /*
+         *  All its events, not EV_ON_OPEN by its name: C_IEVENT_CLI sends
+         *  a subscription with a name to the remote yuno too
+         */
+        priv->gobj_waited_emailsender = gobj_emailsender;
+        gobj_subscribe_event(gobj_emailsender, NULL, NULL, gobj);
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Send the reports that wait, in order, until one is not taken
+ ***************************************************************************/
+PRIVATE void send_mails(hgobj gobj, hgobj gobj_emailsender)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    while(json_array_size(priv->jn_mails) > MAX_MAILS_WAITING) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SERVICE,
+            "msg",          "%s", "Too many reports wait for the email service: the oldest is lost",
+            "date",         "%s", kw_get_str(gobj, json_array_get(priv->jn_mails, 0), "date", "", KW_REQUIRED),
+            NULL
+        );
+        json_array_remove(priv->jn_mails, 0);
+    }
+
+    int sent = 0;
+    while(json_array_size(priv->jn_mails) > 0) {
+        json_t *kw_email = kw_get_dict(
+            gobj, json_array_get(priv->jn_mails, 0), "email", 0, KW_REQUIRED
+        );
+        if(gobj_send_event(
+            gobj_emailsender,
+            EV_SEND_EMAIL,
+            kw_duplicate(gobj, kw_email),
+            gobj
+        ) < 0) {
+            return;     // Error already logged
+        }
+        json_array_remove(priv->jn_mails, 0);
+        sent++;
+    }
+
+    if(priv->gobj_waited_emailsender) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Reports that waited for the email service, sent",
+            "reports",      "%d", sent,
+            NULL
+        );
+    }
+    forget_mails(gobj);
+}
+
+/***************************************************************************
+ *  No report waits, and nothing is wanted from the email service
+ ***************************************************************************/
+PRIVATE void forget_mails(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    JSON_DECREF(priv->jn_mails)
+    if(priv->gobj_waited_emailsender) {
+        gobj_unsubscribe_event(priv->gobj_waited_emailsender, NULL, NULL, gobj);
+        priv->gobj_waited_emailsender = NULL;
+    }
 }
 
 
@@ -5541,6 +5651,53 @@ PRIVATE int ac_schedule(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     snprintf(priv->served_day, sizeof(priv->served_day), "%s", date);
 
     start_run(gobj, date, priv->send_email, FALSE);     // Error already logged
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The link of the email service opened: the reports that wait go
+ ***************************************************************************/
+PRIVATE int ac_emailsender_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_waited_emailsender && src == priv->gobj_waited_emailsender) {
+        send_mails(gobj, src);
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "source unknown",
+            "event",        "%s", event,
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The link closed, or did not open (its cause is in the log of the email
+ *  service): the reports go on waiting
+ ***************************************************************************/
+PRIVATE int ac_emailsender_not_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src != priv->gobj_waited_emailsender) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "source unknown",
+            "event",        "%s", event,
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+    }
 
     KW_DECREF(kw)
     return 0;
@@ -5737,6 +5894,10 @@ PRIVATE int ac_whois_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(priv->gobj_waited_emailsender && src == priv->gobj_waited_emailsender) {
+        return ac_emailsender_open(gobj, event, kw, src);
+    }
+
     if(!priv->whois_answered && !priv->whois_stopping) {
         json_t *kw_request = json_pack("{s:s, s:s, s:{s:s}}",
             "method", "GET",
@@ -5846,6 +6007,10 @@ PRIVATE int ac_whois_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
 PRIVATE int ac_whois_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_waited_emailsender && src == priv->gobj_waited_emailsender) {
+        return ac_emailsender_not_open(gobj, event, kw, src);
+    }
 
     if(!priv->whois_answered && !priv->whois_stopping) {
         whois_failed(gobj, "closed without an answer");
@@ -6022,6 +6187,10 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *------------------------*/
     ev_action_t st_idle[] = {
         {EV_TIMEOUT,                ac_schedule,            0},
+        {EV_ON_OPEN,                ac_emailsender_open,    0},
+        {EV_ON_CLOSE,               ac_emailsender_not_open, 0},
+        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
+        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {0,0,0}
     };
     ev_action_t st_reading[] = {
@@ -6029,6 +6198,10 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_LOG_EOF,                ac_log_eof,             0},
         {EV_LOG_ERROR,              ac_log_error,           0},
         {EV_NEXT_FILE,              ac_next_file,           0},
+        {EV_ON_OPEN,                ac_emailsender_open,    0},
+        {EV_ON_CLOSE,               ac_emailsender_not_open, 0},
+        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
+        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {0,0,0}
     };
     ev_action_t st_looking_up[] = {
@@ -6036,12 +6209,18 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                ac_whois_open,          0},
         {EV_ON_MESSAGE,             ac_whois_message,       0},
         {EV_ON_CLOSE,               ac_whois_close,         0},
+        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
+        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {EV_LOOKUP_DONE,            ac_lookup_done,         0},
         {EV_STOPPED,                ac_whois_stopped,       0},
         {EV_TIMEOUT,                ac_whois_timeout,       0},
         {0,0,0}
     };
     ev_action_t st_reporting[] = {
+        {EV_ON_OPEN,                ac_emailsender_open,    0},
+        {EV_ON_CLOSE,               ac_emailsender_not_open, 0},
+        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
+        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {0,0,0}
     };
 
@@ -6067,6 +6246,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                0},
         {EV_ON_MESSAGE,             0},
         {EV_ON_CLOSE,               0},
+        {EV_ON_OPEN_ERROR,          0},
+        {EV_ON_ID_NAK,              0},
         {EV_STOPPED,                0},
         {EV_REPORT_READY,           EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {NULL, 0}

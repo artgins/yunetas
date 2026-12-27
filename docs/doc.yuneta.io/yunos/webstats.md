@@ -334,6 +334,36 @@ The day parameter is `report_date` and not `date`: `command-yuno` uses its whole
 kw to select the yuno, so a parameter named like a field of the yuno record
 matches no yuno and answers *"Yuno not found"*.
 
+(webstats-report-email)=
+## The mail of the report
+
+`webstats` gives each report to its `email_service`. If the link to
+`emailsender` is down, the report waits in memory and goes when the link opens.
+The log says the two moments:
+
+| Level | Message |
+|---|---|
+| WARNING | *"The email service does not take the report: it waits for its link"*, with the `date` of the report and how many wait (`waiting`) |
+| INFO | *"Reports that waited for the email service, sent"* |
+
+Up to 10 reports wait, and they go in order. If there are more, `webstats` drops
+the oldest and logs the WARNING *"Too many reports wait for the email service: the
+oldest is lost"*, with its `date`. If `webstats` pauses or stops with reports
+waiting, their mails are lost, and the WARNING *"Pausing with reports not sent:
+they are lost"* says how many and the oldest `date`.
+
+A lost mail is not a lost report. The report of each finished day is in the store.
+To send it again, use its date:
+
+```
+$ ycommand -c 'command-yuno yuno_role=webstats service=webstats command=report-day report_date=2026-12-26 send=1'
+webstats^mynode: reading the logs of 2026-12-26
+```
+
+Up to 7.42.4 `webstats` did not look at the answer of `emailsender`. The mail of a
+report built with the link down was lost. The log had only the WARNING *"Not in
+session"* of the link.
+
 ## Persistence
 
 One TimeRanger2 topic, `daily_stats`, keyed by the date. Only the aggregates —

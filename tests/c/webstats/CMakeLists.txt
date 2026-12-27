@@ -186,3 +186,52 @@ target_link_libraries(${binary}
 #   Test
 ##############################################
 add_test("${current_directory_name}/missing_logs" ${binary})
+
+##############################################
+#   Source
+##############################################
+SET (YUNO_SRCS4
+    main_email_waits.c
+    c_test_email_waits.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/c_webstats.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/c_log_reader.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/ip_literals.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/local_day.c
+)
+SET (YUNO_HDRS4
+    c_test_email_waits.h
+)
+
+##############################################
+#   Binary
+##############################################
+set(binary "test_webstats_email_waits")
+add_yuno_executable(${binary} ${YUNO_SRCS4} ${YUNO_HDRS4})
+
+# the gclasses of webstats are its own sources
+target_include_directories(${binary} PRIVATE
+    ${YUNETAS_BASE}/yunos/c/webstats/src
+)
+
+if(CONFIG_FULLY_STATIC)
+    set_target_properties(${binary} PROPERTIES
+        LINK_SEARCH_START_STATIC TRUE
+        LINK_SEARCH_END_STATIC TRUE
+    )
+endif()
+
+target_link_libraries(${binary}
+    ${MODULE_TEST}
+    ${YUNETAS_KERNEL_LIBS}
+    ${YUNETAS_EXTERNAL_LIBS}
+    ${YUNETAS_PCRE_LIBS}
+    ${JWT_LIBS}
+    ${OPENSSL_LIBS}
+    ${MBEDTLS_LIBS}
+    ${DEBUG_LIBS}
+)
+
+##############################################
+#   Test
+##############################################
+add_test("${current_directory_name}/email_waits" ${binary})

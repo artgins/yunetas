@@ -11,6 +11,10 @@
 - **The daily summary of `logcenter` is not lost when the link to `emailsender` is down.** The summaries wait in memory and go in order
   when the link opens. Up to 10 wait, and a WARNING says each one that is lost: the oldest of more than 10, and the ones that wait when
   `logcenter` pauses. Before, `logcenter` did not look at the answer of `emailsender`.
+- **The daily report of `webstats` is not lost when the link to `emailsender` is down.** The reports wait in memory and go in order when
+  the link opens. Up to 10 wait, and a WARNING says the date of each one that waits, and the ones that are lost: the oldest of more than
+  10, and the ones that wait when `webstats` pauses. The report of each finished day was always in the store. `report-day
+  report_date=2026-12-26 send=1` sends it again. Before, `webstats` did not look at the answer of `emailsender`.
 - **`send-summary` of `logcenter` answers `-1` when `emailsender` does not take the email.** When it takes it, the answer is *"Summary
   report given to the emailsender, to …"*, and it starts with the yuno. Before, the answer was always *"Summary report sent by email to …"*.
 
