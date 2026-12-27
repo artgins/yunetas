@@ -86,7 +86,9 @@
  *      L) group_parallel. l1 runs alone (number 1); l2 to l5 run two at
  *         once (number 2), and when the last of them runs alone, number 3
  *         waits; l6 to l8 have no limit and run at once. The keys with a
- *         wrong value, or without after_group, are refused.
+ *         wrong value, or without after_group, are refused. A task that
+ *         waits and does not go next is not written again each time that
+ *         the others change.
  *
  *      M) stop_at_failures. With 2, the group goes on after the first
  *         failure. At the second one, the tasks that wait end stopped (the
@@ -108,6 +110,10 @@
  *         tasks running. The same two go on, and no other; and a failure
  *         of before the pause counts after it.
  *
+ *      R) needs_previous_done with a number, 1: r2, of number 2, fails, and
+ *         r3, of number 3, runs. S) the same when s1, of number 1, fails:
+ *         no other runs, also the ones of number 3.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -124,7 +130,7 @@
 #define GONE_TASK_ID        "20200101T000000-0001"  // case H: a live task of a kind that is gone
 #define OLD_TASK_ID         "20200101T000000-0002"  // case H: a task that ended 100 days ago
 #define OLD_DAYS            100
-#define SETTLE_TURNS        20      // cases L to Q: turns of the loop with no change
+#define SETTLE_TURNS        20      // cases L to S: turns of the loop with no change
 
 /***************************************************************************
  *              Structures
@@ -176,7 +182,7 @@ typedef struct _PRIVATE_DATA {
     hgobj manager;
     hgobj timer;
 
-    char cur_case;              // 'A' ... 'Q'
+    char cur_case;              // 'A' ... 'S'
     json_t *ids;                // {name: task_id}
     json_t *names;              // {task_id: name}
     json_t *workers;            // {task_id: worker} of a step that holds
@@ -186,11 +192,11 @@ typedef struct _PRIVATE_DATA {
     char in_turn[NAME_MAX];     // the task whose job holds a turn now
     int total_tasks;
     int looks;                  // a count of the current case
-    const batch_step_t *steps;  // cases L to Q: the steps, the last with no op
-    const char *expected_ends;  // cases L to Q: how each task must end
+    const batch_step_t *steps;  // cases L to S: the steps, the last with no op
+    const char *expected_ends;  // cases L to S: how each task must end
     int cur_step;
     BOOL settling;              // an EV_TEST_SETTLE is posted
-    json_t *ends;               // cases L to Q: {name: how it ended}
+    json_t *ends;               // cases L to S: {name: how it ended}
 } PRIVATE_DATA;
 
 
@@ -822,7 +828,7 @@ PRIVATE void end_case(hgobj gobj)
         NULL
     );
     clear_timeout(priv->timer);
-    if(priv->cur_case < 'Q') {
+    if(priv->cur_case < 'S') {
         start_case(gobj, (char)(priv->cur_case + 1));
     } else {
         priv->cur_case = 0;
@@ -1007,8 +1013,8 @@ PRIVATE void case_c_seen(hgobj gobj, const char *name, const char *state, json_t
     if(strcmp(state, "waiting_group")==0) {
         if(strcmp(name, "c1")==0 && strcmp(detail, c3_running)==0) {
             flag_set(gobj, "c1_waits_c3");
-        } else if(strcmp(name, "c2")==0 && strcmp(detail, c3_running)==0) {
-            flag_set(gobj, "c2_waits_c3");
+        } else if(strcmp(name, "c2")==0 && empty_string(detail)) {
+            flag_set(gobj, "c2_waits_c3");      // c1 goes next, so only c1 names c3
         } else if(strcmp(name, "c2")==0 && strcmp(detail, c1_running)==0) {
             flag_set(gobj, "c2_waits_c1");
         }
@@ -1907,6 +1913,10 @@ PRIVATE int ac_settle(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
         }
         check_str(gobj, "how each task ended", ends, priv->expected_ends);
+        if(priv->cur_case == 'L') {
+            check_int(gobj, "changes of l8, that does not go next",
+                json_integer_value(json_object_get(priv->seqs, id_of(gobj, "l8"))), 7);
+        }
         end_case(gobj);
         return 0;
     }
@@ -1954,7 +1964,10 @@ PRIVATE void start_case_l(hgobj gobj)
         "after_group", 1, "stop_at_failures", 2, "needs_group_done", 1), "only one of them");
     refused_job(gobj, json_pack("{s:b}", "needs_previous_done", 1), "needs_previous_done without after_group");
     refused_job(gobj, json_pack("{s:i, s:i}",
-        "after_group", 1, "needs_previous_done", 1), "its needs_previous_done is not");
+        "after_group", 1, "needs_previous_done", 0), "its needs_previous_done is not");
+    refused_job(gobj, json_pack("{s:i, s:s}",
+        "after_group", 1, "needs_previous_done", "1"), "its needs_previous_done is not");
+    refused_job(gobj, json_pack("{s:i}", "needs_previous_done", 1), "needs_previous_done without after_group");
 
     static const batch_step_t steps[] = {
         {"l1",          'r', "l1"},
@@ -2067,6 +2080,42 @@ PRIVATE void start_case_p(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Cases R and S: needs_previous_done with a number
+ ***************************************************************************/
+PRIVATE json_t *after_number_one(void)
+{
+    return json_pack("{s:i, s:i, s:i}", "group_parallel", 0, "stop_at_failures", 3, "needs_previous_done", 1);
+}
+
+PRIVATE void start_case_r(hgobj gobj)
+{
+    static const batch_step_t steps[] = {
+        {"r1",          'r', "r1"},
+        {"r2",          's', "r2"},
+        {"r3",          'r', "r3"},
+        {"",            0,   0}
+    };
+    start_batch(gobj, json_pack("[o, o, o]",
+        batch_task("r1", "hold", 1, 0),
+        batch_task("r2", "hold", 2, after_number_one()),
+        batch_task("r3", "hold", 3, after_number_one())
+    ), steps, "r1: done, r2: stopped, r3: done");
+}
+
+PRIVATE void start_case_s(hgobj gobj)
+{
+    static const batch_step_t steps[] = {
+        {"s1",          's', "s1"},
+        {"",            0,   0}
+    };
+    start_batch(gobj, json_pack("[o, o, o]",
+        batch_task("s1", "hold", 1, 0),
+        batch_task("s2", "hold", 2, after_number_one()),
+        batch_task("s3", "hold", 3, after_number_one())
+    ), steps, "s1: stopped, s2: stopped by s1 stopped, s3: stopped by s1 stopped");
+}
+
+/***************************************************************************
  *  Case Q: the resume of a group
  ***************************************************************************/
 PRIVATE void start_case_q(hgobj gobj)
@@ -2153,8 +2202,14 @@ PRIVATE void start_case(hgobj gobj, char c)
         case 'Q':
             start_case_q(gobj);
             break;
+        case 'R':
+            start_case_r(gobj);
+            break;
+        case 'S':
+            start_case_s(gobj);
+            break;
         default:
-            fail(gobj, "start_case", "", "A to Q");
+            fail(gobj, "start_case", "", "A to S");
             break;
     }
 }
@@ -2265,6 +2320,8 @@ PRIVATE int ac_seen(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 'O':
         case 'P':
         case 'Q':
+        case 'R':
+        case 'S':
             batch_seen(gobj, name, state, record);
             break;
         default:
@@ -2317,6 +2374,8 @@ PRIVATE int ac_held(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             case 'O':
             case 'P':
             case 'Q':
+            case 'R':
+            case 'S':
                 settle_batch(gobj);
                 break;
             default:

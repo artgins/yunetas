@@ -294,7 +294,7 @@ A job has these keys:
 | `group_parallel` | Only with `after_group`. How many tasks with the same number run at once. Without it, 1. With 0, all of them. |
 | `needs_group_done` | Only with `after_group`. If a task of the group ended `failed`, `timeout` or `stopped`, the job does not run and its task ends `stopped`. |
 | `stop_at_failures` | Only with `after_group`, in place of `needs_group_done`. The number of failures of the group that stops the task: `2` stops it at the second one. Without it, or with 0, no number of failures stops it. |
-| `needs_previous_done` | Only with `after_group`. `true`: if a task with a lower number, or with no `after_group`, did not end `done`, the job does not run and its task ends `stopped`. |
+| `needs_previous_done` | Only with `after_group`. `true`: if a task with a lower number, or with no `after_group`, did not end `done`, the job does not run and its task ends `stopped`. A number that is not 0, in place of `true`, is the highest number that counts: `1` looks only at the tasks with a number up to 1. |
 | `question` | A dict: the job asks a person. It has no `action`, and no time limit. |
 | other keys | The job's own data. |
 
@@ -390,8 +390,9 @@ or waits in an `after_group` job too. Of the tasks that wait so, the one with
 the lowest number in `after_group` runs, and the others wait until it ends. Two
 tasks with the same number run in order of arrival, one at a time, or as many at
 once as `group_parallel` says. While a task waits, `state` is
-`waiting_group`, `why` is `group`, and `detail` names the task that it waits
-for and its state (`20261211T201530-0004 waiting_answer`). Make a group with
+`waiting_group` and `why` is `group`. The `detail` of the task that goes next
+names the task that it waits for and its state (`20261211T201530-0004
+waiting_answer`). The `detail` of the others is empty. Make a group with
 `create-tasks`: it makes every record before it starts any task.
 `create-task` refuses a group that has live tasks.
 
@@ -454,13 +455,17 @@ These rules apply to the batches:
   `stopped`, with `why` `group-failed` and `stopped_by_group` `true`, and they
   do not count as failures.
 - `stop_at_failures` counts the failures of the whole group, of every number.
+- With `true`, `needs_previous_done` looks at every lower number. With three or
+  more numbers, give it the number of the proof. For example, a last task with
+  `"after_group", 3, "needs_previous_done", 1` does not run if the proof failed,
+  and one failure of the number 2 does not stop it.
 - A task with a job that ended `skipped` is `done`, so it is not a failure.
 - After a restart of the yuno, the tasks that ran go on, and the failures of
   before the restart count.
 
 `create-task` and `create-tasks` refuse a value that is not correct: a
 `group_parallel` or a `stop_at_failures` that is not an integer, 0 or more, a
-`needs_previous_done` that is not a boolean, one of the three without
+`needs_previous_done` that is not a boolean or a number that is not 0, one of the three without
 `after_group`, and `stop_at_failures` together with `needs_group_done`.
 
 Put `after_group` on one job of the task only. A second one sends the task to

@@ -39,7 +39,8 @@
  *                      the same when that number of tasks ended so. The
  *                      ones that run already go on
  *      needs_previous_done     with after_group: the same when a task with a
- *                      lower number, or with no after_group, ended so
+ *                      lower number, or with no after_group, ended so. A
+ *                      number N in place of true: with a number up to N
  *      question        a dict: the job asks a person (no action), no limit
  *      other keys      the job's own data
  *
@@ -179,6 +180,7 @@ PRIVATE int finish_task(
 PRIVATE void check_group(hgobj gobj, const char *task_group);
 PRIVATE int check_kind(hgobj gobj, const char *task_kind, json_t *kind, json_t **comment);
 PRIVATE BOOL state_is_live(const char *state);
+PRIVATE BOOL is_yes(json_t *value);
 PRIVATE void drop_runs(hgobj gobj);
 PRIVATE json_t *build_record(
     hgobj gobj,
@@ -1810,25 +1812,27 @@ PRIVATE json_int_t failures_limit(hgobj gobj, json_t *wait)
  ***************************************************************************/
 PRIVATE BOOL wait_can_fail(hgobj gobj, json_t *wait)
 {
-    return failures_limit(gobj, wait) > 0 || kw_get_bool(gobj, wait, "needs_previous_done", 0, 0);
+    return failures_limit(gobj, wait) > 0 || is_yes(json_object_get(wait, "needs_previous_done"));
 }
 
 /***************************************************************************
  *  "<task_id> <state>" of the failure that stops the task that waits so
- *  (YOURS), or NULL: the one that reaches its limit, or one of a task that
- *  ran before its number
+ *  (YOURS), or NULL: the one that reaches its limit, or one of a task with a
+ *  number up to the one of needs_previous_done (true: any before its own)
  ***************************************************************************/
 PRIVATE json_t *failure_that_stops(hgobj gobj, json_t *failures, json_t *wait)
 {
     json_int_t limit = failures_limit(gobj, wait);
     json_int_t order = kw_get_int(gobj, wait, "order", 1, 0);
-    BOOL needs_previous_done = kw_get_bool(gobj, wait, "needs_previous_done", 0, 0);
+    json_t *previous = json_object_get(wait, "needs_previous_done");
+    BOOL needs_previous_done = is_yes(previous);
+    json_int_t last_previous = json_is_integer(previous)? json_integer_value(previous) : order - 1;
 
     size_t idx;
     json_t *failure;
     json_array_foreach(failures, idx, failure) {
         if((limit > 0 && (json_int_t)idx + 1 >= limit) ||
-                (needs_previous_done && kw_get_int(gobj, failure, "order", 0, KW_REQUIRED) < order)) {
+                (needs_previous_done && kw_get_int(gobj, failure, "order", 0, KW_REQUIRED) <= last_previous)) {
             return json_sprintf("%s %s",
                 kw_get_str(gobj, failure, "task_id", "", KW_REQUIRED),
                 kw_get_str(gobj, failure, "state", "", KW_REQUIRED)
@@ -1966,8 +1970,10 @@ PRIVATE json_t *count_group_running(
  *  The tasks that wait in an after_group job of the group: the ones with the
  *  lowest number go on, as many at once as their group_parallel says, when
  *  every other live task of the group waits so too. The others wait for a
- *  live task that does not wait so, and their detail names it with its
- *  state. Before that, the ones that the failures of the group stop, stop.
+ *  live task that does not wait so. Only the one that goes next says it: its
+ *  detail names that task with its state. The detail of the rest is empty,
+ *  so a change of that task writes one record, not one for each that waits.
+ *  Before that, the ones that the failures of the group stop, stop.
  ***************************************************************************/
 PRIVATE void check_group(hgobj gobj, const char *task_group)
 {
@@ -2016,10 +2022,11 @@ PRIVATE void check_group(hgobj gobj, const char *task_group)
             kw_get_str(gobj, blocker, "task_id", "", KW_REQUIRED),
             kw_get_str(gobj, blocker, "state", "", KW_REQUIRED)
         );
-        const char *detail = json_string_value(jn_detail);
+        size_t next = next_of_group(gobj, queue);
         size_t idx;
         json_t *jn_id;
         json_array_foreach(queue, idx, jn_id) {
+            const char *detail = (idx == next)? json_string_value(jn_detail) : "";
             json_t *waiting = json_object_get(priv->tasks, json_string_value(jn_id));
             if(!waiting) {
                 continue;
@@ -2168,10 +2175,11 @@ PRIVATE json_t *check_jobs(json_t *jobs)
             return json_sprintf("job %d: stop_at_failures and needs_group_done, only one of them", (int)idx);
         }
         json_t *needs_previous_done = json_object_get(job, "needs_previous_done");
-        if(needs_previous_done && !json_is_boolean(needs_previous_done)) {
-            return json_sprintf("job %d: its needs_previous_done is not true or false", (int)idx);
+        if(needs_previous_done && !json_is_boolean(needs_previous_done) &&
+                (!json_is_integer(needs_previous_done) || json_integer_value(needs_previous_done) == 0)) {
+            return json_sprintf("job %d: its needs_previous_done is not true, false or a number that is not 0", (int)idx);
         }
-        if(json_is_true(needs_previous_done) && !is_yes(json_object_get(job, "after_group"))) {
+        if(is_yes(needs_previous_done) && !is_yes(json_object_get(job, "after_group"))) {
             return json_sprintf("job %d: needs_previous_done without after_group", (int)idx);
         }
         json_t *exec_timeout = json_object_get(job, "exec_timeout");
@@ -2196,14 +2204,15 @@ PRIVATE json_t *expand_jobs(hgobj gobj, json_t *jobs, const char *task_group)
         json_t *after_group = json_object_get(job, "after_group");
         if(!empty_string(task_group) && is_yes(after_group)) {
             json_t *parallel = json_object_get(job, "group_parallel");
-            json_array_append_new(expanded, json_pack("{s:b, s:s, s:I, s:I, s:b, s:I, s:b}",
+            json_t *previous = json_object_get(job, "needs_previous_done");
+            json_array_append_new(expanded, json_pack("{s:b, s:s, s:I, s:I, s:b, s:I, s:o}",
                 "manager", 1,
                 "wait", "group",
                 "order", json_is_integer(after_group)? json_integer_value(after_group) : (json_int_t)1,
                 "parallel", parallel? json_integer_value(parallel) : (json_int_t)1,
                 "needs_done", is_yes(json_object_get(job, "needs_group_done")),
                 "stop_at_failures", json_integer_value(json_object_get(job, "stop_at_failures")),
-                "needs_previous_done", json_is_true(json_object_get(job, "needs_previous_done"))
+                "needs_previous_done", previous? json_deep_copy(previous) : json_false()
             ));
         }
         const char *turn = json_string_value(json_object_get(job, "turn"));

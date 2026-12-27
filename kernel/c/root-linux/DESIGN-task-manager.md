@@ -330,10 +330,11 @@ task of the first one ends, because that task does not wait any more. A number
 in `after_group` gives the order (§18), and `group_parallel` lets several run
 at once (§19).
 
-While the job waits, `state` is `waiting_group`, `why` is `group`, and
-`detail` names the task that it waits for and the state of that task
-(`20261211T201530-0004 waiting_answer`). A task of the group that waits for a
-person keeps the job waiting, with no limit, and `detail` says so.
+While the job waits, `state` is `waiting_group` and `why` is `group`. In the task
+that goes next, `detail` names the task that it waits for and the state of that
+task (`20261211T201530-0004 waiting_answer`). In the others it is empty (§19). A
+task of the group that waits for a person keeps the job waiting, with no limit,
+and that `detail` says so.
 
 A group is created at once, with `create-tasks` (§11). The manager makes every
 record of the list before it starts any task. Without this, a task created
@@ -654,7 +655,10 @@ failure to never. A job without the new keys does what it did before.
   true.
 - `needs_previous_done`: a failure of a task with a lower number, or with no
   `after_group`, stops the task. It is for the batch that goes first as a proof,
-  when the limit of failures of the next batch is higher than 1.
+  when the limit of failures of the next batch is higher than 1. With a number
+  in place of `true`, only the tasks with a number up to it count. With three
+  batches, the last one can then depend on the proof and not on one failure of
+  the second one.
 - The keys that count are those of the task that wants to start.
 - A task that runs takes a place until it ends, also while it waits for a turn or
   for a person. A question that gives its place back lets more tasks than the
@@ -665,6 +669,10 @@ failure to never. A job without the new keys does what it did before.
   counted before, and it changed nothing, because one failure was enough. The
   mark is the field `stopped_by_group` of the record, and not `why`: `stop-task`
   and the result of a worker can give any `why`.
+- Only the task that goes next has a `detail` while it waits. Before, all of them
+  named the task that they waited for, so each change of that task wrote and
+  published every task that waited: 76,000 records with a group of 273 tasks, and
+  now 2,500.
 - The manager keeps no counter of the tasks that run. It reads them from the
   records: the number of a task is that of the last wait for the group that it
   came to. So the resume needs nothing more. The wait job of the record has

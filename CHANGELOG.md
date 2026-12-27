@@ -9,7 +9,15 @@ A group of tasks can run in batches: several at once, with a limit of failures. 
 - **`C_TASK_MANAGER`: batches in a group of tasks**, with three keys of the job, together with `after_group`. `group_parallel` is how many
   tasks with the same number run at once: 1 without it, as before, and 0 is no limit. `stop_at_failures` is the number of failures that
   stops the tasks that wait, and the ones that run go on. `needs_previous_done` stops them when a task with a lower number failed: a
-  first batch is then the proof of the next one. `needs_group_done` stays as it was. A group without the new keys does what it did.
+  first batch is then the proof of the next one. With a number in place of `true`, only the tasks with a number up to it count.
+  `needs_group_done` stays as it was. A group without the new keys runs in the same order as before.
+- **`C_TASK_MANAGER`: the field `stopped_by_group` of a task**, `true` when the failures of its group stopped it.
+
+### Changed
+
+- **`C_TASK_MANAGER`: the `detail` of a task that waits for its group is empty, except in the task that goes next.** That one names the
+  task that it waits for and its state, as before. All of them named it, so each change of that task wrote and published every task
+  that waited. A group of 273 tasks, one at a time, wrote 76,000 records (57 MB). Now it writes 2,500 (2 MB).
 
 ### JavaScript
 
