@@ -69,6 +69,7 @@
             "users": [
                 {"id": "reader", "roles": ["roles^agent-read^users"]},
                 {"id": "deployer", "roles": ["roles^agent-deploy^users"]},
+                {"id": "center", "roles": ["roles^agent-deploy^users", "roles^agent-read^users"]},
                 {"id": "operator", "roles": ["roles^agent-operate^users", "roles^test-command-yuno^users"]},
                 {"id": "guarded", "roles": ["roles^agent-operate^users", "roles^test-not-those-services^users"]},
                 {"id": "scoped", "roles": ["roles^agent-operate^users", "roles^test-one-service^users"]},

@@ -1,6 +1,22 @@
 # **Changelog**
 
-## Unreleased
+## v7.42.3 (2026-12-27)
+
+An account that deploys on a closed leaf can stop and start the yunos, and can ask what it can run before it starts.
+
+### Added
+
+- **`can-execute`**, a command of the agent, in the role `agent-read`: which commands the gate of a closed leaf
+  (`enable_command_authz`) lets the user run. It executes nothing and logs no refusal. `can-execute commands=kill-yuno,delete-yuno`
+  answers for these two, and with no name for every command. It says when the gate is off, and when the agent has not the command. It
+  answers for the gate only: a command can ask another permission when it runs, as the snaps and `command-yuno` do.
+
+### Changed behavior of the agents
+
+- **The role `agent-deploy` has `kill-yuno` and `run-yuno`.** With the gate on, **every user with that role can now stop and start
+  the yunos of the node**, from the first start of the new agent. Before, it needed `agent-operate` too, so a deploy center that had
+  only `agent-deploy` was not able to remove a yuno that runs: `delete-yuno` refuses it. `agent-operate` does not change, and
+  `disable-yuno`, `pause-yuno` and `command-yuno` stay only there. A node with the gate off, the default, sees no change.
 
 ### Changed
 

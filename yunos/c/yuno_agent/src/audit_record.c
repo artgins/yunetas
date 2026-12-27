@@ -307,7 +307,7 @@ PRIVATE const char *read_only_prefixes[] = {
     0
 };
 PRIVATE const char *read_only_commands[] = {
-    "help", "authzs", "ping", "node-uuid",
+    "help", "authzs", "ping", "node-uuid", "can-execute",
     "top", "top-services", "services",
     "stats", "stats-agent", "stats-yuno", "authzs-yuno",     // a __reset__ makes them writes
     "treedbs", "treedb-info", "topics", "desc", "descs", "system-schema", "schema-file",

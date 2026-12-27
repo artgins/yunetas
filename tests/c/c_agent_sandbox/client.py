@@ -1125,6 +1125,16 @@ async def main():
             x.get("proto") == "tcp" and x.get("port") == 1991 and x.get("yuno_id") == ""
             and x.get("process") == "yuneta_agent" for x in rows))
 
+    #   20. can-execute with the gate of the commands off (7.42.3+): it says
+    #       that the gate is off, not only a yes (test_c_agent_leaf_gate has
+    #       it with the gate on). Before the 19: its restart is the last
+    r = await ask(ws, "can-execute", {"commands": "kill-yuno,nosuch-command"})
+    check("20. can-execute, the gate off: %s" % r.get("comment"),
+        r.get("result") == 0 and "gate of the commands is off" in (r.get("comment") or "")
+        and r.get("data") == {"username": "yuneta", "command_authz": False, "commands": [
+            {"command": "kill-yuno", "can_execute": True, "known": True},
+            {"command": "nosuch-command", "can_execute": False, "known": False}]})
+
     #   19. What a role of a leaf grants follows the binary (7.34.46+). The
     #       seeds create a role that is missing and never rewrite one that
     #       is present, so the stored agent-read is cut down here to `help`

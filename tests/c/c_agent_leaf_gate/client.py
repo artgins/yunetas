@@ -115,6 +115,22 @@ def runs(r):
     return bool(r) and r.get("result") != NO_PERMISSION
 
 
+async def can_execute(ws, names):
+    r = await ask(ws, "can-execute", commands=names)
+    check("can-execute commands='%s': %s" % (names, r.get("comment")), r.get("result") == 0)
+    return r.get("data") or {}
+
+
+async def wait_running(ws, running):
+    for i in range(300):    # up to 30 s
+        r = await ask(ws, "list-yunos yuno_role=logcenter")
+        rows = r.get("data") or []
+        if len(rows) == 1 and rows[0].get("yuno_running") is running:
+            return True
+        await asyncio.sleep(0.1)
+    return False
+
+
 async def run_a_yuno(root):
     """logcenter^x of a realm of the sandbox, connected to the agent"""
     with open(YUNO_BINARY, "rb") as f:
@@ -148,13 +164,13 @@ async def main():
     r = await ask(root, "install-binary id=x content64=aGk=")
     check("root: install-binary passes the gate (a bad binary): %s" % r.get("comment"),
         runs(r) and r.get("result") == -1)
-    for user in ("reader", "deployer", "operator", "promoter", "guarded", "scoped", "nobody"):
+    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped", "nobody"):
         r = await ask(root, "command-agent service=authz command=set-user-pwd"
             " username=%s password=%s-secret" % (user, user))
         check("root: set-user-pwd of %s: %s" % (user, r.get("comment")), r.get("result") == 0)
 
     sessions = {}
-    for user in ("reader", "deployer", "operator", "promoter", "guarded", "scoped"):
+    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped"):
         ws, ack = await session(user, user + "-secret")
         check("a session of %s with its password" % user, ack.get("result") == 0)
         sessions[user] = ws
@@ -209,6 +225,13 @@ async def main():
     r = await ask(ws, "command-yuno service=__root__ command=get-global-trace")
     check("deployer: command-yuno refused: %s" % r.get("comment"), refused(r))
 
+    #   it stops a yuno to change it, and starts it again (7.42.3+)
+    for line in ("kill-yuno id=nosuch", "run-yuno id=nosuch"):
+        r = await ask(ws, line)
+        check("deployer: %s passes the gate: %s" % (line, r.get("comment")), runs(r))
+    r = await ask(ws, "disable-yuno id=nosuch")
+    check("deployer: disable-yuno refused: %s" % r.get("comment"), refused(r))
+
     #   A snap goes through the commands of the treedb, which ask their own
     #   permissions: agent-deploy-store (a child role of agent-deploy) gives
     #   create and delete there, agent-read-store (of agent-read) read
@@ -235,6 +258,47 @@ async def main():
                  "remove-snap name=gate-promote", "list-yunos"):
         r = await ask(ws, line)
         check("promoter: %s refused: %s" % (line, r.get("comment")), refused(r))
+
+    #   3c. can-execute (7.42.3+): what the gate would say of each command,
+    #       for the user that asks. Each answer is compared with the command
+    #       itself; can-execute adds no ERROR of a refusal to the log
+    #       (run_test.sh counts them)
+    harmless = {
+        "list-yunos": "list-yunos id=nosuch",
+        "install-binary": "install-binary id=x content64=aGk=",
+        "kill-yuno": "kill-yuno id=nosuch",
+        "run-yuno": "run-yuno id=nosuch",
+        "disable-yuno": "disable-yuno id=nosuch",
+    }
+    for user, granted in (
+            ("reader", {"list-yunos"}),
+            ("center", {"list-yunos", "install-binary", "kill-yuno", "run-yuno"})):
+        ws = sessions[user]
+        data = await can_execute(ws, ",".join(harmless))
+        said = {x["command"] for x in data.get("commands") or [] if x["can_execute"]}
+        check("%s: can-execute, the gate on, says %s" % (user, sorted(said)),
+            data.get("username") == user and data.get("command_authz") is True
+            and len(data["commands"]) == len(harmless) and said == granted)
+        for name, line in harmless.items():
+            r = await ask(ws, line)
+            check("%s: %s does what can-execute said (%s): %s" % (
+                user, name, name in said, r.get("comment")), runs(r) == (name in said))
+    ws = sessions["center"]
+    data = await can_execute(ws, "nosuch-command, LIST-YUNOS")
+    check("center: can-execute of a command that the agent has not, and of a name in capitals: %s" % (
+        data.get("commands"),), data.get("commands") == [
+            {"command": "nosuch-command", "can_execute": False, "known": False},
+            {"command": "LIST-YUNOS", "can_execute": True, "known": True}])
+    data = await can_execute(ws, "")
+    names = {x["command"]: x["can_execute"] for x in data.get("commands") or []}
+    check("center: can-execute with no name: the %d commands of the agent, with no title" % len(names),
+        len(names) > 100 and "" not in names and names.get("delete-yuno") is True
+        and names.get("command-agent") is False)
+    data = await can_execute(root, "command-agent,disable-yuno")
+    check("root: can-execute: everything: %s" % (data.get("commands"),),
+        [x["can_execute"] for x in data.get("commands") or []] == [True, True])
+    r = await ask(sessions["deployer"], "can-execute commands=kill-yuno")
+    check("deployer: can-execute refused (no agent-read): %s" % r.get("comment"), refused(r))
 
     #   4. operator (agent-operate and command-yuno of get-global-trace):
     #      the inner command decides
@@ -273,6 +337,23 @@ async def main():
     for name in ("service=__yuno__", "service=x", ""):
         r = await ask(ws, (to_yuno + " " + name).rstrip())
         check("scoped: %s refused: %s" % (name or "no service", r.get("comment")), refused(r))
+
+    #   6. center stops the yuno that runs and starts it again
+    ws = sessions["center"]
+    r = await ask(ws, "kill-yuno yuno_role=logcenter")
+    check("center: kill-yuno of the yuno that runs: %s" % r.get("comment"), r.get("result") == 0)
+    check("center: the yuno stopped", await wait_running(ws, False))
+    #   its channel is closed and its process can live some ms more: run-yuno
+    #   launches no second one beside it. The sweep of the agent after the
+    #   deactivate-snap of promoter can start it first ("already running")
+    for i in range(300):    # up to 30 s
+        r = await ask(ws, "run-yuno yuno_role=logcenter")
+        if "alive but not connected" not in (r.get("comment") or ""):
+            break
+        await asyncio.sleep(0.1)
+    check("center: run-yuno starts it again: %s" % r.get("comment"),
+        r.get("result") == 0 or "already running" in (r.get("comment") or ""))
+    check("center: the yuno runs", await wait_running(ws, True))
 
     for ws in list(sessions.values()) + [root]:
         await ws.close()

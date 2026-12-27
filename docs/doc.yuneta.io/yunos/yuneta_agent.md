@@ -1406,9 +1406,9 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 
 | Role | The commands |
 |---|---|
-| `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
+| `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles and `agent-read-copies` grant follows the binary (7.34.46+). The seeds of
@@ -1523,6 +1523,52 @@ What else to know:
 - A refusal is answered with `-403` and logged as an ERROR (*"No permission
   to execute command"*, or *"No permission to command-yuno of the
   command"*).
+
+(yuneta-agent-can-execute)=
+### What can I run here? (`can-execute`)
+
+`can-execute` says which commands of the agent the gate lets the user run
+(7.42.3+). It executes nothing, and a "no" is an answer: it leaves no ERROR
+in the log. A deploy center asks it before a plan of several steps, so the
+plan does not stop in the middle:
+
+```bash
+ycommand -c 'can-execute commands=kill-yuno,delete-yuno,disable-yuno'
+ycommand -c 'can-execute'       # every command of the agent
+```
+
+For a user with `agent-deploy` and `agent-read`, on a closed leaf:
+
+```json
+{
+    "username": "deployer@example.com",
+    "command_authz": true,
+    "commands": [
+        {"command": "kill-yuno", "can_execute": true, "known": true},
+        {"command": "delete-yuno", "can_execute": true, "known": true},
+        {"command": "disable-yuno", "can_execute": false, "known": true}
+    ]
+}
+```
+
+| Field | What it says |
+|---|---|
+| `username` | The user that asks. The answer is for that user only: the command has no parameter to ask for another one. |
+| `command_authz` | `true` when the gate is on. With the gate off, `can_execute` is `true` for every command that the agent has, for every user. |
+| `can_execute` | `true` when the gate lets the user run the command. |
+| `known` | `false` when this agent has no command with that name, for example because the agent is older. |
+
+The answer is about the gate only. A command can ask another permission when
+it runs:
+
+- `shoot-snap`, `activate-snap`, `deactivate-snap` and `remove-snap` ask
+  `create`, `update` or `delete` in the treedb of the agent.
+- `command-yuno` asks the permission `command-yuno`, by the service and by the
+  inner command.
+
+A `true` is also not a promise that the command does its work: `delete-yuno`
+refuses a yuno that runs. An agent before 7.42.3 answers *"command not
+available"*, and a user without `agent-read` gets -403.
 
 (yuneta-agent-promote-role)=
 ### A role that only promotes

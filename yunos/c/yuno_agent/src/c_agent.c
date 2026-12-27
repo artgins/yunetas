@@ -574,6 +574,7 @@ PRIVATE json_t *cmd_list_stores(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
 PRIVATE json_t *cmd_ping(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_can_execute(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE json_t *cmd_cert_sync_now(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1285,6 +1286,12 @@ SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Force delet
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_can_execute[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "commands",     0,              0,          "Names of commands of the agent, with commas between them (kill-yuno,delete-yuno). Empty: every command of the agent"),
+SDATA_END()
+};
+
 PRIVATE sdata_desc_t pm_check_json[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_INTEGER, "max_refcount",   0,              "0",        "Also report the jsons held more than this many times (0: only the corrupted ones)"),
@@ -1382,6 +1389,7 @@ SDATACM2 (DTP_SCHEMA,   "set-graceful-kill",SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "set-quick-kill",   SDF_AUTHZ_X,        0,                  0,              cmd_set_qkill,  "Kill yunos with SIGKILL, quick kill"),
 SDATACM2 (DTP_SCHEMA,   "ping",             SDF_AUTHZ_X,        0,                  0,   cmd_ping,       "Ping command"),
 SDATACM2 (DTP_SCHEMA,   "node-uuid",        SDF_AUTHZ_X,        a_uuid,             0,   cmd_uuid,       "Get uuid of node"),
+SDATACM2 (DTP_SCHEMA,   "can-execute",      SDF_AUTHZ_X,        0,                  pm_can_execute, cmd_can_execute, "Whether the user that asks can execute these commands of the agent, with nothing executed. It answers for the gate of the commands only (enable_command_authz): a command can ask other permissions when it runs"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,        0,                  pm_check_json,  cmd_check_json, "Check json refcounts"),
 SDATACM2 (DTP_SCHEMA,   "restart-agent22",  SDF_AUTHZ_X,        0,                  0,              cmd_restart_agent22, "Restart agent22 in its systemd unit (yuneta_agent22.service) with the binary on disk (/yuneta/agent/yuneta_agent22), or start it when it does not run. Nothing is uploaded: on a node that builds from source the build puts the new agent22 there. Refused while a build-package job runs, when the binary on disk is not an agent22, and when agent22 runs outside its unit. It answers before agent22 is back"),
 
@@ -2483,6 +2491,107 @@ PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         json_sprintf("%s: %s", gobj_yuno_role_plus_name(), node_uuid()),
         0,
         json_pack("{s:s}", "uuid", node_uuid()),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Whether the user that asks can execute some commands of this agent, with
+ *  nothing executed and no ERROR of a refusal in the log: a deploy center
+ *  asks before a plan of several steps, and not in the middle of it.
+ *
+ *  It asks what the gate asks (refuse_command_without_authz() of
+ *  command_parser.c): `__execute_command__` with the name of the command,
+ *  only while the gate is on, only for a command that carries SDF_AUTHZ_X
+ *  and only for a user that came from outside. What a command asks later,
+ *  when it runs, is not here: the snaps ask the treedb of the agent, and
+ *  command-yuno asks its own permission.
+ *
+ *  `command_authz` (the name that the card of the agent uses) says whether
+ *  the gate is on: with it off every command is `true`, for every user.
+ ***************************************************************************/
+PRIVATE json_t *cmd_can_execute(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
+    BOOL command_authz = gobj_read_bool_attr(gobj_yuno(), "enable_command_authz");
+    const sdata_desc_t *cmd_table = gobj_command_desc(gobj, NULL, FALSE);
+
+    /*
+     *  The names asked, or every command of the table (a row with no name is
+     *  the title of a section)
+     */
+    json_t *jn_names = json_array();
+    int size = 0;
+    const char **names = split2(kw_get_str(gobj, kw, "commands", "", 0), ", ", &size);
+    for(int i=0; i<size; i++) {
+        json_array_append_new(jn_names, json_string(names[i]));
+    }
+    split_free2(names);
+    if(json_array_size(jn_names)==0) {
+        for(const sdata_desc_t *it = cmd_table; it && it->name; it++) {
+            if(!empty_string(it->name)) {
+                json_array_append_new(jn_names, json_string(it->name));
+            }
+        }
+    }
+
+    json_t *jn_commands = json_array();
+    int refused = 0;
+    int unknown = 0;
+    size_t idx; json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        const char *name = json_string_value(jn_name);
+        const sdata_desc_t *cnf_cmd = command_get_cmd_desc(cmd_table, name);
+        BOOL can_execute = TRUE;
+        if(!cnf_cmd) {
+            can_execute = FALSE;
+            unknown++;
+        } else if(command_authz && (cnf_cmd->flag & SDF_AUTHZ_X) && !empty_string(username)) {
+            can_execute = gobj_user_has_authz(
+                gobj,
+                "__execute_command__",
+                json_pack("{s:s, s:s}",
+                    "command", cnf_cmd->name,
+                    "__username__", username
+                ),
+                src
+            );
+            if(!can_execute) {
+                refused++;
+            }
+        }
+        json_array_append_new(jn_commands, json_pack("{s:s, s:b, s:b}",
+            "command", name,
+            "can_execute", can_execute,
+            "known", cnf_cmd? 1 : 0
+        ));
+    }
+
+    json_t *jn_comment;
+    if(command_authz) {
+        jn_comment = json_sprintf(
+            "%s: of %d commands, %d refused to '%s' and %d unknown",
+            gobj_yuno_role_plus_name(),
+            (int)json_array_size(jn_commands), refused, username, unknown
+        );
+    } else {
+        jn_comment = json_sprintf(
+            "%s: the gate of the commands is off, no command is refused to any user (%d unknown)",
+            gobj_yuno_role_plus_name(), unknown
+        );
+    }
+    JSON_DECREF(jn_names)
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        json_pack("{s:s, s:b, s:o}",
+            "username", username,
+            "command_authz", command_authz,
+            "commands", jn_commands
+        ),
         kw  // owned
     );
 }

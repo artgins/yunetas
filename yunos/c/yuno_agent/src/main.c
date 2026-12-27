@@ -168,6 +168,8 @@ PRIVATE char fixed_config[]= "\
  *  `__execute_command__`, for this agent and its `__yuno__` service, and
  *  `agent-deploy-store` and `agent-read-store`, their child roles, give the
  *  permissions of the treedb of this agent that the snaps ask.
+ *  `agent-deploy` has `run-yuno` and `kill-yuno` too (7.42.3+): a yuno is
+ *  stopped before it is deleted, and started again if that is refused.
  *  `agent-read-copies` (7.41.0+), also a child of agent-read, gives
  *  command-yuno for the two lists of the copies of the stores. With the gate
  *  off they grant what they name and change nothing else. What the four and
@@ -264,7 +266,7 @@ PRIVATE char variable_config[]= "\
                 {                                                   \n\
                     'id': 'agent-deploy',                           \n\
                     'disabled': false,                              \n\
-                    'description': 'with the gate on (a leaf): the commands that change the node, and the reads that show configurations', \n\
+                    'description': 'with the gate on (a leaf): the commands that change the node, run-yuno and kill-yuno, and the reads that show configurations', \n\
                     'realm_id': '*',                                \n\
                     'parent_role_id': '',                           \n\
                     'service': '*',                                 \n\
@@ -304,6 +306,8 @@ PRIVATE char variable_config[]= "\
                             'find-new-yunos',                       \n\
                             'create-yuno',                          \n\
                             'delete-yuno',                          \n\
+                            'run-yuno',                             \n\
+                            'kill-yuno',                            \n\
                             'set-tag',                              \n\
                             'set-multiple',                         \n\
                             'edit-yuno-config',                     \n\
@@ -392,6 +396,7 @@ PRIVATE char variable_config[]= "\
                             'help',                                 \n\
                             'authzs',                               \n\
                             'ping',                                 \n\
+                            'can-execute',                          \n\
                             'node-uuid',                            \n\
                             'check-json',                           \n\
                             'cert-sync-status',                     \n\

@@ -1167,7 +1167,8 @@ roles.
 `SDF_AUTHZ_X`, and the agent seeds the roles of a closed leaf of a deploy
 center (`agent-deploy`, `agent-operate`, `agent-read`, `agent-test`). A leaf
 turns the gate on in the json file of its agent. With the gate off, the
-flags change nothing. See
+flags change nothing. `can-execute` (7.42.3+) says which commands the gate
+lets the user run, and executes nothing. See
 [A closed leaf](#yuneta-agent-closed-leaf).
 
 ### 4.6 `EVF_AUTHZ_SUBSCRIBE` — the subscription check, gated opt-in

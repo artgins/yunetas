@@ -5,13 +5,14 @@ of `c_agent_sandbox` (namespaces of its own: a tmpfs on `/yuneta`, a
 `/etc/passwd` where uid 0 is `yuneta`, a loopback nobody else sees), with
 the gate of the commands on: a closed leaf of a deploy center (7.34.40+). Its
 `agent.json` turns the gate on (`"yuno": {"enable_command_authz": true}`) and
-seeds seven users in `Authz.initial_load`, with a capital `A`, so that its
+seeds eight users in `Authz.initial_load`, with a capital `A`, so that its
 lists are added to the roles that the agent seeds:
 
 | User | Roles |
 |---|---|
 | `reader` | `agent-read` |
 | `deployer` | `agent-deploy` |
+| `center` | `agent-deploy` and `agent-read`, as the user of a deploy center |
 | `promoter` | `test-promote`, with its child role `test-promote-store` |
 | `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
 | `guarded` | `agent-operate`, and `test-not-those-services` (`command-yuno`, with a deny by `service`: `__yuno__`, `logcenter`, `Emailer`) |
@@ -36,12 +37,19 @@ loopback, root) and as each user with a password.
    `list-copies` and `list-sources`. It gets -403 for `check-copy`, `delete-copy` and
    `view-config`.
 3. `deployer` passes the gate with `install-binary` (a bad binary: -1, not
-   -403), runs `node-wrap-key`, shoots a snap and removes it (the child role `agent-deploy-store`
-   gives `create` and `delete` in the treedb of the agent), and gets -403 for
-   `list-yunos` (no `agent-read`) and `command-yuno`.
+   -403), runs `node-wrap-key`, `kill-yuno` and `run-yuno` (7.42.3+), shoots a
+   snap and removes it (the child role `agent-deploy-store` gives `create` and
+   `delete` in the treedb of the agent), and gets -403 for `list-yunos` (no
+   `agent-read`), `disable-yuno` and `command-yuno`.
    `promoter` runs the three commands of a promotion (`shoot-snap`,
    `find-new-yunos create=1`, `deactivate-snap`), and gets -403 for
    `install-binary`, `activate-snap`, `remove-snap` and `list-yunos`.
+   `can-execute` (7.42.3+) says what `reader` and `center` can run of five
+   commands, and then each one runs its command: the gate does what
+   `can-execute` said. It says `known: false` for a command that the agent
+   has not, it takes a name in capitals, and with no name it answers for all
+   the commands. Root can run everything. `deployer`, with no `agent-read`,
+   gets -403.
 4. `operator` runs `run-yuno` (it passes the gate) and `command-yuno` of
    `get-global-trace` (it passes the permission `command-yuno`: no yuno
    runs). It gets -403 for `command-yuno` of `set-global-trace`, with the
@@ -56,10 +64,13 @@ loopback, root) and as each user with a password.
    `logcenter`), and `Emailer`, as the role writes it. Up to 7.34.57 eight
    of them passed. `scoped` reaches `logcenter`, and gets -403 for
    `__yuno__`, `x` and no service.
+7. `center` stops that yuno with `kill-yuno` and starts it again with
+   `run-yuno`, when its process is gone.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
-*"BAD gbuf_decref()"*, no *"system memory not free"*, 15 ERRORs *"No
-permission to execute command"* (the refusals of the gate), 18 *"No
+*"BAD gbuf_decref()"*, no *"system memory not free"*, 22 ERRORs *"No
+permission to execute command"* (the refusals of the gate: `can-execute` adds
+none), 18 *"No
 permission to command-yuno of the command"* and one *"... of a command that
 is not a plain name"*.
 

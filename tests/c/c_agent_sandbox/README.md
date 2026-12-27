@@ -205,6 +205,9 @@ has no `websockets`.
     *"The grant of a role of a leaf written from the binary"* for
     `agent-read`, and the first start logs none. Up to 7.34.45 the role
     kept `help` only.
+20. `can-execute` with the gate of the commands off (7.42.3+): the answer
+    says that the gate is off, `true` for `kill-yuno` and `known: false`
+    for a command that the agent has not.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with
