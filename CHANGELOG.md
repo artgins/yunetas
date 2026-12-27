@@ -9,8 +9,17 @@
 - **gobj-ui 7.42.2**: a long text in a table of `yui_table_create()` ends with an ellipsis. It stopped at the border of the cell,
   with no mark that there was more. gui_agent 1.9.1, gui_treedb 1.6.7 and the project templates take it.
 
+### Fixed
+
+- **`C_TCP` aborted some connections and wrote nothing in the log.** A peer that takes no data in `timeout_stop_tx` ms is aborted
+  after a drop or a stop, with the warning *"The peer did not take the data in flight in timeout_stop_tx, connection aborted"*.
+  The kernel gives that error to only one operation, the read or the write. If the read got it after the write ended, `C_TCP` did
+  not write the warning. The connection closed as it must. It occurred on a riscv64 board with kernel 6.6.
+
 ### Tests
 
+- `c_tcp/test15` failed on a slow machine. It filled 60 MB byte by byte in one turn of the loop, and no peer read for
+  2.4 seconds. Now it fills them by blocks.
 - The tests of `yuneta_agent22` waited 2 seconds for the answer of each command. A machine with load can answer later, and then
   `test_c_agent22_write_tty` failed. Now they wait for the answer.
 

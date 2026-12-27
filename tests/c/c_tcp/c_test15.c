@@ -479,13 +479,22 @@ PRIVATE void accept_the_client(hgobj gobj, int i)
 }
 
 /***************************************************************************
- *
+ *  By blocks, not byte by byte: the cases send some 60 MB in ONE turn, and
+ *  the peers live in this process. Byte by byte that turn took 2.4 seconds
+ *  in a slow machine (a riscv64 board): no peer read in all that time, and
+ *  the timeouts of 1 second ended.
  ***************************************************************************/
 PRIVATE int send_bytes(hgobj gobj, hgobj gobj_tcp, size_t len)
 {
+    char block[16*1024];
+    memset(block, 'x', sizeof(block));
+
     gbuffer_t *gbuf = gbuffer_create(len, len);
-    for(size_t x=0; x<len; x++) {
-        gbuffer_append_char(gbuf, 'x');
+    size_t left = len;
+    while(left > 0) {
+        size_t n = MIN(left, sizeof(block));
+        gbuffer_append(gbuf, block, n);
+        left -= n;
     }
     return gobj_send_event(
         gobj_tcp,

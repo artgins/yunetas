@@ -445,6 +445,7 @@ typedef struct _PRIVATE_DATA {
     BOOL close_notify_sent;         // the end of a drop after tx (see end_the_tx())
     BOOL lingering;                 // all is written, the end of the peer is waited for
     int linger_outq;                // bytes that the peer had still to take at the last look
+    BOOL tx_bounded;                // the socket has the TCP_USER_TIMEOUT of bound_the_write_in_flight()
     BOOL tx_not_taken_said;         // one warning for each connection (say_tx_not_taken())
     BOOL tx_message_goes_on;        // the next EV_TX_DATA is the rest of a message ("message_bytes")
     uint64_t t_after_tx;            // the drop after tx ends here (timeout_after_tx)
@@ -1032,6 +1033,7 @@ PRIVATE void set_connected(hgobj gobj, int fd)
     priv->close_notify_sent = FALSE;
     priv->tx_message_goes_on = FALSE;
     priv->lingering = FALSE;
+    priv->tx_bounded = FALSE;
     priv->tx_not_taken_said = FALSE;
 
     gobj_write_bool_attr(gobj, "connected", TRUE);
@@ -2253,7 +2255,12 @@ PRIVATE void end_the_tx(hgobj gobj)
 }
 
 /***************************************************************************
- *  TCP_USER_TIMEOUT of bound_the_write_in_flight()
+ *  TCP_USER_TIMEOUT of bound_the_write_in_flight(). The kernel gives its
+ *  ETIMEDOUT once, to the read or to the write, the first that it completes:
+ *  the other gets an EPIPE, and it can be the first that arrives here, and
+ *  move the state to ST_WAIT_STOPPED. So both ask tx_bounded and not the
+ *  state. Up to 7.42.1 the read asked for ST_WAIT_DISCONNECTED, and with
+ *  the EPIPE of the write before it the warning was lost.
  ***************************************************************************/
 PRIVATE void say_tx_not_taken(hgobj gobj)
 {
@@ -2291,6 +2298,8 @@ PRIVATE void say_tx_not_taken(hgobj gobj)
  ***************************************************************************/
 PRIVATE void bound_the_write_in_flight(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     unsigned int timeout = (unsigned int)gobj_read_integer_attr(gobj, "timeout_stop_tx");
     if(timeout == 0) {
         return;
@@ -2316,7 +2325,9 @@ PRIVATE void bound_the_write_in_flight(hgobj gobj)
             "strerror",     "%s", strerror(errno),
             NULL
         );
+        return;
     }
+    priv->tx_bounded = TRUE;
 }
 
 /***************************************************************************
@@ -2884,9 +2895,8 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                      */
                     set_disconnect_cause(gobj, "%s", strerror(-yev_get_result(yev_event)));
 
-                    if(yev_get_result(yev_event) == -ETIMEDOUT &&
-                            gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED)) {
-                        say_tx_not_taken(gobj);     // the read got the error of the socket before the write
+                    if(yev_get_result(yev_event) == -ETIMEDOUT && priv->tx_bounded) {
+                        say_tx_not_taken(gobj);     // the read got the error of the socket, not the write
                     }
 
                     if(trace) {
@@ -2975,9 +2985,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                      */
                     set_disconnect_cause(gobj, "%s", strerror(-yev_get_result(yev_event)));
 
-                    if(yev_get_result(yev_event) == -ETIMEDOUT && (
-                            gobj_in_this_state(gobj, ST_WAIT_STOPPED) ||
-                            gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED))) {
+                    if(yev_get_result(yev_event) == -ETIMEDOUT && priv->tx_bounded) {
                         say_tx_not_taken(gobj);
                     }
 
