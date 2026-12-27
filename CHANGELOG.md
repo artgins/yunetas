@@ -1,6 +1,8 @@
 # **Changelog**
 
-## Unreleased
+## v7.42.2 (2026-12-27)
+
+A group of tasks can run in batches: several at once, with a limit of failures. And a small fix of `C_TCP`.
 
 ### Added
 
