@@ -8,6 +8,11 @@
   when the link opens. If the gate alerts again before that, the newer alert takes its place. A gate that stops with an email waiting
   logs a WARNING. Before, the gate did not look at the answer of `emailsender`, so the email was lost, and the gate sent no other one for
   a minute. The ERROR of each alert was always in the log.
+- **The daily summary of `logcenter` is not lost when the link to `emailsender` is down.** The summaries wait in memory and go in order
+  when the link opens. Up to 10 wait, and a WARNING says each one that is lost: the oldest of more than 10, and the ones that wait when
+  `logcenter` pauses. Before, `logcenter` did not look at the answer of `emailsender`.
+- **`send-summary` of `logcenter` answers `-1` when `emailsender` does not take the email.** When it takes it, the answer is *"Summary
+  report given to the emailsender, to …"*, and it starts with the yuno. Before, the answer was always *"Summary report sent by email to …"*.
 
 ## v7.42.4 (2026-12-27)
 

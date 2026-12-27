@@ -16,8 +16,8 @@ C_LOGCENTER            <- counting, rotation, summary, monitoring, self-heal
     > C_TIMER          <- periodic disk/memory monitor
 ```
 
-Summary e-mails are sent by publishing `EV_SEND_EMAIL` to the `emailsender`
-service (see [`emailsender`](emailsender.md)).
+Summary e-mails go in an event `EV_SEND_EMAIL` to the `emailsender` service
+(see [`emailsender`](emailsender.md) and [The summary e-mail](#logcenter-summary-email)).
 
 ### Wire format
 
@@ -174,7 +174,7 @@ affected: logcenter reads its own file.
 | Command | Parameters | Description |
 |---------|------------|-------------|
 | `display-summary` | — | Return the summary report (includes internal errors) |
-| `send-summary` | — | E-mail the summary report now (via `emailsender`) |
+| `send-summary` | — | E-mail the summary report now (via `emailsender`). The answer is `-1` if `emailsender` does not take it, see [The summary e-mail](#logcenter-summary-email) |
 | `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled` |
 | `reset-counters` | — | Zero the priority counters and summary trees |
 | `search` | `text`, `maxcount` | Search the stored log records |
@@ -205,6 +205,45 @@ The summary report (from `display-summary` / `send-summary`) looks like:
     "Global Infos":    { "Connect Disconnect": { "Connected": 295, "Disconnected": 386 } }
 }
 ```
+
+(logcenter-summary-email)=
+### The summary e-mail
+
+`logcenter` gives each summary to the `emailsender` service. If the link to
+`emailsender` is down, the summary of a new log file, or of low disk or memory,
+waits in memory and goes when the link opens. The log says the two moments:
+
+| Level | Message |
+|---|---|
+| WARNING | *"The emailsender does not take the summary email: it waits for its link"* |
+| INFO | *"Summary emails that waited for the emailsender, sent"* |
+
+Each summary has the counters of its own day, so all of them wait, and they go in
+order. Up to 10 wait. If there are more, `logcenter` drops the oldest and logs the
+WARNING *"Too many summary emails wait for the emailsender: the oldest are lost"*.
+The counters and the summaries that wait are not on disk. If `logcenter` pauses or
+stops with summaries waiting, they are lost, and the WARNING *"Pausing with summary
+emails not sent: they are lost"* says how many.
+
+`send-summary` does not wait, because a person reads its answer:
+
+```
+$ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=send-summary'
+logcenter^mynode: Summary report given to the emailsender, to ops@example.com
+```
+
+With the link down:
+
+```
+$ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=send-summary'
+ERROR -1: logcenter^mynode: Summary report NOT sent: the emailsender does not take it. Is it connected?
+```
+
+The first answer says that `emailsender` took the summary, not that the e-mail
+arrived. The log and the queues of `emailsender` say that.
+
+Up to 7.42.4 `logcenter` did not look at the answer of `emailsender`. A summary sent
+with the link down was lost, and `send-summary` said *"Summary report sent by email"*.
 
 ## Monitoring & self-heal
 

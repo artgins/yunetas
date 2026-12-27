@@ -32,6 +32,7 @@
 #define REFUSED_WARN_MSEC       60000      /* at most one warning of each refusal cause in this time */
 #define SUMMARY_OTHERS          "(others)" /* the entry of the summary that counts what max_summary_keys leaves out */
 #define TAIL_DEFER_MAX          10000      /* a tail of up to these records parses only the ones it answers */
+#define MAX_SUMMARIES_WAITING   10         /* summary emails that wait for the emailsender: one a day, the oldest is lost */
 #define TAIL_SLACK(lines)       (16 + (lines)/8) /* blocks kept beyond the records asked, for the ones that are not json */
 
 /***************************************************************************
@@ -43,6 +44,11 @@ typedef struct {
     const char *app;
     hrotatory_h hrot;
 } rot_item;
+
+typedef struct {    // the text of a summary email, see post_summary()
+    DL_ITEM_FIELDS
+    gbuffer_t *gbuf;
+} summary_to_send_t;
 
 typedef enum {  // why a record of a peer is refused, see note_refused_record()
     REFUSED_TOO_SHORT = 0,
@@ -67,6 +73,8 @@ typedef struct {    // the last records of a tail, as text, see tail_records()
 PRIVATE int cb_newfile(void *user_data, const char *old_filename, const char *new_filename);
 PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors);
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf);
+PRIVATE void post_summary(hgobj gobj, gbuffer_t *gbuf);
+PRIVATE void forget_summaries(hgobj gobj);
 PRIVATE json_t *summary_of_priority(hgobj gobj, int priority);
 PRIVATE int do_log_stats(hgobj gobj, int priority, json_t* kw, BOOL *bad_field);
 PRIVATE const char *summary_key(hgobj gobj, json_t *dict, const char *key);
@@ -88,6 +96,7 @@ PRIVATE json_t *search_log_message(
 );
 PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines, json_t **jn_comment);
 PRIVATE FILE *open_log_file_to_read(hgobj gobj, json_t **jn_comment);
+GOBJ_DECLARE_EVENT(EV_SEND_SUMMARIES);      // defined with the machine, below
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -137,7 +146,7 @@ PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM (DTP_SCHEMA,    "display-summary",  0,                  0,              cmd_display_summary, "Display the summary report."),
-SDATACM (DTP_SCHEMA,    "send-summary",     0,                  0,              cmd_send_summary, "Send by email the summary report."),
+SDATACM (DTP_SCHEMA,    "send-summary",     0,                  0,              cmd_send_summary, "Send by email the summary report. The answer is -1 if the emailsender does not take it."),
 SDATACM (DTP_SCHEMA,    "enable-send-summary", 0,               0,          cmd_enable_send_summary, "Enable send by email the summary report."),
 SDATACM (DTP_SCHEMA,    "disable-send-summary", 0,              0,          cmd_disable_send_summary, "Disable send by email the summary report."),
 SDATACM (DTP_SCHEMA,    "reset-counters",   0,                  0,              cmd_reset_counters, "Reset counters."),
@@ -217,6 +226,10 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_refused_warn[REFUSED_CAUSES];        // msectimer of the next warning of each cause, 0 none said yet
     uint64_t refused_since_warn[REFUSED_CAUSES];    // records refused for each cause since its last warning
 
+    dl_list_t dl_summaries;         // of summary_to_send_t, the oldest first: not sent yet
+    BOOL summaries_posted;          // EV_SEND_SUMMARIES is on its way
+    hgobj gobj_waited_emailsender;  // subscribed to it while summaries wait: its EV_ON_OPEN sends them
+
     json_int_t summary_keys;        // entries the summary took since the counters were reset
     BOOL summary_full_said;         // the WARNING of a full summary was said, since that reset
 } PRIVATE_DATA;
@@ -260,6 +273,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->global_errors = json_object();
     priv->global_warnings = json_object();
     priv->global_infos = json_object();
+    dl_init(&priv->dl_summaries, gobj);
 
     priv->warn_free_disk = start_sectimer(10);
     priv->warn_free_mem = start_sectimer(10);
@@ -392,7 +406,17 @@ PRIVATE int mt_pause(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(dl_size(&priv->dl_summaries) > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SERVICE,
+            "msg",          "%s", "Pausing with summary emails not sent: they are lost",
+            "summaries",    "%d", (int)dl_size(&priv->dl_summaries),
+            NULL
+        );
+    }
     gobj_log_del_handler("logcenter");
+    forget_summaries(gobj);
 
     clear_timeout(priv->timer);
     if(priv->gobj_gss_udp_s) {
@@ -499,12 +523,28 @@ PRIVATE json_t *cmd_send_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     );
     json2gbuf(gbuf_summary, jn_summary, JSON_INDENT(4));
     gbuffer_printf(gbuf_summary, "\r\n");
-    send_summary(gobj, gbuf_summary);
+    if(send_summary(gobj, gbuf_summary) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: Summary report NOT sent: the emailsender does not take it. Is it connected?",
+                gobj_yuno_role_plus_name()
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("Summary report sent by email to %s", gobj_read_str_attr(gobj, "to")),
+        json_sprintf(
+            "%s: Summary report given to the emailsender, to %s",
+            gobj_yuno_role_plus_name(),
+            gobj_read_str_attr(gobj, "to")
+        ),
         0,
         0,
         kw  // owned
@@ -743,14 +783,15 @@ PRIVATE int reset_counters(hgobj gobj)
 }
 
 /***************************************************************************
- *  Envia correo a la direccion telegrafica configurada
+ *  Return -1 if the emailsender does not take the email: C_IEVENT_CLI drops
+ *  an event with no session. 0 says that it took it, not that it arrived.
  ***************************************************************************/
 PRIVATE int send_email(
     hgobj gobj,
     const char *from,
     const char *to,
     const char *subject,
-    gbuffer_t *gbuf)
+    gbuffer_t *gbuf)    // owned
 {
     hgobj gobj_emailsender = gobj_find_service("emailsender", FALSE);
     if(!gobj_emailsender) {
@@ -760,6 +801,7 @@ PRIVATE int send_email(
             "msg",          "%s", "Service 'emailsender' not found",
             NULL
         );
+        GBUFFER_DECREF(gbuf)
         return -1;
     }
     json_t *kw_email = json_object();
@@ -771,19 +813,13 @@ PRIVATE int send_email(
         json_integer((json_int_t)(uintptr_t)gbuf)
     );
 
-    /*  TODO ??? commentario obsoleto
-     *  Envia el mensaje al yuno emailsender
-     *  Uso iev_send2 para persistencia.
-     *  Si no lo hiciese tendría que recoger el retorno de iev_send()
-     *  y si es negativo responder al host con ack negativo.
-     */
     return gobj_send_event(gobj_emailsender, EV_SEND_EMAIL, kw_email, gobj);
 }
 
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf)
+PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf)   // gbuf owned
 {
     char subject[120];
     snprintf(subject, sizeof(subject), "%s: Log Center Summary", get_hostname());
@@ -793,6 +829,130 @@ PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf)
         subject,
         gbuf
     );
+}
+
+/***************************************************************************
+ *  The summary of a new log file is made inside the write of a record
+ *  (cb_newfile()). When the record is a log of this yuno, glogger drops any
+ *  other log made there, and the failure of the email was silent. So it is
+ *  sent from an event, out of that write.
+ ***************************************************************************/
+PRIVATE void post_summary(hgobj gobj, gbuffer_t *gbuf)  // gbuf owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    summary_to_send_t *summary = gbmem_malloc(sizeof(summary_to_send_t));
+    if(!summary) {
+        // Error already logged
+        GBUFFER_DECREF(gbuf)
+        return;
+    }
+    summary->gbuf = gbuf;
+    dl_add(&priv->dl_summaries, summary);
+
+    if(!priv->summaries_posted) {
+        if(gobj_post_event(gobj, EV_SEND_SUMMARIES, json_object(), gobj) == 0) {
+            priv->summaries_posted = TRUE;
+        }
+    }
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void free_summary(void *summary_)
+{
+    summary_to_send_t *summary = summary_;
+    GBUFFER_DECREF(summary->gbuf)
+    gbmem_free(summary);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void forget_summaries(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    dl_flush(&priv->dl_summaries, free_summary);
+    if(priv->gobj_waited_emailsender) {
+        gobj_unsubscribe_event(priv->gobj_waited_emailsender, NULL, NULL, gobj);
+        priv->gobj_waited_emailsender = NULL;
+    }
+}
+
+/***************************************************************************
+ *  Send the summaries, the oldest first. The ones that the emailsender does
+ *  not take wait for its link.
+ ***************************************************************************/
+PRIVATE void send_summaries(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int lost = 0;
+    while(dl_size(&priv->dl_summaries) > MAX_SUMMARIES_WAITING) {
+        dl_delete(&priv->dl_summaries, dl_first(&priv->dl_summaries), free_summary);
+        lost++;
+    }
+    if(lost > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SERVICE,
+            "msg",          "%s", "Too many summary emails wait for the emailsender: the oldest are lost",
+            "lost",         "%d", lost,
+            "summaries",    "%d", (int)dl_size(&priv->dl_summaries),
+            NULL
+        );
+    }
+
+    int sent = 0;
+    summary_to_send_t *summary;
+    while((summary = dl_first(&priv->dl_summaries))) {
+        gbuffer_reset_rd(summary->gbuf);
+        if(send_summary(gobj, gbuffer_incref(summary->gbuf)) < 0) {
+            break;
+        }
+        dl_delete(&priv->dl_summaries, summary, free_summary);
+        sent++;
+    }
+
+    if(dl_size(&priv->dl_summaries) == 0) {
+        if(priv->gobj_waited_emailsender) {
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INFO,
+                "msg",          "%s", "Summary emails that waited for the emailsender, sent",
+                "summaries",    "%d", sent,
+                NULL
+            );
+            forget_summaries(gobj);
+        }
+        return;
+    }
+
+    if(priv->gobj_waited_emailsender) {
+        return; // It was said when they began to wait
+    }
+
+    hgobj gobj_emailsender = gobj_find_service("emailsender", FALSE);
+    if(!gobj_emailsender) {
+        // Error already logged: there is no link to wait for
+        forget_summaries(gobj);
+        return;
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SERVICE,
+        "msg",          "%s", "The emailsender does not take the summary email: it waits for its link",
+        "summaries",    "%d", (int)dl_size(&priv->dl_summaries),
+        NULL
+    );
+    /*
+     *  All its events, not EV_ON_OPEN by its name: C_IEVENT_CLI sends
+     *  a subscription with a name to the remote yuno too
+     */
+    priv->gobj_waited_emailsender = gobj_emailsender;
+    gobj_subscribe_event(gobj_emailsender, NULL, NULL, gobj);
 }
 
 /***************************************************************************
@@ -893,7 +1053,7 @@ PRIVATE int send_report_email(hgobj gobj, BOOL reset)
     /*
      *  Send summary
      */
-    send_summary(gobj, gbuf_summary);
+    post_summary(gobj, gbuf_summary);
 
     return 0;
 }
@@ -1744,6 +1904,12 @@ PRIVATE int send_warn_free_mem(hgobj gobj, int percent)
  ***************************************************************************/
 PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_waited_emailsender && src == priv->gobj_waited_emailsender) {
+        send_summaries(gobj);
+    }
+
     KW_DECREF(kw);
     return 0;
 }
@@ -1934,6 +2100,43 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  Summaries to send, posted by post_summary()
+ ***************************************************************************/
+PRIVATE int ac_send_summaries(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->summaries_posted = FALSE;
+    send_summaries(gobj);
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  The link of the emailsender did not open, or it refused this yuno. The
+ *  summaries go on waiting: the link is tried again by itself.
+ ***************************************************************************/
+PRIVATE int ac_emailsender_not_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src != priv->gobj_waited_emailsender) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "source unknown",
+            "event",        "%s", event,
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
  *  Child stopped
  ***************************************************************************/
 PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -1971,6 +2174,7 @@ GOBJ_DEFINE_GCLASS(C_LOGCENTER);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_SEND_SUMMARIES);
 
 /***************************************************************************
  *          Create the GClass
@@ -1996,6 +2200,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,         ac_on_message,  0},
         {EV_ON_OPEN,            ac_on_open,     0},
         {EV_ON_CLOSE,           ac_on_close,    0},
+        {EV_SEND_SUMMARIES,     ac_send_summaries, 0},
+        {EV_ON_OPEN_ERROR,      ac_emailsender_not_open, 0},
+        {EV_ON_ID_NAK,          ac_emailsender_not_open, 0},
         {EV_TIMEOUT_PERIODIC,   ac_timeout,     0},
         {EV_STOPPED,            ac_stopped,     0},
         {0,0,0}
@@ -2013,6 +2220,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,         0},
         {EV_ON_OPEN,            0},
         {EV_ON_CLOSE,           0},
+        {EV_SEND_SUMMARIES,     0},
+        {EV_ON_OPEN_ERROR,      0},
+        {EV_ON_ID_NAK,          0},
         {EV_TIMEOUT_PERIODIC,   0},
         {EV_STOPPED,            0},
         {NULL, 0}
