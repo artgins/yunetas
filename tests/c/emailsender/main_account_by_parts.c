@@ -100,7 +100,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'scenario': 'account_by_parts',                     \n\
                 'server_service': '__input_side__',                 \n\
-                'smtp_url': 'tcp://127.0.0.1:7881'                  \n\
+                'smtp_url': 'tcp://127.0.0.1:7990'                  \n\
             }                                                       \n\
         },                                                          \n\
         {                                                           \n\
@@ -115,7 +115,7 @@ PRIVATE char variable_config[]= "\
                     'name': 'fake_smtp_port',                       \n\
                     'gclass': 'C_TCP_S',                            \n\
                     'kw': {                                         \n\
-                        'url': 'tcp://127.0.0.1:7881',              \n\
+                        'url': 'tcp://127.0.0.1:7990',              \n\
                         'child_tree_filter': {                      \n\
                             'kw': {                                 \n\
                                 '__gclass_name__': 'C_CHANNEL',     \n\

@@ -150,14 +150,12 @@ async def service_not_playing(ws, attr, bad, good, said):
     r = await ask(ws, "update-config", {"id": "status_teller.x",
         "content64": config(4, {"C_STATUS_TELLER." + attr: bad})})
     check("%s: update-config: %s" % (what, r.get("comment")), r.get("result") == 0)
-    #   Run and played by a session that leaves: the answer of a play that
-    #   the yuno refuses comes late, by timeout
-    other, ack = await sandbox.session()
-    running = await run_when_gone(other)
+    running = await run_when_gone(ws)
     check("%s: the yuno runs" % what, running is not None)
-    await other.send(sandbox.command("play-yuno", {"id": YID}))
+    r = await ask(ws, "play-yuno", {"id": YID}, secs=5)     # up to 7.42.3 answered by timeout
+    check("%s: play-yuno answers at once that it does not play: %s" % (what, r.get("comment")),
+        r.get("result") == -1 and "(1 raised, 1 reached), 1 NOT playing: check-yunos says why" in r.get("comment", ""))
     row, data = await row_when(ws, what, lambda r: r["health"] == "degraded")
-    await other.close()
     check("%s: the verdict is not playing: %s" % (what, data.get("counts")),
         row.get("verdict") == "not playing" and row.get("yuno_running") is True
         and data.get("counts", {}).get("not playing") == 1 and data.get("all_ok") is False)

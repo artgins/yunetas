@@ -120,6 +120,10 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=
 ycommand -c 'play-yuno id=<id>'
 ```
 
+When the service does not play this time either, `play-yuno` answers an error
+(`-1`) at once: *"0 to preplay, 1 to play (1 raised, 1 reached), 1 NOT playing:
+check-yunos says why"*.
+
 Up to 7.42.3 such a yuno was playing and `ok` for the agent, and it did nothing.
 
 The yuno tells its agent only when something changes (`EV_YUNO_STATUS`, on the

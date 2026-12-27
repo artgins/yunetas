@@ -101,7 +101,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'scenario': 'account_in_pause',                     \n\
                 'server_service': 'fake_smtp_server',               \n\
-                'smtp_url': 'tcp://127.0.0.1:7882'                  \n\
+                'smtp_url': 'tcp://127.0.0.1:7991'                  \n\
             }                                                       \n\
         },                                                          \n\
         {                                                           \n\
@@ -116,7 +116,7 @@ PRIVATE char variable_config[]= "\
                     'name': 'fake_smtp_port',                       \n\
                     'gclass': 'C_TCP_S',                            \n\
                     'kw': {                                         \n\
-                        'url': 'tcp://127.0.0.1:7882',              \n\
+                        'url': 'tcp://127.0.0.1:7991',              \n\
                         'child_tree_filter': {                      \n\
                             'kw': {                                 \n\
                                 '__gclass_name__': 'C_CHANNEL',     \n\

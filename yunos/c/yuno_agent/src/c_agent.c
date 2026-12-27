@@ -172,6 +172,7 @@ PRIVATE char *binary_version_dir(
 );
 PRIVATE json_t *get_yuno_realm(hgobj gobj, json_t *yuno);
 PRIVATE char *build_realm_domain(hgobj gobj, json_t *realm, char *bf, int bfsize);
+PRIVATE BOOL realm_dir_of_another(hgobj gobj, json_t *realm, const char *domain);
 PRIVATE int remove_realm_dir(hgobj gobj, json_t *realm, BOOL record_only, char *bf, int bfsize);
 PRIVATE char * build_yuno_private_domain(hgobj gobj, json_t *yuno, char *bf, int bfsize);
 PRIVATE int remove_saved_attrs_of_yuno(hgobj gobj, json_t *yuno);
@@ -4217,6 +4218,7 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     json_t *jn_data = json_array();     // the ones deleted
     json_t *jn_removed = json_array();  // their directories removed
     json_t *jn_left = json_array();     // the ones that stay
+    json_t *jn_shared = json_array();   // the ones that stay because another realm has them
     json_t *failed_node = 0;            // the delete that failed: the ones after it are not tried
     char failed_cause[256] = "";
     int not_tried = 0;
@@ -4236,7 +4238,9 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         char realm_dir[PATH_MAX];
         int removed = remove_realm_dir(gobj, node, record_only, realm_dir, sizeof(realm_dir));
         if(removed != 0) {
-            json_array_append_new(removed > 0? jn_removed: jn_left, json_string(realm_dir));
+            json_array_append_new(
+                removed == 1? jn_removed: removed == 2? jn_shared: jn_left, json_string(realm_dir)
+            );
         }
     }
 
@@ -4273,6 +4277,14 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     } else {
         jn_done = json_sprintf("%d realms deleted", deleted);
     }
+    if(json_array_size(jn_shared) > 0) {
+        char *shared = json2uglystr(jn_shared);
+        json_t *jn_said = jn_done;
+        jn_done = json_sprintf("%s; this directory stays, another realm has it too: %s",
+            json_string_value(jn_said), shared? shared: "");
+        JSON_DECREF(jn_said)
+        GBMEM_FREE(shared);
+    }
 
     json_t *jn_comment;
     if(failed_node) {
@@ -4294,6 +4306,7 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     JSON_DECREF(jn_done)
     JSON_DECREF(jn_removed)
     JSON_DECREF(jn_left)
+    JSON_DECREF(jn_shared)
     JSON_DECREF(iter)
 
     return msg_iev_build_response(
@@ -8277,14 +8290,15 @@ PRIVATE json_t *cmd_play_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         total_to_played
     );
 
-    json_t *kw_counter = json_pack("{s:s, s:i, s:I, s:o, s:{s:o, s:o}}",
+    json_t *kw_counter = json_pack("{s:s, s:i, s:I, s:o, s:{s:o, s:o, s:b}}",
         "info", info,
         "max_count", total_to_played,
         "expiration_timeout", priv->timeout_expiration * 6,
         "input_schema", filterlist, // owned
         "__user_data__",
             "iter", iter,                   // HACK free en diferido, en ac_final_count()
-            "kw_answer", kw_answer          // HACK free en diferido, en ac_final_count()
+            "kw_answer", kw_answer,         // HACK free en diferido, en ac_final_count()
+            "of_play", 1                    // a yuno that ACKs can have refused it
     );
 
     hgobj gobj_counter = gobj_create_volatil( // play-yuno
@@ -17837,13 +17851,60 @@ PRIVATE char *build_realm_domain(
 }
 
 /***************************************************************************
+ *  Whether a realm of the treedb has its directory at `domain`, or inside.
+ *  The id of a realm is free, and its directory joins the names with a dot:
+ *  "a.b" + "c" + "d" and "a" + "b.c" + "d" are two realms and one directory.
+ ***************************************************************************/
+PRIVATE BOOL realm_dir_of_another(
+    hgobj gobj,
+    json_t *realm,  // not owned, the one deleted
+    const char *domain
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "realms",
+        0,
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    BOOL shared = FALSE;
+    size_t len = strlen(domain);
+    size_t idx; json_t *other;
+    json_array_foreach(iter, idx, other) {
+        char path[PATH_MAX];
+        if(!build_realm_domain(gobj, other, path, sizeof(path))) {
+            continue;   // Error already logged
+        }
+        if(strncmp(path, domain, len)==0 && (path[len]==0 || path[len]=='/')) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "Directory of a deleted realm not removed: another realm has it too",
+                "realm_id",     "%s", SDATA_GET_ID(realm),
+                "other",        "%s", SDATA_GET_ID(other),
+                "path",         "%s", domain,
+                NULL
+            );
+            shared = TRUE;
+            break;
+        }
+    }
+    JSON_DECREF(iter)
+    return shared;
+}
+
+/***************************************************************************
  *  Remove the directory of a realm that was deleted: what its yunos, all
  *  deleted before it, left there (saved attributes, configurations, logs).
  *  Up to 7.42.3 it stayed, and a realm created again with the same names
  *  took it up. The stores of its yunos (/yuneta/store) are not in it.
  *
- *  Return 1 if it was removed, 0 if there was none, -1 if it stays: it is
- *  asked (`record_only`), or it is logged. `bf` is the directory.
+ *  Return 1 if it was removed, 0 if there was none, 2 if it stays because
+ *  another realm has it too (logged), -1 if it stays: it is asked
+ *  (`record_only`), or it is logged. `bf` is the directory.
  ***************************************************************************/
 PRIVATE int remove_realm_dir(
     hgobj gobj,
@@ -17898,6 +17959,9 @@ PRIVATE int remove_realm_dir(
             NULL
         );
         return -1;
+    }
+    if(realm_dir_of_another(gobj, realm, domain)) {
+        return 2;
     }
     if(!record_only && rmrdir(bf) < 0) {
         return -1;  // Error already logged
@@ -24435,10 +24499,6 @@ PRIVATE int ac_play_yuno_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
             )
         );
 
-        /*
-         *  Not published: the counter of play-yuno counts every ACK as a
-         *  yuno played, so its requester gets the failure by timeout.
-         */
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SERVICE,
@@ -24448,7 +24508,17 @@ PRIVATE int ac_play_yuno_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
             "comment",      "%s", kw_get_str(gobj, kw, "comment", "", 0),
             NULL
         );
-        KW_DECREF(kw);
+
+        /*
+         *  Counted as an ACK too: ac_final_count() sees that the yuno does
+         *  not play. Up to 7.42.3 it was not published, and the answer of
+         *  play-yuno came by timeout.
+         */
+        gobj_publish_event(
+            gobj,
+            event,
+            kw // own kw
+        );
     }
     return 0;
 }
@@ -25136,17 +25206,6 @@ PRIVATE int ac_final_count(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         return 0;
     }
 
-    json_t *jn_some_failed = gobj_kw_get_user_data(src, "some_failed", 0, 0);
-    BOOL ok = (max_count>0 && max_count==cur_count && !json_is_true(jn_some_failed));
-
-    json_t *jn_comment = json_sprintf("%s: %s%s (%d raised, %d reached)\n",
-        gobj_yuno_role_plus_name(),
-        ok?"OK: ":"",
-        info,
-        max_count,
-        cur_count
-    );
-
     json_t *jn_data = gobj_list_nodes(
         priv->resource,
         "yunos",
@@ -25155,6 +25214,32 @@ PRIVATE int ac_final_count(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         ),
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
         gobj
+    );
+
+    char refused[80] = "";
+    if(json_is_true(gobj_kw_get_user_data(src, "of_play", 0, 0))) {
+        int not_playing = 0;
+        size_t idx; json_t *yuno;
+        json_array_foreach(jn_data, idx, yuno) {
+            if(kw_get_bool(gobj, yuno, "yuno_running", 0, 0) && !kw_get_bool(gobj, yuno, "yuno_playing", 0, 0)) {
+                not_playing++;
+            }
+        }
+        if(not_playing > 0) {
+            snprintf(refused, sizeof(refused), ", %d NOT playing: check-yunos says why", not_playing);
+        }
+    }
+
+    json_t *jn_some_failed = gobj_kw_get_user_data(src, "some_failed", 0, 0);
+    BOOL ok = (max_count>0 && max_count==cur_count && !json_is_true(jn_some_failed) && empty_string(refused));
+
+    json_t *jn_comment = json_sprintf("%s: %s%s (%d raised, %d reached)%s\n",
+        gobj_yuno_role_plus_name(),
+        ok?"OK: ":"",
+        info,
+        max_count,
+        cur_count,
+        refused
     );
 
     /*

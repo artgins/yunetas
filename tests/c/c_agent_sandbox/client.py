@@ -458,7 +458,8 @@ async def main():
     with open(YUNO_BINARY, "rb") as f:
         content64 = base64.b64encode(f.read()).decode()
     config64 = base64.b64encode(json.dumps(
-        {"__version__": "1", "__description__": "sandbox"}).encode()).decode()
+        {"__version__": "1", "__description__": "sandbox",
+            "global": {"logcenter.from": "a@example.com", "logcenter.to": "b@example.com"}}).encode()).decode()
     for cmd, kw in (
         ("create-realm", {"id": "w.prod.test", "realm_owner": "t", "realm_role": "prod",
             "realm_name": "w", "realm_env": "test", "bind_ip": "127.0.0.1"}),
@@ -1162,7 +1163,8 @@ async def main():
 async def delete_realm_and_directory(ws):
     """delete-realm removes /yuneta/realms/<owner>/<realm>, with what the
     yunos deleted before left there, and says it. A link in it is removed as
-    a link. record_only=1 keeps the directory; a refused delete too, and so
+    a link. record_only=1 keeps the directory; a refused delete too, one that
+    another realm has, and so
     does a realm whose owner is not a directory name. Up to 7.42.3 the
     directory always stayed"""
     async def realm(name, owner="t"):
@@ -1215,6 +1217,20 @@ async def delete_realm_and_directory(ws):
     await delete("delete-realm of the owner '..'", "u", -1, "1 realms deleted, 1 of them with a directory "
         'the agent did not remove (see the log): remove it by hand: ["u.prod.test"]')
     check("21. a directory out of /yuneta/realms is not removed", os.path.isdir("/yuneta/u.prod.test"))
+
+    #   Two realms with one directory: their names join in the same way
+    path = "/yuneta/realms/t/a.b.c.d"
+    for rid, name, role in (("one", "a.b", "c"), ("two", "a", "b.c")):
+        r = await ask(ws, "create-realm", {"id": rid + ".prod.test", "realm_owner": "t",
+            "realm_role": role, "realm_name": name, "realm_env": "d"})
+        check("21. create-realm %s of %s: %s" % (rid, path, r.get("comment")), r.get("result") == 0)
+    fill(path)
+    await delete("delete-realm of a directory that another realm has", "one", 0,
+        '1 realms deleted; this directory stays, another realm has it too: ["%s"]' % path)
+    check("21. the directory of the other realm stays", os.path.exists(path + "/logcenter^1/data/attrs.json"))
+    await delete("delete-realm of the last realm of that directory", "two", 0,
+        '1 realms deleted, and the directory: ["%s"]' % path)
+    check("21. the directory is gone with its last realm", not os.path.lexists(path))
 
     r = await ask(ws, "delete-realm", {"id": "w.prod.test", "force": True})
     check("21. delete-realm of a realm with yunos is refused, and its directory stays: %s" % r.get("comment"),

@@ -517,6 +517,10 @@ directory is removed, and what it names stays. When the agent cannot remove the
 directory, the realm is deleted all the same, and the answer is an error (`-1`)
 that names what to remove by hand. A delete that is refused removes nothing.
 
+Two realms of one owner can have the same directory, because it joins the names
+with dots: `a.b`, `c`, `d` and `a`, `b.c`, `d`. While the other realm exists, the
+directory stays, and the answer says it.
+
 Up to 7.42.3 the directory stayed, and a realm created again with the same names
 took its old content.
 

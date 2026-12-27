@@ -403,7 +403,8 @@ async def main():
     with open(YUNO_BINARY, "rb") as f:
         content64 = base64.b64encode(f.read()).decode()
     config64 = base64.b64encode(json.dumps(
-        {"__version__": "1", "__description__": "sandbox"}).encode()).decode()
+        {"__version__": "1", "__description__": "sandbox",
+            "global": {"logcenter.from": "a@example.com", "logcenter.to": "b@example.com"}}).encode()).decode()
     for cmd, kw in (
         ("create-realm", {"id": "w.prod.test", "realm_owner": "t", "realm_role": "prod",
             "realm_name": "w", "realm_env": "test", "bind_ip": "127.0.0.1"}),

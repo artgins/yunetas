@@ -9,9 +9,12 @@ removes the directory of the realm.
 
 - **`delete-realm` removes the directory of the realm, `/yuneta/realms/<owner>/<realm>`**, with what its deleted yunos left there: the
   saved attributes, the configurations and the logs. **It cannot be undone.** The answer names the directory. `record_only=1` keeps it, as
-  before. The stores of the yunos (`/yuneta/store`) stay. When the agent cannot remove the directory, the realm is deleted and the
-  answer is `-1` with what to remove by hand. Before, the directory stayed, and a realm created again with the same names took its old
-  content. Update a staging node first.
+  before. The stores of the yunos (`/yuneta/store`) stay, and so does a directory that another realm has too. When the agent cannot
+  remove the directory, the realm is deleted and the answer is `-1` with what to remove by hand. Before, the directory stayed, and a
+  realm created again with the same names took its old content. Update a staging node first.
+- **`play-yuno` answers at once when a yuno refuses to play**, with `-1` and how many do not play: *"… (1 raised, 1 reached), 1 NOT
+  playing: check-yunos says why"*. Before, a refusal was not counted, and the answer came by timeout. The agent publishes
+  `EV_PLAY_YUNO_ACK` for a refusal too, with its `result`.
 
 ### Changed
 
