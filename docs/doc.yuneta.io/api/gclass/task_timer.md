@@ -348,6 +348,7 @@ The record is the only state of a task. Each change of it publishes
 | `idx_job` | The job that runs, from 0. |
 | `state` | `running`, `waiting_turn`, `waiting_group`, `waiting_answer`, `stopping`, `done`, `failed`, `timeout` or `stopped`. |
 | `why`, `detail` | A short key and a free text: why the task ended, or what it waits for. |
+| `stopped_by_group` | `true` when the failures of its group stopped the task (`needs_group_done`, `stop_at_failures` or `needs_previous_done`). Only the manager writes it. |
 | `results` | One entry for each job that ran: `{idx_job, result, why, detail, data, started_at, ended_at}`. `result` is `done`, `skipped`, `failed`, `timeout` or `stopped`. |
 | `question`, `answers` | The question that waits, or `null`. The answers: `{idx_job, answer, answered_by, answered_at}`. |
 | `turns_held` | The turns that the task holds now. |
@@ -365,6 +366,7 @@ The record is the only state of a task. Each change of it publishes
     "state": "waiting_answer",
     "why": "question",
     "detail": "",
+    "stopped_by_group": false,
     "results": [
         {"idx_job": 0, "result": "done", "why": "", "detail": "", "data": null, "started_at": 1797016530, "ended_at": 1797016530},
         {"idx_job": 1, "result": "skipped", "why": "built-already", "detail": "", "data": {}, "started_at": 1797016530, "ended_at": 1797016531}
@@ -449,7 +451,8 @@ These rules apply to the batches:
 - A task with a higher number does not start until all the tasks with a lower
   number ended.
 - A stop does not touch the tasks that run. Only the tasks that wait end
-  `stopped`, with `why` `group-failed`, and they do not count as failures.
+  `stopped`, with `why` `group-failed` and `stopped_by_group` `true`, and they
+  do not count as failures.
 - `stop_at_failures` counts the failures of the whole group, of every number.
 - A task with a job that ended `skipped` is `done`, so it is not a failure.
 - After a restart of the yuno, the tasks that ran go on, and the failures of

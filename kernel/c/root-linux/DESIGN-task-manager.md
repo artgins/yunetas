@@ -212,11 +212,12 @@ task: the manager writes it to disk (§9) and publishes it (§10).
 | `task_group` | Optional. The name of the group of tasks that `create-tasks` made together. |
 | `group_id` | The `task_id` of the first task that was made together with this one (§18). |
 | `task_params` | The parameters of the task. |
-| `jobs` | The list of jobs, as `build_jobs` made it, with the jobs of the manager (§6, §7) in it: `{"manager": true, "wait": "group", "order": 1, "needs_done": false}` and `{"manager": true, "wait": "turn", "turn": "builder"}`. A client does not count a job with `"manager": true` as a step. |
+| `jobs` | The list of jobs, as `build_jobs` made it, with the jobs of the manager (§6, §7) in it: `{"manager": true, "wait": "group", "order": 1, "parallel": 1, "needs_done": false, "stop_at_failures": 0, "needs_previous_done": false}` and `{"manager": true, "wait": "turn", "turn": "builder"}`. A client does not count a job with `"manager": true` as a step. |
 | `idx_job` | The job that runs, from 0. |
 | `state` | `running`, `waiting_turn`, `waiting_group`, `waiting_answer`, `stopping`, `done`, `failed`, `timeout` or `stopped`. |
 | `why` | A short key: why the task ended, or what it waits for. |
 | `detail` | Free text, for example the error of a step. |
+| `stopped_by_group` | `true` when the failures of its group stopped the task (§18, §19). |
 | `results` | One entry for each job that ran (below). |
 | `question` | The question that waits for an answer, or `null`. |
 | `answers` | The answers that the task got: `{idx_job, answer, answered_by, answered_at}`. |
@@ -660,8 +661,10 @@ failure to never. A job without the new keys does what it did before.
   limit run at once after the answers.
 - A stop does not touch the tasks that run: a node in the middle of an update is
   worse than a node that ends it.
-- A task that ended `group-failed` is not one more failure. It counted before, and
-  it changed nothing, because one failure was enough.
+- A task that the failures of the group stopped is not one more failure. It
+  counted before, and it changed nothing, because one failure was enough. The
+  mark is the field `stopped_by_group` of the record, and not `why`: `stop-task`
+  and the result of a worker can give any `why`.
 - The manager keeps no counter of the tasks that run. It reads them from the
   records: the number of a task is that of the last wait for the group that it
   came to. So the resume needs nothing more. The wait job of the record has

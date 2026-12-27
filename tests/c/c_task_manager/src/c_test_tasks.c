@@ -92,7 +92,8 @@
  *         failure. At the second one, the tasks that wait end stopped (the
  *         detail names it), the one that runs goes on, and m7, which has
  *         no limit, runs after it. So does m8, with 3: the tasks that the
- *         failures stopped are no failures.
+ *         failures stopped are no failures. The why of the stop of m3 is
+ *         "group-failed", from outside: it counts as any failure.
  *
  *      N) needs_previous_done. n1, of number 1, fails: n3 and n4 do not
  *         run, below their limit of failures; n5 does not need it, and
@@ -130,7 +131,8 @@
  ***************************************************************************/
 typedef struct {
     const char *holding;    // the tasks that hold their step at once, as they were made
-    char op;                // 'r' the step of `name` ends, 's' stop it by force, 'p' the manager pauses and plays
+    char op;                // 'r' the step of `name` ends, 's' stop it by force, 'p' the manager pauses and plays,
+                            // 'w' as 's', with the why of a stop of the group
     const char *name;
 } batch_step_t;
 
@@ -1914,6 +1916,11 @@ PRIVATE int ac_settle(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         release(gobj, step->name);
     } else if(step->op == 's') {
         stop_task(gobj, step->name, TRUE, "stopped");
+    } else if(step->op == 'w') {
+        json_t *records = cmd_ok(gobj, "stop-task", json_pack("{s:s, s:b, s:s}",
+            "task_id", id_of(gobj, step->name), "force", 1, "why", "group-failed"
+        ));
+        JSON_DECREF(records)
     } else {
         gobj_pause(priv->manager);
         json_object_clear(priv->workers);   // the runs went with the pause
@@ -1985,7 +1992,7 @@ PRIVATE void start_case_m(hgobj gobj)
     static const batch_step_t steps[] = {
         {"m1 m2",       's', "m1"},
         {"m2 m3",       'r', "m2"},
-        {"m3 m4",       's', "m3"},
+        {"m3 m4",       'w', "m3"},
         {"m4",          'r', "m4"},
         {"m7",          'r', "m7"},
         {"m8",          'r', "m8"},

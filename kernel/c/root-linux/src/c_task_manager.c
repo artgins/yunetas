@@ -1447,6 +1447,7 @@ PRIVATE json_t *lm_task_wait_group(hgobj gobj, const char *lmethod, json_t *kw, 
         json_t *jn_detail = failure_that_stops(gobj, failures, ref.job);
         JSON_DECREF(failures)
         if(jn_detail) {
+            json_object_set_new(ref.record, "stopped_by_group", json_true());
             begin_job(&ref, "stopping", "group-failed", json_string_value(jn_detail));
             JSON_DECREF(jn_detail)
             save_record(gobj, ref.record);
@@ -1765,7 +1766,8 @@ PRIVATE json_int_t group_order_of(hgobj gobj, json_t *record, BOOL *came)
  *  The tasks of the group that ended and are not done, as they were made:
  *  [{task_id, state, order}] (YOURS). Only the tasks made with it count: the
  *  name of a group is used again, and the ended ones stay some days. A task
- *  that did not run because the group failed is not one more failure.
+ *  that the failures of the group stopped is not one more failure: the
+ *  manager marks it, because a client or a worker can give any `why`.
  ***************************************************************************/
 PRIVATE json_t *find_group_failures(hgobj gobj, const char *group_id)
 {
@@ -1778,7 +1780,7 @@ PRIVATE json_t *find_group_failures(hgobj gobj, const char *group_id)
         const char *state = kw_get_str(gobj, record, "state", "", KW_REQUIRED);
         if(state_is_live(state) || strcmp(state, "done")==0 ||
                 strcmp(group_id, kw_get_str(gobj, record, "group_id", "", 0))!=0 ||
-                strcmp(kw_get_str(gobj, record, "why", "", 0), "group-failed")==0) {
+                kw_get_bool(gobj, record, "stopped_by_group", 0, 0)) {
             continue;
         }
         BOOL came;
@@ -1882,6 +1884,7 @@ PRIVATE void stop_waiters_of_failed_group(hgobj gobj, json_t *queue)
             idx++;
             continue;
         }
+        json_object_set_new(waiting, "stopped_by_group", json_true());
         stop_one_task(gobj, waiting, TRUE, "group-failed", json_string_value(jn_detail));
         JSON_DECREF(jn_detail)
     }
@@ -2349,7 +2352,7 @@ PRIVATE json_t *build_record(
     json_int_t now = (json_int_t)time_in_seconds();
     json_t *first = json_array_get(pending, 0);     // of the tasks made with this one
     json_t *record = json_pack(
-        "{s:s, s:s, s:s, s:s, s:o, s:o, s:i, s:s, s:s, s:s, s:[], s:n, s:[], s:[], s:{}, s:{},"
+        "{s:s, s:s, s:s, s:s, s:o, s:o, s:i, s:s, s:s, s:s, s:b, s:[], s:n, s:[], s:[], s:{}, s:{},"
         " s:s, s:I, s:I, s:I, s:I, s:I}",
         "task_id", task_id,
         "task_kind", task_kind,
@@ -2361,6 +2364,7 @@ PRIVATE json_t *build_record(
         "state", "running",
         "why", "",
         "detail", "",
+        "stopped_by_group", 0,
         "results",
         "question",
         "answers",
