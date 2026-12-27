@@ -310,7 +310,8 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `timeout_ack` | `integer` | Ack timeout in seconds. |
 | `timeout_poll` | `integer` | Poll of the queue, in milliseconds (default `1000`): it resends what waits for its ack and checks the backup. `0` or less is raised to 1000 ms with a WARNING, at start and when code writes it later (*"timeout_poll 0 or less never polls, the floor is used"*): up to 7.26.9 such a gate never resent anything. Example: `'kw': {'timeout_poll': 2000}`. |
 | `backup_queue_size` | `integer` | Backup retention size. |
-| `alert_queue_size` | `integer` | Queue size step for alerts (default `2000`, `0`: no alert): at each step the queue climbs, the gate logs an ERROR (*"ALERT Queuing N msgs"*) and sends an email through the `emailsender` service of its yuno, at most one a minute for each gate. A step is alerted again only after the queue went half a step below it: with `1000`, an alert at 10000, none while the queue swings 9999 <-> 10000, and a new one at 10000 only after it fell below 9500. Example: `'kw': {'alert_queue_size': 1000}`. Up to 7.30.3 the test was "the size is a multiple of it", so a queue that swung around a multiple alerted at every message that landed on it, and one gate's email silenced the others' for a minute. |
+| `alert_queue_size` | `integer` | Queue size step for alerts (default `2000`, `0`: no alert): at each step the queue climbs, the gate logs an ERROR (*"ALERT Queuing N msgs"*) and sends an email through the `emailsender` service of its yuno, at most one a minute for each gate (see [*The email of an alert*](#c-qiogate-alert-email)). A step is alerted again only after the queue went half a step below it: with `1000`, an alert at 10000, none while the queue swings 9999 <-> 10000, and a new one at 10000 only after it fell below 9500. Example: `'kw': {'alert_queue_size': 1000}`. Up to 7.30.3 the test was "the size is a multiple of it", so a queue that swung around a multiple alerted at every message that landed on it, and one gate's email silenced the others' for a minute. |
+| `alert_to` | `string` | The destination of the email of the alerts (default empty: the email has no destination, and `emailsender` does not deliver it). Example: `'kw': {'alert_to': 'ops@example.com'}`. |
 | `disable_alert` | `boolean` | No alert at all, neither the ERROR nor the email (default `false`). For the gates of a test, which fill their queue on purpose. Example: `'kw': {'alert_queue_size': 1000, 'disable_alert': true}`. |
 | `min_free_disk_percentage` | `integer` | The gate refuses new messages while the disk of `tranger_path` has less free space than this, in percent (default `10`). `0` or less: it refuses them only when the queue cannot save one. Example: `'kw': {'min_free_disk_percentage': 5}`. |
 | `msgs_in_queue` | `integer` (stats) | Messages in the queue, not acked yet: a gauge, read live. |
@@ -373,6 +374,42 @@ not match"*):
 ```json
 {"__md_trq__": {"__msg_rowid__": 999999, "__msg_t__": 1764856800, "result": 0}}
 ```
+
+(c-qiogate-alert-email)=
+### The email of an alert
+
+The email goes through the `emailsender` service of the yuno, so the yuno must
+declare that service:
+
+```json
+{
+    "yuno": {
+        "required_services": ["emailsender"]
+    },
+    "global": {
+        "C_QIOGATE.alert_to": "ops@example.com"
+    }
+}
+```
+
+If the link to `emailsender` is down, the email waits in memory and goes when the
+link opens. The log of the gate says the two moments:
+
+| Level | Message |
+|---|---|
+| WARNING | *"The emailsender does not take the email of an alert: it waits for its link"* |
+| INFO | *"Email of an alert that waited for the emailsender, sent"* |
+
+One email waits for each gate. A newer alert takes its place, because it says the
+size of the queue now. Each alert is an ERROR in the log too, so no alert is lost
+there.
+
+A gate that stops with an email waiting loses it and logs a WARNING: *"Stopping
+with the email of an alert not sent: it is lost"*. The gate knows that
+`emailsender` took the email, not that the email arrived.
+
+Up to 7.42.4 the gate did not look at the answer of `emailsender`. An email sent
+with the link down was lost.
 
 ### A full disk
 

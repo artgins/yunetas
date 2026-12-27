@@ -106,6 +106,13 @@ PRIVATE BOOL queue_refuses_messages(hgobj gobj);
 PRIVATE void start_refusing_messages(hgobj gobj, const char *cause, int free_percent);
 PRIVATE json_int_t queue_alert_level(hgobj gobj);
 PRIVATE void lower_alert_level(hgobj gobj);
+PRIVATE int send_alert_email(
+    hgobj gobj,
+    hgobj gobj_emailsender,
+    const char *subject,
+    const char *message
+);
+PRIVATE void forget_waiting_alert_email(hgobj gobj);
 PRIVATE void wait_for_the_disk(hgobj gobj, json_t *jn_ack);
 PRIVATE void save_messages(hgobj gobj);
 PRIVATE int post_save_messages(hgobj gobj);
@@ -263,6 +270,8 @@ typedef struct _PRIVATE_DATA {
 
     json_int_t alert_level;     // the last level alerted: queue size / alert_queue_size
     uint64_t t_alert_email;
+    json_t *waiting_alert_email;    // {"subject", "message"}: the last alert the emailsender did not take
+    hgobj gobj_waited_emailsender;  // subscribed to it while an email waits: its EV_ON_OPEN sends it
 
     json_int_t queue_retry_ms;  // the wait of the next try to open the queue; 0: open, or no try armed
     BOOL fault_said;            // the yuno was told that this gate has a fault (say_health())
@@ -435,6 +444,17 @@ PRIVATE int mt_stop(hgobj gobj)
 
     save_messages(gobj);    // the ones of this turn: they go out at the next start
     close_queue(gobj);
+
+    if(priv->waiting_alert_email) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_QUEUE,
+            "msg",          "%s", "Stopping with the email of an alert not sent: it is lost",
+            "subject",      "%s", kw_get_str(gobj, priv->waiting_alert_email, "subject", "", KW_REQUIRED),
+            NULL
+        );
+        forget_waiting_alert_email(gobj);
+    }
 
     return 0;
 }
@@ -722,21 +742,25 @@ PRIVATE void raise_timeout_poll_to_floor(hgobj gobj)
 }
 
 /***************************************************************************
- *  Send alert
+ *  The email of an alert, at most one per gate and ALERT_EMAIL_MS (each
+ *  alert is in the log).  One that the emailsender does not take waits in
+ *  memory for the open of its link; a newer alert takes its place.
  ***************************************************************************/
 PRIVATE int send_alert(hgobj gobj, const char *subject, const char *message)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(priv->t_alert_email && !test_msectimer(priv->t_alert_email)) {
-        return 0;   // One email per gate and ALERT_EMAIL_MS; the alert itself is in the log
+        if(priv->waiting_alert_email) {
+            json_object_set_new(priv->waiting_alert_email, "subject", json_string(subject));
+            json_object_set_new(priv->waiting_alert_email, "message", json_string(message));
+        }
+        return 0;
     }
-    priv->t_alert_email = start_msectimer(ALERT_EMAIL_MS);
 
-    const char *from = gobj_read_str_attr(gobj, "alert_from");
-    const char *to = gobj_read_str_attr(gobj, "alert_to");
     hgobj gobj_emailsender = gobj_find_service("emailsender", FALSE);
     if(!gobj_emailsender) {
+        priv->t_alert_email = start_msectimer(ALERT_EMAIL_MS);
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SERVICE,
@@ -745,11 +769,52 @@ PRIVATE int send_alert(hgobj gobj, const char *subject, const char *message)
         );
         return -1;
     }
+
+    if(send_alert_email(gobj, gobj_emailsender, subject, message) == 0) {
+        forget_waiting_alert_email(gobj);
+        return 0;
+    }
+
+    if(!priv->waiting_alert_email) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_QUEUE,
+            "msg",          "%s", "The emailsender does not take the email of an alert: it waits for its link",
+            "subject",      "%s", subject,
+            NULL
+        );
+        priv->waiting_alert_email = json_object();
+        /*
+         *  All its events, not EV_ON_OPEN by its name: C_IEVENT_CLI sends
+         *  a subscription with a name to the remote yuno too
+         */
+        priv->gobj_waited_emailsender = gobj_emailsender;
+        gobj_subscribe_event(gobj_emailsender, NULL, NULL, gobj);
+    }
+    json_object_set_new(priv->waiting_alert_email, "subject", json_string(subject));
+    json_object_set_new(priv->waiting_alert_email, "message", json_string(message));
+    return 0;
+}
+
+/***************************************************************************
+ *  Hand an email to the emailsender. Returns -1 when it does not take it.
+ ***************************************************************************/
+PRIVATE int send_alert_email(
+    hgobj gobj,
+    hgobj gobj_emailsender,
+    const char *subject,
+    const char *message
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->t_alert_email = start_msectimer(ALERT_EMAIL_MS);
+
     json_t *kw_email = json_object();
-    json_object_set_new(kw_email, "from", json_string(from));
+    json_object_set_new(kw_email, "from", json_string(gobj_read_str_attr(gobj, "alert_from")));
     json_object_set_new(kw_email, "subject", json_string(subject));
     json_object_set_new(kw_email, "is_html", json_true());
-    json_object_set_new(kw_email, "to", json_string(to));
+    json_object_set_new(kw_email, "to", json_string(gobj_read_str_attr(gobj, "alert_to")));
 
     gbuffer_t *gbuf = gbuffer_create(strlen(message), strlen(message));
     gbuffer_append_string(gbuf, message);
@@ -758,8 +823,44 @@ PRIVATE int send_alert(hgobj gobj, const char *subject, const char *message)
         "gbuffer",
         json_integer((json_int_t)(uintptr_t)gbuf)
     );
-    gobj_send_event(gobj_emailsender, EV_SEND_EMAIL, kw_email, gobj_default_service());
-    return 0;
+    return gobj_send_event(gobj_emailsender, EV_SEND_EMAIL, kw_email, gobj_default_service());
+}
+
+/***************************************************************************
+ *  No email waits for the emailsender any more
+ ***************************************************************************/
+PRIVATE void forget_waiting_alert_email(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->waiting_alert_email) {
+        return;
+    }
+    JSON_DECREF(priv->waiting_alert_email)
+    gobj_unsubscribe_event(priv->gobj_waited_emailsender, NULL, NULL, gobj);
+    priv->gobj_waited_emailsender = NULL;
+}
+
+/***************************************************************************
+ *  The link of the emailsender is open: the email that waited goes
+ ***************************************************************************/
+PRIVATE void send_waiting_alert_email(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *subject = kw_get_str(gobj, priv->waiting_alert_email, "subject", "", KW_REQUIRED);
+    const char *message = kw_get_str(gobj, priv->waiting_alert_email, "message", "", KW_REQUIRED);
+    if(send_alert_email(gobj, priv->gobj_waited_emailsender, subject, message) < 0) {
+        return; // Error already logged. It waits for the next open
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_QUEUE,
+        "msg",          "%s", "Email of an alert that waited for the emailsender, sent",
+        "subject",      "%s", subject,
+        NULL
+    );
+    forget_waiting_alert_email(gobj);
 }
 
 /***************************************************************************
@@ -2171,6 +2272,9 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             priv->t_backup = 0;
         }
 
+    } else if(src == priv->gobj_waited_emailsender) {
+        send_waiting_alert_email(gobj);
+
     } else {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2213,11 +2317,36 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
         priv->bottom_side_opened = FALSE;
         reset_soft_queue(gobj); // Resetea los timeout_ack y los TRQ_MSG_PENDING
+    } else if(src == priv->gobj_waited_emailsender) {
+        // The email of an alert goes on waiting
     } else {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
             "msg",          "%s", "source unknown",
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  The emailsender, subscribed while the email of an alert waits for it,
+ *  could not be connected or refused this yuno (C_IEVENT_CLI says it)
+ ***************************************************************************/
+PRIVATE int ac_emailsender_not_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src != priv->gobj_waited_emailsender) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "source unknown",
+            "event",        "%s", event,
             "src",          "%s", gobj_full_name(src),
             NULL
         );
@@ -2464,6 +2593,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,         ac_on_message,          0},
         {EV_ON_OPEN,            ac_on_open,             0},
         {EV_ON_CLOSE,           ac_on_close,            0},
+        {EV_ON_OPEN_ERROR,      ac_emailsender_not_open, 0},
+        {EV_ON_ID_NAK,          ac_emailsender_not_open, 0},
         {EV_TIMEOUT,            ac_timeout,             0},
         {EV_SEND_FROM_QUEUE,    ac_send_from_queue,     0},
         {EV_SAVE_MESSAGES,      ac_save_messages,       0},
@@ -2482,6 +2613,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,         0},
         {EV_ON_OPEN,            0},
         {EV_ON_CLOSE,           0},
+        {EV_ON_OPEN_ERROR,      0},     // of the emailsender, as EV_ON_ID_NAK
+        {EV_ON_ID_NAK,          0},
         // bottom input
         {EV_TIMEOUT,            0},
         {EV_SEND_FROM_QUEUE,    0},

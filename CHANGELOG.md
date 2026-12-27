@@ -1,5 +1,14 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- **The email of a queue alert of `C_QIOGATE` is not lost when the link to `emailsender` is down.** The email waits in memory and goes
+  when the link opens. If the gate alerts again before that, the newer alert takes its place. A gate that stops with an email waiting
+  logs a WARNING. Before, the gate did not look at the answer of `emailsender`, so the email was lost, and the gate sent no other one for
+  a minute. The ERROR of each alert was always in the log.
+
 ## v7.42.4 (2026-12-27)
 
 A yuno that does nothing does not say that it plays, `emailsender` takes the emails before it has its account, and `delete-realm`
