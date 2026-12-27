@@ -171,6 +171,8 @@ PRIVATE char *binary_version_dir(
     const char *version
 );
 PRIVATE json_t *get_yuno_realm(hgobj gobj, json_t *yuno);
+PRIVATE char *build_realm_domain(hgobj gobj, json_t *realm, char *bf, int bfsize);
+PRIVATE int remove_realm_dir(hgobj gobj, json_t *realm, BOOL record_only, char *bf, int bfsize);
 PRIVATE char * build_yuno_private_domain(hgobj gobj, json_t *yuno, char *bf, int bfsize);
 PRIVATE int remove_saved_attrs_of_yuno(hgobj gobj, json_t *yuno);
 PRIVATE int build_role_plus_name(hgobj gobj, char *bf, int bf_len, json_t *yuno);
@@ -684,6 +686,7 @@ PRIVATE sdata_desc_t pm_del_realm[] = {
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id (required)"),
 SDATAPM (DTP_STRING,    "version",      0,              0,          "realm version"),
 SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Force delete"),
+SDATAPM (DTP_BOOLEAN,   "record_only",  0,              0,          "Delete the record only: the directory of the realm stays"),
 SDATA_END()
 };
 
@@ -1463,7 +1466,7 @@ SDATACM2 (DTP_SCHEMA,   "list-realms-instances",SDF_AUTHZ_X,    a_realms_instanc
 SDATACM2 (DTP_SCHEMA,   "check-realm",      SDF_AUTHZ_X,        0,                  pm_check_realm,  cmd_check_realm,"Check if a realm exists"),
 SDATACM2 (DTP_SCHEMA,   "create-realm",     SDF_AUTHZ_X,        0,                  pm_create_realm,  cmd_create_realm,"Create a new realm"),
 SDATACM2 (DTP_SCHEMA,   "update-realm",     SDF_AUTHZ_X,        0,                  pm_update_realm,cmd_update_realm,"Update a realm"),
-SDATACM2 (DTP_SCHEMA,   "delete-realm",     SDF_AUTHZ_X,        0,                  pm_del_realm,   cmd_delete_realm,"Remove a realm"),
+SDATACM2 (DTP_SCHEMA,   "delete-realm",     SDF_AUTHZ_X,        0,                  pm_del_realm,   cmd_delete_realm,"Remove a realm, and its directory with what its deleted yunos left in it"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nBinaries\n--------"),
 SDATACM2 (DTP_SCHEMA,   "list-binaries",    SDF_AUTHZ_X,        a_list_binaries,    pm_list_binaries,    cmd_list_binaries,"List binaries"),
@@ -4136,6 +4139,7 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     char *resource = "realms";
 
     BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
+    BOOL record_only = kw_get_bool(gobj, kw, "record_only", 0, KW_WILD_NUMBER);
 
     /*
      *  The id is required. Without it the filter is empty and selects
@@ -4211,39 +4215,87 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      */
     int result = 0;
     json_t *jn_data = json_array();     // the ones deleted
-    json_t *jn_comment = 0;
+    json_t *jn_removed = json_array();  // their directories removed
+    json_t *jn_left = json_array();     // the ones that stay
+    json_t *failed_node = 0;            // the delete that failed: the ones after it are not tried
+    char failed_cause[256] = "";
+    int not_tried = 0;
     json_array_foreach(iter, idx, node) {
         const char *id = kw_get_str(gobj, node, "id", "", 0);
         gobj_log_set_last_message("%s", "");    // the cause answered is this delete's
         if(delete_node_of_a_command(
                 gobj, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
-            /*
-             *  Said with the ones deleted before it (in `data`): up to
-             *  7.29.3 the answer was the cause alone, and `data` named the
-             *  one that failed among them
-             */
-            char after[64] = "";
-            int not_tried = (int)json_array_size(iter) - idx - 1;
-            if(not_tried > 0) {
-                snprintf(after, sizeof(after), "; %d not tried, after it", not_tried);
-            }
-            jn_comment = json_sprintf(
-                "%s: realm '%s' NOT deleted: %s; before it, %d realms deleted%s",
-                gobj_yuno_role_plus_name(), id, last_failure_cause(),
-                (int)json_array_size(jn_data), after
-            );
+            snprintf(failed_cause, sizeof(failed_cause), "%s", last_failure_cause());
+            failed_node = node;
+            not_tried = (int)json_array_size(iter) - idx - 1;
             result = -1;
             break;
         }
         json_array_append_new(jn_data, json_string(id));
+
+        char realm_dir[PATH_MAX];
+        int removed = remove_realm_dir(gobj, node, record_only, realm_dir, sizeof(realm_dir));
+        if(removed != 0) {
+            json_array_append_new(removed > 0? jn_removed: jn_left, json_string(realm_dir));
+        }
     }
 
+    /*
+     *  What was done, said also when a later delete failed: up to 7.29.3
+     *  the answer was the cause alone, and `data` named the one that failed
+     *  among the ones deleted
+     */
+    json_t *jn_done;
+    int deleted = (int)json_array_size(jn_data);
+    if(json_array_size(jn_left) > 0) {
+        /*
+         *  Named by no record, nothing removes them but a hand
+         */
+        char *left = json2uglystr(jn_left);
+        if(record_only) {
+            jn_done = json_sprintf(
+                "%d realms deleted, the record only (record_only=1), the directory stays: %s",
+                deleted, left? left: ""
+            );
+        } else {
+            jn_done = json_sprintf(
+                "%d realms deleted, %d of them with a directory the agent did not remove "
+                "(see the log): remove it by hand: %s",
+                deleted, (int)json_array_size(jn_left), left? left: ""
+            );
+            result = -1;
+        }
+        GBMEM_FREE(left);
+    } else if(json_array_size(jn_removed) > 0) {
+        char *dirs = json2uglystr(jn_removed);
+        jn_done = json_sprintf("%d realms deleted, and the directory: %s", deleted, dirs? dirs: "");
+        GBMEM_FREE(dirs);
+    } else {
+        jn_done = json_sprintf("%d realms deleted", deleted);
+    }
+
+    json_t *jn_comment;
+    if(failed_node) {
+        char after[64] = "";
+        if(not_tried > 0) {
+            snprintf(after, sizeof(after), "; %d not tried, after it", not_tried);
+        }
+        jn_comment = json_sprintf(
+            "%s: realm '%s' NOT deleted: %s; before it, %s%s",
+            gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, failed_node, "id", "", 0),
+            failed_cause,
+            json_string_value(jn_done),
+            after
+        );
+    } else {
+        jn_comment = json_sprintf("%s: %s", gobj_yuno_role_plus_name(), json_string_value(jn_done));
+    }
+    JSON_DECREF(jn_done)
+    JSON_DECREF(jn_removed)
+    JSON_DECREF(jn_left)
     JSON_DECREF(iter)
 
-    if(!jn_comment) {
-        jn_comment = json_sprintf("%s: %d realms deleted",
-            gobj_yuno_role_plus_name(), (int)json_array_size(jn_data));
-    }
     return msg_iev_build_response(
         gobj,
         result,
@@ -17746,20 +17798,16 @@ PRIVATE char *binary_version_dir(
 }
 
 /***************************************************************************
- *  Build the private domain of yuno (defined by his realm)
+ *  The directory of a realm, realms/<owner>/<name>.<role>.<env>, under the
+ *  root directory. Each of its yunos has its own directory in it.
  ***************************************************************************/
-PRIVATE char * build_yuno_private_domain(
+PRIVATE char *build_realm_domain(
     hgobj gobj,
-    json_t *yuno,
+    json_t *realm,  // not owned
     char *bf,
     int bfsize
 )
 {
-    json_t *realm = get_yuno_realm(gobj, yuno);
-    if(!realm) {
-        *bf = 0;
-        return 0;
-    }
     const char *realm_owner = kw_get_str(gobj, realm, "realm_owner", 0, KW_REQUIRED);
     const char *realm_role = kw_get_str(gobj, realm, "realm_role", 0, KW_REQUIRED);
     const char *realm_name = kw_get_str(gobj, realm, "realm_name", 0, KW_REQUIRED);
@@ -17777,21 +17825,127 @@ PRIVATE char * build_yuno_private_domain(
             "realm_env",    "%s", realm_env,
             NULL
         );
-        json_decref(realm);
         *bf = 0;
         return 0;
     }
 
-    char role_plus_id[NAME_MAX];
-    if(build_role_plus_id(gobj, role_plus_id, sizeof(role_plus_id), yuno) < 0) {
-        json_decref(realm);
+    if(!build_path(bf, bfsize, "realms", realm_owner, url, NULL)) {
+        *bf = 0;
+        return 0;   // Error already logged
+    }
+    return bf;
+}
+
+/***************************************************************************
+ *  Remove the directory of a realm that was deleted: what its yunos, all
+ *  deleted before it, left there (saved attributes, configurations, logs).
+ *  Up to 7.42.3 it stayed, and a realm created again with the same names
+ *  took it up. The stores of its yunos (/yuneta/store) are not in it.
+ *
+ *  Return 1 if it was removed, 0 if there was none, -1 if it stays: it is
+ *  asked (`record_only`), or it is logged. `bf` is the directory.
+ ***************************************************************************/
+PRIVATE int remove_realm_dir(
+    hgobj gobj,
+    json_t *realm,  // not owned
+    BOOL record_only,
+    char *bf,
+    int bfsize
+)
+{
+    /*
+     *  create-realm takes any name. One that is not ONE directory name
+     *  ("..", "a/b") would name a directory of others
+     */
+    const char *names[] = {"realm_owner", "realm_name", "realm_role", "realm_env"};
+    for(size_t i=0; i<ARRAY_SIZE(names); i++) {
+        const char *name = kw_get_str(gobj, realm, names[i], "", KW_REQUIRED);
+        if(empty_string(name) || strchr(name, '/') || strcmp(name, ".")==0 || strcmp(name, "..")==0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "Directory of a deleted realm not removed: a name of the realm is not a directory name",
+                "realm_id",     "%s", SDATA_GET_ID(realm),
+                "field",        "%s", names[i],
+                "value",        "%s", name,
+                NULL
+            );
+            snprintf(bf, bfsize, "%s", SDATA_GET_ID(realm));
+            return -1;
+        }
+    }
+
+    char domain[PATH_MAX];
+    if(!build_realm_domain(gobj, realm, domain, sizeof(domain)) ||
+            !build_path(bf, bfsize, yuneta_root_dir(), domain, NULL)) {
+        snprintf(bf, bfsize, "%s", SDATA_GET_ID(realm));
+        return -1;  // Error already logged
+    }
+
+    struct stat st;
+    if(lstat(bf, &st) < 0) {
+        if(errno == ENOENT || errno == ENOTDIR) {
+            return 0;   // no yuno of it ran
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot tell whether the directory of a deleted realm exists: not removed",
+            "realm_id",     "%s", SDATA_GET_ID(realm),
+            "path",         "%s", bf,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    if(!record_only && rmrdir(bf) < 0) {
+        return -1;  // Error already logged
+    }
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", record_only?
+            "Realm deleted with record_only=1, its directory stays":
+            "Directory of a deleted realm removed",
+        "realm_id",     "%s", SDATA_GET_ID(realm),
+        "path",         "%s", bf,
+        NULL
+    );
+    return record_only? -1: 1;
+}
+
+/***************************************************************************
+ *  Build the private domain of yuno (defined by his realm)
+ ***************************************************************************/
+PRIVATE char * build_yuno_private_domain(
+    hgobj gobj,
+    json_t *yuno,
+    char *bf,
+    int bfsize
+)
+{
+    json_t *realm = get_yuno_realm(gobj, yuno);
+    if(!realm) {
+        *bf = 0;
+        return 0;
+    }
+    char realm_domain[PATH_MAX];
+    char *domain = build_realm_domain(gobj, realm, realm_domain, sizeof(realm_domain));
+    json_decref(realm);
+    if(!domain) {
         *bf = 0;
         return 0;   // Error already logged
     }
 
-    char *ret = build_path(bf, bfsize, "realms", realm_owner, url, role_plus_id, NULL);
-    json_decref(realm);     // realm_owner lives in it
-    if(!ret) {
+    char role_plus_id[NAME_MAX];
+    if(build_role_plus_id(gobj, role_plus_id, sizeof(role_plus_id), yuno) < 0) {
+        *bf = 0;
+        return 0;   // Error already logged
+    }
+
+    if(!build_path(bf, bfsize, realm_domain, role_plus_id, NULL)) {
         *bf = 0;
         return 0;   // Error already logged
     }

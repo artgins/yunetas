@@ -1023,6 +1023,30 @@ here.
   `command-agent`, its relay of `EV_YUNO_STATS`, and `watch-yuno-stats` of
   the agent. The deploy-center uses them.
 
+### The email account of many nodes (user, 2026-12-27)
+
+Today a person gives each `emailsender` its account by hand, with
+`set-email-user` in each node, and tests it with an email, for example the
+`send-summary` of `logcenter`. With hundreds of nodes this is too much work.
+And nobody keeps the password: `set-email-user` saves it with no encryption in
+the persistent attributes of the yuno, a file of its realm. The other way, the
+configuration file of the yuno, leaves it with no encryption in the
+configurations of the agent too. Two parts:
+
+- **One order for many nodes.** From the deploy center: choose the nodes, give
+  the account once, set it in each `emailsender`, send a test email from each
+  one, and show which nodes delivered it. `check-yunos` already says the nodes
+  that wait for their account (`account_not_complete`, 7.42.4). The SDK can
+  give the test: a command of `emailsender` that sends one email and answers
+  when the server takes it. `send-email` answers when it is queued.
+- **The custody of the password.** One place keeps it, encrypted. It is never in a
+  configuration, a log, a command line, an answer or an audit record. It
+  can be changed in all the nodes at once, for example when the mail
+  provider asks for a new one. In the node, the file of the persistent attributes
+  needs encryption at rest for the attributes with `SDF_SECRET`. The keys
+  of the stores (7.36.0, `keys_file`) are a base for it. A node can also have an account of
+  its own, so that a stolen password is of one node only.
+
 ### The closed system of the deploy center (decision 41, user 2026-12-19)
 
 Decision 41 of the deploy center (`projects/yunetadeploy/TODO.md`, §5.1)

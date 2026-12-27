@@ -108,7 +108,7 @@ Realm management:
 | `check-realm` | Check if a realm exists |
 | `create-realm` | Create a new realm |
 | `update-realm` | Update a realm |
-| `delete-realm` | Remove a realm (`id=` required) |
+| `delete-realm` | Remove a realm and its directory (`id=` required, `record_only=1` keeps the directory) |
 
 Binary management:
 | Command | Description |

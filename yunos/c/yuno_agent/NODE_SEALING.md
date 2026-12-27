@@ -438,10 +438,11 @@ here is a candidate for promotion to Tier 1:
   `delete-yuno` remove the records of the agent, not these files. Since
   7.34.48 `delete-cert` removes a certificate of the store and
   `delete-webserver-conf` a vhost, and since 7.34.50 `delete-gui` removes a
-  SPA with its previous versions. What is left is the realm directories
-  (logs): the agent has `read-file` and the `dir-*` family, but no command
-  that deletes them. So an `rm` goes through SSH or the PTY. A
-  `delete-file`, limited to `/yuneta`, can promote it to Tier 1.
+  SPA with its previous versions. Since 7.42.4 `delete-realm` removes the
+  directory of the realm, with the logs of its deleted yunos. What is left is
+  the directory of a realm deleted before, by an older agent or with
+  `record_only=1`: create the realm again and delete it. The stores of the
+  yunos (`/yuneta/store`) have `delete-store`.
 - **Moving the services that are not yunos to a new node** (2026-11-29).
   The company server moved to a new box with GitLab, Keycloak and postgres.
   GitLab moves with a backup: `gitlab-backup create` on the old node, then

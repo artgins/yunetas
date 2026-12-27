@@ -524,7 +524,10 @@ These are **not** process signals. They are gobj events delivered through the
 yuno's open channel:
 
 - `play-yuno` → `EV_PLAY_YUNO` → yuno does whatever "playing" means for it →
-  `EV_PLAY_YUNO_ACK` → agent sets `yuno_playing=true`.
+  `EV_PLAY_YUNO_ACK` → agent sets `yuno_playing=true`. When the default
+  service of the yuno does not start or does not play, the yuno refuses the
+  play (7.42.4+). Then the agent sets `yuno_playing=false`, with the WARNING
+  *"The yuno refused to play"*, and `play-yuno` ends by timeout.
 - `pause-yuno` → `EV_PAUSE_YUNO` → … → `EV_PAUSE_YUNO_ACK` → agent sets
   `yuno_playing=false`.
 

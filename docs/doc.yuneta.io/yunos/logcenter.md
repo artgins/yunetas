@@ -128,8 +128,8 @@ Inspect the effective config at runtime with
 | Attribute | Default | Purpose |
 |-----------|---------|---------|
 | `url` | `udp://127.0.0.1:1992` | UDP server to receive log records |
-| `from` | *(required)* | From address for the summary e-mail |
-| `to` | *(required)* | Recipient(s) of the summary e-mail (`,`/`;` separated) |
+| `from` | *(required)* | From address for the summary e-mail. Empty: the service does not start, and the yuno [does not play](#c_yuno_status) |
+| `to` | *(required)* | Recipient(s) of the summary e-mail (`,`/`;` separated). Empty: as with `from` |
 | `subject` | `Log Center Summary` | Summary e-mail subject |
 | `log_filename` | `W.log` | Rotatory file name (mask `DD/MM/CCYY-W-ZZZ`) |
 | `rpermission` | `0` | Mode of the log file, set in the config only. `0`: `0660`, the `rpermission` of the environment without the bits of the other users. Another mode as a decimal number: `436` is `0664`. See [The mode of the log file](#logcenter-file-mode) |

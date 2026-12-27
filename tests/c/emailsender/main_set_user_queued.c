@@ -226,7 +226,7 @@ static int register_yuno_and_more(void)
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
         "msg", "Creating topic",
-        "msg", "SMTP username or password is empty: emails are queued, NOT sent. Set them with the set-email-user command",
+        "msg", "SMTP account not complete: emails are queued, NOT sent. Set it with the set-email-user command",
         "msg", "Fake smtp: AUTH answered",
         "msg", "Fake smtp: message delivered",
         "msg", "email sent", "to", "reader@example.com", "cc", "copy@example.com",
@@ -262,7 +262,7 @@ static void cleaning(void)
     result += test_json(NULL);  // NULL: we want to check only the logs
 
     json_t *expected_errors = json_pack("[s]",
-        "SMTP username or password is empty: emails are queued, NOT sent. Set them with the set-email-user command");
+        "SMTP account not complete: emails are queued, NOT sent. Set it with the set-email-user command");
     if(!json_equal(error_msgs, expected_errors) || errors_outside_the_test) {
         char *s_got = json2uglystr(error_msgs);
         char *s_expected = json2uglystr(expected_errors);

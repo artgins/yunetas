@@ -357,7 +357,7 @@ with no id deleted every binary, those in use too.
 | `delete-binary` | a binary record and its directory `/yuneta/repos/<tags>/<role>/<version>`, or, without `version=` or with the primary's, **every version** of the id | `version=`, `force=1`, `record_only=1` |
 | `delete-config` | a configuration, or, without `version=` or with the primary's, **every version** of the id | `version=`, `force=1` |
 | `delete-yuno` | a release of a yuno, or the yuno. It deletes the release of the primary, when there are others, only with `whole=1` | `yuno_release=` or `whole=1` (one of them, not both), `force=1` |
-| `delete-realm` | a realm with no yunos | `force=1` |
+| `delete-realm` | a realm with no yunos, and its directory `/yuneta/realms/<owner>/<realm>` (7.42.4+, see [below](#yuneta-agent-delete-realm)) | `force=1`, `record_only=1` |
 | `delete-public-service` | a public service | `force=1` |
 
 ```bash
@@ -496,6 +496,29 @@ hand: *"…: 1 binaries deleted, 1 of them with files the agent could not remove
 Up to 7.29.3 a failed removal was not looked at, and the answer said only
 *"1 binaries deleted"*. A directory that the agent failed to look at was not
 removed and was not named.
+
+(yuneta-agent-delete-realm)=
+From 7.42.4, `delete-realm` removes the directory of the realm too. It has what
+the deleted yunos of the realm left there: their saved attributes, their
+configurations and their logs. **The delete cannot be undone.** Before it, make
+sure that nothing there is necessary, for example the account of an
+`emailsender`. To keep the directory, use `record_only=1`:
+
+```bash
+ycommand -c 'delete-realm id=stress.example.com'
+# -> 1 realms deleted, and the directory: ["/yuneta/realms/example/stress.example.com"]
+ycommand -c 'delete-realm id=stress.example.com record_only=1'
+# -> 1 realms deleted, the record only (record_only=1), the directory stays: ["/yuneta/realms/example/stress.example.com"]
+```
+
+The command does not touch the stores of the yunos (`/yuneta/store`), nor what
+`logcenter` and `webstats` keep in `/yuneta/realms/agent`. A symbolic link in the
+directory is removed, and what it names stays. When the agent cannot remove the
+directory, the realm is deleted all the same, and the answer is an error (`-1`)
+that names what to remove by hand. A delete that is refused removes nothing.
+
+Up to 7.42.3 the directory stayed, and a realm created again with the same names
+took its old content.
 
 A delete that the treedb refuses stops there, and the answer names it, with
 its cause and what was deleted before it, which is in the `data`:
@@ -2381,7 +2404,7 @@ The first rule that applies gives the verdict:
 |---|---|
 | `not running` | is not connected to the agent. |
 | `wrong release` | runs another release than its primary row: a promotion that did not take, with an old process that still runs. |
-| `not playing` | must play (`must_play`), and it does not play. |
+| `not playing` | must play (`must_play`), and it does not play. From 7.42.4, also when [its default service does not play](#c_yuno_status): `health_why` is `default_service_not_playing`. |
 | `restarted` | was launched again by its watcher in the window (a new pid of the same launch: it crashed). |
 | `degraded` | says that it does not do all its work (`health`, 7.38.0+). |
 | `ok` | none of the above. |

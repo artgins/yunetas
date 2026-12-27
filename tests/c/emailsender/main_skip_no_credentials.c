@@ -34,7 +34,7 @@
 
 #define BASE    "/tmp/test_emailsender_skip_no_credentials"
 
-#define NO_CREDENTIALS  "SMTP username or password is empty: emails are queued, NOT sent. Set them with the set-email-user command"
+#define NO_CREDENTIALS  "SMTP account not complete: emails are queued, NOT sent. Set it with the set-email-user command"
 
 /***************************************************************************
  *                      Default config

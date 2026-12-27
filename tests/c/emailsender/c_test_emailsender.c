@@ -75,6 +75,20 @@
  *                      BEFORE set-email-user, while the service has no
  *                      credentials, and none after: the queued one must be
  *                      delivered.
+ *          "account_by_parts"  the `emailsender` service starts with
+ *                      nothing of its account (no url, from, username nor
+ *                      password). It plays, and the yuno is degraded with
+ *                      the four names. An email is sent: it waits in the
+ *                      queue. set-email-user gives the user and the
+ *                      password: the answer names the two that are still
+ *                      missing, and so does the health. set-url-from gives
+ *                      them: the health is ok, and the queued email must be
+ *                      delivered with no pause and no play.
+ *          "account_in_pause"  the same start, and the service is paused:
+ *                      the yuno is not degraded. set-email-user gives the
+ *                      whole account: the answer says that it is used at
+ *                      the next play. Then the play, and one email that
+ *                      must be delivered.
  *          "own_from"  one email with the `from` `own_from`; `action_delay` ms
  *                      later the queues are checked as in "send_check".
  *          "send_check"  `email_count` emails at once; `action_delay` ms
@@ -129,6 +143,8 @@ PRIVATE int start_scenario(hgobj gobj);
 PRIVATE int set_email_user(hgobj gobj);
 PRIVATE int set_url_from(hgobj gobj, const char *url, BOOL expect_wait);
 PRIVATE int check_queues(hgobj gobj, int expect_queued, int expect_failed);
+PRIVATE void check_health(hgobj gobj, const char *missing);
+PRIVATE void set_account(hgobj gobj, const char *command, const char *expected);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -144,7 +160,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_STRING,      "scenario",         SDF_RD,             "send",     "send, set_user, set_url or session"),
 SDATA (DTP_STRING,      "smtp_url",         SDF_RD,             "",         "url of the fake server (set_user, set_url, session)"),
 SDATA (DTP_BOOLEAN,     "send_on_connect",  SDF_RD,             "0",        "scenario send: send when the fake server has a client"),
-SDATA (DTP_STRING,      "server_service",   SDF_RD,             "__input_side__", "service of the fake server, started here in set_url, set_url_stash, late_server and session"),
+SDATA (DTP_STRING,      "server_service",   SDF_RD,             "__input_side__", "service of the fake server, started here in set_url, set_url_stash, account_in_pause, late_server and session"),
 SDATA (DTP_STRING,      "dead_url",         SDF_RD,             "",         "url where nobody listens (url_log)"),
 SDATA (DTP_INTEGER,     "expect_auth_code", SDF_RD,             "535",      "scenario session: the code expected on EV_ON_CLOSE"),
 SDATA (DTP_STRING,      "expect_close_key", SDF_RD,             "auth_rejected", "scenario session: the key of EV_ON_CLOSE that carries the code (auth_rejected, refused)"),
@@ -285,7 +301,7 @@ PRIVATE int start_scenario(hgobj gobj)
 
     if(strcmp(scenario, "set_url") == 0 || strcmp(scenario, "session") == 0 ||
             strcmp(scenario, "set_url_stash") == 0 || strcmp(scenario, "pause") == 0 ||
-            strcmp(scenario, "shutdown") == 0) {
+            strcmp(scenario, "shutdown") == 0 || strcmp(scenario, "account_in_pause") == 0) {
         priv->input_side = gobj_find_service(gobj_read_str_attr(gobj, "server_service"), TRUE);
         gobj_start_tree(priv->input_side);
     }
@@ -309,6 +325,33 @@ PRIVATE int start_scenario(hgobj gobj)
     if(strcmp(scenario, "set_user_queued") == 0) {
         send_one_email(gobj);
         return set_email_user(gobj);
+    }
+
+    if(strcmp(scenario, "account_by_parts") == 0) {
+        check_health(gobj, "url, from, username, password");
+        send_one_email(gobj);
+        check_queues(gobj, 1, 0);
+        set_account(gobj, "set-email-user username=user password=secret",
+            "The emails are NOT sent yet, the account has no url, from");
+        check_health(gobj, "url, from");
+        char command[PATH_MAX];
+        snprintf(command, sizeof(command), "set-url-from url=%s from=%s",
+            gobj_read_str_attr(gobj, "smtp_url"), TEST_FROM);
+        set_account(gobj, command, NULL);
+        check_health(gobj, NULL);
+        return 0;
+    }
+
+    if(strcmp(scenario, "account_in_pause") == 0) {
+        check_health(gobj, "url, from, username, password");
+        gobj_pause(gobj_find_service("emailsender", TRUE));
+        check_health(gobj, NULL);
+        char command[PATH_MAX];
+        snprintf(command, sizeof(command),
+            "set-email-user username=user password=secret url=%s from=%s",
+            gobj_read_str_attr(gobj, "smtp_url"), TEST_FROM);
+        set_account(gobj, command, "the account is used at its next play");
+        return gobj_post_event(gobj, EV_PLAY_EMAILSENDER, 0, gobj);
     }
 
     if(strcmp(scenario, "own_from") == 0) {
@@ -495,6 +538,80 @@ PRIVATE int check_queues(hgobj gobj, int expect_queued, int expect_failed)
         NULL
     );
     return -1;
+}
+
+/***************************************************************************
+ *  The yuno is degraded because the account has no `missing`, or it is ok
+ *  (`missing` NULL): an INFO, an ERROR if not.
+ ***************************************************************************/
+PRIVATE void check_health(hgobj gobj, const char *missing)
+{
+    const char *health = gobj_read_str_attr(gobj_yuno(), "health");
+    const char *why = gobj_read_str_attr(gobj_yuno(), "health_why");
+    const char *detail = gobj_read_str_attr(gobj_yuno(), "health_detail");
+
+    char expected[NAME_MAX];
+    snprintf(expected, sizeof(expected), "the account of the SMTP server has no %s", missing? missing : "");
+    const char *end = strstr(detail, expected);
+    BOOL as_expected = missing?
+        strcmp(health, "degraded") == 0 && strcmp(why, "account_not_complete") == 0 &&
+            end && strlen(end) == strlen(expected) :
+        strcmp(health, "ok") == 0 && empty_string(why) && empty_string(detail);
+
+    if(as_expected) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "The health of the yuno is what is expected",
+            "health",       "%s", health,
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The health of the yuno is NOT what is expected",
+            "missing",      "%s", missing? missing : "",
+            "health",       "%s", health,
+            "why",          "%s", why,
+            "detail",       "%s", detail,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  A command that sets the account of the emailsender service. Its answer
+ *  must say `expected`, or nothing after the values (`expected` NULL).
+ ***************************************************************************/
+PRIVATE void set_account(hgobj gobj, const char *command, const char *expected)
+{
+    json_t *jn_resp = gobj_command(
+        gobj_find_service("emailsender", TRUE), command, json_object(), gobj
+    );
+    int result = (int)kw_get_int(gobj, jn_resp, "result", -1, 0);
+    const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+    BOOL as_expected = expected?
+        strstr(comment, expected)? TRUE : FALSE :
+        strstr(comment, ". The ")? FALSE : TRUE;
+
+    if(result == 0 && as_expected) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "The account is set, and the answer is what is expected",
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The command of the account did not answer what is expected",
+            "result",       "%d", result,
+            "comment",      "%s", comment,
+            "expected",     "%s", expected? expected : "",
+            NULL
+        );
+    }
+    JSON_DECREF(jn_resp)
 }
 
 /***************************************************************************
@@ -789,7 +906,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  The service was paused, play it (and send, in scenario "set_url")
+ *  The service was paused, play it (and send, in the scenarios "set_url"
+ *  and "account_in_pause")
  ***************************************************************************/
 PRIVATE int ac_play_emailsender(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -797,7 +915,11 @@ PRIVATE int ac_play_emailsender(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 
     priv->played_at = time_in_milliseconds_monotonic();
     gobj_play(gobj_find_service("emailsender", TRUE));
-    if(strcmp(gobj_read_str_attr(gobj, "scenario"), "set_url") == 0) {
+    const char *scenario = gobj_read_str_attr(gobj, "scenario");
+    if(strcmp(scenario, "account_in_pause") == 0) {
+        check_health(gobj, NULL);
+        send_one_email(gobj);
+    } else if(strcmp(scenario, "set_url") == 0) {
         send_one_email(gobj);
     }
 

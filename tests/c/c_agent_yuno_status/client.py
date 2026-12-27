@@ -30,6 +30,10 @@
 #      its next start. The binary of the snap meets it: activate-snap goes on. A later one: refused at once, nothing done, with
 #      the yuno, its SDK and the one it needs; and also with a new process
 #      that does not say it. A text that is no version is ignored.
+#   11. The default service of the yuno does not start (a required attribute is
+#      empty), and does not play (its mt_play says -1). The yuno runs and is
+#      not playing, the verdict is "not playing", and it is degraded with the
+#      cause. With the attribute written, a play-yuno plays it: verdict ok.
 #   Then the agent is started again (--after-restart): the yuno, alive and
 #   busy, says it on its new link. The snap is still refused, and
 #   ignore_min_sdk=1 activates it.
@@ -134,10 +138,47 @@ async def run_when_gone(ws):
     return await sandbox.run_and_wait(ws, YID)
 
 
-def config(n, **yuno):
+def config(n, attrs={}, **yuno):
     return base64.b64encode(json.dumps({
-        "__version__": "1", "__description__": "sandbox", "global": {"n": n}, "yuno": yuno
+        "__version__": "1", "__description__": "sandbox", "global": dict(attrs, n=n), "yuno": yuno
     }).encode()).decode()
+
+
+async def service_not_playing(ws, attr, bad, good, said):
+    """The yuno is launched with `attr` = `bad`, and then it is written with `good` and played"""
+    what = "11. %s=%r" % (attr, bad)
+    r = await ask(ws, "update-config", {"id": "status_teller.x",
+        "content64": config(4, {"C_STATUS_TELLER." + attr: bad})})
+    check("%s: update-config: %s" % (what, r.get("comment")), r.get("result") == 0)
+    #   Run and played by a session that leaves: the answer of a play that
+    #   the yuno refuses comes late, by timeout
+    other, ack = await sandbox.session()
+    running = await run_when_gone(other)
+    check("%s: the yuno runs" % what, running is not None)
+    await other.send(sandbox.command("play-yuno", {"id": YID}))
+    row, data = await row_when(ws, what, lambda r: r["health"] == "degraded")
+    await other.close()
+    check("%s: the verdict is not playing: %s" % (what, data.get("counts")),
+        row.get("verdict") == "not playing" and row.get("yuno_running") is True
+        and data.get("counts", {}).get("not playing") == 1 and data.get("all_ok") is False)
+    check("%s: the cause: %s" % (what, row.get("health_detail")),
+        row.get("health_why") == "default_service_not_playing" and said in row.get("health_detail", ""))
+    r = await ask(ws, "list-yunos", {"id": YID})
+    y = (r.get("data") or [{}])[0]
+    check("%s: list-yunos: it runs and does not play" % what,
+        y.get("yuno_running") is True and y.get("yuno_playing") is False)
+    r = await ask(ws, "command-yuno id=%s service=__yuno__ command=write-attr gobj_name=status_teller "
+        "attribute=%s value=%s" % (YID, attr, good), {})
+    check("%s: write-attr: %s" % (what, r.get("comment")), r.get("result") == 0)
+    r = await ask(ws, "play-yuno", {"id": YID})
+    check("%s: play-yuno: %s" % (what, r.get("comment")), r.get("result") == 0)
+    row, data = await row_when(ws, "%s: played" % what, lambda r: r["verdict"] == "ok")
+    check("%s: nothing left of the fault" % what, row.get("health") == "ok" and row.get("health_why") == ""
+        and row.get("yuno_playing") is True)
+    r = await ask(ws, "pause-yuno", {"id": YID})      # must_play false: the next run does not play it
+    check("%s: pause-yuno: %s" % (what, r.get("comment")), r.get("result") == 0)
+    r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    check("%s: kill-yuno: %s" % (what, r.get("comment")), r.get("result") == 0)
 
 
 async def main():
@@ -311,6 +352,12 @@ async def main():
     check("10. the same pid", alive(row.get("pid")))
     r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
     check("10. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   11. its default service does not start, or does not play
+    await service_not_playing(ws, "needed_text", "", "x", "the service status_teller did not start")
+    await service_not_playing(ws, "refuse_play", True, 0, "the service status_teller did not play")
+    r = await ask(ws, "update-config", {"id": "status_teller.x", "content64": config(5)})
+    check("11. update-config: %s" % r.get("comment"), r.get("result") == 0)
 
     #   For the second start of the agent
     running = await run_when_gone(ws)

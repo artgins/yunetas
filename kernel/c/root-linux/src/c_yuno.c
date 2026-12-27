@@ -138,6 +138,7 @@ PRIVATE json_t *cmd_reload_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_cert_expiry_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE int check_cert_expiry(hgobj gobj);
 PRIVATE void say_disk_low(hgobj gobj);
+PRIVATE void say_default_service_health(hgobj gobj, const char *detail);
 PRIVATE void store_opened(json_t *tranger, hgobj gobj_store);
 PRIVATE int cb_walk_reload_certs(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE int cb_walk_cert_expiry(hgobj child, void *user_data, void *user_data2, void *user_data3);
@@ -668,6 +669,7 @@ typedef struct _PRIVATE_DATA {
 
     json_t *busy_gobjs;         // {gobj_full_name: {gobj, why, detail, since}}, the first said first
     json_t *degraded_gobjs;     // the same, of EV_YUNO_HEALTH
+    BOOL default_service_fault_said;    // its default service does not play: the yuno said degraded of itself
     json_t *alert_gobjs;        // the same, of EV_YUNO_ALERT: {"gobj_full_name`why`id": ...}
     json_int_t disk_alert_percent;
     BOOL disk_alert_said;
@@ -1155,21 +1157,49 @@ PRIVATE void mt_destroy(hgobj gobj)
 
 /***************************************************************************
  *      Framework Method play
+ *
+ *  The yuno plays when its default service does. One that does not (a
+ *  required attribute empty, its own mt_play says -1) is answered with -1:
+ *  the yuno is not playing (list-yunos, the verdict "not playing" of
+ *  check-yunos), it is degraded with the cause, and a play-yuno tries it
+ *  again. Up to 7.42.3 the answer of its default service was ignored, and a
+ *  yuno that did nothing was "playing" and "ok".
  ***************************************************************************/
 PRIVATE int mt_play(hgobj gobj)
 {
     /*
      *  This play order can come from yuneta_agent or autoplay config option or programmatic sentence
      */
+    hgobj default_service = gobj_default_service();
+    char service_name[NAME_MAX];    // a service can destroy itself in its play
+    snprintf(service_name, sizeof(service_name), "%s", gobj_name(default_service));
 
-    if(!gobj_is_running(gobj_default_service())) {
+    if(!gobj_is_running(default_service)) {
         // It could be defined as no autostart
-        gobj_start(gobj_default_service());
+        gobj_start(default_service);
     }
 
-    if(!gobj_is_playing(gobj_default_service())) {
-        gobj_play(gobj_default_service());
+    BOOL started = gobj_is_running(default_service);
+    int ret = started? 0:-1;    // error already logged by gobj_start(): a play would only start it again
+    if(started && !gobj_is_playing(default_service)) {
+        ret = gobj_play(default_service);
     }
+    if(ret < 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Yuno NOT playing: its default service does not play",
+            "service",      "%s", service_name,
+            "started",      "%d", started? 1:0,
+            NULL
+        );
+        char detail[2*NAME_MAX];
+        snprintf(detail, sizeof(detail), "the service %s did not %s: the log of the yuno has the cause",
+            service_name, started? "play":"start");
+        say_default_service_health(gobj, detail);
+        return -1;
+    }
+    say_default_service_health(gobj, NULL);
 
     gobj_log_info(gobj, 0,
         "function",         "%s", __FUNCTION__,
@@ -6906,6 +6936,27 @@ PRIVATE void say_disk_low(hgobj gobj)
             (int)gobj_read_integer_attr(gobj, "disk_min_free_size_gigas")
         )
     ), gobj);
+}
+
+/***************************************************************************
+ *  The yuno is degraded because its default service does not play, or not
+ *  any more (`detail` NULL). On the transitions only.
+ ***************************************************************************/
+PRIVATE void say_default_service_health(hgobj gobj, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(detail) {
+        priv->default_service_fault_said = TRUE;
+        gobj_send_event(gobj, EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
+            "health", "degraded",
+            "why", "default_service_not_playing",
+            "detail", detail
+        ), gobj);
+    } else if(priv->default_service_fault_said) {
+        priv->default_service_fault_said = FALSE;
+        gobj_send_event(gobj, EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
 }
 
 /***************************************************************************

@@ -101,6 +101,26 @@ These gclasses of the SDK say their faults (`why`):
 | `C_UDP_S` | `not_listening` | Its listen failed (with `exitOnError` false), or its read stopped. |
 | `C_QIOGATE` | `queue_not_open` | Its queue cannot be opened (with `exitOnError` 0). |
 | `C_QIOGATE` | `queue_refuses_messages` | Its queue does not take messages, for example because its disk is full. |
+| `C_YUNO` | `default_service_not_playing` | Its default service did not start, or did not play (7.42.4+, see below). |
+
+The yuno `emailsender` says `account_not_complete` (see
+[An account that is not complete](#emailsender-account)).
+
+A yuno plays when its default service plays (7.42.4+). When that service does
+not start (a required attribute is empty) or its `mt_play` answers -1, the yuno
+logs a WARNING (*"Yuno NOT playing: its default service does not play"*), and
+the play is refused. The yuno runs and does not play, and it is `degraded`. The
+ERROR that the service logged before has the cause. After you correct it, play
+the yuno again:
+
+```bash
+ycommand -c 'list-yunos id=<id>'        # yuno_running true, yuno_playing false
+ycommand -c 'check-yunos'               # "not playing", health_why "default_service_not_playing"
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=<service> attribute=<attribute> value=<value>'
+ycommand -c 'play-yuno id=<id>'
+```
+
+Up to 7.42.3 such a yuno was playing and `ok` for the agent, and it did nothing.
 
 The yuno tells its agent only when something changes (`EV_YUNO_STATUS`, on the
 link that it has with the agent), and also each time that link opens. So an

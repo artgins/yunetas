@@ -94,6 +94,8 @@ SET(SRCS
     queued_gbuffer_key
     attachments
     auth_requires_tls
+    account_by_parts
+    account_in_pause
 )
 
 ##############################################

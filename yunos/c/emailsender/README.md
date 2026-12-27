@@ -50,10 +50,16 @@ saves them as persistent attrs (attributes that the yuno saves and loads at
 each start). The yuno loads the persistent attrs after the configuration at
 every start. From then on, they win over the blank values of the batch.
 
-If one of the two is blank, the SMTP side does not start. The yuno runs,
-accepts and queues emails, and logs one ERROR (*"SMTP username or password is
-empty: emails are queued, NOT sent. Set them with the set-email-user
-command"*).
+A batch can also leave `url` and `from` blank (7.42.4+). While one of the four
+values is blank, the SMTP side does not start. The yuno plays, accepts and
+queues emails, and logs one ERROR (*"SMTP account not complete: emails are
+queued, NOT sent. Set it with the set-email-user command"*), whose field
+`missing` names the blank values. The yuno is `degraded`, with the cause
+`account_not_complete`, and `check-yunos` says it. `set-email-user` or
+`set-url-from` can complete the account.
+
+Up to 7.42.3, `url` and `from` were `SDF_REQUIRED`: without them the service did
+not start, and it had no port and no queue.
 
 `set-email-user` applies at once, with no restart. It gives the credentials
 to the SMTP session and starts the session, and the yuno sends the queue. If

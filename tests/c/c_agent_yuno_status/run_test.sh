@@ -112,8 +112,9 @@ expect() {      # <times> <message in the log of the yuno>
 expect 2 "The event loop of the yuno is blocked"
 expect 1 "The event loop was blocked, and turns again"
 expect 1 "Daemon relaunched"
+expect 2 "Cannot start without all required attributes"     # case 11: at its start, and at the play-yuno
 n=$(grep -ac "^ERROR" "$WORK/yuno.log")
-[ "$n" = "4" ] || fail "$n ERRORs in the log of the yuno, expected 4"
+[ "$n" = "6" ] || fail "$n ERRORs in the log of the yuno, expected 6"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40

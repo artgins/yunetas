@@ -32,10 +32,10 @@ external JSON. Inspect it at runtime with
 
 | Attribute | Default | Purpose |
 |-----------|---------|---------|
-| `url` | *(required)* | SMTP server, for example `smtps://ssl0.ovh.net:465` |
-| `from` | *(required)* | Default envelope/From address |
+| `url` | `""` | SMTP server, for example `smtps://ssl0.ovh.net:465`. Empty: the emails are queued, not sent |
+| `from` | `""` | Default envelope/From address. Empty: the emails are queued, not sent |
 | `from_beautiful` | `""` | Optional display name for the From header |
-| `username` / `password` | `""` | AUTH PLAIN credentials. Blank → the SMTP side does not start. Set them with `set-email-user` |
+| `username` / `password` | `""` | AUTH PLAIN credentials. Empty: the emails are queued, not sent. Set them with `set-email-user` |
 | `max_retries` | `4` | Max total send attempts before dead-lettering |
 | `timeout_retry` | `2000` | ms before the connection that follows a failed session or connection. It doubles per failure in a row |
 | `timeout_retry_max` | `600000` | Cap of that doubling (ms) |
@@ -57,16 +57,47 @@ config values. This is the canonical way to provision the SMTP credentials: a
 batch config leaves `username` and `password` blank, and they are set once with
 `set-email-user`.
 
-While either one is blank the SMTP side does not start. The yuno runs, accepts
-and queues emails, and logs one ERROR (*"SMTP username or password is empty:
-emails are queued, NOT sent. Set them with the set-email-user command"*). The
-command applies at once, with no restart: the session starts and the queue is
-sent, the emails queued while the credentials were missing included (up to
-7.25.21 they waited for the next email queued).
+(emailsender-account)=
+### An account that is not complete
+
+The account is complete with the four values: `url`, `from`, `username` and
+`password`. While one of them is empty, the yuno plays, opens its port, and takes
+and queues the emails. It sends none. It logs one ERROR (*"SMTP account not
+complete: emails are queued, NOT sent. Set it with the set-email-user
+command"*), whose field `missing` names the empty values. The yuno is
+[`degraded`](#c_yuno_status), and `check-yunos` says it (7.42.4+):
+
+```json
+{
+    "verdict": "degraded",
+    "health": "degraded",
+    "health_why": "account_not_complete",
+    "health_detail": "the emails are queued, NOT sent: the account of the SMTP server has no username, password"
+}
+```
+
+Set what is missing. The command applies at once, with no restart, no pause and
+no play. The session starts, and the queue is sent with the emails that waited:
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=emailsender command=set-email-user username=no-reply@example.com password=<password>'
 ```
+
+A yuno deployed with nothing of its account takes the four values in one
+command:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=emailsender command=set-email-user username=no-reply@example.com password=<password> url=smtps://smtp.example.com:465 from=no-reply@example.com'
+```
+
+When a value is still empty after the command, its answer names it: *"The emails
+are NOT sent yet, the account has no from"*. In a paused yuno the answer says
+that the account is used at its next play.
+
+Up to 7.42.3, `url` and `from` were required attributes. Without one of them the
+service did not start. It opened no port and no queue, the emails of the other
+yunos were lost, and the agent said that the yuno played and was `ok`. After
+`set-email-user`, a pause and a play were necessary.
 
 The emailsender hands `timeout_retry`, `timeout_retry_max`,
 `timeout_failing_alarm` and `timeout_response` to its `C_SMTP_SESSION`, which
@@ -85,8 +116,8 @@ to any logic in the current code. Setting them has no effect.
 | `list-queues` | — | Dump the messages in `emails_queue` and `emails_failed` with totals. Works while paused (queues are opened temporarily). |
 | `remove-emails-failed` | — | Purge the `emails_failed` dead-letter queue. Works while paused. |
 | `skip-email` | — | Move the email at the head of `emails_queue` (the one being tried, which every other waits behind) to `emails_failed` at once, with a WARNING. It answers with its `to` and `subject`. Works while paused, and while the email is in its mail transaction: the SMTP session is stopped and the next email goes on a new connection. Example: `ycommand -c 'command-yuno id=<id> service=emailsender command=skip-email'` |
-| `set-email-user` | `username`, `password`, `url`, `from` | Set the AUTH PLAIN credentials (required) and optionally the SMTP url / default From. All saved as persistent attrs. |
-| `set-url-from` | `url`, `from` | Set the SMTP url or both the default From and save them as persistent attrs (at least one required). |
+| `set-email-user` | `username`, `password`, `url`, `from` | Set the AUTH PLAIN credentials (required) and optionally the SMTP url / default From. All saved as persistent attrs. When the account is [complete](#emailsender-account), the queue is sent at once. |
+| `set-url-from` | `url`, `from` | Set the SMTP url, the default From, or both, and save them as persistent attrs (at least one required). When the account is [complete](#emailsender-account), the queue is sent at once. |
 | `enable-alarm-emails` | — | Re-enable alarm emails |
 | `disable-alarm-emails` | — | Suppress "ALERT Queuing" alarm emails |
 | `help` | `cmd`, `level` | Command help |

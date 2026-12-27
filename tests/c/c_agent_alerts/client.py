@@ -2,7 +2,7 @@
 #
 #   The peer of tests/c/c_agent_alerts: the alerts of a node (list-alerts) and
 #   their emails, with the real agent, a yuno that says what it is told to say
-#   (status_teller) and the real emailsender, with no account.
+#   (status_teller) and the real emailsender, with an account of no server.
 #
 #   0. The agent is degraded in this sandbox (no certificate for its 1993), and
 #      it is in list-alerts too.
@@ -169,7 +169,8 @@ async def main(teller, emailsender):
     rows = await alerts(ws)
     check("3. not mailed yet", len(rows) == 1 and rows[0].get("mailed") is False)
     EID, row = await install(ws, "emailsender", emailsender, {"__version__": "1", "__description__": "sandbox",
-        "global": {"emailsender.url": "smtps://127.0.0.1:1", "emailsender.from": "node@example.com"}})
+        "global": {"emailsender.url": "smtps://127.0.0.1:1", "emailsender.from": "node@example.com",
+            "emailsender.username": "node", "emailsender.password": "x"}})
     epid = row["yuno_pid"]
     await asyncio.sleep(0.5)
     rows = await alerts(ws)

@@ -31,7 +31,11 @@
  *              Prototypes
  ***************************************************************************/
 PRIVATE int open_queues(hgobj gobj);
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail);
+PRIVATE const char *account_missing(hgobj gobj, char *bf, size_t bfsize);
+PRIVATE void say_account_missing(hgobj gobj, const char *missing);
 PRIVATE int start_smtp(hgobj gobj);
+PRIVATE void use_account(hgobj gobj, BOOL url_waits, char *note, size_t notesize);
 PRIVATE BOOL set_smtp_url(hgobj gobj, const char *url);
 PRIVATE int close_queues(hgobj gobj);
 PRIVATE int tira_dela_cola(hgobj gobj);
@@ -109,8 +113,8 @@ SDATACM (DTP_SCHEMA,    "send-email",       0,      pm_send_email,  cmd_send_ema
 SDATACM (DTP_SCHEMA,    "list-queues",      0,      pm_list_queues, cmd_list_queues, "List email queues"),
 
 /*-CMD2---type------name------------flag------------ali-items---------------json_fn-------------description--*/
-SDATACM2(DTP_SCHEMA,"set-email-user",SDF_AUTHZ_X,   0,  pm_set_email_user,  cmd_set_email_user, "Set email user"),
-SDATACM2(DTP_SCHEMA,"set-url-from", SDF_AUTHZ_X,    0,  pm_set_url_from,    cmd_set_url_and_from, "Set url and/or from"),
+SDATACM2(DTP_SCHEMA,"set-email-user",SDF_AUTHZ_X,   0,  pm_set_email_user,  cmd_set_email_user, "Set email user, and url and/or from. The emails of the queue are sent when the account is complete"),
+SDATACM2(DTP_SCHEMA,"set-url-from", SDF_AUTHZ_X,    0,  pm_set_url_from,    cmd_set_url_and_from, "Set url and/or from. The emails of the queue are sent when the account is complete"),
 SDATACM2(DTP_SCHEMA,"disable-alarm-emails",SDF_AUTHZ_X,0, 0,                cmd_disable_alarm_emails, "Disable send alarm emails."),
 SDATACM2(DTP_SCHEMA,"enable-alarm-emails",SDF_AUTHZ_X,0,  0,                cmd_enable_alarm_emails, "Enable send alarm emails."),
 SDATACM2(DTP_SCHEMA,"remove-emails-failed",SDF_AUTHZ_X,0, 0,                cmd_remove_emails_failed, "Remove emails failed"),
@@ -124,10 +128,10 @@ SDATA_END()
  *---------------------------------------------*/
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name--------------------flag--------------------default-----description---------- */
-SDATA (DTP_STRING,      "username",             SDF_PERSIST,            "",     "email username. Empty: the SMTP side does not start until set-email-user"),
-SDATA (DTP_STRING,      "password",             SDF_PERSIST|SDF_SECRET,            "",     "email password. Empty: the SMTP side does not start until set-email-user"),
-SDATA (DTP_STRING,      "url",                  SDF_PERSIST|SDF_REQUIRED,"",    "smtp URL"),
-SDATA (DTP_STRING,      "from",                 SDF_PERSIST|SDF_REQUIRED,"",    "default from"),
+SDATA (DTP_STRING,      "username",             SDF_PERSIST,            "",     "email username. Empty: the emails are queued, NOT sent, until set-email-user"),
+SDATA (DTP_STRING,      "password",             SDF_PERSIST|SDF_SECRET,            "",     "email password. Empty: the emails are queued, NOT sent, until set-email-user"),
+SDATA (DTP_STRING,      "url",                  SDF_PERSIST,            "",     "smtp URL. Empty: the emails are queued, NOT sent, until set-url-from or set-email-user"),
+SDATA (DTP_STRING,      "from",                 SDF_PERSIST,            "",     "default from. Empty: the emails are queued, NOT sent, until set-url-from or set-email-user"),
 SDATA (DTP_STRING,      "from_beautiful",       SDF_PERSIST,            "",     "from with name"),
 SDATA (DTP_INTEGER,     "max_retries",          SDF_PERSIST|SDF_WR,     "4",    "Maximum retries to send email"),
 SDATA (DTP_INTEGER,     "timeout_inactivity",   SDF_PERSIST,            "30000", "Inactivity timeout in milliseconds to close the connection. Reconnect when new data arrived. With -1 never close."),
@@ -183,7 +187,8 @@ typedef struct _PRIVATE_DATA {
     q_msg_t *qmsg_cur_email;
     json_int_t cur_retries;     /* failed attempts for the current head message */
     BOOL smtp_ready;            /* TRUE between EV_ON_OPEN and EV_ON_CLOSE (child connected+authed) */
-    BOOL smtp_started;          /* the SMTP child runs: only with a username and a password */
+    BOOL smtp_started;          /* the SMTP child runs: only with a complete account */
+    BOOL fault_said;            /* EV_YUNO_HEALTH degraded was said, and not over */
 
     json_int_t send;
     json_int_t sent;
@@ -386,6 +391,8 @@ PRIVATE int mt_pause(hgobj gobj)
      *--------------------------------*/
     close_queues(gobj);
 
+    say_health(gobj, NULL, NULL);   // paused by an order: no fault
+
     /*
      *  Stop services
      */
@@ -446,6 +453,7 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 PRIVATE json_t *cmd_set_email_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    char note[2*NAME_MAX];
 
     /*--------------------------*
      *      Get parameters
@@ -498,27 +506,18 @@ PRIVATE json_t *cmd_set_email_user(hgobj gobj, const char *cmd, json_t *kw, hgob
     gobj_save_persistent_attrs(gobj, json_pack("[s,s]", "username", "password"));
 
     /*
-     *  The SMTP child reads its credentials at each AUTH, so a session that
-     *  is already running takes them at its next login; one that could not
-     *  start without them starts now, and is given the queue: it connects
-     *  only for a message it holds, so no EV_ON_OPEN comes to send it. Up
-     *  to 7.25.21 the queue waited for the next email queued.
+     *  The SMTP child reads its credentials at each AUTH: a session that is
+     *  already running takes them at its next login.
      */
     gobj_write_str_attr(priv->smtp, "username", username);
     gobj_write_str_attr(priv->smtp, "password", password);
-    if(gobj_is_playing(gobj)) {
-        if(start_smtp(gobj) == 0 && gobj_in_this_state(gobj, ST_IDLE)) {
-            tira_dela_cola(gobj);
-        }
-    }
+
+    use_account(gobj, url_waits, note, sizeof(note));
 
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: email username set: %s%s",
-            gobj_yuno_role_plus_name(), username,
-            url_waits? ". The new url is taken when the SMTP side starts again (pause and play the yuno)" : ""
-        ),
+        json_sprintf("%s: email username set: %s%s", gobj_yuno_role_plus_name(), username, note),
         0,
         0,
         kw  // owned
@@ -530,6 +529,8 @@ PRIVATE json_t *cmd_set_email_user(hgobj gobj, const char *cmd, json_t *kw, hgob
  ***************************************************************************/
 PRIVATE json_t *cmd_set_url_and_from(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
+    char note[2*NAME_MAX];
+
     /*--------------------------*
      *      Get parameters
      *--------------------------*/
@@ -556,13 +557,12 @@ PRIVATE json_t *cmd_set_url_and_from(hgobj gobj, const char *cmd, json_t *kw, hg
         gobj_save_persistent_attrs(gobj, json_string("from"));
     }
 
+    use_account(gobj, url_waits, note, sizeof(note));
+
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: URL/from set: %s/%s%s",
-            gobj_yuno_role_plus_name(), url, from,
-            url_waits? ". The new url is taken when the SMTP side starts again (pause and play the yuno)" : ""
-        ),
+        json_sprintf("%s: URL/from set: %s/%s%s", gobj_yuno_role_plus_name(), url, from, note),
         0,
         0,
         kw  // owned
@@ -909,10 +909,65 @@ PRIVATE json_t *cmd_enable_alarm_emails(hgobj gobj, const char *cmd, json_t *kw,
 
 
 /***************************************************************************
- *  Start the SMTP child, but only with a username and a password. A blank
- *  password is how a batch config is deployed: the password is set later
- *  with set-email-user. Starting without it would skip the AUTH, and the
- *  server would refuse every message into the dead-letter queue.
+ *  Tell the yuno a fault of this service (`why`), or that it is over (NULL:
+ *  EV_YUNO_HEALTH). On the transitions only: nothing is sent while there was
+ *  no fault.
+ ***************************************************************************/
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(why) {
+        priv->fault_said = TRUE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
+            "health", "degraded",
+            "why", why,
+            "detail", detail
+        ), gobj);
+    } else if(priv->fault_said) {
+        priv->fault_said = FALSE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
+}
+
+/***************************************************************************
+ *  The attributes of the account of the SMTP server that are empty, by
+ *  their names ("url, from"). "" when the account is complete.
+ ***************************************************************************/
+PRIVATE const char *account_missing(hgobj gobj, char *bf, size_t bfsize)
+{
+    const char *names[] = {"url", "from", "username", "password", 0};
+
+    bf[0] = 0;
+    for(int i = 0; names[i]; i++) {
+        if(empty_string(gobj_read_str_attr(gobj, names[i]))) {
+            size_t len = strlen(bf);
+            snprintf(bf + len, bfsize - len, "%s%s", len? ", ":"", names[i]);
+        }
+    }
+    return bf;
+}
+
+/***************************************************************************
+ *  The yuno is degraded: it takes the emails and sends none
+ ***************************************************************************/
+PRIVATE void say_account_missing(hgobj gobj, const char *missing)
+{
+    char detail[2*NAME_MAX];
+    snprintf(detail, sizeof(detail),
+        "the emails are queued, NOT sent: the account of the SMTP server has no %s", missing);
+    say_health(gobj, "account_not_complete", detail);
+}
+
+/***************************************************************************
+ *  Start the SMTP child, but only with a complete account: a url, a from, a
+ *  username and a password. A batch config is deployed with no password, or
+ *  with nothing of the account: it is set later with set-email-user.
+ *  Starting without credentials would skip the AUTH, and the server would
+ *  refuse every message into the dead-letter queue.
+ *
+ *  Up to 7.42.3 `url` and `from` were SDF_REQUIRED: without them the service
+ *  did not start, it opened no port and no queue, and the yuno looked well.
  ***************************************************************************/
 PRIVATE int start_smtp(hgobj gobj)
 {
@@ -922,20 +977,58 @@ PRIVATE int start_smtp(hgobj gobj)
         return 0;
     }
 
-    if(empty_string(gobj_read_str_attr(gobj, "username")) ||
-            empty_string(gobj_read_str_attr(gobj, "password"))) {
+    char missing[NAME_MAX];
+    if(!empty_string(account_missing(gobj, missing, sizeof(missing)))) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_CONFIGURATION,
-            "msg",          "%s", "SMTP username or password is empty: emails are queued, NOT sent. Set them with the set-email-user command",
+            "msg",          "%s", "SMTP account not complete: emails are queued, NOT sent. Set it with the set-email-user command",
+            "missing",      "%s", missing,
             NULL
         );
+        say_account_missing(gobj, missing);
         return -1;
     }
 
     gobj_start(priv->smtp);
     priv->smtp_started = TRUE;
+    say_health(gobj, NULL, NULL);
     return 0;
+}
+
+/***************************************************************************
+ *  The account was written by a command. An SMTP side that waited for it
+ *  starts now, and is given the queue: it connects only for a message it
+ *  holds, so no EV_ON_OPEN comes to send it. Up to 7.25.21 the queue waited
+ *  for the next email queued.
+ *
+ *  In `note`, what the answer of the command has to say: the emails do not
+ *  go yet, and why. "" when there is nothing to say.
+ ***************************************************************************/
+PRIVATE void use_account(hgobj gobj, BOOL url_waits, char *note, size_t notesize)
+{
+    char missing[NAME_MAX];
+    account_missing(gobj, missing, sizeof(missing));
+
+    note[0] = 0;
+    if(!empty_string(missing)) {
+        snprintf(note, notesize, ". The emails are NOT sent yet, the account has no %s", missing);
+        if(gobj_is_playing(gobj)) {
+            say_account_missing(gobj, missing);
+        }
+        return;
+    }
+    if(!gobj_is_playing(gobj)) {
+        snprintf(note, notesize, ". The yuno does not play: the account is used at its next play");
+        return;
+    }
+    if(url_waits) {
+        snprintf(note, notesize,
+            ". The new url is taken when the SMTP side starts again (pause and play the yuno)");
+    }
+    if(start_smtp(gobj) == 0 && gobj_in_this_state(gobj, ST_IDLE)) {
+        tira_dela_cola(gobj);
+    }
 }
 
 /***************************************************************************
@@ -1237,7 +1330,7 @@ PRIVATE int send_head_of_queue(hgobj gobj)
     }
 
     if(!priv->smtp_started) {
-        // Error already logged by start_smtp(): no credentials, the queue waits
+        // Error already logged by start_smtp(): the account is not complete, the queue waits
         return 0;
     }
 

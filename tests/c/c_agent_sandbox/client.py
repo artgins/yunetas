@@ -98,6 +98,7 @@
 #      --after-restart (run_test.sh restarts the agent on the same store)
 #      agent-read grants the commands of the binary again, and the range
 #      was kept on disk. Up to 7.34.45 neither one came back.
+#  20-21. See the comment of each one in main().
 #
 #   kill-yuno answers when the yuno left the agent, and its watcher ends
 #   right after: until then a run-yuno is refused ("alive but not
@@ -1048,8 +1049,7 @@ async def main():
     #       service of a yuno of that realm takes the first port of its range;
     #       update-realm range_ports=[] clears it. list-listening-ports all=1
     #       gives the 1991 of the agent, which no yuno holds. (No yuno of the
-    #       sandbox listens: the logcenter does not play, and the emailsender
-    #       does not start without its SMTP fields.)
+    #       sandbox listens: none plays.)
     r = await ask(ws, "create-realm", {"id": "x.prod.test", "realm_owner": "t", "realm_role": "prod",
         "realm_name": "x", "realm_env": "test", "range_ports": [[12201, 12200]]})
     check("18. create-realm with a range whose first port is above its last: refused: %s" % r.get("comment"),
@@ -1135,6 +1135,9 @@ async def main():
             {"command": "kill-yuno", "can_execute": True, "known": True},
             {"command": "nosuch-command", "can_execute": False, "known": False}]})
 
+    #   21. delete-realm removes the directory of the realm (7.42.4+)
+    await delete_realm_and_directory(ws)
+
     #   19. What a role of a leaf grants follows the binary (7.34.46+). The
     #       seeds create a role that is missing and never rewrite one that
     #       is present, so the stored agent-read is cut down here to `help`
@@ -1154,6 +1157,69 @@ async def main():
         r.get("result") == 0)
 
     await ws.close()
+
+
+async def delete_realm_and_directory(ws):
+    """delete-realm removes /yuneta/realms/<owner>/<realm>, with what the
+    yunos deleted before left there, and says it. A link in it is removed as
+    a link. record_only=1 keeps the directory; a refused delete too, and so
+    does a realm whose owner is not a directory name. Up to 7.42.3 the
+    directory always stayed"""
+    async def realm(name, owner="t"):
+        r = await ask(ws, "create-realm", {"id": name + ".prod.test", "realm_owner": owner,
+            "realm_role": "prod", "realm_name": name, "realm_env": "test"})
+        check("21. create-realm %s.prod.test of the owner %s: %s" % (name, owner, r.get("comment")),
+            r.get("result") == 0)
+        return "/yuneta/realms/%s/%s.prod.test" % (owner, name)
+
+    async def exists(name):
+        r = await ask(ws, "list-realms", {"id": name + ".prod.test"})
+        return len(r.get("data") or []) == 1
+
+    def fill(path):
+        os.makedirs(path + "/logcenter^1/data")
+        with open(path + "/logcenter^1/data/attrs.json", "w") as f:
+            f.write("{}")
+
+    async def delete(what, name, result, said, **kw):
+        r = await ask(ws, "delete-realm", dict(kw, id=name + ".prod.test"))
+        comment = r.get("comment") or ""
+        check("21. %s: %s" % (what, comment), r.get("result") == result and comment.endswith(": " + said))
+
+    outside = "/yuneta/outside_the_realm"
+    os.mkdir(outside)
+    with open(outside + "/file", "w") as f:
+        f.write("x")
+
+    path = await realm("d")
+    fill(path)
+    os.symlink(outside, path + "/logcenter^1/link")
+    await delete("delete-realm, and its directory", "d", 0, '1 realms deleted, and the directory: ["%s"]' % path)
+    check("21. the realm and its directory are gone", not await exists("d") and not os.path.lexists(path))
+    check("21. the owner's directory and what a link named stay",
+        os.path.isdir("/yuneta/realms/t/w.prod.test") and os.path.exists(outside + "/file"))
+
+    path = await realm("d")
+    check("21. a realm created again starts with nothing", not os.path.lexists(path))
+    await delete("delete-realm with no directory", "d", 0, "1 realms deleted")
+
+    path = await realm("d")
+    fill(path)
+    await delete("delete-realm record_only=1", "d", 0,
+        '1 realms deleted, the record only (record_only=1), the directory stays: ["%s"]' % path, record_only=True)
+    check("21. record_only=1: the realm is gone and its directory stays",
+        not await exists("d") and os.path.exists(path + "/logcenter^1/data/attrs.json"))
+
+    path = await realm("u", "..")
+    fill(path)
+    await delete("delete-realm of the owner '..'", "u", -1, "1 realms deleted, 1 of them with a directory "
+        'the agent did not remove (see the log): remove it by hand: ["u.prod.test"]')
+    check("21. a directory out of /yuneta/realms is not removed", os.path.isdir("/yuneta/u.prod.test"))
+
+    r = await ask(ws, "delete-realm", {"id": "w.prod.test", "force": True})
+    check("21. delete-realm of a realm with yunos is refused, and its directory stays: %s" % r.get("comment"),
+        r.get("result") == -1 and "Cannot delete realm" in (r.get("comment") or "")
+        and os.path.isdir("/yuneta/realms/t/w.prod.test"))
 
 
 async def after_restart():

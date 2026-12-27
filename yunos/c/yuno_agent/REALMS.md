@@ -207,10 +207,20 @@ Handler at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.42.3/yunos/c/
   hook and bail if `json_array_size > 0`). The check is
   *existence*, not *running* — you must `delete-yuno` every yuno first.
 
-On success: removes the treedb row (`gobj_delete_node()`). The
-on-disk directory `/yuneta/realms/<owner>/<url>/`, if it ever was
-created, is **not** removed automatically — orphan directories survive
-realm deletion. Clean up by hand if it matters.
+On success, the command removes the treedb row (`gobj_delete_node()`) and then
+the directory `/yuneta/realms/<owner>/<url>/` (7.42.4+). The directory has what
+the deleted yunos of the realm left there: saved attributes, configurations and
+logs. **The delete cannot be undone.** `record_only=1` keeps the directory:
+
+```bash
+ycommand -c 'delete-realm id=stress.example.com'                 # the realm and its directory
+ycommand -c 'delete-realm id=stress.example.com record_only=1'   # the record only
+```
+
+The stores of the yunos (`/yuneta/store`) stay. A realm whose owner or names are
+not directory names (`..`, or with a `/`) keeps its directory, with a WARNING,
+and the answer is `-1`. The same when the agent cannot remove it. Up to 7.42.3
+the directory always stayed.
 
 ---
 
@@ -550,12 +560,16 @@ It iterates the `yunos` hook and bails if any rows exist. If you
 `delete-realm` still refuses. The error message tells you, but it can
 be confusing the first time.
 
-### 10.3 The on-disk realm directory is never cleaned up
+### 10.3 The on-disk realm directory can survive the realm
 
-Both at `delete-realm` and on a host migration, the directory under
-`/yuneta/realms/<owner>/<url>/` is left behind. If you reuse the same
-realm coordinates later, you inherit the old content. When you retire a
-realm, clean the directory by hand.
+`delete-realm` removes the directory `/yuneta/realms/<owner>/<url>/` from
+7.42.4. It survives a `delete-realm` of an older agent, one with
+`record_only=1`, and a host migration. If you use the same realm coordinates
+again, the new realm takes the old content. To see it, list the directory:
+
+```bash
+ycommand -c 'dir-realms'
+```
 
 ### 10.4 No default realm bootstrap
 
@@ -622,11 +636,8 @@ for y in $(ycommand -c "*list-yunos realm_id=$REALM_ID" | jq -r '.[].id'); do
     ycommand -c "delete-yuno  id=$y whole=1"
 done
 
-# now the realm is empty
+# now the realm is empty: delete it, with its directory
 ycommand -c "delete-realm id=$REALM_ID"
-
-# sweep the leftover directory by hand (the agent does not)
-sudo rm -rf "/yuneta/realms/acme/$REALM_ID"
 ```
 
 ### 11.3 Change the bind_ip of a realm

@@ -1,5 +1,33 @@
 # **Changelog**
 
+## v7.42.4 (2026-12-27)
+
+A yuno that does nothing does not say that it plays, `emailsender` takes the emails before it has its account, and `delete-realm`
+removes the directory of the realm.
+
+### Changed behavior of the agents
+
+- **`delete-realm` removes the directory of the realm, `/yuneta/realms/<owner>/<realm>`**, with what its deleted yunos left there: the
+  saved attributes, the configurations and the logs. **It cannot be undone.** The answer names the directory. `record_only=1` keeps it, as
+  before. The stores of the yunos (`/yuneta/store`) stay. When the agent cannot remove the directory, the realm is deleted and the
+  answer is `-1` with what to remove by hand. Before, the directory stayed, and a realm created again with the same names took its old
+  content. Update a staging node first.
+
+### Changed
+
+- **A yuno whose default service does not start or does not play is not playing.** `list-yunos` gives `yuno_playing` false, `check-yunos`
+  gives `not playing`, and the yuno is `degraded`, with the cause `default_service_not_playing`. A `play-yuno` tries again. Before,
+  `C_YUNO` did not look at the answer of its default service, and the agent said that the yuno played and was `ok`. This
+  can show a fault that was there and nobody saw. For example, `logcenter` does not start without its `from` and its `to`. In a
+  node with `alert_to`, the fault is in the email of the alerts too.
+- **`emailsender` plays with an account that is not complete.** With no `url`, `from`, `username` or `password`, it opens its port, queues
+  the emails and sends none. The yuno is `degraded`, with the cause `account_not_complete` and the names of the empty values. When
+  `set-email-user` or `set-url-from` completes the account, the queue is sent at once, with no pause and no play. Before, without `url` or
+  `from` the service did not start, and the emails of the other yunos were lost. Without `username` or `password` it queued them, but the
+  yuno was `ok`.
+- The ERROR of `emailsender` has another text: *"SMTP account not complete: emails are queued, NOT sent. Set it with the
+  set-email-user command"*, with the field `missing`. It was *"SMTP username or password is empty: …"*.
+
 ## v7.42.3 (2026-12-27)
 
 An account that deploys on a closed leaf can stop and start the yunos, and can ask what it can run before it starts.

@@ -122,6 +122,8 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_INTEGER, "timeout",          SDF_RD,             "1000",     "Timeout"),
 SDATA (DTP_INTEGER, "orders",           SDF_RD|SDF_STATS,   "0",        "Orders of tell-busy taken"),
+SDATA (DTP_STRING,  "needed_text",      SDF_WR|SDF_REQUIRED,"x",        "Empty: the service does not start"),
+SDATA (DTP_BOOLEAN, "refuse_play",      SDF_WR,             "0",        "The service does not play"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,          "more user data"),
 SDATA_END()
@@ -249,6 +251,15 @@ PRIVATE int mt_stop(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_play(hgobj gobj)
 {
+    if(gobj_read_bool_attr(gobj, "refuse_play")) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "refuse_play: the service does not play",
+            NULL
+        );
+        return -1;
+    }
     return 0;
 }
 
