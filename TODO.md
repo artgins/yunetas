@@ -45,6 +45,15 @@ Severity in parentheses where one was assigned.
       `logrotate` skips it if not. When: the next external library that goes up.
       A change of this script bumps its `VERSION`, and then every node that
       builds from source builds the libraries again.
+- **A big group of `C_TASK_MANAGER` writes too many records.** While tasks wait for
+  their group, `detail` names the task that they wait for and its state. Each time that
+  this task changes, `check_group()` (`c_task_manager.c`) saves and publishes every task that waits.
+  Measured 2026-12-27, tasks of one step that answer at once: 100 tasks one at a time write
+  10,600 records (7 MB), 273 write 76,000 (50 MB, 1.5 s), 600 write 364,000 (240 MB, 9 s).
+  `group_parallel` 10 changes little, and 0 has no such cost (1,900 records with 273). It
+  is not important with groups of 10 or 20 tasks. Fix: only the task that goes next names
+  the one that it waits for, and each of the others names the task before it in the queue, which
+  changes once. It changes what `detail` says, so first tell the applications that show it.
 - **A yuno that calls `system()` is deaf to its signals after 1408 calls.** `system()` blocks
   SIGCHLD, so each child that ends wakes up the io_uring read of the signalfd with nothing to
   read, and at the 128th the kernel ends that read with `EAGAIN` (measured 2026-12-26:

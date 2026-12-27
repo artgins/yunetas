@@ -152,6 +152,10 @@ A job has these keys:
 | `exec_timeout` | The time of the job in milliseconds. 0 is no limit. A question job has no limit always. |
 | `turn` | Optional. The name of a shared resource. The job runs only when no other job of the yuno holds that turn (§6). |
 | `after_group` | Optional. The job runs only when the other tasks of its group ended (§7). |
+| `group_parallel` | Optional, with `after_group`. How many tasks with the same number run at once (§19). |
+| `needs_group_done` | Optional, with `after_group`. The job does not run after a failure in its group (§18). |
+| `stop_at_failures` | Optional, with `after_group`. The same, at that number of failures (§19). |
+| `needs_previous_done` | Optional, with `after_group`. The same, after a failure of a lower number (§19). |
 | `question` | Optional. The job is a question to a person (§8). It has no `action`. |
 | other keys | The job's own data. |
 
@@ -321,7 +325,9 @@ The manager puts a job of its own before such a job, with no time limit and
 `"manager": true`, as for a turn. The job with `after_group` runs when every
 other task of its group ended, or waits in an `after_group` job too. Among the
 tasks that wait so, the first to arrive runs. The next one waits until the
-task of the first one ends, because that task does not wait any more.
+task of the first one ends, because that task does not wait any more. A number
+in `after_group` gives the order (§18), and `group_parallel` lets several run
+at once (§19).
 
 While the job waits, `state` is `waiting_group`, `why` is `group`, and
 `detail` names the task that it waits for and the state of that task
@@ -630,3 +636,34 @@ tasks of a later round must run at the same time.
 already stays as it is. Up to 7.34.57 the task went into the queue again, so it
 got a second turn later, or it ran at the same time as the next task of its
 group.
+
+## 19. Batches in the group
+
+The deploy center asked for them on 2026-12-27. It updates many nodes, several at
+once, and stops at a number of failures that a person chooses: from the first
+failure to never. A job without the new keys does what it did before.
+
+- `group_parallel`, together with `after_group`: how many tasks with the same
+  number run at once. Without it, 1. With 0, there is no limit. The number of
+  the batch is `after_group`, so a second kind of wait is not necessary, and two
+  tasks cannot wait for each other (the reason of the refusal in §18).
+- `stop_at_failures`: the number of failures of the group that stops a task that
+  waits. `needs_group_done` is the same as 1, and stays. A job cannot have the
+  two. It is a new key because `needs_group_done` already takes a number, as
+  true.
+- `needs_previous_done`: a failure of a task with a lower number, or with no
+  `after_group`, stops the task. It is for the batch that goes first as a proof,
+  when the limit of failures of the next batch is higher than 1.
+- The keys that count are those of the task that wants to start.
+- A task that runs takes a place until it ends, also while it waits for a turn or
+  for a person. A question that gives its place back lets more tasks than the
+  limit run at once after the answers.
+- A stop does not touch the tasks that run: a node in the middle of an update is
+  worse than a node that ends it.
+- A task that ended `group-failed` is not one more failure. It counted before, and
+  it changed nothing, because one failure was enough.
+- The manager keeps no counter of the tasks that run. It reads them from the
+  records: the number of a task is that of the last wait for the group that it
+  came to. So the resume needs nothing more. The wait job of the record has
+  `parallel`, `stop_at_failures` and `needs_previous_done`. The records of an
+  older version do not have them, and the manager reads them with their defaults.

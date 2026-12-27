@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **`C_TASK_MANAGER`: batches in a group of tasks**, with three keys of the job, together with `after_group`. `group_parallel` is how many
+  tasks with the same number run at once: 1 without it, as before, and 0 is no limit. `stop_at_failures` is the number of failures that
+  stops the tasks that wait, and the ones that run go on. `needs_previous_done` stops them when a task with a lower number failed: a
+  first batch is then the proof of the next one. `needs_group_done` stays as it was. A group without the new keys does what it did.
+
 ### JavaScript
 
 - **gobj-ui 7.42.1**: a navigation can say where the "←" of the page that it opens goes (`back` of `yui_shell_navigate()`), and

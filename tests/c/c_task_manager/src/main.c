@@ -143,7 +143,8 @@ static int register_yuno_and_more(void)
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
         json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
-                  " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
+                  " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
+                  " {s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
             "msg", "Creating __timeranger2__.json",     // the store of the tasks, new
@@ -162,6 +163,12 @@ static int register_yuno_and_more(void)
             "msg", "case I ok",
             "msg", "case J ok",
             "msg", "case K ok",
+            "msg", "case L ok",
+            "msg", "case M ok",
+            "msg", "case N ok",
+            "msg", "case O ok",
+            "msg", "case P ok",
+            "msg", "case Q ok",
             "msg", "Exit to die",
             "msg", "Pausing yuno",
             "msg", "Yuno stopped, gobj end"
