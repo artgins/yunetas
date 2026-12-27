@@ -754,6 +754,8 @@ out of this file with the release that has it.
 - **A command of the agent that starts the copy of its own stores.** Today a person writes `copy_directory` and `copy_at` in
   `/yuneta/agent/yuneta_agent.json` and restarts the agent. In a sealed node nobody can write that file. Proposed: a
   command that sets the two attributes and saves them.
+  **Not needed for now (2026-12-27):** the deploy center said that it does not copy the stores of the agents. A lost node is
+  installed again and gets its realms from the deploy center. The copies of the deploy center and of the control centers stay.
 - **The way back of a copy with no SSH, and the client certificates of the nodes.** A sealed node
   has no SSH, so today nobody can bring a copy to it. And somebody makes the certificate of each
   node by hand. `kernel/c/timeranger2/DESIGN-store-copy.md` §7.11 has the two.
