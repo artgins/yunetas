@@ -450,7 +450,19 @@
 #       `./extrae.sh && ./configure-libs.sh` again: without libzstd.a no yuno
 #       links.
 
-VERSION="1.39"
+#   version 1.40
+#       the build works as the own user of a developer (a member of the group
+#       yuneta) on a machine that has the package installed, whose files are
+#       of the user yuneta. `make install` of nginx copied its stock files
+#       over those of the package, which only yuneta can write, and the
+#       script died in its last step ("cp: cannot create regular file
+#       '/yuneta/bin/nginx/conf/koi-win': Permission denied"), before
+#       VERSION_INSTALLED.txt. And what it installs is open to the group: some
+#       installers set the mode of their directories, and a second user of
+#       the group could not build over the first one. The libraries are the
+#       same as in 1.39.
+
+VERSION="1.40"
 
 
 source ./repos2clone.sh
@@ -799,8 +811,14 @@ checkout_pinned nginx "$TAG_NGINX" "$COMMIT_NGINX" || exit 1
     --with-file-aio \
     --with-pcre-jit
 make
-make install
+install_nginx
 cd ../..
+
+
+#------------------------------------------
+#   The group yuneta can build over it
+#------------------------------------------
+open_to_group "$YUNETA_INSTALL_PREFIX" /yuneta/bin/nginx /yuneta/bin/ncurses
 
 
 #------------------------------------------

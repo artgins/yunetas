@@ -93,7 +93,10 @@ cd ../..
 echo "===================== NGINX ======================="
 cd build/nginx
 
-make install
+install_nginx
 cd ../..
 
-
+#------------------------------------------
+#   The group yuneta can build over it
+#------------------------------------------
+open_to_group "$(cd ../../.. && pwd)/outputs_ext" /yuneta/bin/nginx /yuneta/bin/ncurses

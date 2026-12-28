@@ -23,7 +23,7 @@ Yunetas has two installation methods. Your task decides which method you use:
   [`yunetas menuconfig`](#configure-menuconfig).
 
 > ℹ️ The PyPI package `yunetas` (`pipx install yunetas`) is the CLI for
-> management and builds. Its current version is 1.8.1. It is not the C
+> management and builds. Its current version is 1.8.2. It is not the C
 > framework runtime, which is at 7.x. The `.deb` contains the two of them. A
 > build from source uses the CLI to drive the build.
 
@@ -271,7 +271,7 @@ resolves the archives with no message. The binary then corrupts its heap at run
 time. You get a SIGABRT inside `malloc` some seconds after the start. There is
 no framework error before it, and the stack shows unrelated code. This is the
 same fault that
-[`libc_guard.cmake`](https://github.com/artgins/yunetas/blob/7.44.0/tools/cmake/libc_guard.cmake)
+[`libc_guard.cmake`](https://github.com/artgins/yunetas/blob/7.44.1/tools/cmake/libc_guard.cmake)
 catches at configure time.
 
 You can install the package on such a node. But it must be a decision:
@@ -363,7 +363,9 @@ the node (see [The origin of the runtime of the node](#agent22-runtime-from)).
 (package-to-source)=
 ### Turn a package node into a source node
 
-Run these commands as `yuneta`, on a node that has the package installed:
+Run these commands on a node that has the package installed. Run all of them
+as the same user: `yuneta`, or your own user (see
+[Work with your own user](#own-user)).
 
 ```bash
 # 1. Put the sources of the installed version over the sparse SDK
@@ -391,7 +393,11 @@ Keep the package installed (see
 The steps of [Build from source](#build-from-source) start with
 `git clone`. On a package node that command fails, because the package already
 made the directory `/yuneta/development/yunetas` for its sparse SDK. Step 1
-puts the repository into that directory. `yunetas clone-sdk` runs `git init`,
+puts the repository into that directory. The package gives the directory to
+`yuneta`, and git refuses a directory of another user (*"detected dubious
+ownership"*). So with your own user, the command first adds the directory to
+`safe.directory` of your git configuration, and says so (CLI 1.8.2+).
+`yunetas clone-sdk` runs `git init`,
 adds the remote, runs `git fetch --tags`, then `git checkout -f` of the tag
 of the installed version, and updates the submodules. It reads the version in
 `outputs/include/yuneta_version.h`. A CLI older than 1.5.0 does not have the
@@ -424,9 +430,12 @@ After step 4 the node builds from source. The installer refuses a package over
 it, `dpkg -V yuneta-agent` lists the files that the build changed, and
 `agent22` refuses `install-package` there (the node builds from source).
 
-This recipe was tested on 2026-11-28 in a Debian 13 container: the package
-7.32.4 installed with `install.sh`, then steps 1 to 3. The container had no
-systemd, so step 4 was not part of the test.
+This recipe was tested on 2026-12-28 in a clean Debian 13 container: the
+package 7.44.0, then all the steps with the sources of 7.44.1. A user of the
+group `yuneta` did them, not `yuneta`, with no other command between the steps.
+The container has no systemd, so step 4 used a script in the place of
+`systemctl`. On the same day, `yunetas restart-agents` restarted the agents of
+`yuneta` for such a user on Ubuntu 26.10, with systemd.
 
 (source-to-package)=
 ### Turn a source node into a package node
@@ -581,7 +590,7 @@ sudo dnf -y install ./yuneta-agent-<version>-<release>.x86_64.rpm
 You can also build the package yourself, for a different architecture or with
 different options. First [build from source](#build-from-source). Then run
 `packages/deb/<ARCH>.sh` or `packages/rpm/<arch>.sh`. See
-[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.44.0/packages).
+[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.44.1/packages).
 
 The package installs the agent, the CLI tools and the bundled nginx under
 `/yuneta/`. It creates the `yuneta` system user. It applies the kernel tuning
@@ -593,7 +602,7 @@ and the build `.config` (`outputs/`, `outputs_ext/`, `tools/` and `.config`,
 with no sources). This base path is the SAME path as a full source checkout.
 Your projects thus compile against the published runtime with no source tree
 and with no difference of layout. The full inventory is in
-[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.44.0/packages).
+[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.44.1/packages).
 
 > 🔴 **The sparse SDK compiles only on the glibc that built the package.** The
 > `outputs/lib/*.a` files of the package are static archives. They reference
@@ -717,7 +726,7 @@ and with no difference of layout. The full inventory is in
 > ℹ️ **You can build the `.deb` yourself** and not use the published asset.
 > See `packages/README.md` for the four wrapper scripts, one for each
 > architecture
-> ([`AMD64.sh`](https://github.com/artgins/yunetas/blob/7.44.0/packages/deb/AMD64.sh), [`ARM32.sh`](https://github.com/artgins/yunetas/blob/7.44.0/packages/deb/ARM32.sh), [`ARMhf.sh`](https://github.com/artgins/yunetas/blob/7.44.0/packages/deb/ARMhf.sh), [`RISCV64.sh`](https://github.com/artgins/yunetas/blob/7.44.0/packages/deb/RISCV64.sh)). The SDK must be built
+> ([`AMD64.sh`](https://github.com/artgins/yunetas/blob/7.44.1/packages/deb/AMD64.sh), [`ARM32.sh`](https://github.com/artgins/yunetas/blob/7.44.1/packages/deb/ARM32.sh), [`ARMhf.sh`](https://github.com/artgins/yunetas/blob/7.44.1/packages/deb/ARMhf.sh), [`RISCV64.sh`](https://github.com/artgins/yunetas/blob/7.44.1/packages/deb/RISCV64.sh)). The SDK must be built
 > first (next section).
 >
 > On a machine that builds from source, [`yunetas package`](#cli-package)
@@ -1511,7 +1520,7 @@ On a node whose users connect from any address, the risk stays while the jail is
 on. If you do not accept that risk, turn the jail off there.
 
 The full detail is in
-[`packages/deb/README.md`](https://github.com/artgins/yunetas/blob/7.44.0/packages/deb/README.md).
+[`packages/deb/README.md`](https://github.com/artgins/yunetas/blob/7.44.1/packages/deb/README.md).
 
 ---
 
@@ -1532,7 +1541,7 @@ sudo chmod 2775 /yuneta
 ```
 
 Close the session. Then start a new session as the `yuneta` user for the other
-steps.
+steps, or [work with your own user](#own-user).
 
 The mode `2775` (`drwxrwsr-x`) makes `/yuneta` setgid and writable by the
 group `yuneta`. A file or a directory made below it takes the group `yuneta`,
@@ -1540,31 +1549,33 @@ and a new directory is setgid too. The packages set the same bits on each
 directory of `/yuneta` (7.34.6+). The log directory of the web server is the
 exception (7.34.7+). It is setgid, but not writable by the group.
 
-To work in `/yuneta` with your own user on a development machine, add that
-user to the group `yuneta`, then start a new session:
+(own-user)=
+#### Work with your own user
+
+On a development machine you can do every step with your own user, and not
+with `yuneta`. Add your user to the group `yuneta`:
 
 ```bash
-sudo usermod -aG yuneta <your-user>
+sudo usermod -aG yuneta "$USER"
+echo 'umask 002' >> ~/.profile
 ```
 
-Add `umask 002` to the `~/.profile` of your user and of `yuneta`. With the
-usual `022`, git and the editors make files and directories that the group
-cannot write. The yunos give each file and directory its mode, so the umask
-does not change them.
+Then close your session and start a new one. `id` must show the group
+`yuneta`.
 
-If you build with `umask 002`, remove the write access of the group from the
-log directory of nginx after the build of the external libraries. Do this on
-each node that has `/etc/logrotate.d/yuneta`. Otherwise, logrotate does not
-rotate the logs of nginx:
+With the usual umask `022`, git and the editors make files and directories
+that the group cannot write. The yunos give each file and directory its mode,
+so the umask does not change them.
 
-```bash
-chmod g-w /yuneta/bin/nginx/logs
-```
-
-The build of the external libraries (`configure-libs.sh`) installs nginx in
-`/yuneta/bin/nginx`. With `umask 002`, its `logs` directory is writable by the
-group. logrotate rotates these logs as root, and it skips a log whose
-directory a group other than root can write.
+It works with the package installed too, although the package gives the files
+of `/yuneta` to `yuneta` and its units run the agents as `yuneta` (SDK 7.44.1
+and CLI 1.8.2, or later). The build replaces the files that it installs, which
+is possible for a member of the group. The files that it makes are yours. Each
+other file keeps its owner, also the private key of the agent.
+[`yunetas restart-agents`](#cli-restart-agents) restarts the agents with
+`sudo`, and they run as `yuneta` again. Up to 7.44.0, the build stopped with
+*"Permission denied"* in nginx and with *"file INSTALL cannot set
+permissions"* in the skeletons and in the agent.
 
 Do not add a user to the group `yuneta` if that user cannot already be root.
 A member of the group can change files that root runs. The page
@@ -1808,7 +1819,7 @@ cd /yuneta/development/yunetas
 source yunetas-env.sh
 ```
 
-[`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.44.0/yunetas-env.sh) exports four variables. It also puts `/yuneta/bin` and
+[`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.44.1/yunetas-env.sh) exports four variables. It also puts `/yuneta/bin` and
 `$YUNETAS_BASE/scripts` at the start of `PATH`:
 
 | Variable              | Value                                       |
@@ -1827,7 +1838,7 @@ source yunetas-env.sh
 > Register them with `yunetas register-project` (below).
 
 > ⚠️ **Source the file again in each shell.** A new SSH session, a cron job
-> and CI must source [`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.44.0/yunetas-env.sh) again. Without it, [`ybatch`](#util-ybatch), [`ycommand`](#util-ycommand)
+> and CI must source [`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.44.1/yunetas-env.sh) again. Without it, [`ybatch`](#util-ybatch), [`ycommand`](#util-ycommand)
 > and [`yshutdown`](#util-yshutdown) are not on `PATH`. The deploy scripts then
 > fail with "command not found".
 
@@ -1891,7 +1902,7 @@ and `yunetas test` warn when the `.config` is not the one of the last
 ```
 ~~~~
 
-> ⚠️ **Save `.config`, or the build fails.** If you change the compiler, run [`./set_compiler.sh`](https://github.com/artgins/yunetas/blob/7.44.0/set_compiler.sh) again. It builds the external
+> ⚠️ **Save `.config`, or the build fails.** If you change the compiler, run [`./set_compiler.sh`](https://github.com/artgins/yunetas/blob/7.44.1/set_compiler.sh) again. It builds the external
 > libraries with the correct toolchain.
 
 **Every build has exploit mitigations.** `tools/cmake/project.cmake` compiles
@@ -1977,7 +1988,7 @@ EOF
 sudo sysctl --system
 ```
 
-Run the tests as the `yuneta` user (step 1), never as root: a yuno refuses to
+Run the tests as the `yuneta` user or as your own user (step 1), never as root: a yuno refuses to
 start for a user that is not `yuneta` and not in the `yuneta` group, and a run
 as root leaves `root`-owned state under `/yuneta` and `/tmp` that makes the
 next run as `yuneta` fail with *Permission denied*.

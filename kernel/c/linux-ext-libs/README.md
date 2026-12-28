@@ -341,6 +341,23 @@ Every binary that links timeranger2 links `libzstd.a`. A CMakeLists that uses
 must run `./extrae.sh && ./configure-libs.sh` again (`yunetas build` refuses
 until then).
 
+### The build of a developer with their own user (configure-libs.sh v1.40)
+
+- The libraries are the same as in v1.39 (2026-12-28).
+- `make install` of nginx copies its stock files (`koi-win`, `*.default`) over
+  the old ones. The package gives those to the user `yuneta`, so the script
+  stopped there for a developer of the group `yuneta`. `install_nginx`
+  (`repos2clone.sh`) removes first the ones that the user cannot write. It
+  never removes a file that a node can change, such as `nginx.conf`.
+- `open_to_group` (`repos2clone.sh`) gives the directories that the user made
+  in `outputs_ext/`, `/yuneta/bin/nginx` and `/yuneta/bin/ncurses` to the group
+  `yuneta`, setgid and writable by it. Some installers set another mode. The
+  directory of the logs of nginx is the exception: logrotate skips a log whose
+  directory the group can write.
+
+Every node that builds from source must run `./extrae.sh &&
+./configure-libs.sh` again (`yunetas build` refuses until then).
+
 > **Moving a library is two lines, and the second is not typed**: change its
 > `TAG_<LIB>` in `repos2clone.sh`, then run
 > `scripts/release_pins.sh --write libs`, which writes its `COMMIT_<LIB>`.

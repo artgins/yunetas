@@ -2329,7 +2329,7 @@ if [ ! -e /yuneta/agent/yuneta_agent.json ]; then
         install -o yuneta -g yuneta -m 0644 -T \
             /yuneta/agent/yuneta_agent.json.sample /yuneta/agent/yuneta_agent.json
     else
-        printf '{}\n' > /yuneta/agent/yuneta_agent.json
+        printf '{"environment": {"node_owner": "none"}}\n' > /yuneta/agent/yuneta_agent.json
         chown yuneta:yuneta /yuneta/agent/yuneta_agent.json
         chmod 0644 /yuneta/agent/yuneta_agent.json
     fi
@@ -2344,7 +2344,7 @@ if [ ! -e /yuneta/agent/yuneta_agent22.json ]; then
         install -o yuneta -g yuneta -m 0644 -T \
             /yuneta/agent/yuneta_agent22.json.sample /yuneta/agent/yuneta_agent22.json
     else
-        printf '{}\n' > /yuneta/agent/yuneta_agent22.json
+        printf '{"environment": {"node_owner": "none"}}\n' > /yuneta/agent/yuneta_agent22.json
         chown yuneta:yuneta /yuneta/agent/yuneta_agent22.json
         chmod 0644 /yuneta/agent/yuneta_agent22.json
     fi

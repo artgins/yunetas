@@ -110,6 +110,65 @@ checkout_pinned() {
 }
 
 #------------------------------------------
+#   install_nginx
+#------------------------------------------
+# `make install` of nginx, run in build/nginx.
+#   - The package gives its files to the user yuneta, and a developer builds
+#     with their own user, a member of that group: the directory takes a new
+#     file, but nginx copies its stock files OVER the old ones, which only
+#     yuneta can write. So those are removed first. They are the files that
+#     `make install` writes again each time: never nginx.conf, mime.types or
+#     another one that the node can have changed.
+#   - logrotate rotates the logs as root, and it skips a log whose directory
+#     a group other than root can write, as `umask 002` makes it.
+install_nginx() {
+    local conf="/yuneta/bin/nginx/conf"
+    local logs="/yuneta/bin/nginx/logs"
+    local file
+
+    for file in koi-win koi-utf win-utf \
+            {mime.types,fastcgi_params,fastcgi.conf,uwsgi_params,scgi_params,nginx.conf}.default; do
+        if [ -e "$conf/$file" ] && [ ! -w "$conf/$file" ]; then
+            rm -f "$conf/$file"
+        fi
+    done
+    make install
+    if [ -O "$logs" ]; then
+        chmod g-w "$logs"
+    fi
+}
+
+#------------------------------------------
+#   open_to_group
+#------------------------------------------
+# The rule of /yuneta, as the postinst of the packages applies it: every
+# directory is of the group yuneta, setgid, and writable by the group when
+# the group can enter it. The installers of some libraries give a mode of
+# their own (`install -m 755 -d` in liburing), so another user of the group
+# could not build over what this one built.
+#   - Only what this user owns: nobody else can change it.
+#   - No file changes its mode, and the logs of nginx stay closed to the
+#     group (see install_nginx).
+#   - A user that is not in the group yuneta (a build with no /yuneta of a
+#     node) has nothing to open.
+open_to_group() {
+    local me dir
+    me="$(id -u)"
+    if ! id -nG | tr ' ' '\n' | grep -qx yuneta; then
+        echo "[i] $(id -un) is not in the group yuneta: the libraries stay as they are."
+        return 0
+    fi
+    for dir in "$@"; do
+        if [ ! -d "$dir" ]; then
+            continue
+        fi
+        find "$dir" -user "$me" ! -group yuneta -exec chgrp -h yuneta {} +
+        find "$dir" -path /yuneta/bin/nginx/logs -prune \
+            -o -type d -user "$me" -perm -g=x -exec chmod g+ws {} +
+    done
+}
+
+#------------------------------------------
 #   git_with_retry
 #------------------------------------------
 # GitHub answers 401 to anonymous clones of public repos when one address

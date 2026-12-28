@@ -22,7 +22,8 @@
 #        with yunetas init first, no-directory, not-a-repository,
 #        pull-failed (a changed file: detail says it), build-failed (with
 #        the end of its output in log), no-yunos, pull-timeout, bad-name. It
-#        runs with a niceness of 10 and an oom_score_adj of 1000.
+#        runs with 10 more of niceness than the agent, and an oom_score_adj of
+#        1000.
 #   Phase "read":
 #     4. list-built-yunos gives the manifest of each copy: only regular
 #        files of outputs/yunos, with the size, the sha256 and the
@@ -296,6 +297,8 @@ PY
 
 PHASES="projects read again suite stop development"
 SRC=/yuneta/development/yunetas
+# What a job of agent22 has, whatever the priority this test was run with
+JOB_NICE=$(( $(nice) + 10 > 19 ? 19 : $(nice) + 10 ))
 JOB=/yuneta/agent/build-projects
 REGISTRY=/yuneta/.yuneta/projects.json
 wait_job() {    # directory of the job
@@ -565,7 +568,7 @@ data_has "$LAST" "p['bad name']['reason'] == 'bad-name'"
 grep -qx "init proj2" "$WORK/yunetas-projects.calls" || fail "proj2, with no yunos/build, had no yunetas init"
 grep -qx "init proj1" "$WORK/yunetas-projects.calls" && fail "proj1 has yunos/build, and yunetas init ran"
 grep -qx "build proj1 -j 3" "$WORK/yunetas-projects.calls" || fail "yunetas build did not run with -j 3 (build_jobs)"
-grep -q "^build nice 10 oom 1000 files [0-9]* base $SRC$" "$WORK/yunetas-projects.limits" ||
+grep -q "^build nice $JOB_NICE oom 1000 files [0-9]* base $SRC$" "$WORK/yunetas-projects.limits" ||
     fail "the build does not give way to the yunos: $(grep -m1 "^build" "$WORK/yunetas-projects.limits")"
 refused "build-projects jobs=3" package-node
 refused "list-built-yunos project=proj1" package-node
@@ -648,7 +651,7 @@ data_has "test-sdk-status test=test_four" "d['log'] == ['test_four waits']"
 data_has "test-sdk-status test=test_six" "d['log'] == []"
 refused "test-sdk-status test=group/test_one" unknown-test
 grep -qx "test -j 3" "$WORK/yunetas-suite.calls" || fail "yunetas test did not run with -j 3 (build_jobs)"
-grep -q "^test nice 10 oom 1000 files 1024 base $SRC$" "$WORK/yunetas-suite.limits" ||
+grep -q "^test nice $JOB_NICE oom 1000 files 1024 base $SRC$" "$WORK/yunetas-suite.limits" ||
     fail "the limits of yunetas test: $(head -1 "$WORK/yunetas-suite.limits")"
 grep -qx "test -j 3 --serial" "$WORK/yunetas-suite.calls" || fail "serial=1 did not run yunetas test --serial"
 data_has "test-sdk-status lines=16" "d['state'] == 'failed' and d['reason'] == 'build-failed' and d['build'] == 'failed' and d['total'] == 0 and d['failed_tests'] == [] and d['serial'] is True and 'Error 2' in d['detail']"

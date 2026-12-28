@@ -26,25 +26,10 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-- **A build from source leaves directories of `/yuneta` that the group cannot
-  write.** The rule of `/yuneta` is `g+ws` in each directory that the group can
-  enter, as the `postinst` of the `.deb` sets it. Nothing is writable by others.
-  The effect: a second user of the group `yuneta` cannot build or install over
-  the files of the first one. Seen 2026-12-24 on two nodes. There were two
-  causes. 7.37.0 corrected the first one, the umask of the job of
-  `build-package`. The fix of the second one is approved, and it waits for its
-  moment:
-    - **The installers of the libraries.** Some set the mode themselves, for
-      example `install -m 755 -d` in the `Makefile` of liburing. With umask 0002,
-      19 of the 45 directories of `outputs_ext` are still wrong, and 10 have a
-      group that is not `yuneta`. `/yuneta/bin/nginx` and `/yuneta/bin/ncurses`
-      have the same defect. Fix: at the end of
-      `kernel/c/linux-ext-libs/configure-libs.sh`, set the group and apply the
-      rule of the `postinst` to the three directories. Keep its exception:
-      `/yuneta/bin/nginx/logs` stays closed to the group (`g-w`), because
-      `logrotate` skips it if not. When: the next external library that goes up.
-      A change of this script bumps its `VERSION`, and then every node that
-      builds from source builds the libraries again.
+- **An agent that ends by itself leaves the usage text of `kill` in the journal.** `yshutdown` (or a `killall`) ends the agent, and systemd
+  then runs the two `ExecStop` of its unit with an empty `$MAINPID`: *"kill: Usage: ..."* and *"pkill: not a number: -x"*. Nothing is wrong,
+  but the 15 lines look like an error. Fix: the two commands do nothing when `$MAINPID` is empty, in both units
+  (`packages/templates/yuneta_agent*.service`). Seen 2026-12-28.
 - **A yuno that calls `system()` is deaf to its signals after 1408 calls.** `system()` blocks
   SIGCHLD, so each child that ends wakes up the io_uring read of the signalfd with nothing to
   read, and at the 128th the kernel ends that read with `EAGAIN` (measured 2026-12-26:

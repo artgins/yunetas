@@ -33,6 +33,7 @@ if(NOT EXISTS "${_yunetas_project_cmake}")
 endif()
 
 include("${_yunetas_project_cmake}")
+include("${YUNETAS_BASE}/tools/cmake/install_shared_tree.cmake")
 
 #----------------------------------------#
 #   Static binaries
@@ -129,15 +130,8 @@ target_link_libraries(${PROJECT_NAME}
 #   web server, of the wrong kind on a node serving with openresty, racing the
 #   yuneta-webserver unit for ports 80 and 443; up to 7.30.15 it drove no
 #   systemd unit and ran neither yuneta-node-uuid nor yuneta-agent-cert.
-install(DIRECTORY service
-    USE_SOURCE_PERMISSIONS
-    DESTINATION "/yuneta/agent"
-)
-
-install(DIRECTORY certs
-    USE_SOURCE_PERMISSIONS
-    DESTINATION "/yuneta/agent"
-)
+install_shared_tree(service "/yuneta/agent/service")
+install_shared_tree(certs "/yuneta/agent/certs")
 
 #   The agent's own pair (yuneta_agent.{crt,key}) is not in certs/: it is
 #   made on the node, by the user that builds (yuneta-agent-cert drops to

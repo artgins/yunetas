@@ -33,6 +33,7 @@ if(NOT EXISTS "${_yunetas_project_cmake}")
 endif()
 
 include("${_yunetas_project_cmake}")
+include("${YUNETAS_BASE}/tools/cmake/install_shared_tree.cmake")
 
 #----------------------------------------#
 #   Static binaries
@@ -107,11 +108,7 @@ install(CODE "
     endforeach()
 ")
 
-install(
-    DIRECTORY skeletons/
-    USE_SOURCE_PERMISSIONS
-    DESTINATION "/yuneta/bin/skeletons"
-)
+install_shared_tree(skeletons "/yuneta/bin/skeletons")
 
 # compile in Release mode :
 #

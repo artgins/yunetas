@@ -117,9 +117,23 @@ defaults to `yunetacontrol.com:1988` (1994 up to 7.30.3), and the link trusts
 only `/yuneta/agent/certs/controlcenter.crt`. With an empty/`none` owner the
 agent does not dial out.
 
-A node points its agent at another control center from its json file
-(`/yuneta/agent/yuneta_agent.json`, 7.30.5+), with the same key the agent's
-`main.c` uses for the default:
+The package installs `/yuneta/agent/yuneta_agent.json` with the owner and
+nothing else (7.44.1+), so a new node connects to no control center:
+
+```json
+{
+    "environment": {
+        "node_owner": "none"
+    }
+}
+```
+
+To connect the node, write your owner there, in this file and in
+`yuneta_agent22.json`, and restart the two agents. An install with
+`YUNETA_OWNER=mycompany` writes it for you.
+
+A node points its agent at another control center from the same file
+(7.30.5+), with the same key the agent's `main.c` uses for the default:
 
 ```json
 "global": {
@@ -220,25 +234,14 @@ commands go on running, without their records.
   one more line when the file is open again.
 
 To run the agent with no audit, set `agent.use_audit_command_file` to
-`false` **inside the `global` that `/yuneta/agent/yuneta_agent.json` already
-has**, next to the keys there, and restart the agent. Do not add a second
+`false` in the `global` of `/yuneta/agent/yuneta_agent.json`, and restart the
+agent. If the file has a `global`, write the key inside it. Do not add a second
 `global`: a JSON object keeps only one of two keys with the same name, so the
-other keys (`agent.agent_environment`, and the log of the agent with it) are
-lost. With the keys of the packaged file:
+other keys are lost. With the packaged file:
 
 ```json
 {
     "global": {
-        "agent.agent_environment": {
-            "daemon_log_handlers": {
-                "to_file": {
-                    "filename_mask": "W.log"
-                }
-            }
-        },
-        "controlcenter.jwt": "",
-        "authz.master": true,
-        "authz.authz_service": "agent",
         "agent.use_audit_command_file": false
     },
 
@@ -247,8 +250,6 @@ lost. With the keys of the packaged file:
     }
 }
 ```
-
-(The rest of the file, such as `__json_config_variables__`, stays as it is.)
 
 - A read-only command (`list-*`, `view-*`, `stats`, `nodes`, `help`, …) is
   recorded with the command, the date and the user only. A command with a

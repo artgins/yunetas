@@ -19,7 +19,7 @@ yunetas version                 # print the installed CLI version
 > framework runtime. The runtime is the `.deb`, the `.rpm`, or a source build. The
 > CLI drives that build and talks to the local agent. The two version
 > independently. Source for the CLI lives in
-> [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.44.0/utils/python/tui_yunetas)
+> [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.44.1/utils/python/tui_yunetas)
 > (a git submodule). For development you can install it editable instead of
 > from PyPI.
 
@@ -65,6 +65,11 @@ submodules. `outputs/`, `outputs_ext/` and `.config` stay. When the fetch or the
 checkout fails, the command removes the `.git` that it made, so it can run
 again. When only the update of the submodules fails, the tree stays checked
 out: run `git submodule update --init --recursive` again in the SDK.
+
+The package gives that directory to the user `yuneta`, and git refuses a
+directory of another user (*"detected dubious ownership"*). When you run the
+command with your own user, it first adds the directory to `safe.directory` of
+your git configuration (`git config --global`), and says so (CLI 1.8.2+).
 
 After the checkout, `clone-sdk` lists the files of the package that the tag
 does not have or that differ from it (`git status --short`). When the tag is
@@ -498,9 +503,16 @@ machine) is restarted with `--stop` and its own command line again: a
 `systemctl restart` there starts a second agent, which exits "already
 running" and leaves the old one. An agent that does not run is started with
 `sudo -n systemctl start <unit>`. On a node with no unit, it is started with
-`--start` and `/yuneta/agent/<agent>.json`. Run the command as the user that
-owns the agents. A start with `--start` is refused to root, because the agent
-runs as the user that starts it.
+`--start` and `/yuneta/agent/<agent>.json`.
+
+Run the command as the user of the agents, or as your own user when both
+agents run in their systemd units (CLI 1.8.2+). A developer builds with their
+own user, and the units of the package run the agents as `yuneta`. The command
+then uses `sudo`, which asks for your password on a terminal, to read which
+binary each agent runs, to keep a copy of it and to restart the unit. The
+agents run as `yuneta` again. An agent that runs outside its unit is restarted
+only by its own user, because it runs as the user that starts it. For the same
+reason, a start with `--start` is refused to root.
 
 An agent restarted or started outside its unit does not inherit the
 credentials of the operator (`YUNETA_OAUTH_PASSW`,

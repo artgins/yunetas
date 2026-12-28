@@ -2,7 +2,7 @@
 
 Operator tool of the [`yunetas` CLI](../yunetas-cli.md) (module
 `yunetas.agent_tools.set_start_priorities`,
-[source](https://github.com/artgins/tui_yunetas.py/blob/1.8.1/yunetas/agent_tools/set_start_priorities.py)).
+[source](https://github.com/artgins/tui_yunetas.py/blob/1.8.2/yunetas/agent_tools/set_start_priorities.py)).
 
 Assigns each managed yuno's **`start_priority`** — the agent's per-yuno
 launch-order band `0..9` — by role, in one shot.
@@ -83,4 +83,4 @@ The exit code is `1` when a write failed.
 - [`sync-binaries`](sync_binaries.md) / [`sync-configs`](sync_configs.md) —
   the sibling agent helpers (their `--restart` honours `start_priority` too).
 - [Tools](../tools.md) — overview of `tools/` (build infrastructure + agent scripts).
-- [`tools/README.md`](https://github.com/artgins/yunetas/blob/7.44.0/tools/README.md).
+- [`tools/README.md`](https://github.com/artgins/yunetas/blob/7.44.1/tools/README.md).

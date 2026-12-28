@@ -1,6 +1,9 @@
 # **Changelog**
 
-## Unreleased
+## v7.44.1 (2026-12-28)
+
+You can build the SDK with your own user on a machine that has the package installed, and the web server of the package starts on Ubuntu 26.10.
+No `.c` file of the SDK changes, so a yuno of 7.44.0 does not need a rebuild. Use it with the CLI 1.8.2.
 
 ### Fixed
 
@@ -12,10 +15,29 @@
 - **The install says that the web server cannot run, and why.** Before, an install on Ubuntu 26.10 ended without a word. On Debian 12 and
   Ubuntu 24.04 the web server of the `.deb` does not start, because their OpenSSL is 3.0 and it needs 3.2. The agents run there. The table of
   the distros is in [The web server of the package](https://doc.yuneta.io/installation#package-web-server).
+- **The SDK builds with your own user on a machine that has the package installed.** The package gives the files of `/yuneta` to `yuneta`,
+  and a developer works there as a member of its group. Four steps of the recipe
+  [Turn a package node into a source node](https://doc.yuneta.io/installation#package-to-source) failed for that user:
+    - `yunetas clone-sdk` stopped with *"detected dubious ownership"*. The CLI 1.8.2 adds the directory to `safe.directory` of your git.
+    - `configure-libs.sh` stopped in its last step, the install of nginx (*"cp: cannot create regular file ... Permission denied"*).
+    - `yunetas build` stopped in the install of the skeletons and of the agent (*"file INSTALL cannot set permissions ... Operation not
+      permitted"*).
+    - `yunetas restart-agents` refused the agents of `yuneta`. The CLI 1.8.2 restarts their units with `sudo`.
+- **What `configure-libs.sh` installs is open to the group `yuneta`.** Some libraries set the mode of their directories, and a second user of
+  the group failed to build over the first one. The script now applies the rule of the packages to `outputs_ext`, `/yuneta/bin/nginx` and
+  `/yuneta/bin/ncurses`. It also closes the directory of the logs of nginx to the group, so logrotate rotates them. With `umask 002` you had
+  to do that by hand.
 - The test `packages/tests/test-yuneta-agent-cert.sh` knows the three programs of fail2ban that 7.43.0 added. It failed since then.
+- The test `test_c_agent22_source_node` passes also when the suite runs with a low priority (`nice yunetas test`).
 
 ### Changed
 
+- **The package installs the json files of the two agents with the owner of the node and nothing else** (`"node_owner": "none"`). They named
+  `yunetacontrol.com` and `yunetacontrol.ovh`. An agent with no owner never connected there, but the file did not say so. The other keys had
+  the values that the agents have compiled, with one exception: the log files of the yunos. On a new node they have now the name that each
+  yuno gives (`<role>-W.log`), and not `W.log`. An upgrade does not change the files of a node.
+- **The external libraries are at version 1.40 of `configure-libs.sh`.** The libraries are the same as in 1.39. On a node that builds from
+  source, `yunetas build` refuses until you run `./extrae.sh && ./configure-libs.sh` in `kernel/c/linux-ext-libs`.
 - **A web server that cannot start does not try every 2 seconds for ever.** In the `.deb`, the wait before each new start grows from 2 seconds
   to 1 minute, in ten starts, and there is no limit of starts. It needs systemd 254 or later, so the `.rpm` (EL9) does not change. After you
   repair the cause, `sudo systemctl restart yuneta-webserver` does not wait.

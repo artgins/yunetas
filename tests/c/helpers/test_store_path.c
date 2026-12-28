@@ -204,7 +204,8 @@ PRIVATE void test_open_by(void)
      *  The store is a link to another place
      */
     char link[PATH_MAX], linked[PATH_MAX];
-    snprintf(link, sizeof(link), "%s-link", store);
+    int len = snprintf(link, sizeof(link), "%s-link", store);
+    check(len > 0 && len < (int)sizeof(link), "the path of the link fits");
     unlink(link);
     check(symlink(store, link) == 0, "a link to the store");
     build_path(linked, sizeof(linked), link, "db/owner/realm1/tracks", NULL);
