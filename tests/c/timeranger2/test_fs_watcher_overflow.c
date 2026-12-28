@@ -181,6 +181,7 @@ int __wrap_inotify_add_watch(int fd, const char *pathname, uint32_t mask)
 #define OWNER_US    100         // what the owner spends on each directory of the pass
 #define PROBE_MS    50
 #define MAX_DEAF_MS 1000
+#define MAX_WAIT_MS 10000       // for an overflow or its pass: by time, 200000 empty turns of the loop last 1 ms
 #define SMALL_DIRS          4096    // the tree the big pass is held against
 #define MAX_OWN_GROWTH      6       // the watcher's cost per directory on the big tree: at most six times the small one's
 #define MAX_OWN_SLACK_US    20      // ... plus this, for the noise of a short pass
@@ -441,7 +442,8 @@ PRIVATE int do_test_stop_on_overflow(void)
             break;
         }
     }
-    for(int i = 0; i < 200000 && stop_overflows == 0; i++) {
+    uint64_t t_overflow = start_msectimer(MAX_WAIT_MS);
+    while(stop_overflows == 0 && !test_msectimer(t_overflow)) {
         yev_loop_run_once(yev_loop);
     }
     gobj_set_global_trace2(TRACE_URING, FALSE);
@@ -1218,7 +1220,8 @@ PRIVATE int do_test_renamed_in_overflow(void)
         printf("%sERROR%s --> cannot rename %s: %s\n", On_Red BWhite, Color_Off, dir_m, strerror(errno));
         result += -1;
     }
-    for(int i = 0; i < 200000 && (root_overflows == 0 || fs_event->rescan_dirs); i++) {
+    uint64_t t_pass = start_msectimer(MAX_WAIT_MS);
+    while((root_overflows == 0 || fs_event->rescan_dirs) && !test_msectimer(t_pass)) {
         yev_loop_run_once(yev_loop);
     }
     for(int i = 0; i < 10; i++) {
@@ -1313,7 +1316,8 @@ PRIVATE int do_test_root_reborn(BOOL recursive)
             On_Red BWhite, Color_Off, root3, strerror(errno));
         result += -1;
     }
-    for(int i = 0; i < 200000 && (root_overflows == 0 || fs_event->rescan_dirs); i++) {
+    uint64_t t_pass = start_msectimer(MAX_WAIT_MS);
+    while((root_overflows == 0 || fs_event->rescan_dirs) && !test_msectimer(t_pass)) {
         yev_loop_run_once(yev_loop);
     }
     if(fs_event->rescan_dirs) {

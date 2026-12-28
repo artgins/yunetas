@@ -1,5 +1,12 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- The test `test_fs_watcher_overflow` waits for the pass after an overflow by time, not by turns of the loop. On a fast processor its 200000
+  turns ended in about a millisecond, before the timer of the pass, and the test failed.
+
 ## v7.44.1 (2026-12-28)
 
 You can build the SDK with your own user on a machine that has the package installed, and the web server of the package starts on Ubuntu 26.10.
