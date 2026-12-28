@@ -341,6 +341,19 @@ is not ok is printed with its verdict, and the exit code is 1:
 yunetas upgrade-yunos -y --check-after 30
 ```
 
+From SDK 7.44.0 the agent also knows how a yuno ended. A yuno that is
+`not running` or `restarted` has a second line, with its end and its last
+ERROR (CLI 1.8.1):
+
+```text
+   7 gate^one (example.com): not running, release - (expected 1.2.0-7.44.0), restarts 0
+      exited with code 0. Its last error: TLS server without its TLS context: exiting
+```
+
+The errors before it are in `end_errors` of `check-yunos`
+([Why a yuno does not run](#yuneta-agent-yuno-end)). A yuno built with an older
+SDK has no second line.
+
 An agent of SDK 7.38.0 also says whether its restart goes on. The CLI (1.7.9)
 waits for its end, 15 minutes at most, and then counts the `N` seconds.
 

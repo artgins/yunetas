@@ -9,6 +9,7 @@
   its TLS context: exiting"*, and the ERROR before it names the certificate that is not in the node. `launched_at` says when the agent
   launched the yuno. Before, the answer was only `not running`, and the cause was in the logcenter. The verdicts do not change. The agent
   and the yuno must have this SDK: an older yuno has no `end`. See [`yuneta_agent.md`](docs/doc.yuneta.io/yunos/yuneta_agent.md).
+  `yunetas upgrade-yunos --check-after N` (CLI 1.8.1) prints it for a yuno that is not running or was launched again.
 - **The watcher of a yuno writes how the yuno ended**, in the file `environment.end_file` of its configuration. The agent sets it for
   the yunos that it launches. For the C API: `daemon_set_end_file()` and `daemon_mark_stop_asked()`.
 

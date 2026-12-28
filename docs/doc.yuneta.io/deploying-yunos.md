@@ -360,7 +360,8 @@ ended and its last error (7.44.0+), for example a certificate that is not in the
 node: see [Why a yuno does not run](#yuneta-agent-yuno-end). See also
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
 `yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
-check, and exits with 1 when a yuno is not ok. From CLI 1.7.9 it counts its
+check, and exits with 1 when a yuno is not ok. From CLI 1.8.1 it prints how that
+yuno ended. From CLI 1.7.9 it counts its
 30 seconds from the end of the restart, which an agent of 7.38.0 says. From CLI 1.7.8 it exits with 1
 also when it cannot make the check.
 
