@@ -96,12 +96,15 @@ A job is `done` also when a project failed. Read `state` of each project:
 | `commit_before`, `commit_after` | Commits of HEAD, whole. The same one if nothing came |
 | `commits` | How many commits came, or `null` if it is not known |
 | `yunos` | How many yunos the copy has, 0 until it is made |
-| `reason` | Empty, `no-directory`, `not-a-repository`, `bad-name`, `pull-failed`, `pull-timeout`, `init-failed`, `build-failed`, `no-yunos`, `copy-failed` |
+| `reason` | Empty, `no-directory`, `not-a-repository`, `bad-name`, `pull-failed`, `pull-timeout`, `init-failed`, `build-failed`, `no-yunos`, `copy-failed`, `stopped` |
 | `detail` | The text of it, for a person |
 | `log` | Of a project that failed: the last 40 lines of the command that failed. Empty list if not |
 
 `pull-failed` covers a tree with changes, a detached HEAD, a branch with no upstream and a failure of
 the network: `detail` says which one. `check-projects` tells them apart before.
+
+A project that was running when the job got a signal is `failed`, `stopped`. The ones after it stay `waiting`. When the job dies with
+no signal that it can take (`job-lost`: a reboot, a `kill -9`), its project stays `running`: read `state` of the job first.
 
 No project declares the SDK that it needs. With an SDK that is too old, the project fails with
 `build-failed`, and `log` has the error of the compiler.
@@ -147,7 +150,7 @@ list is empty. It gives a list with the `manifest.json` of each project:
 ```
 
 - `role` is the name of the file. `print_role` is all that `<yuno> --print-role` writes, with no change: the
-  example has only a part of its fields. It does not have the name of the project.
+  example has only a part of its fields. It is `null` for a file that does not answer with a json. It does not have the name of the project.
 - `commit` and `dirty` are of the tree of the project when its build ended. `print_role.build` has the ones
   that the link wrote in that yuno. They can be older, because `make` does not link again a yuno with no
   change. For the same reason a yuno linked with changes not committed says `project_dirty: true` also after
@@ -224,6 +227,9 @@ nothing changes. That is the case of a tree where a person did a `git pull` afte
 | `log` | The last `lines` lines of the log of the job. With `test`, the last lines of the output of that test |
 
 `test` is a name of `failed_tests`. Another name is refused with `unknown-test`.
+
+A job that ends in the middle of the tests (`stopped`, `job-lost`) keeps the counts and the `failed_tests` that it had. Then
+`passed`, `failed` and `skipped` add up to less than `total`.
 
 What it does to a node that works:
 
