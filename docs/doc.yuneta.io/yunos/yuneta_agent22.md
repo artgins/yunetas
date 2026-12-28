@@ -1362,7 +1362,7 @@ Give `sha256` in each `read-built-yuno`. When a new build replaces the copy betw
 The job runs as the owner of the agents, with a niceness of 10 and an `oom_score_adj` of 1000. Its files are in
 `/yuneta/agent/build-projects/`, and each static yuno takes 30 to 40 MB there. While it runs, `build-package`,
 `check-projects` and `test-sdk` are refused with `busy`. The design file has [each field and each reason of the
-contract](https://github.com/artgins/yunetas/blob/main/yunos/c/yuno_agent22/DESIGN-build-projects.md).
+contract](https://github.com/artgins/yunetas/blob/7.43.0/yunos/c/yuno_agent22/DESIGN-build-projects.md).
 
 (agent22-test-sdk)=
 ### The tests of the SDK
@@ -1846,5 +1846,5 @@ by default, so they run for that user too.
 
 ## Variant
 
-The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.42.4/yunos/c/yuno_agent22/src/main44.c)), a second flavour
+The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.43.0/yunos/c/yuno_agent22/src/main44.c)), a second flavour
 of the minimal agent.

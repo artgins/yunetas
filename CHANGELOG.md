@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.43.0 (2026-12-28)
+
+A deploy center has a source node build its projects, takes their yunos, and runs the tests of the SDK there. The package sets up
+fail2ban. The emails of `logcenter`, `webstats` and the queue alerts wait for the link to `emailsender`.
+
 ### Changed behavior of the agents
 
 - **Two permissions of `agent22` let their users do more than before.** `build-packages` also brings the registered projects of a

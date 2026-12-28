@@ -185,7 +185,6 @@ runs them as root:
   installation guide asked for one before the CLI carried it (CLI 1.3.0), and
   its scripts in `~/.local/bin` make every `pipx upgrade yunetas` warn.
 
-(files-outside-yuneta-source-node)=
 (files-outside-yuneta-fail2ban)=
 ### fail2ban
 
@@ -220,6 +219,7 @@ the state of the jails:
 sudo /usr/libexec/yuneta/yuneta-fail2ban check
 ```
 
+(files-outside-yuneta-source-node)=
 ## A node that builds from source
 
 A node that builds from source keeps the package of its setup, and does not

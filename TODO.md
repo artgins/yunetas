@@ -1015,6 +1015,12 @@ out of this file with the release that has it.
       file: a topic of history must be out of the snaps, or its marked files stay. (3) How many periods `users_accesses` keeps by default, or
       none: today it keeps everything.
 
+- **`agent22`: stop a job of `test-sdk` or of `build-projects`** (proposed by the session Yuneta Deploy, 2026-12-28, not decided). A
+  deploy center starts these jobs in a node, and it cannot stop them. The job is ready for it: with a SIGTERM it ends what it launched, and
+  its status is `failed`, with the reason `stopped` and the counts that it had. Only the commands are missing: `test-sdk-stop` and
+  `build-projects-stop`, with the permission `build-packages`. The signal goes to the `pid` of the job only while the job holds its `lock`,
+  so that it never reaches another process.
+
 - **The action `yuneta-cut-open-connections` in the package.** On a node
   whose ban action is firewalld, a ban does not cut the connections that the
   address already has open. Two nodes have an action of fail2ban for it
