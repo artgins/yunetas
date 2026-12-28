@@ -1021,6 +1021,26 @@ out of this file with the release that has it.
       file: a topic of history must be out of the snaps, or its marked files stay. (3) How many periods `users_accesses` keeps by default, or
       none: today it keeps everything.
 
+- **`agent22`: update, build and give the yunos of the projects of a source node** (asked by the user in the session Yuneta Deploy, 2026-12-28; not
+  started). A deploy center can build the package of a source node, but not the yunos of its projects, and no package has them.
+  `build-package` stays as it is: the SDK and the projects go up apart, to know where a failure comes from. The contract:
+    - **`build-projects [projects=<name>,...] [pull=1] [jobs=]`**, a job of its own as `check-projects` (python, its own directory and lock). For each project:
+      `yunetas pull <project>`, `yunetas build <project>`, and then its yunos are COPIED to
+      `/yuneta/agent/build-projects/yunos/<project>/`, with a `manifest.json`. One that fails keeps its last copy and does not stop the next ones.
+      A name that is not registered is refused before the job starts.
+    - **`build-projects-status [lines=]`**: the state, the version and commit of the SDK, and for each project `pull` (updated, up_to_date, refused, failed, not_asked),
+      `build` (done, failed, not_done), the commits before and after, how many came, and the reason.
+    - **`list-built-yunos [project=]`** gives the manifests: project, role, version, `yuneta_version`, `project_commit`, `project_dirty`, `static`, the target
+      of the node, size, mtime and sha256. The job writes them: agent22 runs no binary and hashes none in its loop.
+    - **`read-built-yuno project= role= offset= length=`**, with the bound and the `busy` of `read-built-package`.
+    - **Why a copy, and why `project=`**: all the projects install in one `outputs/yunos`, and two registered projects with
+      a role in common overwrite each other there (`yunetas build` warns of it). The copy is taken after the build of its project, so it is always the right one,
+      and `build-package`, that makes `outputs/` again, does not touch it. A list or a read never has to wait for a job.
+    - **Busy**: `build-projects`, `build-package` and `check-projects` refuse each other. `upgrade-agent` does not wait for `build-projects`: it does not touch the agents.
+    - **Permissions**: `build-packages` and `read-built-packages`, as they are. But who has them can do more than before: bring and build the last commit
+      of a project, and read its binaries, that can be of a closed project. To say in the CHANGELOG.
+    - **An SDK older than the project needs**: no project declares its SDK, so it fails in the build, and the status gives the end of the log.
+
 - **The script that sets up fail2ban belongs in the package** (user, 2026-12-28). `deploy-fail2ban.sh` (495 lines, and its test) has
   five equal copies, one in each operations repository, and a node that nobody passes it to has the jails of the web off and can have no
   `nft`: two nodes were so for a week. The part that runs in the node goes to `tools/fail2ban/`, next to the two scripts
