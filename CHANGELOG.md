@@ -1,5 +1,17 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **`install-dependencies.sh` installs Node.js LTS (with nvm) and `mystmd`.** The web apps, `gobj-js` and `gobj-ui` need the first one, and the
+  docs the second one. Before, the script installed only what the C build needs, and only the README of `gobj-js` said that Node.js was
+  necessary. They go to the `~/.nvm` of the user that builds. A server that builds only C leaves them out:
+
+  ```bash
+  ./install-dependencies.sh --no-js
+  ```
+
 ## v7.44.2 (2026-12-28)
 
 It repairs the build with your own user of 7.44.1, which stopped on a machine where the web server had run. Use 7.44.2, not 7.44.1, to build

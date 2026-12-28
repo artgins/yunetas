@@ -1585,7 +1585,8 @@ A member of the group can change files that root runs. The page
 
 The repo contains a helper script. It installs all the packages below, the
 `yunetas` CLI (its `yunetas menuconfig` brings kconfiglib), and `myst-plain-lint`, the
-plain-English check of the docs. It reads `/etc/os-release` to find the
+plain-English check of the docs. It also installs the tools of
+[the JavaScript part](#install-js-tools). It reads `/etc/os-release` to find the
 distro family: Debian and Ubuntu, or RHEL, Rocky, Alma and Fedora. It is in
 the repo, so clone it first (step 4), then return to this step:
 
@@ -1598,6 +1599,46 @@ Run it as the user that builds, without `sudo`. The script calls `sudo` for the
 package manager, and installs pipx, the CLI and `myst-plain-lint` in your
 `~/.local`. When you run it with `sudo`, these three still go to your
 `~/.local`, not to that of root. Up to 7.34.11 they went to `/root/.local`.
+
+(install-js-tools)=
+#### Node.js and mystmd
+
+The web apps, `gobj-js` and `gobj-ui` need Node.js 22.22.2 or later. The docs
+need `mystmd`. After 7.44.2, the script installs both by default:
+
+- [nvm](https://github.com/nvm-sh/nvm), the version manager of Node.js, in your
+  `~/.nvm`. It adds its lines to your `~/.bashrc`.
+- The LTS version of Node.js, with nvm. If you have a Node.js that is new
+  enough, the script keeps it.
+- `mystmd`, with `npm install -g`.
+
+Open a new terminal after the script, then make sure that they answer:
+
+```bash
+node --version
+myst --version
+```
+
+The C build does not need them. On a server that builds only C, leave them out:
+
+```bash
+./install-dependencies.sh --no-js
+```
+
+If this part fails, the script says it and installs the rest. Node.js has no
+official binary for some machines, for example riscv64. There, the script does
+not build Node.js from source, because that takes hours.
+
+With an older copy of the script, install them by hand:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+# In a new terminal:
+nvm install --lts
+npm install -g mystmd
+```
+
+#### The packages of the distro
 
 To run the package manager yourself, select your distro below.
 

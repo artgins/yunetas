@@ -2,7 +2,9 @@
 #
 #   install-dependencies.sh
 #
-#   Install the OS packages needed to build Yunetas from source.
+#   Install the OS packages needed to build Yunetas from source, and the
+#   tools of the JavaScript part and of the docs: Node.js LTS (with nvm) and
+#   mystmd.
 #
 #   Supports two distro families, auto-detected from /etc/os-release:
 #       - Debian / Ubuntu        (apt-get)
@@ -18,12 +20,15 @@
 #
 #   Run it as the user that builds, without sudo: it calls sudo for the
 #   package manager. Run with sudo, pipx, the yunetas CLI and the docs
-#   linter still go to the ~/.local of the caller ($SUDO_USER), not root's.
+#   linter still go to the ~/.local of the caller ($SUDO_USER), not root's,
+#   and nvm to the ~/.nvm of the caller.
 #
 #   Usage:
 #       ./install-dependencies.sh            # install everything
 #       ./install-dependencies.sh --no-sudo  # print the package manager
 #                                            # command without running it
+#       ./install-dependencies.sh --no-js    # without Node.js and mystmd: a
+#                                            # server that builds only C
 #
 #   Re-runnable: installing already-present packages is a no-op.
 #
@@ -34,10 +39,14 @@ set -euo pipefail
 #   Parse args
 #----------------------------------------#
 RUN_SUDO=1
+WITH_JS=1
 for arg in "$@"; do
     case "$arg" in
         --no-sudo)
             RUN_SUDO=0
+            ;;
+        --no-js)
+            WITH_JS=0
             ;;
         -h|--help)
             grep '^#' "$0" | sed 's/^#//'
@@ -282,6 +291,67 @@ else
 fi
 
 #----------------------------------------#
+#   Common: Node.js and mystmd (the JavaScript part and the docs)
+#----------------------------------------#
+#   nvm and not the package of the distro: the tests of gobj-js and gobj-ui
+#   need Node 22.22.2 or later, which not every supported distro has, and
+#   `npm install -g` needs root with the node of the distro. A node of the
+#   user that is new enough stays.
+#   It runs in a bash of its own: nvm.sh does not work under `set -eu`.
+#   `nvm install -b`: binaries only. With no binary for the machine
+#   (riscv64), nvm builds Node from source, which takes hours.
+NVM_VERSION="v0.42.0"
+NODE_MIN="22.22.2"
+install_js_tools() {
+    local nvm_version="$1" node_min="$2" installer new_node=0
+    export NVM_DIR="$HOME/.nvm"
+    if [ -s "$NVM_DIR/nvm.sh" ]; then
+        . "$NVM_DIR/nvm.sh"
+    fi
+
+    if command -v node >/dev/null 2>&1 \
+            && printf '%s\n%s\n' "$node_min" "$(node -p process.versions.node)" | sort -V -C; then
+        echo "    node $(node --version) is already installed."
+    else
+        if ! command -v nvm >/dev/null 2>&1; then
+            installer="$(mktemp)" || return 1
+            if ! curl -fsSL -o "$installer" "https://raw.githubusercontent.com/nvm-sh/nvm/${nvm_version}/install.sh" \
+                    || ! bash "$installer"; then
+                echo "❌ Cannot install nvm ${nvm_version}." >&2
+                rm -f "$installer"
+                return 1
+            fi
+            rm -f "$installer"
+            . "$NVM_DIR/nvm.sh"
+        fi
+        if ! nvm install -b --lts; then
+            echo "❌ nvm cannot install Node.js LTS (is there a binary for $(uname -m)?)." >&2
+            return 1
+        fi
+        nvm alias default 'lts/*' >/dev/null
+        new_node=1
+    fi
+
+    if command -v myst >/dev/null 2>&1; then
+        echo "    myst is already installed."
+    elif ! npm install -g mystmd; then
+        echo "❌ npm cannot install mystmd, which builds the docs." >&2
+        return 1
+    fi
+    if [ "$new_node" -eq 1 ]; then
+        echo "👉 Open a new terminal to have node $(node --version) in the PATH."
+    fi
+    return 0
+}
+
+JS_FAILED=0
+if [[ "$WITH_JS" -eq 1 ]]; then
+    echo "📦 Installing Node.js LTS (nvm) and mystmd for ${BUILD_USER:-$(id -un)}..."
+    as_build_user bash -c "$(declare -f install_js_tools); cd; install_js_tools \"\$@\"" _ \
+        "$NVM_VERSION" "$NODE_MIN" || JS_FAILED=1
+fi
+
+#----------------------------------------#
 #   RHEL: warn if io_uring is disabled
 #----------------------------------------#
 #   Yuneta's event loop (yev_loop) is io_uring-based. RHEL/Rocky/Alma 9
@@ -303,6 +373,10 @@ fi
 #   A node made from a package has the .config of the release already
 SDK_DIR="$(cd "$(dirname "$0")" && pwd)"
 echo ""
+if [[ "$JS_FAILED" -eq 1 ]]; then
+    echo "⚠️  The JavaScript part is not complete (see the ❌ above). The C build does"
+    echo "   not need it. The web apps and the docs do: run this script again."
+fi
 echo "✅ Dependencies installed."
 if [[ -f "$SDK_DIR/.config" ]]; then
     echo "   Next: source yunetas-env.sh && ./set_compiler.sh"
