@@ -228,6 +228,8 @@ async def how_it_ended(ws):
     check("12. exit 0: the facts of the first: %s" % sorted(first), first.get("path") == "/yuneta/store/certs/none.crt"
         and first.get("gclass") == "C_STATUS_TELLER" and first.get("timestamp")
         and len(first.get("long_text", "")) == 256 and "node_uuid" not in first and "pid" not in first)
+    check("12. exit 0: a password in an ERROR is not shown: %s" % first.get("peer_said"),
+        "password=" in first.get("peer_said", "") and "secret-of-the-test" not in json.dumps(row))
     await other.close()
 
     #   By itself, with -1: launched again, until its watcher is stopped

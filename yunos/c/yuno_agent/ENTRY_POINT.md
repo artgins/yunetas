@@ -522,6 +522,8 @@ This is the file of a TLS server that has no certificate:
 - `errors` has the last three ERRORs of the yuno since its start, the oldest
   first. Each one has its date, because an ERROR of hours before the end is
   probably not its cause. The list is empty when `end` is `stopped`.
+- A password or a token in an ERROR is written as `********`, by the same rule
+  that hides it in the dumps of the logs (`json_mask_secrets()`).
 - A text of an ERROR is cut at 256 bytes. The facts that are the same in every
   record (the node, the process, the memory) are not there.
 

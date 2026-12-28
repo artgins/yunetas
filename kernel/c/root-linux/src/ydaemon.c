@@ -525,8 +525,9 @@ PRIVATE void start_end_notes(const char *process_name)
 
 /***************************************************************************
  *  One ERROR for the end file: what the yuno logged, without what every
- *  record has of its process, and with its long texts cut. New json, or
- *  NULL when there is nothing to say.
+ *  record has of its process, its secrets masked, and THEN its long texts
+ *  cut (check-yunos shows it to users that cannot read the logs). New json,
+ *  or NULL when there is nothing to say.
  ***************************************************************************/
 PRIVATE json_t *end_error(const char *msg, const char *record)
 {
@@ -535,11 +536,13 @@ PRIVATE json_t *end_error(const char *msg, const char *record)
         "max_system_memory", "cur_system_memory", "gobj_full_name", "gobj_short_name", NULL
     };
 
-    json_t *jn_record = json_loads(record, 0, NULL);
-    if(!json_is_object(jn_record)) {
-        JSON_DECREF(jn_record)
-        return empty_string(msg)? NULL : json_pack("{s:s}", "msg", msg);
+    json_t *jn_logged = json_loads(record, 0, NULL);
+    if(!json_is_object(jn_logged)) {
+        JSON_DECREF(jn_logged)
+        jn_logged = empty_string(msg)? NULL : json_pack("{s:s}", "msg", msg);
     }
+    json_t *jn_record = json_mask_secrets(jn_logged);
+    JSON_DECREF(jn_logged)
     for(int i = 0; of_the_process[i]; i++) {
         json_object_del(jn_record, of_the_process[i]);
     }

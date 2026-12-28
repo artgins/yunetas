@@ -239,6 +239,7 @@ PRIVATE int mt_start(hgobj gobj)
             "msgset",       "%s", MSGSET_SYSTEM,
             "msg",          "%s", "The cause of the end",
             "path",         "%s", "/yuneta/store/certs/none.crt",
+            "peer_said",    "%s", "user=x password=secret-of-the-test",
             "long_text",    "%s", long_text,
             NULL
         );

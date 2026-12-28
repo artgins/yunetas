@@ -2557,6 +2557,8 @@ The times are epoch, in whole seconds.
 
 The last error is what the yuno said, and not always the cause. Look at its
 `timestamp`: an ERROR of hours before the end is probably of another problem.
+A user that cannot read the logs can read these errors, so a password or a token
+in them is shown as `********`.
 
 `end` is empty in these cases:
 
