@@ -728,7 +728,9 @@ out of this file with the release that has it.
 - **An alert for a yuno that never connects.** `list-alerts` of the agent
   (7.38.0) says a yuno that ended. It does not say one that the agent launched
   and that crashes before it connects, for example after a boot. `check-yunos`
-  says it, with `not running`. The agent has the time of each launch
+  says it, with `not running`, and since 7.44.0 with how it ended (`end`). An end
+  that is `exited` or `killed` is there at once, with no time to wait. For a yuno
+  of an older SDK, the agent has only the time of each launch
   (`launching_yunos`). It needs a time longer than the load of a large store,
   or a slow start sends two emails.
 - **The alerts of a node with no `emailsender`** (Yuneta Deploy, 2026-12-25). With
