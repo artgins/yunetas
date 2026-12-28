@@ -29,6 +29,9 @@
 #                                            # command without running it
 #       ./install-dependencies.sh --no-js    # without Node.js and mystmd: a
 #                                            # server that builds only C
+#       ./install-dependencies.sh --js       # with them, as with no option
+#
+#   Of --js and --no-js, the last one counts.
 #
 #   Re-runnable: installing already-present packages is a no-op.
 #
@@ -44,6 +47,9 @@ for arg in "$@"; do
     case "$arg" in
         --no-sudo)
             RUN_SUDO=0
+            ;;
+        --js)
+            WITH_JS=1
             ;;
         --no-js)
             WITH_JS=0

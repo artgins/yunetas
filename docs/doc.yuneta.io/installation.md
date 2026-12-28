@@ -1625,6 +1625,15 @@ The C build does not need them. On a server that builds only C, leave them out:
 ./install-dependencies.sh --no-js
 ```
 
+The option `--js` asks for them by name. It does the same as no option, so use
+it in a script of yours that must say what it installs:
+
+```bash
+./install-dependencies.sh --js
+```
+
+If you write both options, the last one counts.
+
 If this part fails, the script says it and installs the rest. Node.js has no
 official binary for some machines, for example riscv64. There, the script does
 not build Node.js from source, because that takes hours.

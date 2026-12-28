@@ -12,6 +12,8 @@
   ./install-dependencies.sh --no-js
   ```
 
+  `--js` asks for them by name, and does the same as no option.
+
 ## v7.44.2 (2026-12-28)
 
 It repairs the build with your own user of 7.44.1, which stopped on a machine where the web server had run. Use 7.44.2, not 7.44.1, to build
