@@ -91,6 +91,14 @@ fetch` and changes no file. It has a job of its own,
 permission is `build-packages`. The page describes it in *The registered
 projects of a node*.
 
+`build-projects` (7.43.0+) brings the registered projects of a source node up
+to date, builds them, and keeps a copy of the yunos of each one.
+`list-built-yunos` and `read-built-yuno` give those copies to a deploy center.
+`test-sdk` (7.43.0+) runs the test suite of the SDK in a source node. Each one
+has its `-status` command. The two jobs are one file,
+`src/source_node_job.py`, that the binary carries. The contract, field by
+field, is [`DESIGN-build-projects.md`](DESIGN-build-projects.md).
+
 `list-directory path=<path>` and `read-file-chunk path=<path> offset=<n>`
 (7.34.4+) list a directory of the node and read a file, in chunks of 8 MiB
 at most, through the control center. They read any directory and any

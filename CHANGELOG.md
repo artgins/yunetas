@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed behavior of the agents
+
+- **Two permissions of `agent22` let their users do more than before.** `build-packages` also brings the registered projects of a
+  source node up to date and builds them (`build-projects`), and runs the tests of the SDK (`test-sdk`). `read-built-packages` also
+  reads the yunos of those projects, that can be of a closed project (`read-built-yuno`). If a user of a source node must not do it,
+  unlink the user from the roles `agent22-build-packages` and `agent22-read-built-packages`. No role and no link changes.
+- **`build-package`, `check-projects`, `upgrade-agent`, `restart-agent` and `set-leaf` can be refused with `busy` also by the two new
+  jobs.** The data of a `busy` has `job`, the command of the job that runs. While none of the new jobs runs, nothing changes.
+
 ### Changed behavior of the packages
 
 - **The install enables the two fail2ban jails of the web server**, `yuneta-nginx-probe` and `nginx-botsearch`, when fail2ban is on the
@@ -15,6 +24,13 @@
 
 ### Added
 
+- **`agent22` builds the registered projects of a source node and gives their yunos to a deploy center.** `build-projects` pulls and
+  builds them, and keeps a copy of the yunos of each one. A project that fails does not stop the next ones, and keeps its last copy.
+  `build-projects-status` says how it goes. `list-built-yunos` and `read-built-yuno` give the copies. For example: `build-projects
+  projects=myapp,otherapp`. Nothing here installs or restarts a yuno. Before, a person did it in the node.
+- **`agent22` runs the tests of the SDK of a source node**, with `test-sdk` and `test-sdk-status`. It gives the counts, the tests that
+  failed and the output of each one: `test-sdk-status test=timeranger2/test_compress`. It tests only the SDK that the node has: with
+  changes in the tree, or at another commit than the agents, it runs nothing.
 - **`/usr/libexec/yuneta/yuneta-fail2ban`**, the program that the install runs, and that an operator runs by hand. `sudo
   /usr/libexec/yuneta/yuneta-fail2ban check` shows the jails and exits 1 when a ban does not reach the firewall. It changes nothing.
   `setup` corrects it: it installs the command that is missing, and restarts a jail whose bans failed, so that they apply. `setup

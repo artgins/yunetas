@@ -1015,12 +1015,6 @@ out of this file with the release that has it.
       file: a topic of history must be out of the snaps, or its marked files stay. (3) How many periods `users_accesses` keeps by default, or
       none: today it keeps everything.
 
-- **`agent22`: update, build and give the yunos of the projects of a source node** (asked by the user in the session Yuneta Deploy, 2026-12-28; not
-  started). A deploy center can build the package of a source node, but not the yunos of its projects, and no package has them.
-  `build-package` stays as it is: the SDK and the projects go up apart. Four commands, `build-projects`,
-  `build-projects-status`, `list-built-yunos` and `read-built-yuno`; the contract is in
-  [`DESIGN-build-projects.md`](yunos/c/yuno_agent22/DESIGN-build-projects.md).
-
 - **The action `yuneta-cut-open-connections` in the package.** On a node
   whose ban action is firewalld, a ban does not cut the connections that the
   address already has open. Two nodes have an action of fail2ban for it

@@ -81,7 +81,7 @@ reachable **three** ways, and they are **not** equivalent:
 |---|------|----------|---------|---------|
 | 1 | Direct to the agent | `wss://<node>:1993` (OAuth2) — **inbound** | the node's own `yuneta_agent` | full `C_AGENT` |
 | 2 | Controlcenter, agent plane | `wss://<cc>.com:1996` → `command-agent agent_id=<node> cmd2agent=…` | `yuneta_agent` (`C_AGENT`) | **full**: deploy, lifecycle, realms, configs, snaps, `command-yuno`, `dir-*`, `read-*`, cert-sync, `open-console`, … |
-| 3 | Controlcenter, agent22 plane | `wss://<cc>.ovh:1997` → `command-agent …` | `yuneta_agent22` (`C_AGENT22`) | **minimal**: `help`, `list/open/close-console`, `write-tty` (the shell), the packages and the main agent (`install-package`, `upgrade-agent`, `build-package`, `list/read-built-package(s)`), and the files, read only (`list-directory`, `read-file-chunk`, 7.34.4) |
+| 3 | Controlcenter, agent22 plane | `wss://<cc>.ovh:1997` → `command-agent …` | `yuneta_agent22` (`C_AGENT22`) | **minimal**: `help`, `list/open/close-console`, `write-tty` (the shell), the packages and the main agent (`install-package`, `upgrade-agent`, `build-package`, `list/read-built-package(s)`), the projects and the tests of a source node (`build-projects`, `list-built-yunos`, `read-built-yuno`, `test-sdk`, 7.43.0), and the files, read only (`list-directory`, `read-file-chunk`, 7.34.4) |
 
 - **Door 1 (`:1993`) is inbound** and open to `0.0.0.0` today — it is the one
   the seal must close (step 4 in the table above). Doors 2 and 3 are the node's

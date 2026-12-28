@@ -41,7 +41,9 @@ The node is of one of two kinds:
 the command. So `install-package` and `install-stored-package` refuse a node
 that builds from source, and `upgrade-agent`, `list-built-packages`,
 `read-built-package`, `build-package` and `build-package-status` refuse a
-package node. `check-projects` takes both kinds (see
+package node. `build-projects`, `list-built-yunos`, `read-built-yuno`,
+`test-sdk` and their status commands refuse it too. `check-projects` takes
+both kinds (see
 [Reasons of a refusal](#agent22-refusal-reasons)).
 
 The package database does not show the difference. Each node that runs the
@@ -101,7 +103,9 @@ had the key `development_machine`. The deploy center marks a development
 machine in its own treedb and leaves it out of its sources of packages. On a
 development machine, `list-built-packages`,
 `read-built-package`, `build-package`, `build-package-status`,
-`check-projects` and `check-projects-status` refuse, with the reason
+`check-projects`, `check-projects-status`, `build-projects`,
+`build-projects-status`, `list-built-yunos`, `read-built-yuno`, `test-sdk` and
+`test-sdk-status` refuse, with the reason
 `development-machine` (see
 [Reasons of a refusal](#agent22-refusal-reasons)). The default is false.
 
@@ -129,6 +133,12 @@ node and stream keystrokes/output to it:
 | `build-package-status` | `lines` | How the last `build-package` goes |
 | `check-projects` | — | Ask each registered project what it has against its remote ([The registered projects of a node](#agent22-check-projects)) |
 | `check-projects-status` | — | The projects of the last `check-projects` |
+| `build-projects` | `projects`, `pull`, `jobs` | Update and build the registered projects of a source node, and keep a copy of their yunos ([The yunos of the registered projects](#agent22-build-projects)) |
+| `build-projects-status` | `lines` | How the last `build-projects` goes |
+| `list-built-yunos` | `project` | The yunos of those copies |
+| `read-built-yuno` | `project`, `role`, `offset`, `length`, `sha256` | A chunk of one of them, in base64 |
+| `test-sdk` | `jobs`, `serial` | Run the test suite of the SDK of a source node ([The tests of the SDK](#agent22-test-sdk)) |
+| `test-sdk-status` | `lines`, `test` | How the last `test-sdk` goes |
 | `help` | — | Command help |
 
 A `write-tty` that cannot be written is refused, and the link to the control
@@ -1302,13 +1312,127 @@ projects against its SDK. They refuse a
 `build-packages`. `agent22` keeps the files of the job in
 `/yuneta/agent/check-projects/`.
 
+(agent22-build-projects)=
+### The yunos of the registered projects
+
+No package has the yunos of the projects of a node. `build-projects` (7.43.0+)
+updates and builds the registered projects of a source node, and keeps a copy
+of the yunos of each one. A deploy center then takes them, as it takes a
+package. It installs no yuno and restarts none.
+
+```bash
+CC="ycommand --url=wss://<control center>:1997 <login options>"
+
+# 1. Start the job. The answer comes at once.
+$CC -c 'command-agent agent_id=<node> cmd2agent="build-projects projects=myapp,otherapp"'
+
+# 2. Ask how it goes, until "state" is done or failed.
+$CC -c 'command-agent agent_id=<node> cmd2agent="build-projects-status lines=40"'
+
+# 3. List the yunos.
+$CC -c 'command-agent agent_id=<node> cmd2agent="list-built-yunos project=myapp"'
+
+# 4. Take one, chunk by chunk, until "eof" is true.
+$CC -c 'command-agent agent_id=<node> cmd2agent="read-built-yuno project=myapp role=db_history offset=0 sha256=<its sha256>"'
+```
+
+With no `projects`, the job takes all of them. With `pull=0`, it builds what is on the disk.
+
+For each project, in the order of the registry, the job runs `yunetas pull`, `yunetas init` (only when the project has no
+`yunos/build`), `yunetas build`, and copies the yunos. A project that fails does not stop the next ones, and it keeps its last
+copy. So a job that is `done` can have projects that failed: read the `state` and the `reason` of each project.
+
+| `reason` of a project | Why |
+|--------|-----|
+| `no-directory`, `not-a-repository` | The path of the registry has no directory, or no git repository with a commit. |
+| `bad-name` | The name is not made of letters, digits and `._+-`. |
+| `pull-failed` | The project has changes, a detached HEAD or no upstream, or the network failed. `detail` says which one. |
+| `pull-timeout` | The pull did not end in `build_net_timeout` seconds. |
+| `init-failed`, `build-failed` | The command failed. `log` has its last 40 lines. |
+| `no-yunos` | The project installs no yuno in `outputs/yunos`. |
+| `copy-failed` | The job cannot copy a yuno: for example, the disk is full. |
+| `stopped` | The job got a signal while it was with this project. |
+
+`list-built-yunos` gives the commit, the version of the SDK, the machine and the target of each build. Of each yuno it gives its
+size, its sha256 and what its `--print-role` says. A static yuno runs in any Linux of the same `machine`.
+
+Give `sha256` in each `read-built-yuno`. When a new build replaces the copy between two chunks, the read is refused with
+`changed`, so the file never mixes two copies.
+
+The job runs as the owner of the agents, with a niceness of 10 and an `oom_score_adj` of 1000. Its files are in
+`/yuneta/agent/build-projects/`, and each static yuno takes 30 to 40 MB there. While it runs, `build-package`,
+`check-projects` and `test-sdk` are refused with `busy`. The design file has [each field and each reason of the
+contract](https://github.com/artgins/yunetas/blob/main/yunos/c/yuno_agent22/DESIGN-build-projects.md).
+
+(agent22-test-sdk)=
+### The tests of the SDK
+
+`test-sdk` (7.43.0+) runs the test suite of the SDK in a source node (`yunetas test`).
+
+```bash
+# 1. Start the job. The answer comes at once.
+$CC -c 'command-agent agent_id=<node> cmd2agent="test-sdk jobs=4"'
+
+# 2. Ask how it goes. The counts grow while the tests run.
+$CC -c 'command-agent agent_id=<node> cmd2agent="test-sdk-status lines=40"'
+
+# 3. Read the output of a test that failed.
+$CC -c 'command-agent agent_id=<node> cmd2agent="test-sdk-status test=timeranger2/test_compress lines=200"'
+```
+
+This is a job that ended with one test that failed:
+
+```json
+{
+    "job_id": "20261228T120000Z",
+    "pid": 5120,
+    "state": "done",
+    "reason": "",
+    "detail": "606 passed, 1 failed, 1 skipped of 608",
+    "started_at": "2026-12-28T12:00:00Z",
+    "ended_at": "2026-12-28T12:21:07Z",
+    "jobs": 4,
+    "serial": false,
+    "sdk_version": "7.43.0",
+    "sdk_commit": "4d1f0c6b8f0c1c2f7a90b7c5a0a5b8a3f6f6c001",
+    "step": "test",
+    "build": "done",
+    "total": 608,
+    "passed": 606,
+    "failed": 1,
+    "skipped": 1,
+    "failed_tests": [{"name": "timeranger2/test_compress", "result": "failed", "seconds": 1.25}],
+    "log": ["..."]
+}
+```
+
+A job with tests that failed is `done`. A job is `failed` when it cannot test:
+
+| `reason` of the job | Why |
+|--------|-----|
+| `dirty-tree` | The tree of the SDK has changes. |
+| `other-sdk` | The tree is at another commit than the two agents on disk. Run `build-package` first. |
+| `build-failed` | The SDK or its tests do not build. |
+| `no-tests` | `ctest` found no test. |
+| `stopped`, `job-lost`, `job-error` | As in the other jobs. The counts stay. |
+
+`yunetas test` installs the SDK of the tree before the tests. That is why the job looks at the commits first: a node must not get
+another SDK from its tests. Until the tests start, `upgrade-agent`, `restart-agent` and `set-leaf` are refused with `busy`. While
+the job runs, `build-package`, `build-projects` and `check-projects` are refused.
+
+The job gives way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. By default it runs `build_jobs` jobs, or half
+of the cores when `build_jobs` is 0. A test with a limit of time can fail (`"result": "timeout"`) only because the machine has a
+high load. Run it again alone before you look for a defect. The tests use fixed ports of `127.0.0.1`. In a source node,
+`python3 scripts/check_test_ports.py --list` gives them: a yuno that listens on one of them makes a test fail.
+
 (agent22-refusal-reasons)=
 ### Reasons of a refusal
 
 The commands of the packages (`list-built-packages`, `read-built-package`,
 `build-package`, `build-package-status`), the two of the projects
-(`check-projects`, `check-projects-status`) and `upgrade-agent` give a reason
-with a refusal (7.32.10+). The comment is for a person, and its words can
+(`check-projects`, `check-projects-status`), the ones of
+[`build-projects`](#agent22-build-projects) and [`test-sdk`](#agent22-test-sdk),
+and `upgrade-agent` give a reason with a refusal (7.32.10+). The comment is for a person, and its words can
 change. A program reads `data.reason`:
 
 ```json
@@ -1322,18 +1446,26 @@ change. A program reads `data.reason`:
 | Reason | Commands | Why |
 |--------|----------|-----|
 | `no-permission` | all | The operator has no permission for the command. |
-| `development-machine` | the four of the packages, the two of the projects | The node is a [development machine](#agent22-development-machine). |
-| `package-node` | the four of the packages, `upgrade-agent` | The node runs from a package. |
+| `development-machine` | the four of the packages, the two of the projects, `build-projects`, `list-built-yunos`, `read-built-yuno`, `test-sdk` and their status | The node is a [development machine](#agent22-development-machine). |
+| `package-node` | the four of the packages, `upgrade-agent`, `build-projects`, `list-built-yunos`, `read-built-yuno`, `test-sdk` and their status | The node runs from a package. |
 | `no-target` | `list-built-packages`, `read-built-package` | The os-release of the node gives no `ID` and `VERSION_ID`. |
-| `bad-parameter` | `read-built-package`, `build-package`, `build-package-status` | A value is out of range: `length`, `offset`, `jobs` or `lines`. |
+| `bad-parameter` | `read-built-package`, `read-built-yuno`, `build-package`, `build-projects`, `test-sdk` and their status | A value is out of range: `length`, `offset`, `jobs` or `lines`. Or `sha256` is not 64 hex digits. |
 | `not-a-package` | `read-built-package` | The file is not one that `list-built-packages` gives. |
-| `read-failed` | `read-built-package` | The node cannot read the file. The log of `agent22` says why. |
+| `read-failed` | `read-built-package`, `read-built-yuno` | The node cannot read the file. The log of `agent22` says why. |
 | `bad-tag` | `build-package` | The tag is not digits and dots. |
 | `older-tag` | `build-package` | The tag is older than the version of `agent22`. The data also has `tag` and `running_version`. |
+| `bad-registry` | `build-projects` | `~/.yuneta/projects.json` of the user of the agents cannot be read. |
+| `no-projects` | `build-projects` | No project is registered. |
+| `unknown-project` | `build-projects` | A name is not registered. The data has `unknown` and `registered`, two lists of names. |
+| `not-a-yuno` | `read-built-yuno` | `list-built-yunos` does not give that project and role. |
+| `changed` | `read-built-yuno` | The copy has another sha256 than the one asked. List again, and start at 0. |
+| `unknown-test` | `test-sdk-status` | The name is not in `failed_tests`. |
 | `busy` | `build-package`, `upgrade-agent` | A `build-package` job runs. |
 | `busy` | `check-projects` | A `check-projects` job runs. |
-| `busy` | `read-built-package` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
-| `launch-failed` | `build-package`, `check-projects` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
+| `busy` | `build-package`, `check-projects`, `build-projects`, `test-sdk` | A `build-projects` or a `test-sdk` job runs. These two are also refused while a `build-package` or a `check-projects` job runs. The data has `job`, the command of the job that runs (7.43.0+). |
+| `busy` | `upgrade-agent`, `restart-agent`, `set-leaf` | A `test-sdk` job builds. The data has `job`. |
+| `busy` | `read-built-package`, `read-built-yuno` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
+| `launch-failed` | `build-package`, `check-projects`, `build-projects`, `test-sdk` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
 
 The steps of a job that failed have reasons of their own, in the table of
 the steps above, and `job-lost` and `stopped`.
@@ -1549,8 +1681,8 @@ start. After a change in the main agent, a restart of `agent22` was necessary.
 | `upgrade-agent` | `upgrade-agent` |
 | `restart-agent` | `restart-agent` |
 | `set-leaf` | `set-leaf` |
-| `list-built-packages`, `read-built-package` | `read-built-packages` |
-| `build-package`, `build-package-status`, `check-projects`, `check-projects-status` | `build-packages` |
+| `list-built-packages`, `read-built-package`, `list-built-yunos`, `read-built-yuno` | `read-built-packages` |
+| `build-package`, `check-projects`, `build-projects`, `test-sdk`, and the `-status` of each one | `build-packages` |
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
@@ -1563,8 +1695,8 @@ deploys the nodes:
 | `agent22-install-package` | `install-package` (`install-package`, `install-stored-package` and `install-package-status`) | 7.32.5 |
 | `agent22-upload-packages` | `upload-packages` (`upload-package` and `list-stored-packages`) | 7.34.18 |
 | `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
-| `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
-| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`, and `check-projects` and `check-projects-status` since 7.37.2). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
+| `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`, and `list-built-yunos` and `read-built-yuno` since 7.43.0) | 7.32.9 |
+| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`, and `check-projects` and `check-projects-status` since 7.37.2, and `build-projects`, `test-sdk` and their status since 7.43.0). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
 | `agent22-restart-agent` | `restart-agent` | 7.34.21 |
 | `agent22-set-leaf` | `set-leaf`. It says who commands the main agent, so it grants as much as root over it. | 7.34.40 |
 

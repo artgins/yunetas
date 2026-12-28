@@ -114,10 +114,13 @@ PRIVATE char fixed_config[]= "\
  *  `agent22-read-built-packages`
  *  (list-built-packages and read-built-package, 7.32.9+: the deploy center
  *  takes the packages that `yunetas package` made on a node that builds
- *  from source), and `agent22-build-packages` (build-package and
+ *  from source; list-built-yunos and read-built-yuno, 7.43.0+: the yunos
+ *  of its registered projects), and `agent22-build-packages` (build-package and
  *  build-package-status, 7.32.10+: the deploy center has such a node make
  *  its package at a tag; check-projects and check-projects-status,
- *  7.37.2+: what the registered projects have against their remotes; the
+ *  7.37.2+: what the registered projects have against their remotes;
+ *  build-projects, test-sdk and their status, 7.43.0+: it builds the last
+ *  commit of those projects, and runs the tests of the SDK; the
  *  tag is the version the node runs after its
  *  next restart, its agents and its web server, so it is as much as
  *  upgrade-agent, and agent22 refuses a tag older than itself), and
@@ -584,7 +587,7 @@ PRIVATE char variable_config[]= "\
                 {                                                   \n\
                     'id': 'agent22-read-built-packages',            \n\
                     'disabled': false,                              \n\
-                    'description': 'list-built-packages and read-built-package of agent22, nothing else', \n\
+                    'description': 'list-built-packages, read-built-package, list-built-yunos and read-built-yuno of agent22, nothing else', \n\
                     'realm_id': '*',                                \n\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\
@@ -593,7 +596,7 @@ PRIVATE char variable_config[]= "\
                 {                                                   \n\
                     'id': 'agent22-build-packages',                 \n\
                     'disabled': false,                              \n\
-                    'description': 'build-package, check-projects and their status in agent22, nothing else: the tag built, never older than agent22, is the version of the node after its restart', \n\
+                    'description': 'build-package, check-projects, build-projects, test-sdk and their status in agent22, nothing else: the tag built, never older than agent22, is the version of the node after its restart', \n\
                     'realm_id': '*',                                \n\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\

@@ -28,6 +28,7 @@
 #include "c_agent22.h"
 #include "build_package_job.h"
 #include "check_projects_job.h"
+#include "source_node_job.h"
 
 /***************************************************************************
  *              Constants
@@ -130,6 +131,23 @@
  */
 #define CHECK_PROJECTS_DIR          "/yuneta/agent/check-projects"
 #define CHECK_PROJECTS_JOB          "/yuneta/agent/check-projects/job.py"
+/*
+ *  build-projects and test-sdk: the same with one job for both
+ *  (source_node_job.py: its first argument says which one), its `request` a
+ *  json too. The contract of these commands is DESIGN-build-projects.md.
+ *  build-projects keeps a copy of the yunos of each project in
+ *  BUILT_YUNOS_DIR (<project>/manifest.json, and the files in
+ *  <project>/<job_id>/), what list-built-yunos and read-built-yuno give.
+ *  test-sdk keeps the output of the test <n> of failed_tests in
+ *  TEST_SDK_FAILED_DIR (<n>.log).
+ */
+#define BUILD_PROJECTS_DIR          "/yuneta/agent/build-projects"
+#define BUILD_PROJECTS_JOB          "/yuneta/agent/build-projects/job.py"
+#define BUILT_YUNOS_DIR             "/yuneta/agent/build-projects/yunos"
+#define TEST_SDK_DIR                "/yuneta/agent/test-sdk"
+#define TEST_SDK_JOB                "/yuneta/agent/test-sdk/job.py"
+#define TEST_SDK_FAILED_DIR         "/yuneta/agent/test-sdk/failed"
+#define JOB_MAX_JOBS                256     // the most `jobs` that a command takes
 
 
 /***************************************************************************
@@ -182,8 +200,28 @@ PRIVATE int job_lock_held(hgobj gobj, const char *dir);
 PRIVATE BOOL job_alive(hgobj gobj, const char *dir, const char *job);
 PRIVATE BOOL build_package_runs(hgobj gobj);
 PRIVATE json_t *failed_projects_to_json(const char *text);
+PRIVATE json_t *read_job_status(hgobj gobj, const char *dir, const char *job);
 PRIVATE json_t *read_check_projects_status(hgobj gobj);
-PRIVATE json_t *read_build_package_log(hgobj gobj, int lines);
+PRIVATE const char *job_that_runs(hgobj gobj, const char *except);
+PRIVATE BOOL test_sdk_builds(hgobj gobj);
+PRIVATE json_t *refuse_busy(hgobj gobj, const char *job, json_t *kw);
+PRIVATE json_t *refuse_not_source_node(hgobj gobj, const char *permission, json_t *kw, hgobj src);
+PRIVATE int jobs_of_job(hgobj gobj, int asked, int divisor);
+PRIVATE pid_t start_source_node_job(
+    hgobj gobj,
+    const char *name,
+    const char *dir,
+    const char *job,
+    json_t *jn_request, // owned
+    json_t *jn_status,  // owned
+    char *job_id,
+    size_t job_id_size
+);
+PRIVATE json_t *registered_projects(hgobj gobj);
+PRIVATE BOOL is_plain_name(const char *name);
+PRIVATE json_t *read_built_manifest(hgobj gobj, const char *project);
+PRIVATE json_t *read_chunk64(hgobj gobj, int fd, const char *path, json_int_t offset, size_t n);
+PRIVATE json_t *read_job_log(hgobj gobj, const char *dir, const char *name, int lines);
 PRIVATE json_t *log_line_to_json(const char *line, size_t len);
 PRIVATE int built_packages_target(char *bf, size_t bfsize);
 PRIVATE int built_package_check(
@@ -238,6 +276,12 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_projects(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_build_projects(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_build_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_built_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_read_built_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_test_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_test_sdk_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_file_chunk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -324,6 +368,44 @@ PRIVATE sdata_desc_t pm_build_package_status[] = {
 SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the end of the log of the job to show, 1 to 1000 (16 KB at most)"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_build_projects[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "projects",     0,              "",         "Names of registered projects, with commas and no blanks: myapp,otherapp. Empty: all of them"),
+SDATAPM (DTP_BOOLEAN,   "pull",         0,              "1",        "1: bring each project up to date with its remote first (yunetas pull). 0: build what is on the disk"),
+SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make, 1 to 256, never more than build_jobs of this agent22 (or the cores, when build_jobs is 0): more are cut to it. 0: that most"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_build_projects_status[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the end of the log of the job to show, 1 to 1000 (16 KB at most)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_list_built_yunos[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "project",      0,              "",         "Name of a project. Empty: every project that has a copy"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_read_built_yuno[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "project",      0,              0,          "Name of the project, as list-built-yunos gives it"),
+SDATAPM (DTP_STRING,    "role",         0,              0,          "Role of the yuno, as list-built-yunos gives it (a name, no path)"),
+SDATAPM (DTP_INTEGER,   "offset",       0,              "0",        "First byte to read"),
+SDATAPM (DTP_INTEGER,   "length",       0,              TEXT_OF(BUILT_PACKAGE_MAX_READ), "Bytes to read, " TEXT_OF(BUILT_PACKAGE_MAX_READ) " (8 MiB) at most"),
+SDATAPM (DTP_STRING,    "sha256",       0,              "",         "sha256 of the yuno in list-built-yunos: a copy that has another one is refused (changed). Give it in each chunk"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_test_sdk[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make and of ctest, 1 to 256, never more than build_jobs of this agent22 (or the cores, when build_jobs is 0): more are cut to it. 0: build_jobs, or half of the cores"),
+SDATAPM (DTP_BOOLEAN,   "serial",       0,              "0",        "1: run one test after another (jobs is then of make only)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_test_sdk_status[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the end of the log to show, 1 to 1000 (16 KB at most)"),
+SDATAPM (DTP_STRING,    "test",         0,              "",         "Name of a test of failed_tests: log is then the end of the output of that test. Empty: the log of the job"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_list_directory[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "path",         0,              0,          "Absolute path of the directory to list"),
@@ -372,6 +454,14 @@ SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nProjects registered on this node\n--------------------------------"),
 SDATACM2 (DTP_SCHEMA,    "check-projects",  0,                  0,                  0,              cmd_check_projects,"Ask each registered project of this node (yunetas register-project) what it has against its remote, in a process of its own: a git fetch, then its branch, its commit, the commit of its upstream, the commits ahead and behind and whether its work tree has changes. No file of the project, no branch and no index changes. Not on a development machine. The answer comes at once: check-projects-status gives the projects. Permission build-packages"),
 SDATACM2 (DTP_SCHEMA,    "check-projects-status",0,             0,                  0,              cmd_check_projects_status,"How the last check-projects goes: its state (idle, running, done, failed), its reason when it failed, and the projects checked so far, each with name, path, branch, commit, remote_commit, ahead, behind, dirty, error and error_detail. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "build-projects",  0,                  0,                  pm_build_projects,cmd_build_projects,"Bring the registered projects up to date (yunetas pull), build them (yunetas build) and keep a copy of the yunos of each one, in a process of its own: a project that fails does not stop the next ones, and keeps its last copy. It installs and restarts no yuno. For example: build-projects projects=myapp,otherapp. Only on a node that builds from source and is not a development machine. The answer comes at once: build-projects-status says how it goes, and list-built-yunos gives the yunos. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "build-projects-status",0,             0,                  pm_build_projects_status,cmd_build_projects_status,"How the last build-projects goes: its state (idle, running, done, failed), the SDK that the projects build with, each project with its state, its step, its commits before and after the pull, how many yunos it gave and why it failed, and the end of the log. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "list-built-yunos",0,                  0,                  pm_list_built_yunos,cmd_list_built_yunos,"The yunos that build-projects kept: for each project its commit, the SDK, the machine and the target of the build, and each yuno with its role, its size, its sha256 and its --print-role. Permission read-built-packages"),
+SDATACM2 (DTP_SCHEMA,    "read-built-yuno", 0,                  0,                  pm_read_built_yuno,cmd_read_built_yuno,"A chunk of a yuno that list-built-yunos gives, in base64 (content64). Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), with the sha256 of the list in each one, and compute the sha256 of the whole file at the end. For example: read-built-yuno project=myapp role=db_history offset=0. Permission read-built-packages"),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nTests of the SDK of this node\n----------------------------"),
+SDATACM2 (DTP_SCHEMA,    "test-sdk",        0,                  0,                  pm_test_sdk,    cmd_test_sdk,   "Run the test suite of the SDK of this node (yunetas test), in a process of its own that gives way to the yunos. The tree of the SDK must have no changes and be at the commit of the two agents on disk: the job fails (dirty-tree, other-sdk) before it builds anything when it is not. Only on a node that builds from source and is not a development machine. The answer comes at once: test-sdk-status says how it goes. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "test-sdk-status", 0,                  0,                  pm_test_sdk_status,cmd_test_sdk_status,"How the last test-sdk goes: its state (idle, running, done, failed), its step, the counts of the tests, the ones that failed (failed_tests) and the end of the log, or of the output of one of them (test=<name>). A job with tests that failed is done. Permission build-packages"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nFiles of the node\n-----------------"),
 SDATACM2 (DTP_SCHEMA,    "list-directory",  0,                  0,                  pm_list_directory,cmd_list_directory,"The entries of one directory of the node, not of its subdirectories, sorted by name: name, type, size, mtime, mode, owner and group, and the target of a link. Any directory that the user of the agents can read, " TEXT_OF(LIST_DIRECTORY_MAX_ENTRIES) " entries at most (truncated says that there were more). Refused busy while the link holds the answer of another request. Permission read-files"),
@@ -391,9 +481,9 @@ SDATA (DTP_INTEGER,     "console_pause_tx_queue",SDF_WR,        "256",          
 SDATA (DTP_INTEGER,     "console_max_tx_queue",SDF_WR,          "8192",         "Most messages the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed, with a warning. A message carries up to 1 KB of console output. 0: no bound"),
 SDATA (DTP_INTEGER,     "console_pause_tx_bytes",SDF_WR,        "1048576",      "Flow control of a console, in bytes: when the link has this many bytes or more waiting to be sent (its transport's cur_tx_bytes), the console pauses as with console_pause_tx_queue. A message of a console is about 2 KB, so 256 of them (console_pause_tx_queue) come first. 0: none"),
 SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     "Most bytes the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed as with console_max_tx_queue. 0: no bound"),
-SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and upgrade-agent keeps no copy of the old main agent. Set it in the json file of agent22"),
-SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
-SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. The same for the git fetch of each project of a check-projects job, which goes on with the next one (fetch-timeout). Fit it to the network of the node. 0: no limit"),
+SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package, check-projects, build-projects, list-built-yunos, read-built-yuno and test-sdk refuse, with their status commands, and upgrade-agent keeps no copy of the old main agent. Set it in the json file of agent22"),
+SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package, build-projects and test-sdk when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most (test-sdk: half of the cores)"),
+SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. The same for the git fetch of each project of a check-projects job, which goes on with the next one (fetch-timeout), and for the pull of each project of a build-projects job (pull-timeout). Fit it to the network of the node. 0: no limit"),
 SDATA (DTP_LIST,        "install_package_hosts",SDF_RD,         "[]",           "Hosts that install-package downloads from, [\"github.com\"] for example: the host of the url must be one of them, whatever its port, or the command is refused (host-not-allowed). A redirect of that host is followed. Set it in the json file of agent22. []: any host"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that systemctl, journalctl, dpkg-query or rpm have to end when a command only reads with them (install-package-status, the unit of the main agent): over it the program is killed and its output is taken for empty. The agent waits for it and does nothing else meanwhile. 0: no limit"),
@@ -428,9 +518,9 @@ SDATAAUTHZ (DTP_SCHEMA, "upload-packages",  0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
 SDATAAUTHZ (DTP_SCHEMA, "restart-agent",    0,      0,      0,      "Permission to restart the main agent in its systemd unit, with the binary that is on disk (restart-agent)"),
 SDATAAUTHZ (DTP_SCHEMA, "set-leaf",         0,      0,      0,      "Permission to close or open the node (set-leaf): the gate of the commands of the main agent and the users and roles of its Authz.initial_load. Equivalent to root over the main agent: it says who commands it"),
-SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
+SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package), and the yunos of the registered projects that build-projects kept (list-built-yunos, read-built-yuno). It reads those files and nothing else"),
 SDATAAUTHZ (DTP_SCHEMA, "read-files",       0,      0,      0,      "Permission to list the directories of the node and to read its files (list-directory, read-file-chunk): every one that the user of the agents can read, the private key of the agent, the TLS keys and the ssh keys of that user among them. It reads, and writes nothing"),
-SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status), and to see what its registered projects have against their remotes (check-projects, check-projects-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
+SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status), and to see what its registered projects have against their remotes (check-projects, check-projects-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them). Also to bring the registered projects up to date and to build them (build-projects, build-projects-status): it runs what their remotes have, as the owner of the agents. And to run the tests of the SDK of the node (test-sdk, test-sdk-status)"),
 SDATA_END()
 };
 
@@ -1186,6 +1276,9 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
             kw  // owned
         );
     }
+    if(test_sdk_builds(gobj)) {
+        return refuse_busy(gobj, "test-sdk", kw);
+    }
 
     const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
     if(empty_string(content64)) {
@@ -1547,6 +1640,9 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
                 gobj_yuno_role_plus_name(), BUILD_PACKAGE_DIR),
             kw  // owned
         );
+    }
+    if(test_sdk_builds(gobj)) {
+        return refuse_busy(gobj, "test-sdk", kw);
     }
 
     /*----------------------------------------*
@@ -1911,6 +2007,9 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
                 gobj_yuno_role_plus_name()),
             kw  // owned
         );
+    }
+    if(test_sdk_builds(gobj)) {
+        return refuse_busy(gobj, "test-sdk", kw);
     }
     if(main_agent_unit_pid(gobj) <= 0 && main_agent_runs()) {
         return refuse_command(gobj, "outside-unit",
@@ -3830,14 +3929,9 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
         jobs = max_jobs;
     }
 
-    if(build_package_runs(gobj)) {
-        return refuse_command(gobj, "busy",
-            json_sprintf(
-                "%s: a build-package job runs: build-package-status says how it goes",
-                gobj_yuno_role_plus_name()
-            ),
-            kw  // owned
-        );
+    const char *busy_job = job_that_runs(gobj, "check-projects");
+    if(busy_job) {
+        return refuse_busy(gobj, busy_job, kw);
     }
 
     if(!is_directory(BUILD_PACKAGE_DIR) && mkrdir(BUILD_PACKAGE_DIR, yuneta_xpermission()) < 0) {
@@ -4038,7 +4132,7 @@ PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw
             json_object_set_new(jn_data, "package_not_listed", json_string(why));
         }
     }
-    json_object_set_new(jn_data, "log", read_build_package_log(gobj, lines));
+    json_object_set_new(jn_data, "log", read_job_log(gobj, BUILD_PACKAGE_DIR, "job.log", lines));
 
     json_t *jn_comment;
     if(strcmp(state, "running") == 0) {
@@ -4106,17 +4200,9 @@ PRIVATE json_t *cmd_check_projects(hgobj gobj, const char *cmd, json_t *kw, hgob
         return refuse_development_machine(gobj, kw);
     }
 
-    json_t *jn_last = read_check_projects_status(gobj);
-    BOOL runs = strcmp(kw_get_str(gobj, jn_last, "state", "", 0), "running") == 0? TRUE : FALSE;
-    JSON_DECREF(jn_last)
-    if(runs) {
-        return refuse_command(gobj, "busy",
-            json_sprintf(
-                "%s: a check-projects job runs: check-projects-status says how it goes",
-                gobj_yuno_role_plus_name()
-            ),
-            kw  // owned
-        );
+    const char *busy_job = job_that_runs(gobj, "build-package");
+    if(busy_job) {
+        return refuse_busy(gobj, busy_job, kw);
     }
 
     if(!is_directory(CHECK_PROJECTS_DIR) && mkrdir(CHECK_PROJECTS_DIR, yuneta_xpermission()) < 0) {
@@ -4244,6 +4330,639 @@ PRIVATE json_t *cmd_check_projects_status(hgobj gobj, const char *cmd, json_t *k
         gobj,
         0,
         jn_comment,
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Bring the registered projects of this node up to date, build them, and
+ *  keep a copy of the yunos of each one, for a deploy center that takes
+ *  them later (read-built-yuno): no package has them. The contract is
+ *  DESIGN-build-projects.md. A pull waits for the network and a build lasts
+ *  minutes, so it runs in a job of its own, as build-package does, and this
+ *  answers at once. The names are checked here: with one that is not
+ *  registered nothing starts. It touches no agent and no yuno of the node.
+ ***************************************************************************/
+PRIVATE json_t *cmd_build_projects(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "build-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    int asked_jobs = (int)kw_get_int(gobj, kw, "jobs", 0, 0);
+    if(asked_jobs < 0 || asked_jobs > JOB_MAX_JOBS) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: jobs must be 0 to %d", gobj_yuno_role_plus_name(), JOB_MAX_JOBS),
+            kw  // owned
+        );
+    }
+    BOOL pull = kw_get_bool(gobj, kw, "pull", TRUE, 0);
+
+    json_t *jn_registered = registered_projects(gobj);
+    if(!jn_registered) {
+        // Error already logged
+        return refuse_command(gobj, "bad-registry",
+            json_sprintf("%s: cannot read the registry of projects of this node (~/.yuneta/projects.json)",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    if(json_array_size(jn_registered) == 0) {
+        JSON_DECREF(jn_registered)
+        return refuse_command(gobj, "no-projects",
+            json_sprintf("%s: no project is registered on this node (yunetas register-project)",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    /*
+     *  The projects of the job, in the order of the registry
+     */
+    int names_size = 0;
+    const char **names = split2(kw_get_str(gobj, kw, "projects", "", 0), ",", &names_size);
+    json_t *jn_unknown = json_array();
+    for(int i = 0; i < names_size; i++) {
+        if(!json_str_in_list(gobj, jn_registered, names[i], FALSE)) {
+            json_array_append_new(jn_unknown, json_string(names[i]));
+        }
+    }
+    json_t *jn_projects = json_array();
+    int idx;
+    json_t *jn_name;
+    json_array_foreach(jn_registered, idx, jn_name) {
+        BOOL asked = names_size == 0? TRUE : FALSE;
+        for(int i = 0; i < names_size; i++) {
+            if(strcmp(names[i], json_string_value(jn_name)) == 0) {
+                asked = TRUE;
+                break;
+            }
+        }
+        if(asked) {
+            json_array_append(jn_projects, jn_name);
+        }
+    }
+    split_free2(names);
+    if(json_array_size(jn_unknown) > 0) {
+        JSON_DECREF(jn_projects)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: some projects are not registered on this node: nothing started",
+                gobj_yuno_role_plus_name()),
+            0,
+            json_pack("{s:s, s:o, s:o}",
+                "reason", "unknown-project",
+                "unknown", jn_unknown,
+                "registered", jn_registered
+            ),
+            kw  // owned
+        );
+    }
+    JSON_DECREF(jn_unknown)
+    JSON_DECREF(jn_registered)
+
+    const char *busy_job = job_that_runs(gobj, "");
+    if(busy_job) {
+        JSON_DECREF(jn_projects)
+        return refuse_busy(gobj, busy_job, kw);
+    }
+
+    int jobs = jobs_of_job(gobj, asked_jobs, 1);
+    char job_id[32];
+    pid_t pid = start_source_node_job(
+        gobj,
+        "build-projects",
+        BUILD_PROJECTS_DIR,
+        BUILD_PROJECTS_JOB,
+        json_pack("{s:O, s:b, s:i, s:I}",
+            "projects", jn_projects,
+            "pull", pull,
+            "jobs", jobs,
+            "net_timeout", gobj_read_integer_attr(gobj, "build_net_timeout")
+        ),
+        json_pack("{s:b, s:i, s:s, s:s, s:[]}",
+            "pull", pull,
+            "jobs", jobs,
+            "sdk_version", "",
+            "sdk_commit", "",
+            "projects"
+        ),
+        job_id,
+        sizeof(job_id)
+    );
+    if(pid <= 0) {
+        // Error already logged
+        JSON_DECREF(jn_projects)
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot start the job of build-projects: see the log", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf(
+            "%s: build-projects started: job %s, pid %d, %d project(s). build-projects-status "
+            "says how it goes, and list-built-yunos gives the yunos",
+            gobj_yuno_role_plus_name(), job_id, (int)pid, (int)json_array_size(jn_projects)
+        ),
+        0,
+        json_pack("{s:s, s:i, s:s, s:o, s:b, s:i}",
+            "job_id", job_id,
+            "pid", (int)pid,
+            "state", "running",
+            "projects", jn_projects,
+            "pull", pull,
+            "jobs", jobs
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  How the last build-projects goes, from the `status` that its job writes
+ *  at each step, and the end of its log. A job is done also when a project
+ *  failed: each project has its state and its reason.
+ ***************************************************************************/
+PRIVATE json_t *cmd_build_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "build-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    int lines = (int)kw_get_int(gobj, kw, "lines", 40, 0);
+    if(lines < 1 || lines > 1000) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: lines must be 1 to 1000", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    json_t *jn_data = read_job_status(gobj, BUILD_PROJECTS_DIR, BUILD_PROJECTS_JOB);
+    if(!jn_data) {
+        return msg_iev_build_response(
+            gobj,
+            0,
+            json_sprintf("%s: no build-projects job ran on this node", gobj_yuno_role_plus_name()),
+            0,
+            json_pack("{s:s, s:[], s:[]}", "state", "idle", "projects", "log"),
+            kw  // owned
+        );
+    }
+
+    int done = 0;
+    int failed = 0;
+    int idx;
+    json_t *jn_project;
+    json_t *jn_projects = json_object_get(jn_data, "projects");
+    json_array_foreach(jn_projects, idx, jn_project) {
+        const char *state = kw_get_str(gobj, jn_project, "state", "", 0);
+        if(strcmp(state, "done") == 0) {
+            done++;
+        } else if(strcmp(state, "failed") == 0) {
+            failed++;
+        }
+    }
+    const char *reason = kw_get_str(gobj, jn_data, "reason", "", 0);
+    json_t *jn_comment = json_sprintf(
+        "%s: build-projects job %s: %s%s%s, %d project(s): %d done, %d failed",
+        gobj_yuno_role_plus_name(),
+        kw_get_str(gobj, jn_data, "job_id", "", 0),
+        kw_get_str(gobj, jn_data, "state", "", 0),
+        empty_string(reason)? "" : " ",
+        reason,
+        (int)json_array_size(jn_projects),
+        done,
+        failed
+    );
+    json_object_set_new(jn_data, "log", read_job_log(gobj, BUILD_PROJECTS_DIR, "job.log", lines));
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The yunos that build-projects kept: the manifest.json of the copy of
+ *  each project, by name of project, as its job wrote it. A project with no
+ *  copy is no error: the list is empty. Nothing runs and no sha256 is
+ *  computed here: the job did both.
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_built_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "read-built-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    const char *project = kw_get_str(gobj, kw, "project", "", 0);
+    json_t *jn_manifests = json_array();
+    if(!empty_string(project)) {
+        json_t *jn_manifest = read_built_manifest(gobj, project);
+        if(jn_manifest) {
+            json_array_append_new(jn_manifests, jn_manifest);
+        }
+    } else {
+        DIR *d = opendir(BUILT_YUNOS_DIR);
+        if(!d && errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "opendir() FAILED",
+                "path",         "%s", BUILT_YUNOS_DIR,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        struct dirent *de;
+        while(d && (de = readdir(d))) {
+            if(!is_plain_name(de->d_name)) {
+                continue;   // "." and ".."
+            }
+            json_t *jn_manifest = read_built_manifest(gobj, de->d_name);
+            if(!jn_manifest) {
+                continue;   // no copy yet, or error already logged
+            }
+            size_t at = 0;
+            while(at < json_array_size(jn_manifests) && strcmp(
+                kw_get_str(gobj, json_array_get(jn_manifests, at), "project", "", 0), de->d_name) < 0
+            ) {
+                at++;
+            }
+            json_array_insert_new(jn_manifests, at, jn_manifest);
+        }
+        if(d) {
+            closedir(d);
+        }
+    }
+
+    int yunos = 0;
+    int idx;
+    json_t *jn_manifest;
+    json_array_foreach(jn_manifests, idx, jn_manifest) {
+        yunos += (int)json_array_size(json_object_get(jn_manifest, "yunos"));
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d yuno(s) of %d project(s), built by build-projects",
+            gobj_yuno_role_plus_name(), yunos, (int)json_array_size(jn_manifests)),
+        0,
+        jn_manifests, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A chunk of a yuno that list-built-yunos gives, in base64, as
+ *  read-built-package does with a package (its bounds and its busy rule).
+ *  The project and the role are names of the manifest and never a path. The
+ *  sha256 is the one of the manifest: with it in the request, a copy that
+ *  a new build replaced between two chunks is refused (changed), so a file
+ *  never mixes two copies.
+ ***************************************************************************/
+PRIVATE json_t *cmd_read_built_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "read-built-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    const char *project = kw_get_str(gobj, kw, "project", "", 0);
+    const char *role = kw_get_str(gobj, kw, "role", "", 0);
+    json_int_t offset = kw_get_int(gobj, kw, "offset", 0, 0);
+    json_int_t length = kw_get_int(gobj, kw, "length", BUILT_PACKAGE_MAX_READ, 0);
+    const char *asked = kw_get_str(gobj, kw, "sha256", "", 0);
+    if(length <= 0 || length > BUILT_PACKAGE_MAX_READ || offset < 0) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: length must be 1 to %d, and offset 0 or more",
+                gobj_yuno_role_plus_name(), BUILT_PACKAGE_MAX_READ),
+            kw  // owned
+        );
+    }
+    char asked_sha256[65] = {0};
+    if(!empty_string(asked) && !sha256_from_text(asked, asked_sha256)) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: sha256 must be 64 hex digits", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    json_int_t tx_bytes = (src && gobj_has_bottom_attr(src, "cur_tx_bytes"))?
+        gobj_read_integer_attr(src, "cur_tx_bytes") : 0;
+    if(tx_bytes >= BUILT_PACKAGE_MAX_READ) {
+        say_read_busy(gobj, cmd, tx_bytes);
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: busy, the link still holds %ld bytes of an answer to send: "
+                "ask for one chunk at a time, the next one after its answer",
+                gobj_yuno_role_plus_name(), (long)tx_bytes
+            ),
+            kw  // owned
+        );
+    }
+
+    json_t *jn_manifest = read_built_manifest(gobj, project);
+    json_t *jn_yuno = NULL;
+    int idx;
+    json_t *jn_item;
+    json_array_foreach(json_object_get(jn_manifest, "yunos"), idx, jn_item) {
+        if(is_plain_name(role) && strcmp(kw_get_str(gobj, jn_item, "role", "", 0), role) == 0) {
+            jn_yuno = jn_item;
+            break;
+        }
+    }
+    if(!jn_yuno) {
+        JSON_DECREF(jn_manifest)
+        return refuse_command(gobj, "not-a-yuno",
+            json_sprintf("%s: list-built-yunos gives no yuno '%.64s' of a project '%.64s'",
+                gobj_yuno_role_plus_name(), role, project),
+            kw  // owned
+        );
+    }
+
+    char job_id[32];
+    snprintf(job_id, sizeof(job_id), "%s", kw_get_str(gobj, jn_manifest, "job_id", "", 0));
+    char sha256[65];
+    snprintf(sha256, sizeof(sha256), "%s", kw_get_str(gobj, jn_yuno, "sha256", "", 0));
+    json_int_t size = kw_get_int(gobj, jn_yuno, "size", 0, 0);
+    json_int_t mtime = kw_get_int(gobj, jn_yuno, "mtime", 0, 0);
+    JSON_DECREF(jn_manifest)    // jn_yuno goes with it
+
+    if(!empty_string(asked_sha256) && strcmp(asked_sha256, sha256) != 0) {
+        return refuse_command(gobj, "changed",
+            json_sprintf("%s: the copy of '%s' of '%s' has another sha256: list again, and start at 0",
+                gobj_yuno_role_plus_name(), role, project),
+            kw  // owned
+        );
+    }
+    if(offset > size) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: offset %ld is past the end of '%s' (%ld bytes)",
+                gobj_yuno_role_plus_name(), (long)offset, role, (long)size),
+            kw  // owned
+        );
+    }
+
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), BUILT_YUNOS_DIR, project, job_id, role, NULL)) {
+        // Error already logged
+        return refuse_command(gobj, "read-failed",
+            json_sprintf("%s: cannot build the path of '%s'", gobj_yuno_role_plus_name(), role),
+            kw  // owned
+        );
+    }
+    struct stat st = {0};
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || (json_int_t)st.st_size != size) {
+        int err = errno;
+        if(fd >= 0) {
+            close(fd);
+        }
+        /*
+         *  The job can put a new copy between the read of the manifest and
+         *  this open
+         */
+        json_t *jn_now = read_built_manifest(gobj, project);
+        BOOL replaced = (jn_now && strcmp(kw_get_str(gobj, jn_now, "job_id", "", 0), job_id) != 0)?
+            TRUE : FALSE;
+        JSON_DECREF(jn_now)
+        if(replaced) {
+            return refuse_command(gobj, "changed",
+                json_sprintf("%s: a new build replaced the copy of '%s': list again, and start at 0",
+                    gobj_yuno_role_plus_name(), project),
+                kw  // owned
+            );
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The copy of a built yuno is not the regular file of its manifest",
+            "path",         "%s", path,
+            "size",         "%ld", (long)st.st_size,
+            "manifest_size", "%ld", (long)size,
+            "errno",        "%d", err,
+            "strerror",     "%s", strerror(err),
+            NULL
+        );
+        return refuse_command(gobj, "read-failed",
+            json_sprintf("%s: the copy of '%s' of '%s' is not the file of its manifest",
+                gobj_yuno_role_plus_name(), role, project),
+            kw  // owned
+        );
+    }
+
+    size_t n = (size_t)length;
+    if((json_int_t)n > size - offset) {
+        n = (size_t)(size - offset);
+    }
+    json_t *jn_content64 = read_chunk64(gobj, fd, path, offset, n);
+    close(fd);
+    if(!jn_content64) {
+        // Error already logged
+        return refuse_command(gobj, "read-failed",
+            json_sprintf("%s: cannot read %lu bytes of '%s' from %ld",
+                gobj_yuno_role_plus_name(), (unsigned long)n, role, (long)offset),
+            kw  // owned
+        );
+    }
+
+    BOOL eof = (offset + (json_int_t)n == size)? TRUE : FALSE;
+    json_t *jn_data = json_pack("{s:s, s:s, s:I, s:I, s:I, s:I, s:s, s:b, s:o}",
+        "project", project,
+        "role", role,
+        "offset", offset,
+        "length", (json_int_t)n,
+        "size", size,
+        "mtime", mtime,
+        "sha256", sha256,
+        "eof", eof,
+        "content64", jn_content64
+    );
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %s of %s, %lu bytes from %ld of %ld%s",
+            gobj_yuno_role_plus_name(), role, project, (unsigned long)n, (long)offset,
+            (long)size, eof? ", the end" : ""
+        ),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Run the test suite of the SDK of this node (`yunetas test`) in a job of
+ *  its own. That command installs the SDK of the tree before the tests, the
+ *  agents on disk too, so the job checks first that it is the one that the
+ *  node has (dirty-tree, other-sdk). By default it takes half of the cores:
+ *  the yunos of the node work meanwhile.
+ ***************************************************************************/
+PRIVATE json_t *cmd_test_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "build-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    int asked_jobs = (int)kw_get_int(gobj, kw, "jobs", 0, 0);
+    if(asked_jobs < 0 || asked_jobs > JOB_MAX_JOBS) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: jobs must be 0 to %d", gobj_yuno_role_plus_name(), JOB_MAX_JOBS),
+            kw  // owned
+        );
+    }
+    BOOL serial = kw_get_bool(gobj, kw, "serial", FALSE, 0);
+
+    const char *busy_job = job_that_runs(gobj, "");
+    if(busy_job) {
+        return refuse_busy(gobj, busy_job, kw);
+    }
+
+    int jobs = jobs_of_job(gobj, asked_jobs, 2);
+    char job_id[32];
+    pid_t pid = start_source_node_job(
+        gobj,
+        "test-sdk",
+        TEST_SDK_DIR,
+        TEST_SDK_JOB,
+        json_pack("{s:i, s:b}",
+            "jobs", jobs,
+            "serial", serial
+        ),
+        json_pack("{s:i, s:b, s:s, s:s, s:s, s:s, s:i, s:i, s:i, s:i, s:[]}",
+            "jobs", jobs,
+            "serial", serial,
+            "sdk_version", "",
+            "sdk_commit", "",
+            "step", "",
+            "build", "",
+            "total", 0,
+            "passed", 0,
+            "failed", 0,
+            "skipped", 0,
+            "failed_tests"
+        ),
+        job_id,
+        sizeof(job_id)
+    );
+    if(pid <= 0) {
+        // Error already logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot start the job of test-sdk: see the log", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf(
+            "%s: test-sdk started: job %s, pid %d, jobs %d. test-sdk-status says how it goes",
+            gobj_yuno_role_plus_name(), job_id, (int)pid, jobs
+        ),
+        0,
+        json_pack("{s:s, s:i, s:s, s:i, s:b}",
+            "job_id", job_id,
+            "pid", (int)pid,
+            "state", "running",
+            "jobs", jobs,
+            "serial", serial
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  How the last test-sdk goes, from the `status` that its job writes after
+ *  each test, and the end of its log, or of the output of one test of
+ *  failed_tests. A job whose tests failed is done, not failed.
+ ***************************************************************************/
+PRIVATE json_t *cmd_test_sdk_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "build-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    int lines = (int)kw_get_int(gobj, kw, "lines", 40, 0);
+    if(lines < 1 || lines > 1000) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: lines must be 1 to 1000", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    const char *test = kw_get_str(gobj, kw, "test", "", 0);
+    json_t *jn_data = read_job_status(gobj, TEST_SDK_DIR, TEST_SDK_JOB);
+    if(!empty_string(test)) {
+        int found = -1;
+        int idx;
+        json_t *jn_test;
+        json_array_foreach(json_object_get(jn_data, "failed_tests"), idx, jn_test) {
+            if(strcmp(kw_get_str(gobj, jn_test, "name", "", 0), test) == 0) {
+                found = idx;
+                break;
+            }
+        }
+        if(found < 0) {
+            JSON_DECREF(jn_data)
+            return refuse_command(gobj, "unknown-test",
+                json_sprintf("%s: '%.128s' is no test of failed_tests of the last test-sdk",
+                    gobj_yuno_role_plus_name(), test),
+                kw  // owned
+            );
+        }
+        char name[NAME_MAX];
+        snprintf(name, sizeof(name), "%d.log", found);
+        json_object_set_new(jn_data, "log", read_job_log(gobj, TEST_SDK_FAILED_DIR, name, lines));
+    }
+    if(!jn_data) {
+        return msg_iev_build_response(
+            gobj,
+            0,
+            json_sprintf("%s: no test-sdk job ran on this node", gobj_yuno_role_plus_name()),
+            0,
+            json_pack("{s:s, s:[], s:[]}", "state", "idle", "failed_tests", "log"),
+            kw  // owned
+        );
+    }
+    if(empty_string(test)) {
+        json_object_set_new(jn_data, "log", read_job_log(gobj, TEST_SDK_DIR, "job.log", lines));
+    }
+
+    const char *reason = kw_get_str(gobj, jn_data, "reason", "", 0);
+    const char *step = kw_get_str(gobj, jn_data, "step", "", 0);
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf(
+            "%s: test-sdk job %s: %s%s%s%s%s, %d passed, %d failed, %d skipped of %d",
+            gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "job_id", "", 0),
+            kw_get_str(gobj, jn_data, "state", "", 0),
+            empty_string(reason)? "" : " ",
+            reason,
+            empty_string(step)? "" : ", step ",
+            step,
+            (int)kw_get_int(gobj, jn_data, "passed", 0, 0),
+            (int)kw_get_int(gobj, jn_data, "failed", 0, 0),
+            (int)kw_get_int(gobj, jn_data, "skipped", 0, 0),
+            (int)kw_get_int(gobj, jn_data, "total", 0, 0)
+        ),
         0,
         jn_data, // owned
         kw  // owned
@@ -5211,31 +5930,104 @@ PRIVATE json_t *failed_projects_to_json(const char *text)
 }
 
 /***************************************************************************
- *  The status of the last check-projects job: the json that its job writes
- *  after each project, and the pid that agent22 wrote when it started it.
- *  {"state": "idle"} when none ran. A job that says running, holds no lock
- *  and whose pid runs no job died: failed, reason job-lost.
+ *  The status of the last job of `dir` whose `status` is a json that the
+ *  job writes whole at each step (check-projects, build-projects,
+ *  test-sdk), with the pid that agent22 wrote when it started it. NULL when
+ *  none ran. A job that says running, holds no lock and whose pid runs no
+ *  job died: failed, reason job-lost.
  ***************************************************************************/
-PRIVATE json_t *read_check_projects_status(hgobj gobj)
+PRIVATE json_t *read_job_status(hgobj gobj, const char *dir, const char *job)
 {
-    json_t *jn_status = load_json_from_file(gobj, CHECK_PROJECTS_DIR, "status", 0);
+    json_t *jn_status = load_json_from_file(gobj, dir, "status", 0);
     if(!jn_status) {
-        // No job ran, or error already logged
-        return json_pack("{s:s, s:[]}", "state", "idle", "projects");
+        return NULL;    // No job ran, or error already logged
     }
 
-    char pid_text[32];
-    if(read_small_file(gobj, CHECK_PROJECTS_DIR, "pid", pid_text, sizeof(pid_text)) > 0) {
-        json_object_set_new(jn_status, "pid", json_integer(atoi(pid_text)));
-    }
-    if(strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0) {
-        if(job_lock_held(gobj, CHECK_PROJECTS_DIR) == 0 &&
-                !job_alive(gobj, CHECK_PROJECTS_DIR, CHECK_PROJECTS_JOB)) {
+    if(strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0 &&
+            job_lock_held(gobj, dir) == 0 && !job_alive(gobj, dir, job)) {
+        /*
+         *  A job that ended between the read of its status and the look at
+         *  its lock wrote its last status before: read it again
+         */
+        json_t *jn_last = load_json_from_file(gobj, dir, "status", 0);
+        if(jn_last) {
+            JSON_DECREF(jn_status)
+            jn_status = jn_last;
+        }
+        if(strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0) {
             json_object_set_new(jn_status, "state", json_string("failed"));
             json_object_set_new(jn_status, "reason", json_string("job-lost"));
         }
     }
+
+    char pid_text[32];
+    if(read_small_file(gobj, dir, "pid", pid_text, sizeof(pid_text)) > 0) {
+        json_object_set_new(jn_status, "pid", json_integer(atoi(pid_text)));
+    }
     return jn_status;
+}
+
+/***************************************************************************
+ *  The status of the last check-projects job, {"state": "idle"} when none
+ *  ran
+ ***************************************************************************/
+PRIVATE json_t *read_check_projects_status(hgobj gobj)
+{
+    json_t *jn_status = read_job_status(gobj, CHECK_PROJECTS_DIR, CHECK_PROJECTS_JOB);
+    if(!jn_status) {
+        return json_pack("{s:s, s:[]}", "state", "idle", "projects");
+    }
+    return jn_status;
+}
+
+/***************************************************************************
+ *  The command whose job runs now, or NULL. Not `except`: build-package and
+ *  check-projects can run at once, as they always could. The jobs of
+ *  build-projects and test-sdk run alone.
+ ***************************************************************************/
+PRIVATE const char *job_that_runs(hgobj gobj, const char *except)
+{
+    static const struct {
+        const char *name;
+        const char *dir;
+        const char *job;
+    } jobs[] = {
+        {"build-projects",  BUILD_PROJECTS_DIR, BUILD_PROJECTS_JOB},
+        {"test-sdk",        TEST_SDK_DIR,       TEST_SDK_JOB},
+        {"check-projects",  CHECK_PROJECTS_DIR, CHECK_PROJECTS_JOB},
+        {0}
+    };
+
+    if(strcmp(except, "build-package") != 0 && build_package_runs(gobj)) {
+        return "build-package";
+    }
+    for(int i = 0; jobs[i].name; i++) {
+        if(strcmp(except, jobs[i].name) == 0) {
+            continue;
+        }
+        json_t *jn_status = read_job_status(gobj, jobs[i].dir, jobs[i].job);
+        BOOL runs = (jn_status &&
+            strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0)? TRUE : FALSE;
+        JSON_DECREF(jn_status)
+        if(runs) {
+            return jobs[i].name;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  Whether a test-sdk job is before its tests: its `make install` can write
+ *  the agents on disk
+ ***************************************************************************/
+PRIVATE BOOL test_sdk_builds(hgobj gobj)
+{
+    json_t *jn_status = read_job_status(gobj, TEST_SDK_DIR, TEST_SDK_JOB);
+    BOOL builds = (jn_status &&
+        strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0 &&
+        strcmp(kw_get_str(gobj, jn_status, "step", "", 0), "test") != 0)? TRUE : FALSE;
+    JSON_DECREF(jn_status)
+    return builds;
 }
 
 /***************************************************************************
@@ -5250,15 +6042,338 @@ PRIVATE BOOL build_package_runs(hgobj gobj)
 }
 
 /***************************************************************************
- *  The end of the log of the build-package job: its last `lines` lines,
- *  BUILD_PACKAGE_LOG_MAX bytes at most, read from the last
- *  BUILD_PACKAGE_LOG_READ bytes of job.log. A list of strings.
+ *  The refusal of a command while a job runs: data.job is the command that
+ *  started it
  ***************************************************************************/
-PRIVATE json_t *read_build_package_log(hgobj gobj, int lines)
+PRIVATE json_t *refuse_busy(hgobj gobj, const char *job, json_t *kw)
+{
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: a %s job runs: %s-status says how it goes",
+            gobj_yuno_role_plus_name(), job, job),
+        0,
+        json_pack("{s:s, s:s}", "reason", "busy", "job", job),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  What the commands of build-projects and test-sdk check first: the
+ *  permission, and that the node builds from source and is no development
+ *  machine. The refusal (kw consumed), or NULL (kw untouched).
+ ***************************************************************************/
+PRIVATE json_t *refuse_not_source_node(hgobj gobj, const char *permission, json_t *kw, hgobj src)
+{
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_command(gobj, "development-machine",
+            json_sprintf(
+                "%s: this node is a development machine (development_machine of agent22): "
+                "it does no work for a deploy center",
+                gobj_yuno_role_plus_name()
+            ),
+            kw  // owned
+        );
+    }
+    if(!node_builds_from_source()) {
+        return refuse_command(gobj, "package-node",
+            json_sprintf("%s: this node runs from a package (no sources in %s)",
+                gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR),
+            kw  // owned
+        );
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  The jobs of make of a job: the ones asked, and never more than
+ *  build_jobs, or than the cores when build_jobs is 0. With none asked,
+ *  build_jobs, or the cores over `divisor`.
+ ***************************************************************************/
+PRIVATE int jobs_of_job(hgobj gobj, int asked, int divisor)
+{
+    int build_jobs = (int)gobj_read_integer_attr(gobj, "build_jobs");
+    int cores = (int)sysconf(_SC_NPROCESSORS_ONLN);
+    if(cores < 1) {
+        cores = 1;
+    }
+    int max_jobs = build_jobs > 0? build_jobs : cores;
+    if(asked > 0) {
+        return asked < max_jobs? asked : max_jobs;
+    }
+    int jobs = build_jobs > 0? build_jobs : cores / divisor;
+    return jobs > 0? jobs : 1;
+}
+
+/***************************************************************************
+ *  Start source_node_job.py as the job `name` (build-projects, test-sdk):
+ *  its files in `dir`, then the daemon. `jn_status` has the fields of its
+ *  own of the first status: the ones of every job are added here. The pid,
+ *  and the id of the job in `job_id`, or -1 (logged).
+ ***************************************************************************/
+PRIVATE pid_t start_source_node_job(
+    hgobj gobj,
+    const char *name,
+    const char *dir,
+    const char *job,
+    json_t *jn_request, // owned
+    json_t *jn_status,  // owned
+    char *job_id,
+    size_t job_id_size
+)
+{
+    if(!is_directory(dir) && mkrdir(dir, yuneta_xpermission()) < 0) {
+        // Error already logged
+        JSON_DECREF(jn_request)
+        JSON_DECREF(jn_status)
+        return -1;
+    }
+
+    time_t now = time(NULL);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    char started_at[32];
+    strftime(job_id, job_id_size, "%Y%m%dT%H%M%SZ", &tm);
+    strftime(started_at, sizeof(started_at), "%Y-%m-%dT%H:%M:%SZ", &tm);
+
+    json_object_set_new(jn_status, "job_id", json_string(job_id));
+    json_object_set_new(jn_status, "state", json_string("running"));
+    json_object_set_new(jn_status, "reason", json_string(""));
+    json_object_set_new(jn_status, "detail", json_string(""));
+    json_object_set_new(jn_status, "started_at", json_string(started_at));
+    json_object_set_new(jn_status, "ended_at", json_string(""));
+
+    char *request = json2uglystr(jn_request);
+    char *status = json2uglystr(jn_status);
+    char log_head[NAME_MAX];
+    snprintf(log_head, sizeof(log_head), "%s job %s asked at %s\n", name, job_id, started_at);
+
+    /*
+     *  The pid of the last job goes first: a status that says running with
+     *  the pid 0 is a job that did not start
+     */
+    int ret = 0;
+    if(!request || !status ||
+            write_small_file(gobj, dir, "pid", "0\n", 0644) < 0 ||
+            write_small_file(gobj, dir, "job.py", source_node_job_py, 0600) < 0 ||
+            write_small_file(gobj, dir, "request", request, 0600) < 0 ||
+            write_small_file(gobj, dir, "job.log", log_head, 0640) < 0 ||
+            write_small_file(gobj, dir, "status", status, 0644) < 0) {
+        ret = -1;   // Error already logged
+    }
+    GBMEM_FREE(request);
+    GBMEM_FREE(status);
+    JSON_DECREF(jn_request)
+    JSON_DECREF(jn_status)
+    if(ret < 0) {
+        return -1;
+    }
+
+    pid_t pid = launch_daemon(TRUE, "/usr/bin/python3", "-I", job, name, NULL);
+    if(pid <= 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "launch_daemon() FAILED: the job did not start",
+            "job",          "%s", job,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;  // The status that is left, running with no job, is read as job-lost
+    }
+    char pid_text[32];
+    snprintf(pid_text, sizeof(pid_text), "%d\n", (int)pid);
+    write_small_file(gobj, dir, "pid", pid_text, 0644);  // a failure is logged
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "A job of this node started",
+        "job",          "%s", name,
+        "job_id",       "%s", job_id,
+        "pid",          "%d", (int)pid,
+        NULL
+    );
+    return pid;
+}
+
+/***************************************************************************
+ *  The names of the projects registered on this node, in the order of the
+ *  registry of the yunetas CLI (~/.yuneta/projects.json of the user of the
+ *  agents): empty when there is no registry, NULL when it cannot be read
+ *  (logged)
+ ***************************************************************************/
+PRIVATE json_t *registered_projects(hgobj gobj)
+{
+    struct passwd *pw = yuneta_getpwuid(getuid());
+    if(!pw || empty_string(pw->pw_dir)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The user of the agents has no home directory",
+            "uid",          "%d", (int)getuid(),
+            NULL
+        );
+        return NULL;
+    }
+    char dir[PATH_MAX];
+    char path[PATH_MAX];
+    if(!build_path(dir, sizeof(dir), pw->pw_dir, ".yuneta", NULL) ||
+            !build_path(path, sizeof(path), dir, "projects.json", NULL)) {
+        return NULL;    // Error already logged
+    }
+    if(access(path, F_OK) < 0 && errno == ENOENT) {
+        return json_array();
+    }
+
+    json_t *jn_registry = load_json_from_file(gobj, dir, "projects.json", 0);
+    json_t *jn_list = json_object_get(jn_registry, "projects");
+    json_t *jn_names = json_is_array(jn_list)? json_array() : NULL;
+    int idx;
+    json_t *jn_project;
+    json_array_foreach(jn_list, idx, jn_project) {
+        json_t *jn_name = json_object_get(jn_project, "name");
+        if(!json_is_string(jn_name) || !json_is_string(json_object_get(jn_project, "path"))) {
+            JSON_DECREF(jn_names)
+            break;
+        }
+        json_array_append(jn_names, jn_name);
+    }
+    if(!jn_names) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The registry of projects is not {\"projects\": [{\"name\", \"path\"}]}",
+            "path",         "%s", path,
+            NULL
+        );
+    }
+    JSON_DECREF(jn_registry)
+    return jn_names;
+}
+
+/***************************************************************************
+ *  Whether a name can be one piece of a path of the copies of
+ *  build-projects: letters, digits and ._+-, the first one a letter or a
+ *  digit (SAFE_NAME of the job)
+ ***************************************************************************/
+PRIVATE BOOL is_plain_name(const char *name)
+{
+    size_t len = strlen(name);
+    if(len == 0 || len > NAME_MAX) {
+        return FALSE;
+    }
+    for(size_t i = 0; i < len; i++) {
+        char c = name[i];
+        BOOL alnum = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        if(!alnum && (i == 0 || !strchr("._+-", c))) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The manifest.json of the copy of a project, that the job of
+ *  build-projects wrote: yours. NULL when the project has no copy, or when
+ *  it is not a manifest (logged).
+ ***************************************************************************/
+PRIVATE json_t *read_built_manifest(hgobj gobj, const char *project)
+{
+    if(!is_plain_name(project)) {
+        return NULL;    // no project of the copies: a name of the operator
+    }
+    char dir[PATH_MAX];
+    if(!build_path(dir, sizeof(dir), BUILT_YUNOS_DIR, project, NULL)) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_manifest = load_json_from_file(gobj, dir, "manifest.json", 0);
+    if(!jn_manifest) {
+        return NULL;    // No copy, or error already logged
+    }
+    if(!json_is_array(json_object_get(jn_manifest, "yunos")) ||
+            !is_plain_name(kw_get_str(gobj, jn_manifest, "job_id", "", 0))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The manifest of the built yunos has no yunos or no job_id",
+            "path",         "%s", dir,
+            NULL
+        );
+        JSON_DECREF(jn_manifest)
+        return NULL;
+    }
+    return jn_manifest;
+}
+
+/***************************************************************************
+ *  `n` bytes of a file from `offset`, in base64, or NULL (logged)
+ ***************************************************************************/
+PRIVATE json_t *read_chunk64(hgobj gobj, int fd, const char *path, json_int_t offset, size_t n)
+{
+    if(n == 0) {
+        return json_string("");
+    }
+    gbuffer_t *gbuf = gbuffer_create(n, n);
+    if(!gbuf) {
+        return NULL;    // Error already logged
+    }
+    char *p = gbuffer_cur_wr_pointer(gbuf);
+    size_t got = 0;
+    while(got < n) {
+        ssize_t r = pread(fd, p + got, n - got, (off_t)(offset + (json_int_t)got));
+        if(r < 0 && errno == EINTR) {
+            continue;
+        }
+        if(r <= 0) {
+            break;
+        }
+        got += (size_t)r;
+    }
+    if(got != n) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "pread() FAILED or the file got shorter",
+            "path",         "%s", path,
+            "offset",       "%ld", (long)offset,
+            "length",       "%lu", (unsigned long)n,
+            "got",          "%lu", (unsigned long)got,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        gbuffer_decref(gbuf);
+        return NULL;
+    }
+    gbuffer_set_wr(gbuf, n);
+    gbuffer_t *gbuf64 = gbuffer_encode_base64(gbuf);  // gbuf decref'd
+    if(!gbuf64) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_content64 = json_stringn_nocheck(gbuffer_cur_rd_pointer(gbuf64), gbuffer_leftbytes(gbuf64));
+    gbuffer_decref(gbuf64);
+    return jn_content64;
+}
+
+/***************************************************************************
+ *  The end of a log of a job, the file `name` of `dir`: its last `lines`
+ *  lines, BUILD_PACKAGE_LOG_MAX bytes at most, read from the last
+ *  BUILD_PACKAGE_LOG_READ bytes of the file. A list of strings.
+ ***************************************************************************/
+PRIVATE json_t *read_job_log(hgobj gobj, const char *dir, const char *name, int lines)
 {
     json_t *jn_lines = json_array();
     char path[PATH_MAX];
-    if(!build_path(path, sizeof(path), BUILD_PACKAGE_DIR, "job.log", NULL)) {
+    if(!build_path(path, sizeof(path), dir, name, NULL)) {
         return jn_lines;    // Error already logged
     }
     int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
@@ -5267,7 +6382,7 @@ PRIVATE json_t *read_build_package_log(hgobj gobj, int lines)
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot open the log of build-package",
+                "msg",          "%s", "Cannot open the log of a job",
                 "path",         "%s", path,
                 "errno",        "%d", errno,
                 "strerror",     "%s", strerror(errno),
@@ -5281,7 +6396,7 @@ PRIVATE json_t *read_build_package_log(hgobj gobj, int lines)
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "fstat() FAILED on the log of build-package",
+            "msg",          "%s", "fstat() FAILED on the log of a job",
             "path",         "%s", path,
             "errno",        "%d", errno,
             "strerror",     "%s", strerror(errno),
@@ -5303,7 +6418,7 @@ PRIVATE json_t *read_build_package_log(hgobj gobj, int lines)
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "pread() FAILED on the log of build-package",
+            "msg",          "%s", "pread() FAILED on the log of a job",
             "path",         "%s", path,
             "errno",        "%d", errno,
             "strerror",     "%s", strerror(errno),

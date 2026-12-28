@@ -95,7 +95,25 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
     COMMENT "Embedding check_projects_job.py"
 )
-add_custom_target(agent22_jobs_headers DEPENDS "${BUILD_PACKAGE_JOB_H}" "${CHECK_PROJECTS_JOB_H}")
+#----------------------------------------#
+#   The job of build-projects and test-sdk
+#----------------------------------------#
+set(SOURCE_NODE_JOB_H "${CMAKE_CURRENT_BINARY_DIR}/source_node_job.h")
+add_custom_command(
+    OUTPUT "${SOURCE_NODE_JOB_H}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/source_node_job.py"
+        "-DOUT=${SOURCE_NODE_JOB_H}"
+        "-DNAME=source_node_job_py"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/source_node_job.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
+    COMMENT "Embedding source_node_job.py"
+)
+add_custom_target(agent22_jobs_headers DEPENDS
+    "${BUILD_PACKAGE_JOB_H}" "${CHECK_PROJECTS_JOB_H}" "${SOURCE_NODE_JOB_H}"
+)
 
 ##############################################
 #   yuno

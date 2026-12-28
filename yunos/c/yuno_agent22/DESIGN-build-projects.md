@@ -112,7 +112,7 @@ No project declares the SDK that it needs. With an SDK that is too old, the proj
 ## 3. `list-built-yunos`
 
 `project` (string, empty by default: all) is the only parameter. A project with no copy is not an error: the
-list is empty. It gives a list with the `manifest.json` of each project:
+list is empty. It gives a list with the `manifest.json` of each project, sorted by name:
 
 ```json
 [{
@@ -204,7 +204,7 @@ test-sdk-status test=timeranger2/test_compress lines=200
 
 It answers at once `{"job_id", "pid", "state": "running", "jobs", "serial"}`, or it refuses with `bad-parameter`,
 `busy` (`data.job`) or `launch-failed`. While it runs, `build-package`, `build-projects` and `check-projects` are
-refused with `busy`. `upgrade-agent` is refused too, but only until the tests start.
+refused with `busy`. `upgrade-agent`, `restart-agent` and `set-leaf` are refused too, but only until the tests start.
 
 **The job tests the SDK that the node has, and installs no other one.** `yunetas test` installs the SDK of the tree before
 the tests, the agents on disk too. So the job compares first: the tree must have no changes, and its commit must be the one of
@@ -217,7 +217,7 @@ nothing changes. That is the case of a tree where a person did a `git pull` afte
 |---|---|
 | `state` | `idle`, `running`, `done`, `failed`. **`done` with `failed` over 0 is a job that ended, with tests that failed** |
 | `reason` | Empty, or why the JOB failed: `dirty-tree`, `other-sdk`, `build-failed`, `no-tests`, `stopped`, `job-lost`, `job-error` |
-| `detail` | The text of it, for a person |
+| `detail` | The text of it, for a person. Of a job that is `done`, its counts in one line |
 | `job_id`, `pid`, `started_at`, `ended_at`, `jobs`, `serial` | As in the other jobs |
 | `sdk_version`, `sdk_commit` | The SDK under test |
 | `step` | Empty, `check`, `build`, `test` |
@@ -254,14 +254,12 @@ What it does to a node that works:
   the projects that are not registered now.
 - **The permissions are the ones that exist**, so no role of a node changes. But who has them can do more than
   before: `build-packages` brings and builds the last commit of a project, and `read-built-packages` reads its
-  yunos, that can be of a closed project. The CHANGELOG must say it.
+  yunos, that can be of a closed project. The CHANGELOG says it.
+- **One job for the two commands.** `src/source_node_job.py` is the job of `build-projects` and of `test-sdk`. `agent22` carries it
+  in its binary and writes it in the directory of the job, as it does with the one of `check-projects`.
+- **Half of the cores for the tests.** A suite takes the machine for many minutes, and the yunos of the node work meanwhile.
 
 ## 7. Tests
 
-- The job, against a false `yunetas` and two repositories in a temporary directory: a pull that brings commits, one that is
-  refused, a build that fails with a last copy that stays, two projects with a role in common, a project with no
-  `yunos/build`, and a job that dies.
-- The commands: each cause of refusal, `busy` in both directions, a copy that changes between two chunks, a role with
-  `/` or `..`, and a link in the copy.
-- `test-sdk`, against a false `yunetas` that writes what ctest writes: all pass, one fails (its output), one ends by time, a
-  build that fails, a tree with changes, and a tree at another commit than the agents.
+`tests/c/c_agent22_source_node` runs the real `agent22` in a sandbox, with real git repositories and a false `yunetas`. Its
+`run_test.sh` says what it makes sure of.
