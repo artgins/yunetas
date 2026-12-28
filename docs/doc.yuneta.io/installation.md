@@ -434,8 +434,8 @@ This recipe was tested on 2026-12-28 in a clean Debian 13 container: the
 package 7.44.0, then all the steps with the sources of 7.44.1. A user of the
 group `yuneta` did them, not `yuneta`, with no other command between the steps.
 The container has no systemd, so step 4 used a script in the place of
-`systemctl`. On the same day, `yunetas restart-agents` restarted the agents of
-`yuneta` for such a user on Ubuntu 26.10, with systemd.
+`systemctl`. On the same day, such a user did steps 3 and 4 with 7.44.2 on
+Ubuntu 26.10, with systemd, the agents and the web server running.
 
 (source-to-package)=
 ### Turn a source node into a package node
