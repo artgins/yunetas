@@ -152,6 +152,8 @@ for pk in deb rpm; do
     awk '/^# --- can the web server run on this node\? ---$/{f=1} f; f && /^fi$/{exit}' "$src" \
         | sed "s,/yuneta/bin/nginx/sbin/nginx,${NGINX},g" > "${WORK}/said.sh"
     check ".$pk: the question to the web server found" "$(grep -c '^if ' "${WORK}/said.sh")" "1"
+    check ".$pk: nginx runs as yuneta, with no terminal of root and with a limit of time" \
+        "$(grep -cE 'setsid -w setpriv --reuid=yuneta --regid=yuneta --init-groups --reset-env -- |^ +timeout 10 [^ ]* -v 2>&1 </dev/null\)' "${WORK}/said.sh")" "2"
     { echo "set -eu"; grep -m1 '^warn() {' "$src"; cat "${WORK}/said.sh"; echo "echo end"; } > "${WORK}/run.sh"
 
     LOADER="" PATH="${STUBS}:${PATH}" sh "${WORK}/run.sh" > "${WORK}/out" 2>&1
@@ -162,6 +164,12 @@ for pk in deb rpm; do
     check ".$pk, one that cannot run: the install goes on" "$(tail -n 1 "${WORK}/out")" "end"
     check ".$pk, one that cannot run: the cause said" \
         "$(grep -c 'WARNING: the web server cannot run on this node, .*libssl.so.3: cannot open' "${WORK}/out")" "1"
+
+    LOADER="$(printf 'one\ntwo \033]0;title\007 three')" \
+        PATH="${STUBS}:${PATH}" sh "${WORK}/run.sh" > "${WORK}/out" 2>&1
+    check ".$pk, one that answers with control characters: only its text" \
+        "$(sed -n 's/.*WARNING: the web server cannot run on this node, which serves NO web: //p' "${WORK}/out")" \
+        "one two ]0;title three"
 
     { sed 's,^if \[ -x [^ ]* \],if [ -x /no/such/nginx ],' "${WORK}/run.sh"; } > "${WORK}/run2.sh"
     LOADER="x" PATH="${STUBS}:${PATH}" sh "${WORK}/run2.sh" > "${WORK}/out" 2>&1

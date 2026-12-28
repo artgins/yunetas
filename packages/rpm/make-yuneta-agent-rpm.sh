@@ -2671,11 +2671,18 @@ fi
 # Its unit does not say it here: Type=exec is "active" as soon as its script
 # runs, so a nginx that cannot load its libraries passed the question above,
 # and the install ended without a word (Ubuntu 26.10 with the .deb, up to
-# 7.44.0). Run as yuneta: root runs no file of /yuneta that yuneta can write.
-if [ -x /yuneta/bin/nginx/sbin/nginx ] && ! _web_out="$(setpriv --reuid=yuneta --regid=yuneta \
-        --init-groups --reset-env -- /yuneta/bin/nginx/sbin/nginx -v 2>&1)"; then
-    warn "the web server cannot run on this node, which serves NO web: ${_web_out}"
-    warn "the agents do not need it. See https://doc.yuneta.io/installation#package-web-server"
+# 7.44.0). Run as yuneta, because root runs no file of /yuneta that yuneta
+# can write: with no terminal of root (setsid), with a limit of time, and only
+# its printable text is said.
+if [ -x /yuneta/bin/nginx/sbin/nginx ]; then
+    _web_rc=0
+    _web_out="$(setsid -w setpriv --reuid=yuneta --regid=yuneta --init-groups --reset-env -- \
+        timeout 10 /yuneta/bin/nginx/sbin/nginx -v 2>&1 </dev/null)" || _web_rc=$?
+    if [ "$_web_rc" -ne 0 ]; then
+        _web_out="$(printf '%s' "${_web_out:-exit code ${_web_rc}}" | tr '\n' ' ' | tr -cd '[:print:]' | cut -c1-500)"
+        warn "the web server cannot run on this node, which serves NO web: ${_web_out}"
+        warn "the agents do not need it. See https://doc.yuneta.io/installation#package-web-server"
+    fi
 fi
 
 # Start the service (install and upgrade) — HONESTLY.
