@@ -61,6 +61,18 @@ async def running_again(ws, old_pid, secs):
     return None
 
 
+async def not_running(ws, secs):
+    """Whether the agent says that the yuno does not run. Its processes end
+    before the agent reads the close of its channel, and until then run-yuno
+    refuses it: already running"""
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        if (await row_of(ws)).get("yuno_running") is False:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
 async def gone_at(pids, start, secs):
     """The seconds after `start` when none of the pids lives, None if they do"""
     while time.monotonic() < start + secs:
@@ -133,6 +145,7 @@ async def main():
     took = await gone_at(pids, start, 2)
     check("1. timeout 0: disable-yuno kills a held yuno at once: %s" % took,
         r.get("result") == 0 and took is not None and took < 1)
+    check("1. timeout 0: the agent says that it does not run", await not_running(ws, 10))
     r = await ask(ws, "enable-yuno", {"id": YID})
     check("1. enable-yuno", r.get("result") == 0)
     row = await sandbox.run_and_wait(ws, YID)
