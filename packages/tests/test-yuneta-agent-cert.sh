@@ -1000,7 +1000,17 @@ done
 #
 if command -v cmake >/dev/null 2>&1; then
     CROOT="${WORK}/croot"
-    ROOT_PROGRAMS="yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print"
+    F2B_TOOLS="${HERE}/../../tools/fail2ban"
+    ROOT_PROGRAMS="yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print
+        yuneta-fail2ban install-probe-ban-escalation.sh make-fail2ban-log-readable.sh"
+    #   Where this tree has each one: the templates, or the tools of fail2ban
+    root_source() {
+        if [ -f "${TEMPLATES}/$1" ]; then
+            echo "${TEMPLATES}/$1"
+        else
+            echo "${F2B_TOOLS}/$1"
+        fi
+    }
     #   The unit of the web server, as `systemctl show` gives it: WEB_EXEC is
     #   the program that it runs, and without it there is no unit
     STUBS_CMAKE="${WORK}/stubs-cmake"
@@ -1024,6 +1034,7 @@ EOF
         {
             echo "set(_yuneta_templates \"${TEMPLATES}\")"
             echo "set(_yuneta_sysv \"${SERVICE_DIR}/yuneta_agent\")"
+            echo "set(_yuneta_f2b_tools \"${F2B_TOOLS}\")"
             sed -n '/^install(CODE \[\[$/,/^\]\])$/p' "${HERE}/../../yunos/c/yuno_agent/CMakeLists.txt" \
                 | sed '1d;$d' \
                 | sed "s#\"/usr/libexec/#\"${CROOT}/usr/libexec/#g; s#\"/etc/#\"${CROOT}/etc/#g"
@@ -1034,7 +1045,7 @@ EOF
         rm -rf "${CROOT:?}"
         mkdir -p "${CROOT}/usr/libexec/yuneta" "${CROOT}/etc/init.d"
         for p in $ROOT_PROGRAMS; do
-            cp "${TEMPLATES}/$p" "${CROOT}/usr/libexec/yuneta/"
+            cp "$(root_source "$p")" "${CROOT}/usr/libexec/yuneta/"
         done
     }
     cmake_root
@@ -1063,7 +1074,7 @@ EOF
         check "build warning: $p missing: said" "$(cmake_warning | grep -c "/$p is missing")" "1"
         printf '#!/bin/sh\nexit 0\n' > "${CROOT}/usr/libexec/yuneta/$p"
         check "build warning: another $p: said" "$(cmake_warning | grep -c "/$p is not this tree")" "1"
-        cp "${TEMPLATES}/$p" "${CROOT}/usr/libexec/yuneta/"
+        cp "$(root_source "$p")" "${CROOT}/usr/libexec/yuneta/"
     done
     check "build warning: the unit runs the web server's program: quiet" \
         "$( [ -z "$(WEB_EXEC="${CROOT}/usr/libexec/yuneta/yuneta-webserver" cmake_warning)" ] && echo quiet)" "quiet"
