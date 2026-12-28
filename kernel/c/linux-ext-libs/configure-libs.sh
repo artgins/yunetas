@@ -461,8 +461,14 @@
 #       installers set the mode of their directories, and a second user of
 #       the group could not build over the first one. The libraries are the
 #       same as in 1.39.
+#   version 1.41
+#       that last step (open_to_group) died with "Permission denied" on the
+#       *_temp directories that nginx makes when it runs, if the user that
+#       builds is not the one of nginx. It leaves out what the user cannot
+#       enter, and its failure says what to do and does not stop the script.
+#       The libraries are the same as in 1.39.
 
-VERSION="1.40"
+VERSION="1.41"
 
 
 source ./repos2clone.sh

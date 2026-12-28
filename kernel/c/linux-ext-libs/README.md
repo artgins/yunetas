@@ -341,7 +341,7 @@ Every binary that links timeranger2 links `libzstd.a`. A CMakeLists that uses
 must run `./extrae.sh && ./configure-libs.sh` again (`yunetas build` refuses
 until then).
 
-### The build of a developer with their own user (configure-libs.sh v1.40)
+### The build of a developer with their own user (configure-libs.sh v1.40 and v1.41)
 
 - The libraries are the same as in v1.39 (2026-12-28).
 - `make install` of nginx copies its stock files (`koi-win`, `*.default`) over
@@ -354,6 +354,10 @@ until then).
   `yuneta`, setgid and writable by it. Some installers set another mode. The
   directory of the logs of nginx is the exception: logrotate skips a log whose
   directory the group can write.
+- In v1.40 that step stopped the script on a machine where nginx had run and
+  the user that builds is not the user of nginx. The `*_temp` directories of
+  nginx are closed to that user. v1.41 leaves them out. A failure of the step
+  no longer stops the script: the libraries are installed by then.
 
 Every node that builds from source must run `./extrae.sh &&
 ./configure-libs.sh` again (`yunetas build` refuses until then).

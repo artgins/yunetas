@@ -1,9 +1,16 @@
 # **Changelog**
 
-## Unreleased
+## v7.44.2 (2026-12-28)
+
+It repairs the build with your own user of 7.44.1, which stopped on a machine where the web server had run. Use 7.44.2, not 7.44.1, to build
+from source as a user that is not `yuneta`. No `.c` file of the SDK changes, so a yuno of 7.44.0 does not need a rebuild.
 
 ### Fixed
 
+- **`configure-libs.sh` 1.41 ends well when nginx has run on the machine.** Its new last step gives the directories to the group `yuneta`. It
+  stopped with *"find: '/yuneta/bin/nginx/fastcgi_temp': Permission denied"*, because nginx closes its temporary directories to every other
+  user. `yunetas build` then refused to start. The step now leaves out what the user cannot enter. If it fails, it says what to do, and the
+  libraries count as installed. The libraries are the same as in 1.39. The test is `packages/tests/test-ext-libs-group.sh`.
 - The test `test_fs_watcher_overflow` waits for the pass after an overflow by time, not by turns of the loop. On a fast processor its 200000
   turns ended in about a millisecond, before the timer of the pass, and the test failed.
 

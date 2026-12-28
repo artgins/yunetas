@@ -149,10 +149,15 @@ install_nginx() {
 #   - Only what this user owns: nobody else can change it.
 #   - No file changes its mode, and the logs of nginx stay closed to the
 #     group (see install_nginx).
+#   - A directory that this user cannot enter is left out: nginx makes its
+#     *_temp directories closed (0700, of its own user) when it runs, and find
+#     ends with an error there, which stops the build (set -e).
+#   - Its failure does not stop the caller: the libraries are installed by
+#     then, and it says what is left to do.
 #   - A user that is not in the group yuneta (a build with no /yuneta of a
 #     node) has nothing to open.
 open_to_group() {
-    local me dir
+    local me dir rc=0
     me="$(id -u)"
     if ! id -nG | tr ' ' '\n' | grep -qx yuneta; then
         echo "[i] $(id -un) is not in the group yuneta: the libraries stay as they are."
@@ -162,10 +167,19 @@ open_to_group() {
         if [ ! -d "$dir" ]; then
             continue
         fi
-        find "$dir" -user "$me" ! -group yuneta -exec chgrp -h yuneta {} +
-        find "$dir" -path /yuneta/bin/nginx/logs -prune \
-            -o -type d -user "$me" -perm -g=x -exec chmod g+ws {} +
+        find "$dir" -type d ! \( -readable -executable \) -prune \
+            -o -user "$me" ! -group yuneta -exec chgrp -h yuneta {} + || rc=1
+        find "$dir" -type d ! \( -readable -executable \) -prune \
+            -o -path /yuneta/bin/nginx/logs -prune \
+            -o -type d -user "$me" -perm -g=x -exec chmod g+ws {} + || rc=1
     done
+    if [ "$rc" -ne 0 ]; then
+        echo "[!] Some directories were not opened to the group yuneta (see above)." >&2
+        echo "    The libraries are installed and complete: this user can build with them." >&2
+        echo "    Another user of the group cannot build over those directories until" >&2
+        echo "    their owner opens them: chgrp yuneta <directory>; chmod g+ws <directory>" >&2
+    fi
+    return 0
 }
 
 #------------------------------------------
