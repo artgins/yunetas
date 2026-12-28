@@ -112,10 +112,11 @@ paths, the same periods and the same `postrotate`. The *Log Rotation* section
 of [`../deb/README.md`](../deb/README.md) tells what it rotates and why.
 
 The fail2ban filter and jails are also the same in both packages, and both
-packages ship the jails disabled. See the *Intrusion Banning* section of
-[`../deb/README.md`](../deb/README.md). On RHEL, read the SELinux note there
-before you enable the jails. On RHEL the `logpath` globs cannot work, and they
-fail with no message that names SELinux.
+packages enable the jails with the same program, `yuneta-fail2ban` (7.43.0+).
+See the *Intrusion Banning* section of [`../deb/README.md`](../deb/README.md).
+Two things are of RHEL only. The program labels the logs for SELinux and uses a
+literal `logpath`, because the globs cannot work there. And it does not start
+fail2ban while firewalld is stopped.
 
 ### io_uring (critical on RHEL)
 
@@ -255,7 +256,7 @@ by a shorter road.
    again at each boot.
 6. Runs `sysctl --system`. This applies the tuning, io_uring included.
 6bis. The package leaves sshd alone. It does not touch sshd or the `sshd` jail
-   of fail2ban, because that is the policy of the operator of the node.
+   of fail2ban (it enables only the two jails of the web server), because that is the policy of the operator of the node.
    7.20.0-3 shipped a flood drop-in and enabled the jail. The next package
    removed both. The same measures are scripts that you run by hand, at
    `/yuneta/development/yunetas/tools/sshd/` (see

@@ -322,10 +322,10 @@ cmake -DCMAKE_BUILD_TYPE=Release ..
 
 ## fail2ban/
 
-The web jails (`yuneta-nginx-probe`, `nginx-botsearch`) ship in the packages,
-disabled. These scripts change the fail2ban server or the system log. That is
-the policy of the operator of the node, so you run them by hand, like the
-`sshd/` scripts:
+The packages carry the web jails (`yuneta-nginx-probe`, `nginx-botsearch`) and
+turn them on with `/usr/libexec/yuneta/yuneta-fail2ban` (7.43.0+). That program
+runs a copy of these two scripts, one time for each node. Use them by hand to
+see one of the two parts, or to change it:
 
 ```bash
 T=/yuneta/development/yunetas/tools/fail2ban

@@ -649,6 +649,16 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-webserver" \
 # the layout and the checks.
 install -m 0755 "${YUNETAS_BASE}/packages/templates/node-certs" \
     "${WORKDIR}/usr/libexec/yuneta/node-certs"
+# fail2ban of the node (7.43.0+): the jails of the web server, on, with bans
+# that reach the firewall. The package runs it when its install ends (a trigger)
+# and an operator runs it by hand. With it, the two scripts of tools/fail2ban
+# that it calls: root runs no file of /yuneta, where tools/ is.
+install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-fail2ban" \
+    "${WORKDIR}/usr/libexec/yuneta/yuneta-fail2ban"
+install -m 0755 "${YUNETAS_BASE}/tools/fail2ban/install-probe-ban-escalation.sh" \
+    "${WORKDIR}/usr/libexec/yuneta/install-probe-ban-escalation.sh"
+install -m 0755 "${YUNETAS_BASE}/tools/fail2ban/make-fail2ban-log-readable.sh" \
+    "${WORKDIR}/usr/libexec/yuneta/make-fail2ban-log-readable.sh"
 
 # --- The wrapper the unit calls ---
 #
@@ -1003,7 +1013,7 @@ cat > "${WORKDIR}/etc/fail2ban/jail.d/yuneta-nginx.conf" <<'EOF'
 #   it to nftables or iptables, and RHEL to firewalld, and each of those is
 #   already configured on its own node.
 #
-#   BOTH JAILS SHIP DISABLED, and that is not timidity. If NONE of the logpath
+#   BOTH JAILS ARE DISABLED IN THIS FILE, and that is not timidity. If NONE of the logpath
 #   globs of a jail resolves to a file, fail2ban does not skip the jail: it
 #   refuses to configure and the whole server exits 255, taking every OTHER
 #   jail down with it -- sshd included. A node that has this package but has
@@ -1011,11 +1021,14 @@ cat > "${WORKDIR}/etc/fail2ban/jail.d/yuneta-nginx.conf" <<'EOF'
 #   -default jail would turn a fresh install into a node with no fail2ban at
 #   all, quietly.
 #
-#   Turn them on once the web server is running and its access.log exists:
+#   The package turns them on in another file, zz-yuneta-nginx-enabled.conf,
+#   once it knows that fail2ban loads them (7.43.0+). By hand, and to see that
+#   the bans reach the firewall:
 #
-#       printf '[yuneta-nginx-probe]\nenabled = true\n[nginx-botsearch]\nenabled = true\n' \
-#           | sudo tee /etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf
-#       sudo systemctl reload fail2ban && sudo fail2ban-client status
+#       sudo /usr/libexec/yuneta/yuneta-fail2ban setup
+#       sudo /usr/libexec/yuneta/yuneta-fail2ban check
+#
+#   To have none of it on this node: sudo touch /etc/yuneta/no-fail2ban-setup
 #
 #   A separate file on purpose: this one is a conffile, and a node that edits
 #   it earns a prompt on every upgrade. jail.d is read in alphabetical order,
@@ -1433,6 +1446,12 @@ install -m 0755 "${WORKDIR}/etc/init.d/yuneta_agent" "${WORKDIR}/yuneta/agent/se
 # of each package of a release (dpkg-deb for a .deb, rpm2cpio | cpio for a
 # .rpm). Recommends, not Depends: no script of this package runs them, and
 # apt-get install (install.sh, agent22 install-package) installs Recommends.
+#
+# nftables and iptables are for fail2ban: the ban action of Debian 13 runs
+# nft, the one of Debian 12 iptables. fail2ban recommends one OR the other,
+# so a node can have the one that its action does not run, or none, and then
+# fail2ban counts every ban and applies none. An upgrade brings them too: apt
+# installs a Recommends that is new in the package.
 cat > "${WORKDIR}/DEBIAN/control" <<EOF
 Package: ${PROJECT}
 Version: ${VERSION}-${RELEASE}
@@ -1442,7 +1461,7 @@ Architecture: ${ARCHITECTURE}
 Homepage: https://yuneta.io
 Maintainer: ArtGins S.L. <support@artgins.com>
 Depends: adduser, lsb-base, rsync, locales, rsyslog, init-system-helpers, gdb, logrotate
-Recommends: curl, vim, sudo, tree, pipx, fail2ban, net-tools, locate, qrencode, librsvg2-bin, python3, rpm2cpio, cpio
+Recommends: curl, vim, sudo, tree, pipx, fail2ban, nftables, iptables, net-tools, locate, qrencode, librsvg2-bin, python3, rpm2cpio, cpio
 Suggests: git, mercurial, make, cmake, ninja-build, gcc, clang, g++, python3-dev, python3-pip, python3-setuptools, python3-tk, python3-wheel, python3-venv, python3-websockets, libjansson-dev, libpcre2-dev, liburing-dev, libcurl4-openssl-dev, zlib1g-dev, libssl-dev, perl, dos2unix, postgresql-server-dev-all, libpq-dev, kconfig-frontends, telnet, patch, gettext, snapd, gh
 Description: Yuneta's Agent
  Yuneta Agent binaries, runtime directories, systemd units (and a SysV script
@@ -1471,6 +1490,20 @@ EOF
 if [ -f "${WORKDIR}/etc/yuneta/authorized_keys" ]; then
     echo "/etc/yuneta/authorized_keys" >> "${WORKDIR}/DEBIAN/conffiles"
 fi
+
+# --- triggers: fail2ban is set up when every package is configured ---
+#
+# In an install that brings fail2ban too, dpkg can configure this package
+# first, and the configuration of fail2ban is not in its place yet
+# (*.dpkg-new). So the postinst does not set it up: it activates a trigger of
+# its own, and dpkg runs `postinst triggered` at the end. The two files are
+# the ones of fail2ban and nftables: installed after this package, they
+# activate it too.
+cat > "${WORKDIR}/DEBIAN/triggers" <<'EOF'
+interest-noawait yuneta-fail2ban
+interest-noawait /usr/bin/fail2ban-client
+interest-noawait /usr/sbin/nft
+EOF
 
 # --- service helpers: the same text as the .rpm's and yuno_agent/service/ (update-rc.d or chkconfig) ---
 cat > "${WORKDIR}/yuneta/agent/service/install-yuneta-service.sh" <<'EOF'
@@ -1996,7 +2029,7 @@ PKGS=(
     perl dos2unix tree curl wget
     postgresql-server-dev-all libpq-dev
     kconfig-frontends telnet pipx
-    patch gettext fail2ban rsync gh
+    patch gettext fail2ban nftables iptables rsync gh
 )
 
 # Extra commonly-needed build meta packages
@@ -2282,6 +2315,18 @@ ACTION="${1:-}"  # <-- capture dpkg action BEFORE any manipulation
 
 info() { echo "[postinst] $*"; }
 warn() { echo "[postinst] WARNING: $*" >&2; }
+
+# A trigger (DEBIAN/triggers): fail2ban, and nothing of what follows. A
+# failure of it never fails the install.
+if [ "$ACTION" = "triggered" ]; then
+    _f2b_rc=0
+    timeout 300 /usr/libexec/yuneta/yuneta-fail2ban setup --installing || _f2b_rc=$?
+    if [ "$_f2b_rc" -ne 0 ]; then
+        warn "fail2ban of this node is not right (see above). To see it: sudo /usr/libexec/yuneta/yuneta-fail2ban check"
+        logger -t yuneta_agent_deb "WARNING: yuneta-fail2ban setup --installing exited with ${_f2b_rc}" || true
+    fi
+    exit 0
+fi
 
 # Create 'yuneta' login user if missing
 YUNETA_CREATED=0
@@ -2737,6 +2782,14 @@ for pam_file in /etc/pam.d/common-session /etc/pam.d/common-session-noninteracti
     fi
 done
 
+# fail2ban, at the end of this run of dpkg (`postinst triggered`, above)
+case "$ACTION" in
+    configure|reconfigure)
+        dpkg-trigger --no-await yuneta-fail2ban \
+            || warn "fail2ban is not set up. As root: /usr/libexec/yuneta/yuneta-fail2ban setup"
+        ;;
+esac
+
 # --- friendly reminder for developers ---
 printf "\n[Yuneta] To install developer dependencies, run:\n" >&2
 printf "    sudo /yuneta/bin/install-yuneta-dev-deps.sh\n" >&2
@@ -2780,6 +2833,15 @@ cat > "${WORKDIR}/DEBIAN/prerm" <<'EOF'
 # binary, with a dangling multi-user.target.wants link.
 #######################################################################
 set -eu
+case "${1:-}" in
+    remove)
+        # The jails go while their filter is still here: a purge deletes the
+        # filter, and a jail that is on with no filter stops fail2ban whole
+        if [ -x /usr/libexec/yuneta/yuneta-fail2ban ]; then
+            timeout 120 /usr/libexec/yuneta/yuneta-fail2ban remove || true
+        fi
+        ;;
+esac
 case "${1:-}" in
     remove|deconfigure)
         if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then

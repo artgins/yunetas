@@ -1,0 +1,882 @@
+#!/bin/bash
+#
+#   yuneta-fail2ban -- set up fail2ban on a node: the two jails of the web
+#   server (yuneta-nginx-probe and nginx-botsearch), with bans that reach the
+#   firewall.
+#
+#   /usr/libexec/yuneta/yuneta-fail2ban, root's, in the package. The package
+#   runs `setup --installing` when its install ends, and again when fail2ban
+#   or nftables is installed after it (a trigger). An operator runs `setup`
+#   by hand, and `check` to see that the bans work.
+#
+#   The filter and the jails come in the package
+#   (/etc/fail2ban/filter.d/yuneta-nginx-probe.conf and
+#   /etc/fail2ban/jail.d/yuneta-nginx.conf), with the jails disabled: when the
+#   log of a jail is not there, fail2ban does not leave that jail out. It
+#   refuses the WHOLE configuration, and no jail runs, sshd's included. This
+#   program enables them once it knows that they load.
+#
+#   `setup`, in this order:
+#
+#     1. fail2ban is installed when it is not (not with --installing: the
+#        package manager is running, and holds its lock).
+#     2. The access.log of the web server is made, empty, when it is not
+#        there (as yuneta), and SELinux lets fail2ban read it (var_log_t).
+#     3. The configuration of the node must load as it is (`fail2ban-client
+#        -t`). When it does not, nothing else changes.
+#     4. The files of --node-files are installed. A file that changes is
+#        kept as <file>.bak-<date>.
+#     5. The jails are enabled in jail.d/zz-yuneta-nginx-enabled.conf, when
+#        nothing of the node says anything of them. That file is the node's
+#        from then on: it is never written again.
+#     6. `fail2ban-client -t` again. When it fails, the previous files come
+#        back.
+#     7. The command of each ban action must be there: nft, iptables,
+#        firewall-cmd or conntrack. Without it fail2ban COUNTS every ban and
+#        applies none, and only its log says so (seen on six nodes). Its
+#        package is installed (not with --installing: it is said).
+#     8. fail2ban is enabled and started, or reloaded. A jail is restarted
+#        when it runs with other actions than its configuration (a reload
+#        does not add a new action to a running jail, fail2ban 1.1.0), and
+#        when its bans are not in the firewall (they failed before the
+#        command was there; the restart applies them).
+#     9. The bans of yuneta-nginx-probe grow for an address that comes back
+#        (install-probe-ban-escalation.sh), and yuneta can read
+#        fail2ban.log, for webstats (make-fail2ban-log-readable.sh). Both are
+#        beside this program, and in tools/fail2ban/ of the SDK.
+#    10. The state of the jails is shown, as `check` does.
+#
+#   What it does NOT do: it makes no jail for sshd (Debian has one of its
+#   own; on RHEL, tools/sshd/install-fail2ban-sshd-jail.sh), it installs or
+#   starts no firewall (firewalld), and it changes no file that the node
+#   wrote.
+#
+#   The decisions of the node are kept:
+#     - With the file /etc/yuneta/no-fail2ban-setup, `setup` does nothing.
+#     - The package puts each thing ONE time: the enabling file, the start of
+#       fail2ban, the escalation, the log. What the operator then removes or
+#       stops, an upgrade does not put again (/var/lib/yuneta/fail2ban/ has
+#       what was put). `setup` by hand puts everything.
+#     - A fail2ban that is masked, or disabled where the distribution enables
+#       it, stays so.
+#
+#   Usage (as root):
+#
+#       yuneta-fail2ban setup [--node-files <dir>]
+#                                   <dir> has jail.d/, action.d/ or filter.d/
+#                                   with files of this node (.conf, .local)
+#       yuneta-fail2ban setup --installing
+#                                   as the package runs it
+#       yuneta-fail2ban check       show the jails, their bans and what is
+#                                   wrong. It changes nothing.
+#       yuneta-fail2ban remove      take away what setup wrote (the removal of
+#                                   the package runs it)
+#
+#   Exit: 0 done; 1 failed, or `check` found something wrong; 2 usage;
+#   3 set up, but something that this program does not install or start is
+#   not there, and the bans are not applied until it is (it is said).
+#
+#   Copyright (c) 2026, ArtGins.
+#
+set -uo pipefail
+export LC_ALL=C
+
+#
+#   The root of the tests: taken only from a user that is not root
+#
+ROOT=""
+if [ "$(id -u)" != "0" ] && [ -n "${YUNETA_FAIL2BAN_TEST_ROOT:-}" ]; then
+    ROOT="$YUNETA_FAIL2BAN_TEST_ROOT"
+else
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
+fi
+
+F2B_DIR="${ROOT}/etc/fail2ban"
+MARK="${ROOT}/etc/yuneta/no-fail2ban-setup"
+STATE_DIR="${ROOT}/var/lib/yuneta/fail2ban"
+LOGS_DIR="${ROOT}/yuneta/bin/nginx/logs"
+ACCESS_LOG="${LOGS_DIR}/access.log"
+F2B_LOG="${ROOT}/var/log/fail2ban.log"
+ENABLED_FILE="${F2B_DIR}/jail.d/zz-yuneta-nginx-enabled.conf"
+ESCALATION_FILE="${F2B_DIR}/jail.d/zz-yuneta-nginx-escalation.conf"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ESCALATION="${HERE}/install-probe-ban-escalation.sh"
+READABLE="${HERE}/make-fail2ban-log-readable.sh"
+LOGS_RULE='/yuneta/bin/nginx/logs(/.*)?'      # of semanage
+WEB_JAILS="yuneta-nginx-probe nginx-botsearch"
+WRITTEN_BY="Written by yuneta-fail2ban"
+
+INSTALLING=0
+NODE_FILES=""
+PENDING=0           # 1: what this program does not install or start is missing
+DUMP=""             # the configuration, as `fail2ban-client -d` gives it
+
+#
+#   No `| grep -q` on the output of a command here: grep ends at its first
+#   match, the command dies of the broken pipe, and with pipefail a match
+#   reads as "not found". The output is read whole first.
+#
+
+say() {
+    echo "yuneta-fail2ban: $*"
+}
+
+warn() {
+    echo "yuneta-fail2ban: WARNING: $*" >&2
+}
+
+err() {
+    echo "yuneta-fail2ban: ERROR: $*" >&2
+}
+
+usage() {
+    sed -n '/^#   Usage/,/^#   Copyright/p' "$0" | sed -e '/Copyright/d' -e 's/^# \{0,3\}//'
+}
+
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+#
+#   What the package put one time: `was_put <what>`, `set_put <what>`
+#
+was_put() {
+    [ -e "${STATE_DIR}/$1" ]
+}
+
+set_put() {
+    if ! mkdir -p "$STATE_DIR" || ! date '+%Y-%m-%d %H:%M:%S' > "${STATE_DIR}/$1"; then
+        warn "cannot write ${STATE_DIR}/$1: the next install puts '$1' again"
+    fi
+}
+
+#   Skip what the operator took away: only in an install, and only what an
+#   earlier one put
+taken_away() {
+    [ "$INSTALLING" -eq 1 ] && was_put "$1"
+}
+
+install_packages() {
+    if have apt-get; then
+        env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
+    elif have dnf; then
+        dnf install -y -q "$@"
+    else
+        err "no apt-get nor dnf to install $*"
+        return 1
+    fi
+}
+
+#
+#   The files put in /etc/fail2ban, until fail2ban has tested them (CHECKED):
+#   any exit before that puts the previous ones back. fail2ban refuses the
+#   whole configuration if one jail is wrong, and at its next start no jail
+#   runs.
+#
+STAMP="$(date +%Y%m%d_%H%M%S)"
+BACKUPS=()
+NEW_FILES=()
+CHECKED=0
+
+restore_previous() {
+    local dst
+    if [ "$CHECKED" -eq 1 ]; then
+        return 0
+    fi
+    if [ "${#BACKUPS[@]}" -eq 0 ] && [ "${#NEW_FILES[@]}" -eq 0 ]; then
+        return 0
+    fi
+    for dst in "${BACKUPS[@]}"; do
+        mv -f "${dst}.bak-${STAMP}" "$dst" || err "cannot put back $dst: it is ${dst}.bak-${STAMP}"
+    done
+    for dst in "${NEW_FILES[@]}"; do
+        rm -f "$dst" || err "cannot remove $dst"
+    done
+    BACKUPS=()
+    NEW_FILES=()
+    say "the previous files of $F2B_DIR are back"
+}
+trap restore_previous EXIT
+
+#   put_file <source> <destination>
+put_file() {
+    local src="$1" dst="$2"
+    if [ -f "$dst" ]; then
+        if cmp -s "$src" "$dst"; then
+            return 0
+        fi
+        if ! cp -p "$dst" "${dst}.bak-${STAMP}"; then
+            err "cannot keep a copy of $dst: it stays as it is"
+            return 1
+        fi
+        BACKUPS+=("$dst")
+    else
+        NEW_FILES+=("$dst")
+    fi
+    if ! install -m 0644 "$src" "$dst"; then
+        err "cannot install $dst"
+        return 1
+    fi
+    say "installed $dst"
+}
+
+#
+#   Questions to fail2ban
+#
+test_configuration() {    # its answer goes to the output only when it fails
+    local out rc=0
+    out="$(fail2ban-client -t 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "$out" >&2
+        return 1
+    fi
+    return 0
+}
+
+read_dump() {
+    local rc=0
+    DUMP="$(fail2ban-client -d 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ] || [ -z "$DUMP" ]; then
+        err "fail2ban-client -d failed (exit $rc): the jails and their actions are not known"
+        return 1
+    fi
+}
+
+configured_jails() {
+    printf '%s\n' "$DUMP" | sed -nE "s/^\['add', '([^']+)'.*/\1/p" | sort -u
+}
+
+is_configured() {
+    local jails
+    jails="$(configured_jails)"
+    grep -qxF -- "$1" <<<"$jails"
+}
+
+configured_actions() {    # of a jail, or of every jail
+    local jail="${1:-[^\']+}"
+    printf '%s\n' "$DUMP" | sed -nE "s/^\['set', '${jail}', 'addaction', '([^']+)'.*/\1/p" | sort -u | paste -sd ' '
+}
+
+running_actions() {
+    fail2ban-client get "$1" actions 2>/dev/null | tail -n +2 | tr ',' '\n' | \
+        sed -e 's/^ *//' -e 's/ *$//' | sed '/^$/d' | sort -u | paste -sd ' '
+}
+
+server_answers() {
+    fail2ban-client ping >/dev/null 2>&1
+}
+
+jail_runs() {
+    fail2ban-client status "$1" >/dev/null 2>&1
+}
+
+banned_now() {
+    fail2ban-client get "$1" banip 2>/dev/null | wc -w
+}
+
+#   Are the bans of a running jail in the firewall? Asked only where the
+#   answer is easy, nftables and iptables: 0 yes or not known, 1 no. fail2ban
+#   makes the set (or the chain) of a jail with its first ban.
+bans_in_firewall() {
+    local jail="$1" actions rules
+    if [ "$(banned_now "$jail")" -eq 0 ]; then
+        return 0
+    fi
+    actions="$(running_actions "$jail")"
+    case " $actions" in
+        *" iptables-ipset"*)
+            return 0
+            ;;
+        *" nftables"*)
+            if ! have nft; then
+                return 1
+            fi
+            rules="$(nft list ruleset 2>/dev/null)"
+            grep -qE "(addr6?-set|f2b)-${jail}([^A-Za-z0-9_-]|\$)" <<<"$rules"
+            ;;
+        *" iptables"*)
+            if ! have iptables; then
+                return 1
+            fi
+            iptables -n -L "f2b-${jail}" >/dev/null 2>&1 || ip6tables -n -L "f2b-${jail}" >/dev/null 2>&1
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+}
+
+#   What each ban action of the configuration needs and is not there. In
+#   MISSING, the packages; in PROBLEMS, what is not a package to install here.
+MISSING=()
+PROBLEMS=()
+look_for_commands() {
+    local action
+    MISSING=()
+    PROBLEMS=()
+    for action in $(configured_actions); do
+        case "$action" in
+            nftables*)
+                if ! have nft; then
+                    MISSING+=(nftables)
+                fi
+                ;;
+            iptables*)
+                if ! have iptables; then
+                    if have dnf; then
+                        MISSING+=(iptables-nft)
+                    else
+                        MISSING+=(iptables)
+                    fi
+                fi
+                ;;
+            yuneta-cut-open-connections*)
+                if ! have conntrack; then
+                    if have dnf; then
+                        MISSING+=(conntrack-tools)
+                    else
+                        MISSING+=(conntrack)
+                    fi
+                fi
+                ;;
+            firewallcmd*)
+                if ! have firewall-cmd; then
+                    PROBLEMS+=("the action $action needs firewalld, which is not installed")
+                elif ! systemctl is-active --quiet firewalld; then
+                    PROBLEMS+=("the action $action needs firewalld, which is not running (systemctl start firewalld, or the next boot)")
+                fi
+                ;;
+        esac
+    done
+    if [ "${#MISSING[@]}" -gt 0 ]; then
+        mapfile -t MISSING < <(printf '%s\n' "${MISSING[@]}" | sort -u)
+    fi
+    if [ "${#PROBLEMS[@]}" -gt 0 ]; then
+        mapfile -t PROBLEMS < <(printf '%s\n' "${PROBLEMS[@]}" | sort -u)
+    fi
+}
+
+#
+#   The steps of setup
+#
+make_access_log() {
+    if [ -e "$ACCESS_LOG" ]; then
+        return 0
+    fi
+    if [ ! -d "$LOGS_DIR" ]; then
+        err "no $LOGS_DIR: this node has not the web server of the package"
+        return 1
+    fi
+    #   As yuneta, the owner of the directory: root follows no link in it.
+    #   setpriv, and not runuser: it opens no session of PAM, which can refuse
+    if [ -n "$ROOT" ]; then
+        : >> "$ACCESS_LOG"
+    else
+        # shellcheck disable=SC2016
+        setpriv --reuid=yuneta --regid=yuneta --init-groups sh -c 'umask 022; : >> "$1"' sh "$ACCESS_LOG"
+    fi
+    if [ ! -e "$ACCESS_LOG" ]; then
+        err "cannot make $ACCESS_LOG"
+        return 1
+    fi
+    say "made $ACCESS_LOG, empty: the web server did not write one yet"
+}
+
+#   With SELinux enforcing, fail2ban_t reads the log only with its label
+label_logs() {
+    local label=""
+    if ! have getenforce || [ "$(getenforce)" != "Enforcing" ]; then
+        return 0
+    fi
+    if have matchpathcon; then
+        label="$(matchpathcon -n /yuneta/bin/nginx/logs 2>/dev/null)"
+    fi
+    if [[ "$label" == *:var_log_t:* ]]; then
+        :
+    elif ! have semanage; then
+        err "SELinux is enforcing and there is no semanage (policycoreutils-python-utils): fail2ban cannot read $ACCESS_LOG"
+        return 1
+    elif ! semanage fcontext -a -t var_log_t "$LOGS_RULE" >/dev/null 2>&1 && \
+            ! semanage fcontext -m -t var_log_t "$LOGS_RULE"; then
+        err "cannot label $LOGS_DIR var_log_t: fail2ban cannot read $ACCESS_LOG"
+        return 1
+    else
+        say "labelled $LOGS_DIR var_log_t (SELinux)"
+    fi
+    restorecon -R /yuneta/bin/nginx/logs || warn "restorecon of $LOGS_DIR failed"
+}
+
+install_node_files() {
+    local sub file name found=0
+    if [ -z "$NODE_FILES" ]; then
+        return 0
+    fi
+    for sub in action.d filter.d jail.d; do
+        for file in "${NODE_FILES}/${sub}"/*.conf "${NODE_FILES}/${sub}"/*.local; do
+            name="$(basename "$file")"
+            if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+                err "$file is not a regular file"
+                return 1
+            fi
+            if [ ! -f "$file" ]; then
+                continue    # the pattern matched nothing
+            fi
+            if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+                err "the name of $file is not one of a file of fail2ban"
+                return 1
+            fi
+            found=1
+            put_file "$file" "${F2B_DIR}/${sub}/${name}" || return 1
+        done
+    done
+    if [ "$found" -eq 0 ]; then
+        err "$NODE_FILES has no jail.d, action.d or filter.d file (.conf, .local)"
+        return 1
+    fi
+}
+
+write_enabled_file() {
+    cat > "$1" <<EOF
+#
+#   The jails of the web server of a yuneta node, on.
+#
+#   ${WRITTEN_BY} of the yuneta-agent package, one time. From
+#   now on this file is of the node: the package does not write it again.
+#   Put here what is of this node. For example, the addresses of your own
+#   users (the ignoreip of a jail replaces the one of [DEFAULT], so the
+#   loopback goes too):
+#
+#       ignoreip = 127.0.0.1/8 ::1 198.51.100.0/24
+#
+#   To turn a jail off: enabled = false, and
+#   \`systemctl reload fail2ban\`. The path of the log is literal, because with
+#   SELinux fail2ban cannot expand the pattern of yuneta-nginx.conf.
+#
+EOF
+    local jail
+    for jail in $WEB_JAILS; do
+        printf '[%s]\nenabled = true\nlogpath = /yuneta/bin/nginx/logs/access.log\n\n' "$jail" >> "$1"
+    done
+}
+
+#   The files of the node that name a jail of the web server: with one, the
+#   node decides if the jail is on
+files_with_own_word() {
+    local file
+    for file in "${F2B_DIR}/jail.local" "${F2B_DIR}"/jail.d/*.conf "${F2B_DIR}"/jail.d/*.local; do
+        case "$file" in
+            "${F2B_DIR}/jail.d/yuneta-nginx.conf"|"$ESCALATION_FILE")
+                continue
+                ;;
+        esac
+        if [ -f "$file" ] && grep -qE "^\[(${WEB_JAILS// /|})\]" "$file"; then
+            echo "$file"
+        fi
+    done
+}
+
+enable_jails() {
+    local jail on="" off="" tmp rc own
+    for jail in $WEB_JAILS; do
+        if is_configured "$jail"; then
+            on="$on $jail"
+        else
+            off="$off $jail"
+        fi
+    done
+    if [ -z "$off" ]; then
+        return 0
+    fi
+    own="$(files_with_own_word | paste -sd ' ')"
+    if [ -n "$on" ] || [ -n "$own" ] || [ -e "$ENABLED_FILE" ]; then
+        say "the node keeps off:$off (${own:-yuneta-nginx.conf})"
+        return 0
+    fi
+    if taken_away jails; then
+        say "$ENABLED_FILE is not there any more: the jails stay off"
+        return 0
+    fi
+    if ! tmp="$(mktemp)"; then
+        err "cannot make a temporary file"
+        return 1
+    fi
+    write_enabled_file "$tmp"
+    rc=0
+    put_file "$tmp" "$ENABLED_FILE" || rc=1
+    rm -f "$tmp"
+    return "$rc"
+}
+
+put_missing_commands() {
+    local problem
+    look_for_commands
+    if [ "${#MISSING[@]}" -gt 0 ]; then
+        if [ "$INSTALLING" -eq 1 ]; then
+            warn "the ban actions need a command of ${MISSING[*]}, which is not installed: fail2ban counts the bans and applies none. Install it, and then: $0 setup"
+            PENDING=1
+        else
+            say "installing what the ban actions need: ${MISSING[*]}"
+            if ! install_packages "${MISSING[@]}"; then
+                err "cannot install ${MISSING[*]}: fail2ban counts the bans and applies none"
+                return 1
+            fi
+        fi
+    fi
+    for problem in "${PROBLEMS[@]}"; do
+        warn "${problem}: fail2ban counts the bans and applies none"
+        PENDING=1
+    done
+}
+
+#   Enable and start fail2ban, when it is not the node that has it stopped.
+#   0: it runs; 1: failed; 3: it does not run, and it is said why.
+start_server() {
+    local state preset i
+    if systemctl is-active --quiet fail2ban; then
+        set_put service
+    else
+        state="$(systemctl show -p UnitFileState --value fail2ban 2>/dev/null)"
+        preset="$(systemctl show -p UnitFilePreset --value fail2ban 2>/dev/null)"
+        if [ "$state" = "masked" ]; then
+            say "fail2ban is masked in this node: it stays stopped"
+            return 3
+        fi
+        if [ "$INSTALLING" -eq 1 ]; then
+            if was_put service || { [ "$state" = "disabled" ] && [ "$preset" = "enabled" ]; }; then
+                say "fail2ban is stopped in this node: it stays so (systemctl enable --now fail2ban)"
+                return 3
+            fi
+        fi
+        if [ "${#PROBLEMS[@]}" -gt 0 ]; then
+            #   Its firewall does not run: at the next boot both start, in
+            #   their order
+            systemctl enable fail2ban >/dev/null 2>&1 || warn "cannot enable fail2ban"
+            say "fail2ban is enabled and not started: it starts after its firewall, at the next boot. When it runs: $0 setup"
+            return 3
+        fi
+        if ! systemctl enable --now fail2ban; then
+            err "fail2ban does not start: journalctl -u fail2ban"
+            return 1
+        fi
+        set_put service
+    fi
+
+    #   `enable --now` returns before the server has its socket
+    for i in $(seq 1 30); do
+        if server_answers; then
+            return 0
+        fi
+        sleep 1
+    done
+    err "fail2ban does not answer 30 s after its start: journalctl -u fail2ban"
+    return 1
+}
+
+reload_server() {
+    local jail running configured
+    if ! fail2ban-client reload >/dev/null; then
+        err "fail2ban does not reload: journalctl -u fail2ban"
+        return 1
+    fi
+    for jail in $(configured_jails); do
+        if ! jail_runs "$jail"; then
+            continue        # said by the state of the jails
+        fi
+        running="$(running_actions "$jail")"
+        configured="$(configured_actions "$jail")"
+        if [ "$running" != "$configured" ]; then
+            say "jail $jail runs with [$running] and its configuration has [$configured]: it is restarted"
+        elif [ "$PENDING" -eq 0 ] && ! bans_in_firewall "$jail"; then
+            say "jail $jail has bans that are not in the firewall: it is restarted, to apply them"
+        else
+            continue
+        fi
+        fail2ban-client reload --restart "$jail" >/dev/null || err "jail $jail does not restart"
+    done
+}
+
+put_escalation() {
+    if ! jail_runs yuneta-nginx-probe; then
+        return 0
+    fi
+    if [ "$INSTALLING" -eq 1 ] && [ -e "$ESCALATION_FILE" ]; then
+        set_put escalation
+        return 0            # it can have the changes of the operator
+    fi
+    if taken_away escalation; then
+        return 0
+    fi
+    if ! "$ESCALATION"; then
+        err "the bans of yuneta-nginx-probe do not grow: $ESCALATION failed"
+        return 1
+    fi
+    set_put escalation
+}
+
+put_readable_log() {
+    local groups
+    if taken_away log; then
+        return 0
+    fi
+    groups=" $(id -nG yuneta 2>/dev/null) "
+    if [ "$INSTALLING" -eq 1 ] && [[ "$groups" != *" adm "* ]]; then
+        #   The groups of a user that was there before are the site's
+        say "yuneta is not in the group adm, so webstats cannot read $F2B_LOG (to change it: $READABLE)"
+        return 0
+    fi
+    if [ ! -f "$F2B_LOG" ]; then
+        return 0            # fail2ban writes its log to another place
+    fi
+    if ! "$READABLE" >/dev/null; then
+        err "yuneta cannot read $F2B_LOG, and webstats cannot say who was banned: $READABLE failed"
+        return 1
+    fi
+    set_put log
+}
+
+#
+#   The state of the jails. 0: right; 1: something is wrong, and it is said.
+#
+show_state() {
+    if [ -e "$MARK" ]; then
+        say "this node has the mark $MARK: the package sets nothing up"
+    fi
+    local jail wrong=0 running configured banned problem paths
+    if ! have fail2ban-client; then
+        say "fail2ban is not installed"
+        return 1
+    fi
+    if [ -z "$DUMP" ] && ! read_dump; then
+        test_configuration
+        return 1
+    fi
+    look_for_commands
+    if [ "${#MISSING[@]}" -gt 0 ]; then
+        err "the ban actions need a command of ${MISSING[*]}, which is not installed: fail2ban counts the bans and applies none"
+        wrong=1
+    fi
+    for problem in "${PROBLEMS[@]}"; do
+        err "${problem}: fail2ban counts the bans and applies none"
+        wrong=1
+    done
+    if ! server_answers; then
+        err "fail2ban does not run: systemctl status fail2ban"
+        return 1
+    fi
+    for jail in sshd $WEB_JAILS; do
+        if ! is_configured "$jail"; then
+            say "jail $jail: off"
+            continue
+        fi
+        if ! jail_runs "$jail"; then
+            err "jail $jail: it is on in the configuration and it does not run"
+            wrong=1
+            continue
+        fi
+        banned="$(banned_now "$jail")"
+        running="$(running_actions "$jail")"
+        configured="$(configured_actions "$jail")"
+        say "jail $jail: on, $banned banned now, action $running"
+        if [ "$running" != "$configured" ]; then
+            err "jail $jail runs with [$running] and its configuration has [$configured]"
+            wrong=1
+        fi
+        if ! bans_in_firewall "$jail"; then
+            err "jail $jail: its bans are not in the firewall"
+            wrong=1
+        fi
+        paths="$(fail2ban-client get "$jail" logpath 2>/dev/null)"
+        if [ "$jail" != "sshd" ] && [[ "$paths" != *"/yuneta/bin/nginx/logs/access.log"* ]]; then
+            err "jail $jail does not read /yuneta/bin/nginx/logs/access.log"
+            wrong=1
+        fi
+    done
+    if ! is_configured sshd; then
+        say "no jail of fail2ban looks at sshd: tools/sshd/install-fail2ban-sshd-jail.sh of the SDK makes one"
+    fi
+    return "$wrong"
+}
+
+cmd_setup() {
+    local rc=0 started=0
+
+    if [ -e "$MARK" ]; then
+        say "nothing done: this node has the mark $MARK"
+        return 0
+    fi
+    if [ ! -d "${ROOT}/run/systemd/system" ]; then
+        say "nothing done: systemd does not run here (a container, or the build of an image)"
+        return 0
+    fi
+    if ! have fail2ban-client; then
+        if [ "$INSTALLING" -eq 1 ]; then
+            say "fail2ban is not installed: the jails of the web server are set up when it is"
+            return 0
+        fi
+        say "installing fail2ban"
+        if ! install_packages fail2ban; then
+            err "cannot install fail2ban"
+            return 1
+        fi
+    fi
+    if [ ! -f "${F2B_DIR}/jail.d/yuneta-nginx.conf" ] || [ ! -f "${F2B_DIR}/filter.d/yuneta-nginx-probe.conf" ]; then
+        err "no yuneta-nginx.conf or yuneta-nginx-probe.conf in $F2B_DIR: they come in the yuneta-agent package"
+        return 1
+    fi
+
+    #   Before the test: a jail that is on and whose log is not there is a
+    #   configuration that does not load
+    make_access_log || return 1
+    label_logs || return 1
+
+    #   Files of the node can be the ones that correct a configuration that
+    #   does not load: with them, only the test after them counts
+    if [ -z "$NODE_FILES" ] && ! test_configuration; then
+        err "fail2ban does not load the configuration that this node has: its files stay as they are"
+        return 1
+    fi
+    install_node_files || return 1
+    if [ -n "$NODE_FILES" ] && ! test_configuration; then
+        err "fail2ban does not load the files of $NODE_FILES"
+        return 1
+    fi
+    read_dump || return 1
+    enable_jails || return 1
+    if ! test_configuration; then
+        err "fail2ban does not load the jails of the web server"
+        return 1
+    fi
+    CHECKED=1
+    set_put jails
+    read_dump || return 1
+
+    put_missing_commands || rc=1
+    start_server || started=$?
+    if [ "$started" -eq 1 ]; then
+        return 1
+    fi
+    if [ "$started" -eq 3 ]; then
+        #   It does not run: by a decision of the node, or because its
+        #   firewall does not
+        if [ "$rc" -eq 0 ] && [ "$PENDING" -eq 1 ]; then
+            rc=3
+        fi
+        return "$rc"
+    fi
+    reload_server || rc=1
+    put_escalation || rc=1
+    put_readable_log || rc=1
+    if [ "$PENDING" -eq 1 ]; then
+        #   Said above. The state would say it again as an error
+        if [ "$rc" -eq 0 ]; then
+            rc=3
+        fi
+        return "$rc"
+    fi
+    show_state || rc=1
+    if [ "${#BACKUPS[@]}" -gt 0 ]; then
+        say "the previous files are kept as <file>.bak-${STAMP}: ${BACKUPS[*]}"
+    fi
+    return "$rc"
+}
+
+#
+#   Without the package, its filter goes too, and a jail that stays on with
+#   no filter makes fail2ban refuse the whole configuration
+#
+cmd_remove() {
+    local jail
+    if [ -f "$ENABLED_FILE" ] && grep -qF "$WRITTEN_BY" "$ENABLED_FILE"; then
+        if rm -f "$ENABLED_FILE"; then
+            say "removed $ENABLED_FILE"
+        fi
+    fi
+    if [ -d "$STATE_DIR" ]; then
+        rm -rf "$STATE_DIR"
+        rmdir --ignore-fail-on-non-empty "$(dirname "$STATE_DIR")"
+    fi
+    if ! have fail2ban-client; then
+        return 0
+    fi
+    if have getenforce && [ "$(getenforce)" != "Disabled" ] && have semanage; then
+        semanage fcontext -d "$LOGS_RULE" >/dev/null 2>&1 || true     # it can be not there
+    fi
+    if [ -f "$ESCALATION_FILE" ] && [ -x "$ESCALATION" ]; then
+        "$ESCALATION" --remove >/dev/null || warn "$ESCALATION --remove failed"
+    fi
+    if read_dump; then
+        for jail in $WEB_JAILS; do
+            if is_configured "$jail"; then
+                warn "a file of this node keeps the jail $jail on. When the files of the package go, fail2ban does not load it, and no jail runs, sshd's included: turn it off (${F2B_DIR}/jail.d/)"
+            fi
+        done
+    fi
+    if server_answers; then
+        fail2ban-client reload >/dev/null || warn "fail2ban does not reload: journalctl -u fail2ban"
+    fi
+    return 0
+}
+
+#
+#   Main
+#
+CMD="${1:-}"
+if [ $# -gt 0 ]; then
+    shift
+fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --installing)
+            INSTALLING=1
+            ;;
+        --node-files)
+            if [ $# -lt 2 ] || [ ! -d "$2" ]; then
+                err "--node-files needs a directory"
+                exit 2
+            fi
+            NODE_FILES="${2%/}"
+            shift
+            ;;
+        *)
+            err "unknown parameter '$1'"
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+if [ "$CMD" != "setup" ] && { [ "$INSTALLING" -eq 1 ] || [ -n "$NODE_FILES" ]; }; then
+    err "--installing and --node-files are of 'setup'"
+    exit 2
+fi
+if [ "$INSTALLING" -eq 1 ] && [ -n "$NODE_FILES" ]; then
+    err "--installing takes no --node-files"
+    exit 2
+fi
+case "$CMD" in
+    setup|check|remove)
+        if [ "$(id -u)" != "0" ] && [ -z "$ROOT" ]; then
+            err "run it as root (sudo $0 $CMD)"
+            exit 1
+        fi
+        ;;
+esac
+case "$CMD" in
+    setup)
+        cmd_setup
+        ;;
+    check)
+        show_state
+        ;;
+    remove)
+        cmd_remove
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

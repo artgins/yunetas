@@ -22,8 +22,9 @@
 #   restart yuneta_agent (it does not stop the yunos) and then the webstats
 #   yuno, or the yuno still cannot read the file.
 #
-#   The yuneta-agent package does NOT run this: who reads the system logs is
-#   the policy of whoever operates the node.
+#   The yuneta-agent package runs this ONE time (yuneta-fail2ban, 7.43.0+),
+#   and only when yuneta is in adm already: the groups of the user are the
+#   operator's. A node with /etc/yuneta/no-fail2ban-setup does not get it.
 #
 #   Usage (as root, or through sudo):
 #       make-fail2ban-log-readable.sh            apply

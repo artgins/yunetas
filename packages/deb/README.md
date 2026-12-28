@@ -610,21 +610,76 @@ ClaudeBot. Every one is an impostor. The addresses reverse to
 `googleusercontent.com` and to Cloudflare, and the real Googlebot does not ask
 for `/.env.backup`. To ban them is the purpose.
 
-Both jails ship disabled. If none of the `logpath` globs of a jail resolves to
-a file, fail2ban does not skip the jail. It refuses to configure, and the whole
-server exits 255, with every other jail, `sshd` included. A node with this
-package whose web server did not run yet is exactly that case. When
-`access.log` exists, enable them:
+In `jail.d/yuneta-nginx.conf` both jails are disabled. If none of the `logpath`
+globs of a jail resolves to a file, fail2ban does not skip the jail. It refuses
+to configure, and the whole server exits 255, with every other jail, `sshd`
+included. A node whose web server did not run yet is exactly that case.
+
+The package enables the jails (7.43.0+) with
+`/usr/libexec/yuneta/yuneta-fail2ban setup --installing`. It runs at the end of
+the install, and again when fail2ban or nftables is installed later. In order:
+
+1. It makes an empty `access.log` when there is none.
+2. It makes sure that fail2ban loads the configuration of the node
+   (`fail2ban-client -t`). If fail2ban does not load it, the program changes no
+   file of fail2ban.
+3. It enables the jails in `jail.d/zz-yuneta-nginx-enabled.conf`, when no file
+   of the node names them. It tests the configuration again, and it removes the
+   file when the test fails.
+4. It makes sure that the command of the ban action is there (`nft`, `iptables`,
+   `firewall-cmd`).
+5. It starts fail2ban, or reloads it, and applies the bans that failed before.
+6. It enables the bans that grow (`install-probe-ban-escalation.sh`) and the
+   permission to read `fail2ban.log` (`make-fail2ban-log-readable.sh`).
+
+A failure of this program does not fail the install. The install says it with a
+WARNING.
+
+An operator runs the same program:
 
 ```bash
-printf '[yuneta-nginx-probe]\nenabled = true\n[nginx-botsearch]\nenabled = true\n' \
-    | sudo tee /etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf
-sudo systemctl reload fail2ban && sudo fail2ban-client status
+P=/usr/libexec/yuneta/yuneta-fail2ban
+sudo $P check                          # the jails, their bans, what is wrong. It changes nothing
+sudo $P setup                          # set it up, or correct it. It installs what is missing
+sudo $P setup --node-files ./my-node   # with files of this node: my-node/jail.d/*.conf, action.d, filter.d
 ```
+
+`check` prints one line for each jail. This is a node that is right:
+
+```text
+yuneta-fail2ban: jail sshd: on, 0 banned now, action nftables
+yuneta-fail2ban: jail yuneta-nginx-probe: on, 1 banned now, action nftables
+yuneta-fail2ban: jail nginx-botsearch: on, 0 banned now, action nftables
+```
+
+And this is a node with no `nft`. `check` exits 1:
+
+```text
+yuneta-fail2ban: ERROR: the ban actions need a command of nftables, which is not installed: fail2ban counts the bans and applies none
+yuneta-fail2ban: ERROR: jail yuneta-nginx-probe: its bans are not in the firewall
+```
+
+The package keeps the decisions of the operator:
+
+| Decision | How |
+|---|---|
+| The package sets up nothing of fail2ban | `sudo mkdir -p /etc/yuneta && sudo touch /etc/yuneta/no-fail2ban-setup`, before the install or after it |
+| One jail off | `enabled = false` in `zz-yuneta-nginx-enabled.conf`, then `sudo systemctl reload fail2ban` |
+| Both jails off | Remove `zz-yuneta-nginx-enabled.conf`. An upgrade does not write it again |
+| fail2ban stopped | `sudo systemctl disable --now fail2ban`. An upgrade does not start it |
+
+The package puts each thing one time, and `/var/lib/yuneta/fail2ban/` has the
+list. A `setup` by hand puts everything again.
 
 The enable goes in a separate file, because `jail.d/yuneta-nginx.conf` is a
 conffile, and an edit to it earns a prompt on every upgrade. fail2ban reads
-`jail.d` in alphabetical order.
+`jail.d` in alphabetical order. After its first write, the `zz-` file belongs
+to the node: the package does not write it again.
+
+On RHEL the package installs firewalld and does not start it, because its zone
+must open the ports of the node first. The ban action needs firewalld. Thus on
+a new node the package enables fail2ban and does not start it, and says so. After
+the restart of the node, or after `systemctl start firewalld`, run `setup`.
 
 The filter cannot tell who caused a request. A page or an email of a third
 party that a user of the node opens can carry three
@@ -658,14 +713,16 @@ Two failures are worth knowing, because neither says what is wrong:
 - A ban can be recorded and never applied. `banaction` names a command. If
   that command is not installed, fail2ban logs the failure to
   `/var/log/fail2ban.log` and continues to count bans that do not exist.
-  Examine the firewall, not the jail: `nft list table inet f2b-table`, or
+  `yuneta-fail2ban check` finds it. By hand,
+  examine the firewall, not the jail: `nft list table inet f2b-table`, or
   `iptables -L f2b-<jail> -n`. Make sure that the addresses match
   `fail2ban-client get <jail> banip`.
 
 On a node with SELinux enforcing, the globs do not work at all. `fail2ban_t`
 cannot list `/yuneta/bin`, and the denial is dontaudited, so no AVC is written.
-The only symptom is the fatal *"Have not found any log file"*. There, override
-`logpath` with a literal path in the same `zz-` file, and label the directory:
+The only symptom is the fatal *"Have not found any log file"*. So the `zz-` file
+has a literal `logpath`, and `yuneta-fail2ban setup` labels the directory. In a
+file of your own, do both:
 
 ```bash
 semanage fcontext -a -t var_log_t "/yuneta/bin/nginx/logs(/.*)?"

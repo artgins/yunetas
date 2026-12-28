@@ -160,6 +160,7 @@ install(CODE "
 #   this tree's (nothing when the node never took them; one of the two
 #   scripts without the other is said).
 install(CODE "set(_yuneta_templates \"${YUNETAS_BASE}/packages/templates\")")
+install(CODE "set(_yuneta_f2b_tools \"${YUNETAS_BASE}/tools/fail2ban\")")
 install(CODE "set(_yuneta_sysv \"${CMAKE_CURRENT_SOURCE_DIR}/service/yuneta_agent\")")
 install(CODE [[
     set(_stale "")
@@ -206,13 +207,18 @@ install(CODE [[
     #   the unit of the web server does not run its program (7.34.48+).
     set(_root_stale "")
     if(IS_DIRECTORY "/usr/libexec/yuneta")
-        foreach(_s yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print)
+        foreach(_s yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print
+                yuneta-fail2ban install-probe-ban-escalation.sh make-fail2ban-log-readable.sh)
             set(_installed "/usr/libexec/yuneta/${_s}")
+            set(_source "${_yuneta_templates}/${_s}")
+            if("${_s}" MATCHES "\\.sh$")
+                set(_source "${_yuneta_f2b_tools}/${_s}")
+            endif()
             if(NOT EXISTS "${_installed}")
                 list(APPEND _root_stale "${_installed} is missing")
             else()
                 execute_process(
-                    COMMAND "${CMAKE_COMMAND}" -E compare_files "${_installed}" "${_yuneta_templates}/${_s}"
+                    COMMAND "${CMAKE_COMMAND}" -E compare_files "${_installed}" "${_source}"
                     RESULT_VARIABLE _same_rc
                 )
                 if(NOT _same_rc EQUAL 0)

@@ -1383,23 +1383,51 @@ files again when it receives a signal. logrotate skips a log whose directory
 a group other than root can write. The package keeps `/yuneta/bin/nginx/logs`
 setgid, but not writable by the group (7.34.7+).
 
-**The ban function is installed, but it is OFF.**
-`/etc/fail2ban/jail.d/yuneta-nginx.conf` contains two jails. They ban a client
+**The ban function is ON since 7.43.0.** Two jails of fail2ban ban a client
 that probes the node for `.php` paths, `.env`, `.git` or the WordPress paths. A
-Yuneta node serves none of these, thus such a request cannot be an error.
+Yuneta node serves none of these, thus such a request cannot be an error. The
+package sets the jails up at the end of the install. It also installs `nftables`
+and `iptables`, because without the command of the ban action fail2ban counts
+the bans and applies none.
 
-The jails are **disabled** deliberately. If the log path of a jail matches no
-file, fail2ban does not omit that jail. It refuses to start, and all the other
-jails stop with it, `sshd` included. A node that has the package and has not
-started its web server is in this condition.
-
-When `access.log` exists, enable the jails:
+To see the jails and to make sure that their bans work:
 
 ```bash
-printf '[yuneta-nginx-probe]\nenabled = true\n[nginx-botsearch]\nenabled = true\n' \
-    | sudo tee /etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf
-sudo systemctl reload fail2ban && sudo fail2ban-client status
+sudo /usr/libexec/yuneta/yuneta-fail2ban check
 ```
+
+```text
+yuneta-fail2ban: jail sshd: on, 0 banned now, action nftables
+yuneta-fail2ban: jail yuneta-nginx-probe: on, 1 banned now, action nftables
+yuneta-fail2ban: jail nginx-botsearch: on, 0 banned now, action nftables
+```
+
+If `check` names something that is wrong, `setup` corrects it, and installs what
+is missing:
+
+```bash
+sudo /usr/libexec/yuneta/yuneta-fail2ban setup
+```
+
+If you do not want the package to configure fail2ban on a node, make this file
+before the install:
+
+```bash
+sudo mkdir -p /etc/yuneta
+sudo touch /etc/yuneta/no-fail2ban-setup
+```
+
+If the package already set it up, turn the jails off. An upgrade does not turn
+them on again:
+
+```bash
+sudo rm /etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf
+sudo systemctl reload fail2ban
+```
+
+On RHEL, Rocky and Alma, the package does not start firewalld, and the ban
+action needs it. After you open the ports of the node and start firewalld, run
+`setup`.
 
 **A third party can make the jail ban one of your users.** The filter reads
 what was asked for, not who caused the request. A web page or an email that a
@@ -1426,24 +1454,7 @@ sudo fail2ban-client set yuneta-nginx-probe unbanip 203.0.113.7
 ```
 
 On a node whose users connect from any address, the risk stays while the jail is
-on. Decide with that in mind before you enable the jail there.
-
-Then test the **firewall**, not the jail. If `banaction` names a command that
-the node does not have, the jail reports a good condition but bans nothing. On
-Debian that command is `nft`. The `nftables` package supplies it, and a minimal
-installation does not.
-
-```bash
-sudo nft list table inet f2b-table     # or: sudo iptables -L f2b-yuneta-nginx-probe -n
-```
-
-> ⚠️ **With SELinux in `Enforcing` mode, the log paths of the package do not
-> work.** The paths are globs, and `fail2ban_t` cannot list `/yuneta/bin`.
-> SELinux *dontaudits* this denial, thus it writes no AVC. fail2ban then reports
-> *"Have not found any log file"* and stops. No message names SELinux. Give the
-> jails a literal path in the same `zz-` file. Then label the directory with
-> `semanage fcontext -a -t var_log_t "/yuneta/bin/nginx/logs(/.*)?"` and
-> `restorecon -R /yuneta/bin/nginx/logs`.
+on. If you do not accept that risk, turn the jail off there.
 
 The full detail is in
 [`packages/deb/README.md`](https://github.com/artgins/yunetas/blob/7.42.4/packages/deb/README.md).

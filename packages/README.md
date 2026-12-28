@@ -259,6 +259,22 @@ certbot: what an issue adds to `certs.list`, and what a delete takes out:
 packages/tests/test-node-certs.sh
 ```
 
+## fail2ban
+
+`templates/yuneta-fail2ban` enables the jails of the web server at the end of
+an install, and makes sure that their bans work. Both packagers install it with
+two scripts of `tools/fail2ban/`. `tests/test-yuneta-fail2ban.sh` tests it as a
+normal user, in a fake root, with stubs of `fail2ban-client`, `systemctl`, the
+firewalls and SELinux:
+
+```bash
+packages/tests/test-yuneta-fail2ban.sh
+```
+
+The triggers of dpkg and rpm that run it have no test in the repository. Test a
+change of them with an install in a container that runs systemd: the package and
+fail2ban together, and fail2ban after the package.
+
 ## The web server
 
 `templates/yuneta-webserver` decides the user of nginx at each start.
@@ -294,7 +310,8 @@ pair. They carry only `certs/controlcenter.crt`.
 `install-yuneta-root-programs.sh` (7.34.52) installs by hand, on a node that
 builds from source, the other programs of root of the package:
 `templates/yuneta-webserver`, `node-certs`, `install-package`,
-`yuneta-node-label` and `yuneta-label-print`, in `/usr/libexec/yuneta`. It
+`yuneta-node-label`, `yuneta-label-print` and `yuneta-fail2ban` (7.43.0) with
+its two scripts, in `/usr/libexec/yuneta`. It does not run `yuneta-fail2ban`. It
 adds a drop-in to `yuneta-webserver.service` so that the unit runs
 `yuneta-webserver`, unless the unit of the package already does. It does
 not restart the web server, installs no package and changes no mark. It says

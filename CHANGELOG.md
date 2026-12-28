@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Changed behavior of the packages
+
+- **The install enables the two fail2ban jails of the web server**, `yuneta-nginx-probe` and `nginx-botsearch`, when fail2ban is on the
+  node. Before, an operator enabled them by hand. A client that asks for a `.php` path, `.env`, `.git` or `/wp-*` three times is
+  banned for one day, and for longer when it returns. If your users connect from known addresses, put them in `ignoreip` (see
+  [`installation.md`](docs/doc.yuneta.io/installation.md)). To have none of this on a node, make the file before the install: `sudo touch
+  /etc/yuneta/no-fail2ban-setup`. The package puts each thing one time. What the operator removes or stops after that stays so, and a
+  node that already names these jails in a file of its own keeps that file as it is.
+- **The `.deb` recommends `nftables` and `iptables`.** The ban action of fail2ban runs one of them. Without it, fail2ban counts the bans
+  and applies none, and only its log says so. An upgrade with `apt` installs them too.
+
+### Added
+
+- **`/usr/libexec/yuneta/yuneta-fail2ban`**, the program that the install runs, and that an operator runs by hand. `sudo
+  /usr/libexec/yuneta/yuneta-fail2ban check` shows the jails and exits 1 when a ban does not reach the firewall. It changes nothing.
+  `setup` corrects it: it installs the command that is missing, and restarts a jail whose bans failed, so that they apply. `setup
+  --node-files <dir>` installs also the files of fail2ban that are of this node, and puts the previous ones back when fail2ban does not
+  load them. On a node that builds from source, `packages/install-yuneta-root-programs.sh` installs the program and does not run it.
+
 ### Fixed
 
 - **The email of a queue alert of `C_QIOGATE` is not lost when the link to `emailsender` is down.** The email waits in memory and goes

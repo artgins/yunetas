@@ -82,7 +82,7 @@ done
 post() {    # flavour; env: USER_THERE, GROUPS_THERE, ROOT_MEMBERS, YUNETA_GROUPS, ...
     : > "$LOG"
     if [ "$1" = "deb" ]; then
-        { echo "set -eu"; cat "${WORK}/deb.sh"; } > "${WORK}/run.sh"
+        { echo "set -eu"; echo "ACTION=configure"; cat "${WORK}/deb.sh"; } > "${WORK}/run.sh"
         PATH="${STUBS}:${PATH}" sh "${WORK}/run.sh" > "${WORK}/out" 2>&1
     else
         { echo "set -u"; cat "${WORK}/rpm.sh"; } > "${WORK}/run.sh"

@@ -43,7 +43,7 @@ license text.
 | `/etc/letsencrypt/renewal-hooks/deploy/reload-certs` | conffile | config | The certbot hook. It copies the new certificates into `/yuneta/store/certs` and tells the agent. |
 | `/etc/logrotate.d/yuneta` | conffile | config | Rotates the logs of the web server and `/var/log/yuneta/*.log`. |
 | `/etc/fail2ban/filter.d/yuneta-nginx-probe.conf` | conffile | config | The fail2ban filter for clients that probe the web server. |
-| `/etc/fail2ban/jail.d/yuneta-nginx.conf` | conffile | config | Two fail2ban jails, with `enabled = false`. |
+| `/etc/fail2ban/jail.d/yuneta-nginx.conf` | conffile | config | Two fail2ban jails, with `enabled = false`. `yuneta-fail2ban` turns them on in another file (see below). |
 | `/etc/sysctl.d/99-yuneta-core.conf` | conffile | config | `kernel.core_pattern = /var/crash/core.%e` and the kernel limits. |
 | `/etc/security/limits.d/99-yuneta-core.conf` | conffile | config | The limits of the user `yuneta`: `core`, `nofile` and `memlock`. |
 | `/etc/yuneta/authorized_keys` | conffile | config | Only in a package built with SSH keys. |
@@ -58,6 +58,9 @@ license text.
 | `/usr/libexec/yuneta/yuneta-label-print` | file | file | Script, run by `yuneta-node-label --print`. It sends a label to a Brother QL label printer through `/dev/bus/usb`. |
 | `/usr/libexec/yuneta/yuneta-webserver` | file | file | Script, run as root by `yuneta-webserver.service` (7.34.48+). It tests the configuration of nginx as `yuneta`. When the test passes, it starts nginx as `yuneta` with the capability `CAP_NET_BIND_SERVICE`, and else as root. |
 | `/usr/libexec/yuneta/node-certs` | file | file | Script, run as root by the certificate commands of the agent (7.34.48+): `issue-cert`, `renew-certs`, `delete-cert`, `list-certbot-certs`, `set-certbot-account`, `set-certbot-credentials`. It checks the request that the agent wrote and runs certbot in a transient unit. It writes `/etc/yuneta/node-certs.conf`, `/etc/yuneta/certbot/<plugin>.ini`, `/var/lib/yuneta/node-certs/` and `/var/lib/yuneta/acme-webroot/` (the webroot challenge, root's, that the vhosts serve). |
+| `/usr/libexec/yuneta/yuneta-fail2ban` | file | file | Script, run as root by the install (7.43.0+), and by hand. It enables the fail2ban jails of the web server and makes sure that their bans work. |
+| `/usr/libexec/yuneta/install-probe-ban-escalation.sh` | file | file | Script, run by `yuneta-fail2ban`. The copy of `tools/fail2ban/` that root runs. |
+| `/usr/libexec/yuneta/make-fail2ban-log-readable.sh` | file | file | Script, run by `yuneta-fail2ban`. The copy of `tools/fail2ban/` that root runs. |
 | `/usr/libexec/yuneta/install-package` | file | file | Script, run as root by `install-package` and `install-stored-package` of `yuneta_agent22`, and by `yunetas install-stored-package`. It downloads a `yuneta-agent` package, or copies it from the store of packages of the node as `yuneta` (with `runuser`), checks it and installs it. |
 | `/usr/share/doc/yuneta-agent/copyright` | file | no | The license. The `.rpm` puts it in `/usr/share/licenses/yuneta-agent/LICENSE.txt`. |
 | `/usr/share/doc/yuneta-agent/THIRD-PARTY-NOTICES` | file | no | The licenses of the third-party code. The `.rpm` puts it in `/usr/share/licenses/yuneta-agent/`. |
@@ -107,6 +110,8 @@ manager does not remove them.
 | rsyslog enabled and started. | yes | yes |
 | The units enabled: links in `/etc/systemd/system/`. | yes | yes |
 | `/run/reboot-required`, a hint only. The install never reboots. | yes | yes |
+| fail2ban, if it is installed: the jails of the web server on, and the service enabled and started (7.43.0+, see below). | yes | yes |
+| SELinux local policy: a file-context rule `var_log_t` for `/yuneta/bin/nginx/logs`, when SELinux is enforcing and fail2ban is installed (7.43.0+). The uninstall removes it. | no | yes |
 | SELinux local policy: a file-context rule `bin_t` for four files of `/yuneta` (see below), when SELinux is on. `%postun` removes the rules at a full uninstall. | no | yes |
 
 `/yuneta` is outside the policy of SELinux, so SELinux labels its files
@@ -181,6 +186,40 @@ runs them as root:
   its scripts in `~/.local/bin` make every `pipx upgrade yunetas` warn.
 
 (files-outside-yuneta-source-node)=
+(files-outside-yuneta-fail2ban)=
+### fail2ban
+
+The `.deb` and the `.rpm` run `/usr/libexec/yuneta/yuneta-fail2ban setup
+--installing` when the install ends (7.43.0+). They run it again when fail2ban is
+installed later. The `.deb` does this with a trigger of dpkg on
+`/usr/bin/fail2ban-client` and `/usr/sbin/nft`, and the `.rpm` with a file
+trigger on `/etc/fail2ban`. The program writes these files:
+
+| File | What it does |
+|---|---|
+| `/etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf` | Enables `yuneta-nginx-probe` and `nginx-botsearch`. After the first write, it belongs to the node. |
+| `/etc/fail2ban/jail.d/zz-yuneta-nginx-escalation.conf` | The bans of `yuneta-nginx-probe` grow for an address that returns. |
+| `/etc/fail2ban/fail2ban.d/yuneta-ban-history.conf` | fail2ban keeps 30 days of bans, for the file above. |
+| `/var/lib/yuneta/fail2ban/` | What the package put. It does not put the same thing a second time. |
+
+On a node where `yuneta` is in the group `adm` and `/var/log/fail2ban.log` is
+not `root:adm 0640`, it also changes the owner and the mode of that log.
+
+If a file of the node already names these jails, the program does not write the
+first file. If the file `/etc/yuneta/no-fail2ban-setup` exists, it does nothing:
+
+```bash
+sudo mkdir -p /etc/yuneta
+sudo touch /etc/yuneta/no-fail2ban-setup
+```
+
+The uninstall removes these files, but not one that the operator wrote. To see
+the state of the jails:
+
+```bash
+sudo /usr/libexec/yuneta/yuneta-fail2ban check
+```
+
 ## A node that builds from source
 
 A node that builds from source keeps the package of its setup, and does not
@@ -192,7 +231,7 @@ what differs, and `-n` tells what it changes without a change:
 |---|---|
 | `install-yuneta-node-uuid.sh` | `/usr/libexec/yuneta/yuneta-node-uuid`, and the drop-in `/etc/systemd/system/<unit>.service.d/yuneta-node-uuid.conf` of both agents. |
 | `install-yuneta-agent-cert.sh` | `/usr/libexec/yuneta/yuneta-agent-cert`, and the drop-in `/etc/systemd/system/<unit>.service.d/zz-yuneta-agent-cert.conf` of both agents. |
-| `install-yuneta-root-programs.sh` (7.34.52) | The other programs of root of the package: `/usr/libexec/yuneta/yuneta-webserver`, `node-certs`, `install-package`, `yuneta-node-label` and `yuneta-label-print`. And the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`, which makes the unit run the first program, with `OOMPolicy=continue`. In 7.34.50 and 7.34.51 `install-yuneta-webserver.sh` and `install-yuneta-package-installer.sh` did this work. |
+| `install-yuneta-root-programs.sh` (7.34.52) | The other programs of root of the package: `/usr/libexec/yuneta/yuneta-webserver`, `node-certs`, `install-package`, `yuneta-node-label`, `yuneta-label-print` and `yuneta-fail2ban` (7.43.0) with its two scripts. It does not run `yuneta-fail2ban`. And the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`, which makes the unit run the first program, with `OOMPolicy=continue`. In 7.34.50 and 7.34.51 `install-yuneta-webserver.sh` and `install-yuneta-package-installer.sh` did this work. |
 
 A script writes no drop-in when the unit of the package already does the
 same. The build of the agent warns when one of these files is not the one of

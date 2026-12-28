@@ -765,7 +765,7 @@ cat > "${STAGE}/etc/fail2ban/jail.d/yuneta-nginx.conf" <<'EOF'
 #   it to nftables or iptables, and RHEL to firewalld, and each of those is
 #   already configured on its own node.
 #
-#   BOTH JAILS SHIP DISABLED, and that is not timidity. If NONE of the logpath
+#   BOTH JAILS ARE DISABLED IN THIS FILE, and that is not timidity. If NONE of the logpath
 #   globs of a jail resolves to a file, fail2ban does not skip the jail: it
 #   refuses to configure and the whole server exits 255, taking every OTHER
 #   jail down with it -- sshd included. A node that has this package but has
@@ -773,11 +773,14 @@ cat > "${STAGE}/etc/fail2ban/jail.d/yuneta-nginx.conf" <<'EOF'
 #   -default jail would turn a fresh install into a node with no fail2ban at
 #   all, quietly.
 #
-#   Turn them on once the web server is running and its access.log exists:
+#   The package turns them on in another file, zz-yuneta-nginx-enabled.conf,
+#   once it knows that fail2ban loads them (7.43.0+). By hand, and to see that
+#   the bans reach the firewall:
 #
-#       printf '[yuneta-nginx-probe]\nenabled = true\n[nginx-botsearch]\nenabled = true\n' \
-#           | sudo tee /etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf
-#       sudo systemctl reload fail2ban && sudo fail2ban-client status
+#       sudo /usr/libexec/yuneta/yuneta-fail2ban setup
+#       sudo /usr/libexec/yuneta/yuneta-fail2ban check
+#
+#   To have none of it on this node: sudo touch /etc/yuneta/no-fail2ban-setup
 #
 #   A separate file on purpose: this one is a conffile, and a node that edits
 #   it earns a prompt on every upgrade. jail.d is read in alphabetical order,
@@ -1251,6 +1254,16 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-webserver" \
 # the layout and the checks.
 install -m 0755 "${YUNETAS_BASE}/packages/templates/node-certs" \
     "${STAGE}/usr/libexec/yuneta/node-certs"
+# fail2ban of the node (7.43.0+): the jails of the web server, on, with bans
+# that reach the firewall. The package runs it when its install ends (%transfiletriggerin)
+# and an operator runs it by hand. With it, the two scripts of tools/fail2ban
+# that it calls: root runs no file of /yuneta, where tools/ is.
+install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-fail2ban" \
+    "${STAGE}/usr/libexec/yuneta/yuneta-fail2ban"
+install -m 0755 "${YUNETAS_BASE}/tools/fail2ban/install-probe-ban-escalation.sh" \
+    "${STAGE}/usr/libexec/yuneta/install-probe-ban-escalation.sh"
+install -m 0755 "${YUNETAS_BASE}/tools/fail2ban/make-fail2ban-log-readable.sh" \
+    "${STAGE}/usr/libexec/yuneta/make-fail2ban-log-readable.sh"
 
 # --- The node's web server, as its own unit ---
 #
@@ -1975,6 +1988,9 @@ cp -a %{_staging}/. %{buildroot}/
 %attr(0755,root,root) /usr/libexec/yuneta/install-package
 %attr(0755,root,root) /usr/libexec/yuneta/yuneta-webserver
 %attr(0755,root,root) /usr/libexec/yuneta/node-certs
+%attr(0755,root,root) /usr/libexec/yuneta/yuneta-fail2ban
+%attr(0755,root,root) /usr/libexec/yuneta/install-probe-ban-escalation.sh
+%attr(0755,root,root) /usr/libexec/yuneta/make-fail2ban-log-readable.sh
 # The agent's own pair, made on the node (yuneta-agent-cert): owned, never
 # shipped, so that an upgrade from a package that shipped it does not erase
 # the pair %post has just made (rpm erases the old package's files AFTER it)
@@ -2764,6 +2780,11 @@ exit 0
 #######################################################################
 set -u
 if [ "$1" = "0" ]; then
+    # The jails go while their filter is still here: a jail that is on with
+    # no filter stops fail2ban whole
+    if [ -x /usr/libexec/yuneta/yuneta-fail2ban ]; then
+        timeout 120 /usr/libexec/yuneta/yuneta-fail2ban remove || true
+    fi
     if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
         systemctl disable --now yuneta_agent.service yuneta_agent22.service >/dev/null 2>&1 || true
     fi
@@ -2877,6 +2898,27 @@ fi
 # Remove it, and the copy that the pre-install step of earlier packages kept.
 rm -f /etc/yuneta/webserver /etc/yuneta/webserver.pkgsave
 
+exit 0
+
+%transfiletriggerin -- /etc/fail2ban
+#######################################################################
+# %transfiletriggerin  (the end of a transaction that installs files in
+# /etc/fail2ban: this package, or fail2ban installed after it)
+#
+# It runs one time, after %posttrans, when every package is in its place.
+# rpm compares the prefix with directories only: the path of
+# fail2ban-client here never matches. A failure of it never fails the
+# install.
+#######################################################################
+set -u
+_f2b_rc=0
+if [ -x /usr/libexec/yuneta/yuneta-fail2ban ]; then
+    timeout 300 /usr/libexec/yuneta/yuneta-fail2ban setup --installing </dev/null || _f2b_rc=$?
+fi
+if [ "$_f2b_rc" -ne 0 ]; then
+    echo "[fail2ban] WARNING: fail2ban of this node is not right (see above). To see it: sudo /usr/libexec/yuneta/yuneta-fail2ban check" >&2
+    logger -t yuneta_agent_rpm "WARNING: yuneta-fail2ban setup --installing exited with ${_f2b_rc}" || true
+fi
 exit 0
 SPEC_EOF
 

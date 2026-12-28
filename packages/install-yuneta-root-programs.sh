@@ -18,6 +18,11 @@
 #                         (agent22 refuses a package on a source node)
 #     yuneta-node-label, yuneta-label-print
 #                         the label of a box, run by hand
+#     yuneta-fail2ban     the jails of the web server in fail2ban (7.43.0),
+#                         with install-probe-ban-escalation.sh and
+#                         make-fail2ban-log-readable.sh of tools/fail2ban.
+#                         The package runs it at the end of its install; here
+#                         it is only installed: it says the command
 #
 #   Not yuneta-node-uuid nor yuneta-agent-cert: they make the identity of the
 #   node, and their scripts (install-yuneta-node-uuid.sh,
@@ -79,8 +84,10 @@ if [ "$(id -u)" != "0" ]; then
 fi
 
 #   The same list as the check of yunos/c/yuno_agent/CMakeLists.txt
-PROGRAMS="yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print"
+PROGRAMS="yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print yuneta-fail2ban"
+F2B_PROGRAMS="install-probe-ban-escalation.sh make-fail2ban-log-readable.sh"
 TEMPLATES="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/templates"
+F2B_TOOLS="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../tools/fail2ban"
 DST_DIR="/usr/libexec/yuneta"
 WEBSERVER="${DST_DIR}/yuneta-webserver"
 UNIT="yuneta-webserver.service"
@@ -98,7 +105,13 @@ SOURCE_DIR="/yuneta/development/yunetas"
 
 for program in $PROGRAMS; do
     if [ ! -s "${TEMPLATES}/${program}" ]; then
-        echo "[-] Missing ${TEMPLATES}/${program}: run this from a yunetas checkout of 7.34.52 or later" >&2
+        echo "[-] Missing ${TEMPLATES}/${program}: run this from a yunetas checkout of 7.43.0 or later" >&2
+        exit 1
+    fi
+done
+for program in $F2B_PROGRAMS; do
+    if [ ! -s "${F2B_TOOLS}/${program}" ]; then
+        echo "[-] Missing ${F2B_TOOLS}/${program}: run this from a yunetas checkout of 7.43.0 or later" >&2
         exit 1
     fi
 done
@@ -130,8 +143,13 @@ running_user() {
 #
 #   1. The programs, root's
 #
-for program in $PROGRAMS; do
+for program in $PROGRAMS $F2B_PROGRAMS; do
     src="${TEMPLATES}/${program}"
+    case " $F2B_PROGRAMS " in
+        *" $program "*)
+            src="${F2B_TOOLS}/${program}"
+            ;;
+    esac
     dst="${DST_DIR}/${program}"
     if [ -f "$dst" ] && cmp -s "$src" "$dst" &&
             [ "$(stat -c '%u:%g %a' "$dst")" = "0:0 755" ]; then
@@ -219,6 +237,10 @@ if [ -d "${SOURCE_DIR}/kernel" ] && [ -e "${SOURCE_DIR}/.git" ]; then
     else
         say "this node builds from source, with no $MARK: it takes no package"
     fi
+fi
+if command -v fail2ban-client >/dev/null 2>&1; then
+    say "fail2ban: to see that its bans work: sudo ${DST_DIR}/yuneta-fail2ban check"
+    say "          to set up the jails of the web server: sudo ${DST_DIR}/yuneta-fail2ban setup"
 fi
 missing=""
 for tool in systemd-run runuser curl; do

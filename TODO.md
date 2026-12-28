@@ -1021,12 +1021,13 @@ out of this file with the release that has it.
   `build-projects-status`, `list-built-yunos` and `read-built-yuno`; the contract is in
   [`DESIGN-build-projects.md`](yunos/c/yuno_agent22/DESIGN-build-projects.md).
 
-- **The script that sets up fail2ban belongs in the package** (user, 2026-12-28). `deploy-fail2ban.sh` (495 lines, and its test) has
-  five equal copies, one in each operations repository, and a node that nobody passes it to has the jails of the web off and can have no
-  `nft`: two nodes were so for a week. The part that runs in the node goes to `tools/fail2ban/`, next to the two scripts
-  that it calls. Root runs it by hand: it installs the command of the ban action, tests the configuration, enables
-  the jails of the web, and shows them. It needs a `--check` that changes nothing. The package does not run it: the system policy of a node
-  belongs to who runs the node. The copies become a few lines that send the files of the node and call it.
+- **The action `yuneta-cut-open-connections` in the package.** On a node
+  whose ban action is firewalld, a ban does not cut the connections that the
+  address already has open. Two nodes have an action of fail2ban for it
+  (`conntrack -D`), from the files of their operations repository. It can go
+  in the package, next to the filter, and `yuneta-fail2ban setup` can add it
+  where the ban action is firewalld. `yuneta-fail2ban` already knows that this
+  action needs `conntrack`.
 
 ### gui_agent
 

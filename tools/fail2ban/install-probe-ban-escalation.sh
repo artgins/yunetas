@@ -30,10 +30,10 @@
 #   Only the probe jail escalates, and only on its own bans
 #   (bantime.overalljails = false): an sshd ban does not lengthen a web one.
 #
-#   The yuneta-agent package does NOT run this: dbpurgeage is a setting of
-#   the whole fail2ban server, the policy of whoever operates the node. Run
-#   it on a node we operate, and on a node of another company only with its
-#   operator's agreement.
+#   dbpurgeage is a setting of the whole fail2ban server. The yuneta-agent
+#   package runs this ONE time (yuneta-fail2ban, 7.43.0+), and it does not
+#   put it again when the operator removes it (--remove). A node with
+#   /etc/yuneta/no-fail2ban-setup does not get it.
 #
 #   A configuration fail2ban cannot load makes the WHOLE server exit, taking
 #   every jail with it, so `fail2ban-client -t` runs before any reload and
@@ -104,8 +104,8 @@ write_jail() {
 #   Yuneta: the bans of yuneta-nginx-probe grow for an address that comes
 #   back -- 1 day, 2, 4, then a week.
 #
-#   Written by tools/fail2ban/install-probe-ban-escalation.sh (yunetas), by
-#   hand. It needs the ban history that
+#   Written by tools/fail2ban/install-probe-ban-escalation.sh (yunetas).
+#   It needs the ban history that
 #   /etc/fail2ban/fail2ban.d/yuneta-ban-history.conf keeps.
 #
 [yuneta-nginx-probe]
@@ -124,8 +124,7 @@ write_server() {
 #   ban of an address in the database: with one day of history it never
 #   finds one, and no ban ever grows.
 #
-#   Written by tools/fail2ban/install-probe-ban-escalation.sh (yunetas), by
-#   hand.
+#   Written by tools/fail2ban/install-probe-ban-escalation.sh (yunetas).
 #
 [DEFAULT]
 dbpurgeage = 30d
