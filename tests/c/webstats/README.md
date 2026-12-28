@@ -141,6 +141,25 @@ so webstats takes the files of the nginx tree. The driver
 web server of the machine. The store lives under
 `/tmp/test_webstats_missing_logs`, rebuilt at each run.
 
+## `failed_bans`
+
+A ban that fail2ban counted and did not apply. The driver
+(`C_TEST_FAILED_BANS`) writes a `fail2ban.log` of two days, with the lines as
+fail2ban 1.1.0 writes them, and asks `report-day` for each day:
+
+1. The first day has four bans of three clients, and three actions failed: two
+   of `sshd` with `nftables`, and one of the web jail. The record counts them by
+   jail and action (`fail2ban.failed_by_jail`), the row of the scanner has
+   `failed: 1`, and the mail has the line in "Needs attention". The errors of
+   the command, an unban that failed and a ban that failed the day before do not
+   count.
+2. The second day has one ban, and it did not fail. The counters are 0, and the
+   mail says nothing of failed bans.
+
+Up to 7.42.4 webstats dropped the lines of the failures, and it reported those
+clients as banned. The logs and the store live under
+`/tmp/test_webstats_failed_bans`, rebuilt at each run.
+
 ## `email_waits`
 
 The reports wait when the email service does not take them. The `emailsender` of

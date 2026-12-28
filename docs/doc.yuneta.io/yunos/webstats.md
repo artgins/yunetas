@@ -282,6 +282,13 @@ and `ban_time` appear when the escalating bans of
   readable (RHEL ships it `root:root 0600`), the rows say nothing and **Needs
   attention** says why. `tools/fail2ban/make-fail2ban-log-readable.sh` fixes
   the permissions.
+- **Needs attention** warns when fail2ban counted bans that it did not apply,
+  with the jail and the action: *"fail2ban counted bans that it did not apply: an action
+  failed 77 times (jail sshd, action nftables: 77)"*. The usual cause is a
+  command that is not installed (`nft`). The row of the client says
+  `banned 03:51, not applied`. In the record they are
+  `"fail2ban": {"failed": 77, "failed_by_jail": {"sshd": {"nftables": 77}}}`
+  (7.43.0+).
 - **Needs attention** also warns when none of the top offenders that probed 3
   times or more was banned: the jail is probably watching nothing.
 - A ban lands at the end of a scan (a scan is a few hundred requests in a few

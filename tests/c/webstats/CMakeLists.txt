@@ -235,3 +235,52 @@ target_link_libraries(${binary}
 #   Test
 ##############################################
 add_test("${current_directory_name}/email_waits" ${binary})
+
+##############################################
+#   Source
+##############################################
+SET (YUNO_SRCS5
+    main_failed_bans.c
+    c_test_failed_bans.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/c_webstats.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/c_log_reader.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/ip_literals.c
+    ${YUNETAS_BASE}/yunos/c/webstats/src/local_day.c
+)
+SET (YUNO_HDRS5
+    c_test_failed_bans.h
+)
+
+##############################################
+#   Binary
+##############################################
+set(binary "test_webstats_failed_bans")
+add_yuno_executable(${binary} ${YUNO_SRCS5} ${YUNO_HDRS5})
+
+# the gclasses of webstats are its own sources
+target_include_directories(${binary} PRIVATE
+    ${YUNETAS_BASE}/yunos/c/webstats/src
+)
+
+if(CONFIG_FULLY_STATIC)
+    set_target_properties(${binary} PROPERTIES
+        LINK_SEARCH_START_STATIC TRUE
+        LINK_SEARCH_END_STATIC TRUE
+    )
+endif()
+
+target_link_libraries(${binary}
+    ${MODULE_TEST}
+    ${YUNETAS_KERNEL_LIBS}
+    ${YUNETAS_EXTERNAL_LIBS}
+    ${YUNETAS_PCRE_LIBS}
+    ${JWT_LIBS}
+    ${OPENSSL_LIBS}
+    ${MBEDTLS_LIBS}
+    ${DEBUG_LIBS}
+)
+
+##############################################
+#   Test
+##############################################
+add_test("${current_directory_name}/failed_bans" ${binary})

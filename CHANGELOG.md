@@ -17,6 +17,10 @@
   report_date=2026-12-26 send=1` sends it again. Before, `webstats` did not look at the answer of `emailsender`.
 - **`send-summary` of `logcenter` answers `-1` when `emailsender` does not take the email.** When it takes it, the answer is *"Summary
   report given to the emailsender, to …"*, and it starts with the yuno. Before, the answer was always *"Summary report sent by email to …"*.
+- **`webstats` says the bans that fail2ban counted and did not apply.** fail2ban writes the `Ban` line also when the command of the
+  action is not installed (`nft`), and an ERROR of its log says that the ban failed. The daily mail names the jail and the action in
+  "Needs attention", and the row of the client says *"not applied"*. In the record they are `failed` and `failed_by_jail` of `fail2ban`,
+  and `version` is 6. Before, `webstats` did not read those lines, and it reported such a client as banned.
 
 ## v7.42.4 (2026-12-27)
 

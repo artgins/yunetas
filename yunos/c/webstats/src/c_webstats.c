@@ -189,6 +189,7 @@ PRIVATE BOOL access_line_is_of_day(const char *line, const char *date);
 PRIVATE BOOL error_line_is_of_day(const char *line, const char *date);
 PRIVATE BOOL error_line_is_warn_or_above(const char *line);
 PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line);
+PRIVATE BOOL accumulate_failed_ban(hgobj gobj, const char *line);
 PRIVATE void apply_fail2ban(hgobj gobj);
 PRIVATE int accumulate_access_line(hgobj gobj, const char *line);
 PRIVATE int accumulate_error_line(hgobj gobj, const char *line);
@@ -443,6 +444,8 @@ typedef struct _PRIVATE_DATA {
      */
     json_t *jn_bans;                // client -> {bans, at, jails, ban_number, ban_time}
     json_t *jn_jail_bans;           // jail -> bans of the day
+    json_t *jn_failed_bans;         // client -> times that an action of a ban of it failed
+    json_t *jn_jail_failed;         // jail -> {action -> times that it failed}
     json_t *jn_fail2ban_error;      // why the live fail2ban log was not read, or NULL
     BOOL fail2ban_read;
 
@@ -3196,7 +3199,84 @@ PRIVATE void close_report(hgobj gobj)
 }
 
 /***************************************************************************
- *  One line of fail2ban's log of the day. Only the bans count:
+ *  A ban that fail2ban counted and did not apply. The `Ban` line is written
+ *  before the actions run, so it is there also when the command of an action
+ *  fails (`nft` not installed). What says so is an ERROR of the same log,
+ *  one for each action that fails:
+ *
+ *    2026-12-27 03:51:54,618 fail2ban.actions [723]: ERROR   Failed to execute
+ *        ban jail 'sshd' action 'nftables' info 'ActionInfo({'ip':
+ *        '192.0.2.9', 'family': 'inet4', ...})': Error starting action ...
+ *
+ *  Return TRUE when the line is one of them.
+ ***************************************************************************/
+PRIVATE BOOL accumulate_failed_ban(hgobj gobj, const char *line)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *failed = "Failed to execute ban jail '";
+    const char *p = strstr(line, " ERROR ");
+    if(!p) {
+        return FALSE;
+    }
+    p += strlen(" ERROR ");
+    while(*p == ' ') {
+        p++;
+    }
+    if(strncmp(p, failed, strlen(failed)) != 0) {
+        return FALSE;   // another error: the ones of the command, a jail that is not there...
+    }
+    p += strlen(failed);
+
+    const char *middle = "' action '";
+    const char *jail_end = strstr(p, middle);
+    const char *action_ = jail_end? jail_end + strlen(middle) : NULL;
+    const char *action_end = action_? strchr(action_, '\'') : NULL;
+    if(!action_end) {
+        priv->cur_unparsed++;
+        if(gobj_trace_level(gobj) & TRACE_PARSE) {
+            gobj_trace_msg(gobj, "webstats: unparsed fail2ban line: %s", line);
+        }
+        return TRUE;
+    }
+
+    char jail[NAME_MAX];
+    char action[NAME_MAX];
+    copy_slice(jail, sizeof(jail), p, (size_t)(jail_end - p));
+    copy_slice(action, sizeof(action), action_, (size_t)(action_end - action_));
+
+    json_t *jn_actions = json_object_get(priv->jn_jail_failed, jail);
+    if(!jn_actions) {
+        jn_actions = json_object();
+        if(set_new_key(gobj, priv->jn_jail_failed, jail, jn_actions, "failed_bans") < 0) {
+            return TRUE;    // Error already logged, and the value is freed
+        }
+    }
+    add_to_int(gobj, jn_actions, action, 1);
+
+    /*
+     *  The client, for its row. A line with no address is counted all the same.
+     */
+    const char *key = "'ip': '";
+    const char *ip_ = strstr(action_end, key);
+    size_t ln = ip_? strcspn(ip_ + strlen(key), "'") : 0;
+    char ip[INET6_ADDRSTRLEN + 1];
+    if(ln > 0 && ln < sizeof(ip)) {
+        copy_slice(ip, sizeof(ip), ip_ + strlen(key), ln);
+        if(!json_object_get(priv->jn_failed_bans, ip) &&
+                json_object_size(priv->jn_failed_bans) >= (size_t)priv->max_distinct_keys) {
+            note_truncated(gobj, "failed_bans");
+        } else {
+            add_to_int(gobj, priv->jn_failed_bans, ip, 1);
+        }
+    }
+
+    return TRUE;
+}
+
+/***************************************************************************
+ *  One line of fail2ban's log of the day. Only the bans count, and the ones
+ *  that fail2ban did not apply (accumulate_failed_ban()):
  *
  *    2026-09-21 05:46:26,740 fail2ban.actions  [837]: NOTICE  [yuneta-nginx-probe] Ban 35.205.254.119
  *    2026-09-21 05:46:26,801 fail2ban.observer [837]: NOTICE  [yuneta-nginx-probe] Increase Ban
@@ -3210,6 +3290,10 @@ PRIVATE void close_report(hgobj gobj)
 PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(accumulate_failed_ban(gobj, line)) {
+        return 0;
+    }
 
     const char *p = strstr(line, " NOTICE ");
     if(!p) {
@@ -3340,12 +3424,23 @@ PRIVATE void apply_fail2ban(hgobj gobj)
         total += json_integer_value(jn_count);
     }
 
-    json_t *jn_block = json_pack("{s:b, s:b, s:I, s:I, s:O}",
+    json_int_t failed = 0;
+    json_t *jn_actions;
+    json_object_foreach(priv->jn_jail_failed, jail, jn_actions) {
+        const char *action;
+        json_object_foreach(jn_actions, action, jn_count) {
+            failed += json_integer_value(jn_count);
+        }
+    }
+
+    json_t *jn_block = json_pack("{s:b, s:b, s:I, s:I, s:O, s:I, s:O}",
         "enabled", 1,
         "read", read,
         "bans", total,
         "banned_clients", (json_int_t)json_object_size(priv->jn_bans),
-        "by_jail", priv->jn_jail_bans
+        "by_jail", priv->jn_jail_bans,
+        "failed", failed,
+        "failed_by_jail", priv->jn_jail_failed
     );
     if(priv->jn_fail2ban_error) {
         json_object_set(jn_block, "error", priv->jn_fail2ban_error);
@@ -3354,6 +3449,14 @@ PRIVATE void apply_fail2ban(hgobj gobj)
 
     if(!read) {
         return;
+    }
+
+    const char *ip;
+    json_object_foreach(priv->jn_failed_bans, ip, jn_count) {
+        json_t *jn_ban = json_object_get(priv->jn_bans, ip);
+        if(jn_ban) {
+            json_object_set(jn_ban, "failed", jn_count);
+        }
     }
 
     json_t *jn_tables[] = {
@@ -4107,7 +4210,7 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send, BOOL partial)
 
     priv->jn_report = json_pack("{s:s, s:i, s:s, s:I, s:[], s:[], s:[], s:[], s:[], s:{}}",
         "date", date,
-        "version", 5,
+        "version", 6,
         "node", get_hostname(),
         "generated_at", (json_int_t)time(NULL),
         "sources",
@@ -4169,6 +4272,8 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send, BOOL partial)
      */
     priv->jn_bans = json_object();
     priv->jn_jail_bans = json_object();
+    priv->jn_failed_bans = json_object();
+    priv->jn_jail_failed = json_object();
     priv->fail2ban_read = FALSE;
 
     priv->jn_visitors = json_object();
@@ -4443,6 +4548,8 @@ PRIVATE void drop_run_state(hgobj gobj)
     JSON_DECREF(priv->jn_own_yunos)
     JSON_DECREF(priv->jn_bans)
     JSON_DECREF(priv->jn_jail_bans)
+    JSON_DECREF(priv->jn_failed_bans)
+    JSON_DECREF(priv->jn_jail_failed)
     JSON_DECREF(priv->jn_fail2ban_error)
 }
 
@@ -4754,12 +4861,14 @@ PRIVATE void top_table(gbuffer_t *gbuf, const char *title, json_t *jn_top, int l
                 const char *ban_time = json_string_value(json_object_get(jn_ban, "ban_time"));
                 gbuffer_printf(gbuf,
                     "<td style=\"padding:2px 0 2px 10px;border-bottom:1px solid #f0f0f0;"
-                    "font-family:sans-serif\">banned %s%s%s%s%s</td>",
+                    "font-family:sans-serif\">banned %s%s%s%s%s%s</td>",
                     html_escape(json_string_value(json_object_get(jn_ban, "at")), bf, sizeof(bf)),
                     number,
                     ban_time? " <span style=\"color:#999\">(" : "",
                     ban_time? html_escape(ban_time, bf2, sizeof(bf2)) : "",
-                    ban_time? ")</span>" : ""
+                    ban_time? ")</span>" : "",
+                    json_integer_value(json_object_get(jn_ban, "failed")) > 0?
+                        ", <b>not applied</b>" : ""
                 );
             } else if(jn_ban) {
                 gbuffer_printf(gbuf, "%s",
@@ -4927,6 +5036,40 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
                 html_escape(json_string_value(json_object_get(jn_f2b, "error")), bf, sizeof(bf))
             );
         } else {
+            json_int_t failed = json_integer_value(json_object_get(jn_f2b, "failed"));
+            if(failed > 0) {
+                /*
+                 *  Each action that failed, with its jail: the action names
+                 *  the command that is not there
+                 */
+                gbuffer_printf(attention,
+                    "<li><b>fail2ban counted bans that it did not apply</b>: an action failed %lld times (",
+                    (long long)failed
+                );
+                const char *sep = "";
+                const char *jail;
+                json_t *jn_actions;
+                json_object_foreach(json_object_get(jn_f2b, "failed_by_jail"), jail, jn_actions) {
+                    const char *action;
+                    json_t *jn_times;
+                    char bf2[512];
+                    json_object_foreach(jn_actions, action, jn_times) {
+                        gbuffer_printf(attention, "%sjail <code>%s</code>, action <code>%s</code>: %lld",
+                            sep,
+                            html_escape(jail, bf, sizeof(bf)),
+                            html_escape(action, bf2, sizeof(bf2)),
+                            (long long)json_integer_value(jn_times)
+                        );
+                        sep = "; ";
+                    }
+                }
+                gbuffer_printf(attention, "%s",
+                    "). fail2ban counts such a ban as made, and the client still connects. The "
+                    "cause is in the ERROR lines of its log, usually a command that is not "
+                    "installed.</li>"
+                );
+            }
+
             size_t offenders = 0;
             size_t banned = 0;
             json_t *jn_row;
@@ -5380,7 +5523,12 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
             );
             sep = ", ";
         }
-        gbuffer_printf(gbuf, "%s</div>", json_object_size(json_object_get(jn_f2b, "by_jail")) > 0? ")" : "");
+        gbuffer_printf(gbuf, "%s", json_object_size(json_object_get(jn_f2b, "by_jail")) > 0? ")" : "");
+        json_int_t failed = json_integer_value(json_object_get(jn_f2b, "failed"));
+        if(failed > 0) {
+            gbuffer_printf(gbuf, ", an action failed %lld times", (long long)failed);
+        }
+        gbuffer_printf(gbuf, "%s", "</div>");
     }
 
     /*

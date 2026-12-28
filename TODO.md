@@ -26,12 +26,6 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-- **`webstats` counts a ban that fail2ban did not apply.** It reads the `Ban` lines of `fail2ban.log`, and fail2ban
-  writes one also when the action fails: *"Failed to execute ban jail 'sshd' action 'nftables'"*, an ERROR of the same
-  log, `accumulate_fail2ban_line()` drops it. On two nodes with no `nft` (2026-12-28), 964 of 964 bans of `sshd` failed, and the report said
-  nothing of it: it warned only because the jail of the web was off. With that jail on, the report shows
-  those clients as banned. Read those lines too, and say in "Needs attention" how many bans failed and in which jail.
-
 - **A build from source leaves directories of `/yuneta` that the group cannot
   write.** The rule of `/yuneta` is `g+ws` in each directory that the group can
   enter, as the `postinst` of the `.deb` sets it. Nothing is writable by others.

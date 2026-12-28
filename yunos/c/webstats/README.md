@@ -649,6 +649,24 @@ A row gets `"banned": {"bans": 1, "at": "05:46", "jails": ["yuneta-nginx-probe"]
 "ban_number": 3, "ban_time": "4d 00:00:00"}`, or `"banned": false`. The mail
 prints `banned 05:46 #3 (4d 00:00:00)` or `not banned`.
 
+⚠️ **fail2ban writes the `Ban` line before it applies the ban.** So the line is
+there also when the command of the action is not installed, and
+`fail2ban-client status` counts that ban too. An ERROR of the same log says it,
+one for each action that fails:
+
+```
+2026-12-27 03:51:54,618 fail2ban.actions  [723]: ERROR   Failed to execute ban jail 'sshd' action 'nftables' info 'ActionInfo({'ip': '192.0.2.9', …})': Error starting action Jail('sshd')/nftables: 'Script error'
+```
+
+The yuno counts them in `fail2ban.failed`, and by jail and action in
+`fail2ban.failed_by_jail`. The row of the client gets `"failed": 1`, and the
+mail prints `banned 03:51, not applied`. Needs attention names the jail and the
+action: *"fail2ban counted bans that it did not apply: an action failed 77 times (jail
+sshd, action nftables: 77)"*. The number is of actions, not of bans: a ban with
+two actions can fail two times. A failed unban does not count. Up to 7.42.4 the
+yuno did not read these lines. Two nodes with no `nft` failed all their bans,
+964, and the report did not say it.
+
 ⚠️ **`"banned": false` is written only when the log WAS read.** When the yuno
 fails to read the log, the rows carry nothing. The record tells why
 (`"fail2ban": {"read": false, "error": "cannot open file"}`), with a line in
@@ -760,7 +778,8 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "probes": {"requests": 0, "clients": 0, "top_patterns": [], "top_clients": []},
     "whois": {"enabled": true, "cached": 0, "looked_up": 0, "failed": 0},
     "fail2ban": {"enabled": true, "read": true, "bans": 0, "banned_clients": 0,
-                 "by_jail": {"yuneta-nginx-probe": 0}},
+                 "by_jail": {"yuneta-nginx-probe": 0},
+                 "failed": 0, "failed_by_jail": {"sshd": {"nftables": 0}}},
     "errors": {"total": 0, "distinct": 0, "by_signature": [
         {"signature": "", "count": 0, "first": "", "last": "", "sample": ""}
     ]},
@@ -775,8 +794,9 @@ address is private. Every row of those two tables carries `banned` when the
 yuno read the log of fail2ban (§7.4). Version 2 added `whois`. Version 3 added
 `banned` and `fail2ban`. Version 4 keeps only the busiest `top_n` vhosts in
 `by_vhost`, and added `other_vhosts` and `cut_keys`. Version 5 added
-`own_yunos` (§6) and `partial`, which is always `false` in the store (§11). An older record is the
-same without them. `latency`
+`own_yunos` (§6) and `partial`, which is always `false` in the store (§11).
+Version 6 added `failed` and `failed_by_jail` to `fail2ban`, and `failed` to
+`banned` (§7.4). An older record is the same without them. `latency`
 keeps the raw buckets, so that two days can be added. `latency_summary` is what
 a reader looks at. `sources[].lines` is what the file holds, `kept` is what
 fell inside the day, and `unparsed` is what the parser did not understand. A
