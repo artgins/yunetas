@@ -41,6 +41,7 @@
 #include "store_path.h"
 #include "watch_request.h"
 #include "yuno_config_file.h"
+#include "yuno_end.h"
 
 /***************************************************************************
  *              Constants
@@ -1500,7 +1501,7 @@ SDATACM2 (DTP_SCHEMA,   "edit-yuno-config", SDF_AUTHZ_X,        a_edit_yuno_conf
 SDATACM2 (DTP_SCHEMA,   "view-yuno-config", SDF_AUTHZ_X,        a_view_yuno_config, pm_list_yunos,  0,              "View yuno configuration"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRunning yunos\n-------------"),
-SDATACM2 (DTP_SCHEMA,   "check-yunos",      SDF_AUTHZ_X,        0,                  pm_check_yunos, cmd_check_yunos,"Check that a deploy went well: per yuno, the expected release against the running one, running and playing against must_play, and the restarts by its watcher; a verdict per yuno and a summary"),
+SDATACM2 (DTP_SCHEMA,   "check-yunos",      SDF_AUTHZ_X,        0,                  pm_check_yunos, cmd_check_yunos,"Check that a deploy went well: per yuno, the expected release against the running one, running and playing against must_play, and the restarts by its watcher; a verdict per yuno and a summary, and how the yuno ended, with its last errors"),
 SDATACM2 (DTP_SCHEMA,   "list-alerts",      SDF_AUTHZ_X,        0,                  0,              cmd_list_alerts,"What somebody has to look at in this node: a yuno that ended and the agent did not stop it, a yuno degraded, and the alerts of the yunos (a disk with little room, a certificate that expires). With alert_to, an email says the start and the end of each one"),
 SDATACM2 (DTP_SCHEMA,   "run-yuno",         SDF_AUTHZ_X,        0,                  pm_run_yuno,    cmd_run_yuno,   "Run yuno"),
 SDATACM2 (DTP_SCHEMA,   "kill-yuno",        SDF_AUTHZ_X,        0,                  pm_kill_yuno,   cmd_kill_yuno,  "Kill yuno"),
@@ -6641,7 +6642,8 @@ PRIVATE json_t *cmd_top_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src
  *  verdict per yuno and a summary. `restarting`: activate-snap or
  *  deactivate-snap goes on, some yuno that it stopped is not gone and has
  *  not been launched again. The opens are in memory (note_yuno_open):
- *  after a restart of the agent they start again.
+ *  after a restart of the agent they start again. How the last process of
+ *  the yuno ended (yuno_end.h) changes no verdict: it says why.
  ***************************************************************************/
 PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -6780,6 +6782,19 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         if(jn_status) {
             json_object_update(jn_row, jn_status);
         }
+
+        char bin_path[PATH_MAX];
+        char role_plus_name[NAME_MAX];
+        if(!build_yuno_bin_path(gobj, yuno, bin_path, sizeof(bin_path), FALSE) ||
+                build_role_plus_name(gobj, role_plus_name, sizeof(role_plus_name), yuno) < 0) {
+            bin_path[0] = 0;    // Error already logged: nothing known of its launch
+            role_plus_name[0] = 0;
+        }
+        json_object_set_new(jn_row, "launched_at", json_integer(
+            empty_string(bin_path)? 0 : (json_int_t)yuno_launched_at(gobj, bin_path, role_plus_name)
+        ));
+        json_object_update_new(jn_row, read_yuno_end(gobj, bin_path, role_plus_name));
+
         json_array_append_new(jn_yunos, jn_row);
     }
     JSON_DECREF(iter)
@@ -18872,9 +18887,18 @@ PRIVATE gbuffer_t *build_yuno_running_script(
             node_owner = "none";
         }
 
-        json_t *jn_environment = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s}",
+        /*
+         *  Its watcher writes there how it ended (check-yunos)
+         */
+        char end_path[PATH_MAX];
+        if(!build_yuno_end_path(gobj, end_path, sizeof(end_path), yuno_bin_path, role_plus_name)) {
+            end_path[0] = 0;    // Error already logged: launched all the same
+        }
+
+        json_t *jn_environment = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s}",
             "work_dir", work_dir,
             "domain_dir", domain_dir,
+            "end_file", end_path,
             "node_owner", node_owner,
             "realm_id", SDATA_GET_STR(yuno, "realm_id`0"),
             "realm_owner", realm_owner,
@@ -20613,6 +20637,8 @@ PRIVATE int run_yuno(
     char *bfarg = gbuffer_cur_rd_pointer(gbuf_sh);
     char *const argv[]={(char *)yuno_role, "-f", bfarg, "--start", 0};
 
+    forget_yuno_end(gobj, yuno_bin_path, role_plus_name);   // Error already logged
+
     int ret = run_process2(bfbinary, argv);
     if(ret != 0) {
         gobj_log_error(gobj, 0,
@@ -20627,6 +20653,12 @@ PRIVATE int run_yuno(
             "yuno_release", "%s", yuno_release?yuno_release:"",
             "ret",          "%d", ret,
             NULL
+        );
+        note_yuno_not_launched(     // Error already logged
+            gobj,
+            yuno_bin_path,
+            role_plus_name,
+            (ret > 0 && WIFEXITED(ret))? WEXITSTATUS(ret): -1
         );
     } else {
         /*

@@ -67,6 +67,7 @@ SET (YUNO_SRCS
     src/store_path.c
     src/watch_request.c
     src/yuno_config_file.c
+    src/yuno_end.c
 )
 SET (YUNO_HDRS
     src/c_agent.h
@@ -84,6 +85,7 @@ SET (YUNO_HDRS
     src/store_path.h
     src/watch_request.h
     src/yuno_config_file.h
+    src/yuno_end.h
 )
 
 ##############################################

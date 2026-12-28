@@ -354,7 +354,10 @@ Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`,
 `restarted` (its watcher launched it again: it crashed) or `degraded` (it says
 that it does not do all its work, 7.38.0+). From 7.42.4, a yuno whose default
 service does not start is `not playing`, for example with a required attribute
-that the configuration leaves empty. Its `health_detail` names the service. See
+that the configuration leaves empty. Its `health_detail` names the service. When
+a yuno is `not running` or `restarted`, `end` and `end_last_error` say how it
+ended and its last error (7.44.0+), for example a certificate that is not in the
+node: see [Why a yuno does not run](#yuneta-agent-yuno-end). See also
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
 `yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
 check, and exits with 1 when a yuno is not ok. From CLI 1.7.9 it counts its

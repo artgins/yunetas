@@ -124,6 +124,7 @@ SDATA (DTP_INTEGER, "timeout",          SDF_RD,             "1000",     "Timeout
 SDATA (DTP_INTEGER, "orders",           SDF_RD|SDF_STATS,   "0",        "Orders of tell-busy taken"),
 SDATA (DTP_STRING,  "needed_text",      SDF_WR|SDF_REQUIRED,"x",        "Empty: the service does not start"),
 SDATA (DTP_BOOLEAN, "refuse_play",      SDF_WR,             "0",        "The service does not play"),
+SDATA (DTP_STRING,  "end_at_start",     SDF_RD,             "",         "The yuno ends at its start with two ERRORs: 'zero' or 'negative' is its exit code"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,          "more user data"),
 SDATA_END()
@@ -228,6 +229,26 @@ PRIVATE void mt_destroy(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {
+    const char *end_at_start = gobj_read_str_attr(gobj, "end_at_start");
+    if(!empty_string(end_at_start)) {
+        char long_text[1000];
+        memset(long_text, 'x', sizeof(long_text));
+        long_text[sizeof(long_text) - 1] = 0;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The cause of the end",
+            "path",         "%s", "/yuneta/store/certs/none.crt",
+            "long_text",    "%s", long_text,
+            NULL
+        );
+        gobj_log_error(gobj, strcmp(end_at_start, "zero")==0? LOG_OPT_EXIT_ZERO : LOG_OPT_EXIT_NEGATIVE,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "It cannot go on: exiting",
+            NULL
+        );
+    }
     return 0;
 }
 

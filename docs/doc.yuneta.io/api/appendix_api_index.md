@@ -2875,7 +2875,7 @@ it by hand, run the script.
 
 4. [**`pty_sync_spawn`**](runtime/run_command.md#pty_sync_spawn) — `PUBLIC int pty_sync_spawn( const char *command )`
 
-### `ydaemon.h` — 10 functions
+### `ydaemon.h` — 12 functions
 
 **Source:** `kernel/c/root-linux/src/ydaemon.h`
 
@@ -2885,19 +2885,23 @@ it by hand, run the script.
 
 3. [**`daemon_set_pid_file`**](helpers/daemon_launcher.md#daemon_set_pid_file) — `PUBLIC void daemon_set_pid_file(const char *path)`
 
-4. [**`daemon_run`**](helpers/daemon_launcher.md#daemon_run) — `PUBLIC int daemon_run( void (*process)( const char *process_name, const char *work_dir, const char *domain_dir, void (*cleaning_fn)(void) ), const char *process_name, const char *work_dir, const char *domain_dir, void (*cleaning_fn)(void) )`
+4. [**`daemon_set_end_file`**](helpers/daemon_launcher.md#daemon_set_end_file) — `PUBLIC int daemon_set_end_file(const char *path)`
 
-5. [**`search_process`**](helpers/daemon_launcher.md#search_process) — `PUBLIC int search_process( const char *process_name, void (*cb)(void *self, const char *name, pid_t pid), void *self )`
+5. [**`daemon_mark_stop_asked`**](helpers/daemon_launcher.md#daemon_mark_stop_asked) — `PUBLIC void daemon_mark_stop_asked(void)`
 
-6. [**`get_relaunch_times`**](helpers/daemon_launcher.md#get_relaunch_times) — `PUBLIC int get_relaunch_times(void)`
+6. [**`daemon_run`**](helpers/daemon_launcher.md#daemon_run) — `PUBLIC int daemon_run( void (*process)( const char *process_name, const char *work_dir, const char *domain_dir, void (*cleaning_fn)(void) ), const char *process_name, const char *work_dir, const char *domain_dir, void (*cleaning_fn)(void) )`
 
-7. [**`daemon_mark_loop`**](helpers/daemon_launcher.md#daemon_mark_loop) — `PUBLIC void daemon_mark_loop(uint32_t limit_ms, BOOL restart)`
+7. [**`search_process`**](helpers/daemon_launcher.md#search_process) — `PUBLIC int search_process( const char *process_name, void (*cb)(void *self, const char *name, pid_t pid), void *self )`
 
-8. [**`get_yuno_signal_set`**](helpers/daemon_launcher.md#get_yuno_signal_set) — `PUBLIC void get_yuno_signal_set(sigset_t *set)`
+8. [**`get_relaunch_times`**](helpers/daemon_launcher.md#get_relaunch_times) — `PUBLIC int get_relaunch_times(void)`
 
-9. [**`daemon_set_debug_mode`**](helpers/daemon_launcher.md#daemon_set_debug_mode) — `PUBLIC int daemon_set_debug_mode(BOOL set)`
+9. [**`daemon_mark_loop`**](helpers/daemon_launcher.md#daemon_mark_loop) — `PUBLIC void daemon_mark_loop(uint32_t limit_ms, BOOL restart)`
 
-10. [**`daemon_get_debug_mode`**](helpers/daemon_launcher.md#daemon_get_debug_mode) — `PUBLIC BOOL daemon_get_debug_mode(void)`
+10. [**`get_yuno_signal_set`**](helpers/daemon_launcher.md#get_yuno_signal_set) — `PUBLIC void get_yuno_signal_set(sigset_t *set)`
+
+11. [**`daemon_set_debug_mode`**](helpers/daemon_launcher.md#daemon_set_debug_mode) — `PUBLIC int daemon_set_debug_mode(BOOL set)`
+
+12. [**`daemon_get_debug_mode`**](helpers/daemon_launcher.md#daemon_get_debug_mode) — `PUBLIC BOOL daemon_get_debug_mode(void)`
 
 ### `yunetas_environment.h` — 14 functions
 
@@ -2937,12 +2941,12 @@ it by hand, run the script.
 
 1. [**`yunetas_register_c_core`**](runtime/runtime_entry_point.md#yunetas_register_c_core) — `PUBLIC int yunetas_register_c_core(void)`
 
-**Total: 126 functions**
+**Total: 128 functions**
 
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1291 functions** sorted alphabetically with their source header.
+All **1293 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -2998,8 +3002,10 @@ All **1291 functions** sorted alphabetically with their source header.
 | [**`current_timestamp`**](helpers/time_date.md#current_timestamp) | `helpers.h` | gobj-c (Core Framework) |
 | [**`daemon_get_debug_mode`**](helpers/daemon_launcher.md#daemon_get_debug_mode) | `ydaemon.h` | root-linux (Runtime GClasses) |
 | [**`daemon_mark_loop`**](helpers/daemon_launcher.md#daemon_mark_loop) | `ydaemon.h` | root-linux (Runtime GClasses) |
+| [**`daemon_mark_stop_asked`**](helpers/daemon_launcher.md#daemon_mark_stop_asked) | `ydaemon.h` | root-linux (Runtime GClasses) |
 | [**`daemon_run`**](helpers/daemon_launcher.md#daemon_run) | `ydaemon.h` | root-linux (Runtime GClasses) |
 | [**`daemon_set_debug_mode`**](helpers/daemon_launcher.md#daemon_set_debug_mode) | `ydaemon.h` | root-linux (Runtime GClasses) |
+| [**`daemon_set_end_file`**](helpers/daemon_launcher.md#daemon_set_end_file) | `ydaemon.h` | root-linux (Runtime GClasses) |
 | [**`daemon_set_pid_file`**](helpers/daemon_launcher.md#daemon_set_pid_file) | `ydaemon.h` | root-linux (Runtime GClasses) |
 | [**`daemon_shutdown`**](helpers/daemon_launcher.md#daemon_shutdown) | `ydaemon.h` | root-linux (Runtime GClasses) |
 | [**`db_list_persistent_attrs`**](runtime/dbsimple.md#db_list_persistent_attrs) | `dbsimple.h` | root-linux (Runtime GClasses) |

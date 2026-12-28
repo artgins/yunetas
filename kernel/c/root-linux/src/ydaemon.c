@@ -55,6 +55,14 @@
 #define LOOP_STARTING           UINT32_MAX  // the limit of a child that has not told its own yet
 #define LOOP_CONFIRM_MS         (5*1000)
 
+/*
+ *  What is kept for the end file (daemon_set_end_file()): the last ERRORs
+ *  of the yuno, each with its message and, when it fits, its whole record
+ */
+#define END_ERRORS              3
+#define END_RECORD_SIZE         (4*1024)
+#define END_VALUE_SIZE          256         // a longer text of a record is cut in the file
+
 /******************************************************
  *      Structures
  ******************************************************/
@@ -67,6 +75,19 @@ typedef struct {
     volatile uint32_t restart;      // end it then
 } loop_mark_t;
 
+/*
+ *  What the two note of the end of the yuno while it lives, in memory that
+ *  they share: the one that dies can write nothing
+ */
+typedef struct {
+    volatile uint32_t stop_asked;   // somebody asked the yuno to stop: its end is no fault
+    volatile uint32_t noted;        // ERRORs since its start; the last one is in errors[(noted-1) % END_ERRORS]
+    struct {
+        char msg[256];              // gobj_log_last_message()
+        char record[END_RECORD_SIZE];   // the json of the log; empty when it does not fit
+    } errors[END_ERRORS];
+} end_notes_t;
+
 /******************************************************
  *      Data
  ******************************************************/
@@ -76,11 +97,17 @@ PRIVATE BOOL child_lived_long = FALSE;  // the last child lived RELAUNCH_STABLE_
 PRIVATE volatile int debug = 0;
 PRIVATE volatile int exit_code;
 PRIVATE volatile int signal_code;
+PRIVATE pid_t child_ended = 0;          // the last child that ended, and its status
+PRIVATE int child_status = 0;
 PRIVATE volatile int watcher_pid = 0;
 PRIVATE volatile sig_atomic_t stop_requested = 0;   // the watcher got SIGQUIT: no relaunch
 PRIVATE volatile sig_atomic_t child_pid = 0;        // the child waited for: a SIGQUIT is passed to it
 PRIVATE const char *pid_file = NULL;
 PRIVATE loop_mark_t *loop_mark = NULL;              // NULL: not run by daemon_run()
+PRIVATE char end_file[PATH_MAX];                    // empty: the end of the yuno is not written
+PRIVATE end_notes_t *end_notes = NULL;              // NULL: no end_file
+PRIVATE BOOL end_errors_off = FALSE;                // an ERROR that says nothing of the end of this child
+PRIVATE BOOL relaunch_written = FALSE;              // the end file says that the yuno is launched again
 
 PRIVATE BOOL stop_pid_stat(pid_t pid, char *state, pid_t *ppid);
 
@@ -439,6 +466,176 @@ PUBLIC void daemon_mark_loop(uint32_t limit_ms, BOOL restart)
 }
 
 /***************************************************************************
+ *  See ydaemon.h
+ ***************************************************************************/
+PUBLIC void daemon_mark_stop_asked(void)
+{
+    if(end_notes) {
+        end_notes->stop_asked = 1;
+    }
+}
+
+/***************************************************************************
+ *  Log handler: keep the last ERRORs for the end file, of the yuno and of
+ *  its watcher (a blocked loop is said by the watcher). It allocates
+ *  nothing: it is called when there is no memory too.
+ ***************************************************************************/
+PRIVATE int keep_error(void *h, int priority, const char *bf, size_t len)
+{
+    end_notes_t *notes = h;
+
+    if(end_errors_off) {
+        return 0;
+    }
+    uint32_t n = notes->noted;
+    char *msg = notes->errors[n % END_ERRORS].msg;
+    char *record = notes->errors[n % END_ERRORS].record;
+    snprintf(msg, sizeof(notes->errors[0].msg), "%s", gobj_log_last_message());
+    record[0] = 0;
+    if(len < sizeof(notes->errors[0].record)) {
+        memcpy(record, bf, len);
+        record[len] = 0;
+    }
+    notes->noted = n + 1;
+    return 0;
+}
+
+/***************************************************************************
+ *  Once, in the watcher: the memory that it shares with its children, and
+ *  the log handler that all of them are born with
+ ***************************************************************************/
+PRIVATE void start_end_notes(const char *process_name)
+{
+    if(empty_string(end_file)) {
+        return;
+    }
+    end_notes = mmap(NULL, sizeof(*end_notes), PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS, -1, 0);
+    if(end_notes == MAP_FAILED) {
+        end_notes = NULL;
+        print_error(0, "mmap() FAILED, errno %d %s: the end of %s is not written",
+            errno, strerror(errno), process_name
+        );
+        return;
+    }
+    if(gobj_log_register_handler("last_errors", NULL, keep_error, NULL) < 0 ||
+            gobj_log_add_handler("last_errors", "last_errors", LOG_OPT_UP_ERROR, end_notes) < 0) {
+        print_error(0, "No log handler: the end file of %s will have no errors", process_name);
+    }
+}
+
+/***************************************************************************
+ *  One ERROR for the end file: what the yuno logged, without what every
+ *  record has of its process, and with its long texts cut. New json, or
+ *  NULL when there is nothing to say.
+ ***************************************************************************/
+PRIVATE json_t *end_error(const char *msg, const char *record)
+{
+    static const char *of_the_process[] = {
+        "node_uuid", "process", "hostname", "pid",
+        "max_system_memory", "cur_system_memory", "gobj_full_name", "gobj_short_name", NULL
+    };
+
+    json_t *jn_record = json_loads(record, 0, NULL);
+    if(!json_is_object(jn_record)) {
+        JSON_DECREF(jn_record)
+        return empty_string(msg)? NULL : json_pack("{s:s}", "msg", msg);
+    }
+    for(int i = 0; of_the_process[i]; i++) {
+        json_object_del(jn_record, of_the_process[i]);
+    }
+    const char *key; json_t *jn_value; void *n;
+    json_object_foreach_safe(jn_record, n, key, jn_value) {
+        const char *text = json_string_value(jn_value);
+        if(text && strlen(text) > END_VALUE_SIZE) {
+            json_object_set_new(jn_record, key,
+                json_stringn(text, (size_t)utf8_prefix_len(text, END_VALUE_SIZE))
+            );
+        }
+    }
+    return jn_record;
+}
+
+/***************************************************************************
+ *  How the child ended, in the end file: whole or not at all (written aside
+ *  and renamed). `end` is one of
+ *      "stopped"   somebody asked for it, to the watcher or to the yuno
+ *      "killed"    a signal ended it: a crash, or the OOM killer
+ *      "exited"    it ended by itself, with its exit code
+ *  The errors go only with the last two: the ones of a yuno that somebody
+ *  stopped say nothing of its end.
+ ***************************************************************************/
+PRIVATE void write_end_file(pid_t pid, int status)
+{
+    if(!end_notes) {
+        return;
+    }
+
+    int signal = WIFSIGNALED(status)? WTERMSIG(status) : 0;
+    int code = WIFEXITED(status)? (int)(int8_t)(WEXITSTATUS(status)) : 0;
+    const char *end = "exited";
+    if(stop_requested) {
+        end = "stopped";
+    } else if(signal) {
+        end = "killed";
+    } else if(end_notes->stop_asked) {
+        end = "stopped";
+    }
+    relaunch_written = !stop_requested && (signal || code);
+
+    json_t *jn_errors = json_array();
+    if(strcmp(end, "stopped") != 0) {
+        uint32_t noted = end_notes->noted;
+        for(uint32_t n = noted > END_ERRORS? noted - END_ERRORS : 0; n < noted; n++) {
+            /*
+             *  A child that crashed can have left anything in them
+             */
+            char *msg = end_notes->errors[n % END_ERRORS].msg;
+            char *record = end_notes->errors[n % END_ERRORS].record;
+            msg[sizeof(end_notes->errors[0].msg) - 1] = 0;
+            record[sizeof(end_notes->errors[0].record) - 1] = 0;
+            json_t *jn_error = end_error(msg, record);
+            if(jn_error) {
+                json_array_append_new(jn_errors, jn_error);
+            }
+        }
+    }
+    json_t *jn_end = json_pack("{s:s, s:I, s:i, s:i, s:i, s:b, s:i, s:o}",
+        "end", end,
+        "end_at", (json_int_t)time(NULL),
+        "pid", (int)pid,
+        "exit_code", code,
+        "signal", signal,
+        "relaunch", relaunch_written,
+        "relaunch_times", relaunch_times,
+        "errors", jn_errors
+    );
+    if(!jn_end) {
+        print_error(0, "json_pack() FAILED: the end of pid %d is not written", (int)pid);
+        return;
+    }
+
+    char tmp[PATH_MAX + 8];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", end_file);
+    int fd = open(tmp, O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC, 0640);
+    if(fd < 0) {
+        print_error(0, "Cannot create the end file %s, errno %d %s", tmp, errno, strerror(errno));
+        JSON_DECREF(jn_end)
+        return;
+    }
+    int ret = json_dumpfd(jn_end, fd, JSON_INDENT(4));
+    JSON_DECREF(jn_end)
+    if(close(fd) < 0 || ret < 0) {
+        print_error(0, "Cannot write the end file %s, errno %d %s", tmp, errno, strerror(errno));
+        unlink(tmp);
+        return;
+    }
+    if(rename(tmp, end_file) < 0) {
+        print_error(0, "Cannot rename the end file to %s, errno %d %s", end_file, errno, strerror(errno));
+        unlink(tmp);
+    }
+}
+
+/***************************************************************************
  *  Second fork
  ***************************************************************************/
 PRIVATE int relauncher(
@@ -498,6 +695,10 @@ PRIVATE int relauncher(
         loop_mark->t_turn = 0;  // the one of the last child
         loop_mark->limit_ms = LOOP_STARTING;
     }
+    if(end_notes) {
+        end_notes->stop_asked = 0;
+        end_notes->noted = 0;
+    }
     pid_t pid = fork();
     if(debug) {
         print_error(0, "fork return pid %d, process %s, pid %d",
@@ -556,6 +757,9 @@ PRIVATE int relauncher(
         if(debug) {
             print_error(0, "waitpid() return status %d", status);
         }
+        child_ended = pid;
+        child_status = status;
+        write_end_file(pid, status);
 
         if(stop_requested) {
             return 1;   // stopped: whatever its end, not relaunched
@@ -637,6 +841,7 @@ PRIVATE int relauncher(
         gobj_trace_msg(0, "%s", temp);
 
         if(relaunch_times > 0) {
+            end_errors_off = TRUE;  // it says the end of the child before
             gobj_log_error(0,0,
                 "gobj",             "%s", __FILE__,
                 "function",         "%s", __FUNCTION__,
@@ -650,6 +855,7 @@ PRIVATE int relauncher(
                 "exit_code",        "%d", exit_code,
                 NULL
             );
+            end_errors_off = FALSE;
         } else {
             gobj_log_debug(0,0,
                 "gobj",             "%s", __FILE__,
@@ -758,6 +964,7 @@ PUBLIC int daemon_run(
 
     daemon_catch_signals();
     continue_as_daemon(work_dir, process_name);
+    start_end_notes(process_name);
     while((ret=relauncher(process, process_name, work_dir, domain_dir, cleaning_fn))<0) {
         // relauncher() < 0: the yuno ended in a way that asks for it again
         relaunch_times++;
@@ -786,6 +993,10 @@ PUBLIC int daemon_run(
         }
     }
     if(ret==1) { // the watcher returns 1
+        if(relaunch_written) {
+            relaunch_times--;   // a stop came before that relaunch
+            write_end_file(child_ended, child_status);
+        }
         if(debug) {
             print_error(0, "Watcher exiting, process %s, pid %d",
                 process_name,
@@ -1342,6 +1553,23 @@ PUBLIC BOOL daemon_get_debug_mode(void)
 PUBLIC void daemon_set_pid_file(const char *path)
 {
     pid_file = (path && *path)? path : NULL;
+}
+
+/***************************************************************************
+ *  See ydaemon.h
+ ***************************************************************************/
+PUBLIC int daemon_set_end_file(const char *path)
+{
+    end_file[0] = 0;
+    if(empty_string(path)) {
+        return 0;
+    }
+    if(strlen(path) >= sizeof(end_file)) {
+        print_error(0, "end file path too long: %s", path);
+        return -1;
+    }
+    snprintf(end_file, sizeof(end_file), "%s", path);
+    return 0;
 }
 
 /***************************************************************************

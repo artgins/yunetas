@@ -34,6 +34,12 @@
 #      empty), and does not play (its mt_play says -1). The yuno runs and is
 #      not playing, the verdict is "not playing", and it is degraded with the
 #      cause. With the attribute written, a play-yuno plays it: verdict ok.
+#   12. How it ended, in check-yunos: nothing while it lives and has not
+#      ended; "killed" by its watcher in case 9, "stopped" by kill-yuno in case
+#      7. Here, a yuno that ends at its start with 0: "exited", with its two
+#      ERRORs. With -1: its watcher launches it again and says it, until it is
+#      stopped. A binary that ends before it has a watcher: "not launched". The
+#      next launch forgets all of it.
 #   Then the agent is started again (--after-restart): the yuno, alive and
 #   busy, says it on its new link. The snap is still refused, and
 #   ignore_min_sdk=1 activates it.
@@ -46,6 +52,7 @@ import base64
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -179,6 +186,96 @@ async def service_not_playing(ws, attr, bad, good, said):
     check("%s: kill-yuno: %s" % (what, r.get("comment")), r.get("result") == 0)
 
 
+def end_of(row):
+    return {k: v for k, v in row.items() if k.startswith("end")}
+
+
+NO_END = {"end": "", "end_at": 0, "end_exit_code": 0, "end_signal": 0, "end_relaunch": False,
+    "end_relaunches": 0, "end_last_error": "", "end_errors": []}
+
+
+async def launched_with(ws, what, content64):
+    """update-config and run-yuno of a yuno that never connects: on a session of its own, nobody
+    waits for the answer. The agent holds a launch for timeout_expiration, 1 s here"""
+    r = await ask(ws, "update-config", {"id": "status_teller.x", "content64": content64})
+    check("%s: update-config: %s" % (what, r.get("comment")), r.get("result") == 0)
+    await asyncio.sleep(1.2)
+    launched = int(time.time())
+    other, ack = await sandbox.session()
+    await other.send(sandbox.command("run-yuno", {"id": YID}))
+    return launched, other
+
+
+async def how_it_ended(ws):
+    r = await ask(ws, "command-agent service=__yuno__ command=write-attr gobj_name=agent "
+        "attribute=timeout_expiration value=1000", {})
+    check("12. timeout_expiration: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   By itself, with 0
+    started = int(time.time())
+    launched, other = await launched_with(ws, "12. exit 0", config(6, {"C_STATUS_TELLER.end_at_start": "zero"}))
+    row, data = await row_when(ws, "12. exit 0", lambda r: r["end"] == "exited")
+    check("12. exit 0: %s" % end_of(row), row.get("verdict") == "not running"
+        and row.get("end_exit_code") == 0 and row.get("end_signal") == 0
+        and row.get("end_relaunch") is False and row.get("end_relaunches") == 0
+        and row.get("end_last_error") == "It cannot go on: exiting")
+    check("12. exit 0: when it was launched and when it ended",
+        started <= launched <= row.get("launched_at", 0) <= row.get("end_at", 0) <= time.time())
+    errors = row.get("end_errors") or []
+    first = errors[0] if errors else {}
+    check("12. exit 0: its two ERRORs, the oldest first", [e.get("msg") for e in errors] ==
+        ["The cause of the end", "It cannot go on: exiting"])
+    check("12. exit 0: the facts of the first: %s" % sorted(first), first.get("path") == "/yuneta/store/certs/none.crt"
+        and first.get("gclass") == "C_STATUS_TELLER" and first.get("timestamp")
+        and len(first.get("long_text", "")) == 256 and "node_uuid" not in first and "pid" not in first)
+    await other.close()
+
+    #   By itself, with -1: launched again, until its watcher is stopped
+    launched, other = await launched_with(ws, "12. exit -1", config(7, {"C_STATUS_TELLER.end_at_start": "negative"}))
+    row, data = await row_when(ws, "12. exit -1", lambda r: r["end_exit_code"] == -1)
+    check("12. exit -1: launched again: %s" % end_of(row), row.get("end") == "exited"
+        and row.get("end_relaunch") is True and row.get("end_relaunches") == 0)
+    row, data = await row_when(ws, "12. exit -1 again", lambda r: r["end_relaunches"] == 1)
+    check("12. exit -1 again: only its own ERRORs", [e.get("msg") for e in row.get("end_errors") or []] ==
+        ["The cause of the end", "It cannot go on: exiting"])
+    watchers = sandbox.processes_named("status_teller")
+    check("12. only its watcher lives, waiting: %s" % watchers, len(watchers) == 1)
+    for pid in watchers:
+        os.kill(pid, signal.SIGQUIT)
+    row, data = await row_when(ws, "12. stopped while it waits", lambda r: r["end"] == "stopped")
+    check("12. not launched again: %s" % end_of(row), row.get("end_relaunch") is False
+        and row.get("end_relaunches") == 1 and row.get("end_errors") == [] and row.get("end_last_error") == "")
+    await other.close()
+
+    #   Before it has a watcher
+    r = await ask(ws, "list-binaries", {"id": "status_teller"})
+    binary = (r.get("data") or [{}])[0].get("binary")
+    os.rename(binary, binary + ".good")
+    with open(binary, "w") as f:
+        f.write("#!/bin/sh\nexit 3\n")
+    os.chmod(binary, 0o755)
+    launched, other = await launched_with(ws, "12. not launched", config(8))
+    row, data = await row_when(ws, "12. not launched", lambda r: r["end"] == "not launched")
+    os.rename(binary + ".good", binary)
+    check("12. not launched: %s" % end_of(row), row.get("verdict") == "not running"
+        and row.get("end_exit_code") == 3 and row.get("end_at", 0) >= launched
+        and row.get("end_last_error", "").startswith("It ended before its start"))
+    await other.close()
+
+    #   And well again
+    r = await ask(ws, "command-agent service=__yuno__ command=write-attr gobj_name=agent "
+        "attribute=timeout_expiration value=30000", {})
+    check("12. timeout_expiration back: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "update-config", {"id": "status_teller.x", "content64": config(9)})
+    check("12. update-config: %s" % r.get("comment"), r.get("result") == 0)
+    await asyncio.sleep(1.2)
+    check("12. it runs again", await run_when_gone(ws) is not None)
+    row, data = await row_when(ws, "12. well again", lambda r: r["verdict"] == "ok")
+    check("12. its end is forgotten: %s" % end_of(row), end_of(row) == NO_END)
+    r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    check("12. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
+
+
 async def main():
     global YID
     ws, ack = await sandbox.session()
@@ -211,6 +308,10 @@ async def main():
     if running is None:
         return
     pid = running["yuno_pid"]
+
+    row, data = await sandbox.check_yunos(ws, YID, {})
+    check("12. it has not ended: %s" % end_of(row), end_of(row) == NO_END
+        and time.time() - 60 < row.get("launched_at", 0) <= time.time())
 
     #   1. nothing said
     row, data = await row_when(ws, "1. nothing said", lambda r: r["verdict"] == "ok" and r["health"] == "ok")
@@ -292,6 +393,9 @@ async def main():
     check("7. kill-yuno ignore_busy=1: %s" % r.get("comment"), r.get("result") == 0)
     row, data = await row_when(ws, "7. it does not run, and is not busy", lambda r: r["verdict"] == "not running")
     check("7. no health of a yuno that does not run", row.get("busy") is False and row.get("health") == "")
+    row, data = await row_when(ws, "7. how it ended", lambda r: r["end"] != "")
+    check("7. it was stopped: %s" % end_of(row), row.get("end") == "stopped" and row.get("end_signal") == 0
+        and row.get("end_exit_code") == 0 and row.get("end_relaunch") is False and row.get("end_errors") == [])
 
     #   8. disable-yuno
     running = await run_when_gone(ws)
@@ -328,6 +432,9 @@ async def main():
     check("9. blocked for more: launched again", again is not None)
     row, data = await sandbox.check_yunos(ws, YID, {"since": started})
     check("9. the verdict: %s" % status_of(row), row.get("verdict") == "restarted" and row.get("restarts") == 1)
+    check("9. why: %s" % end_of(row), row.get("end") == "killed" and row.get("end_signal") == signal.SIGABRT
+        and row.get("end_relaunch") is True and row.get("end_relaunches") == 0
+        and row.get("end_last_error") == "The event loop of the yuno is blocked")
 
     #   10. the oldest SDK of its stores
     check("10. nothing said: %r" % row.get("min_sdk_version"), row.get("min_sdk_version") == "")
@@ -356,6 +463,9 @@ async def main():
     await service_not_playing(ws, "refuse_play", True, 0, "the service status_teller did not play")
     r = await ask(ws, "update-config", {"id": "status_teller.x", "content64": config(5)})
     check("11. update-config: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   12. how it ended
+    await how_it_ended(ws)
 
     #   For the second start of the agent
     running = await run_when_gone(ws)

@@ -2448,6 +2448,15 @@ The answer gives a summary and a row for each yuno:
             "health_detail": "",
             "health_since": 0,
             "alerts": [],
+            "launched_at": 1797684148,
+            "end": "killed",
+            "end_at": 1797684148,
+            "end_exit_code": 0,
+            "end_signal": 11,
+            "end_relaunch": true,
+            "end_relaunches": 0,
+            "end_last_error": "",
+            "end_errors": [],
             "verdict": "restarted"
         }
     ]
@@ -2479,6 +2488,89 @@ yuno is never busy for the agent. The two times are epoch, in whole seconds, and
 
 The wait and the logs are not facts of the agent. The caller waits as long as
 its deploy needs, and asks the logcenter for the errors of that time.
+
+(yuneta-agent-yuno-end)=
+### Why a yuno does not run (`end`, `end_last_error`)
+
+A yuno can end by itself at its start, with exit code 0, and then nobody
+launches it again. Its verdict is `not running`. From 7.44.0, its row also says
+how its last process ended, and the last ERRORs that it logged:
+
+```bash
+ycommand -c 'check-yunos'
+```
+
+```json
+{
+    "id": "7",
+    "yuno_role": "gate",
+    "yuno_name": "one",
+    "launched_at": 1798466532,
+    "end": "exited",
+    "end_at": 1798466532,
+    "end_exit_code": 0,
+    "end_signal": 0,
+    "end_relaunch": false,
+    "end_relaunches": 0,
+    "end_last_error": "TLS server without its TLS context: exiting",
+    "end_errors": [
+        {
+            "timestamp": "2026-12-28T15:02:12.504685263+0100",
+            "gclass": "C_TCP_S",
+            "msg": "SSL_CTX_use_certificate_chain_file() FAILED",
+            "cert": "/yuneta/store/certs/none.crt"
+        },
+        {
+            "timestamp": "2026-12-28T15:02:12.504710024+0100",
+            "gclass": "C_TCP_S",
+            "msg": "TLS server without its TLS context: exiting",
+            "url": "tcps://127.0.0.1:18443"
+        }
+    ],
+    "verdict": "not running"
+}
+```
+
+The example has only some fields of the row and of each error. Here, the yuno
+did not start because its certificate is not in the node.
+
+| Field | Meaning |
+|---|---|
+| `launched_at` | When the agent launched the yuno for the last time. `0`: not known. |
+| `end` | How it ended (the next table). Empty: its end is not known. |
+| `end_at` | When it ended. |
+| `end_exit_code` | Its exit code. With `not launched`, `-1` when the system did not run the binary at all. |
+| `end_signal` | The signal that ended it, for example `11` (SIGSEGV), or `0`. |
+| `end_relaunch` | Its watcher launches it again. If the yuno does not run, it is in the wait before the next launch, of 60 seconds at most. |
+| `end_relaunches` | How many times its watcher had launched it again before this end. |
+| `end_last_error` | The message of the last ERROR in `end_errors`. |
+| `end_errors` | Its last ERRORs before the end, three at most, the oldest first. |
+
+The times are epoch, in whole seconds.
+
+| `end` | The yuno |
+|---|---|
+| `exited` | ended by itself. With exit code 0 nobody launches it again: correct the cause, then use `run-yuno`. |
+| `killed` | was ended by a signal: it crashed, or the system had no memory. Its watcher launches it again. |
+| `stopped` | ended because somebody asked for it, for example with `kill-yuno`. It has no errors. |
+| `not launched` | did not start: it refuses its configuration, or its binary does not run. The cause is in syslog. |
+
+The last error is what the yuno said, and not always the cause. Look at its
+`timestamp`: an ERROR of hours before the end is probably of another problem.
+
+`end` is empty in these cases:
+
+- The yuno has not ended since its last launch. If its verdict is `not running`,
+  its process lives and has no link with the agent.
+- The yuno was built with an SDK older than 7.44.0. Look for the cause in the
+  logcenter.
+- An older agent launched the yuno, and it was not launched again after the
+  update of the agent.
+
+These fields change no verdict. When a yuno runs after a crash, they say how the
+process before it ended. The next launch by the agent empties them. The watcher
+of the yuno writes them in a file ([the end file](#entry-point-end-file)), so a
+restart of the agent does not lose them.
 
 (yuneta-agent-alerts)=
 ## The alerts of the node and their email (`list-alerts`, `alert_to`)

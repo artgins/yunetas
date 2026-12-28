@@ -709,6 +709,7 @@ PRIVATE void quit_by_signal(void)
     static int tries = 0;
 
     tries++;
+    daemon_mark_stop_asked();
     set_yuno_must_die();
     if(tries > 1 && !yuneta_is_daemon()) {
         _exit(0);
@@ -1345,6 +1346,7 @@ PRIVATE json_t *cmd_shutdown(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     );
 
     priv->t_must_die = start_msectimer(MUST_DIE_GRACE_MS);
+    daemon_mark_stop_asked();
 
     return msg_iev_build_response(
         gobj,

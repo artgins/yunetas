@@ -544,6 +544,9 @@ PUBLIC int yuneta_entry_point(int argc, char *argv[],
             xpermission,
             rpermission
         );
+        if(__as_daemon__) {
+            daemon_set_end_file(kw_get_str(0, jn_environment, "end_file", "", 0)); // Error already printed
+        }
     }
 
     /*------------------------------------------------*

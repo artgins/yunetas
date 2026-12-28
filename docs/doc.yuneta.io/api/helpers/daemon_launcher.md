@@ -358,6 +358,66 @@ daemon goes on. The unit that uses it is described in
 
 ---
 
+(daemon_set_end_file)=
+### [`daemon_set_end_file()`](https://github.com/artgins/yunetas/blob/7.43.1/kernel/c/root-linux/src/ydaemon.c)
+
+`daemon_set_end_file()` names the file where, under `--start`, the watcher
+writes how the yuno ended, each time that it ends. The entry point calls it with
+`environment.end_file` of the configuration. A yuno has nothing else to do for
+it. The file is described in [the entry point chapter](#entry-point-end-file).
+Since 7.44.0.
+
+```C
+int daemon_set_end_file(const char *path);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `path` | `const char *` | The file. The function copies the path. NULL or empty: no file. |
+
+**Returns**
+
+`0`, or `-1` when the path is longer than `PATH_MAX`. The function says it on
+stdout and in syslog, and there is no file.
+
+**Example**
+
+```C
+daemon_set_end_file("/yuneta/realms/example/bin/gate^one.end.json");
+```
+
+**Notes**
+
+Call it before `daemon_run()`. The directory must exist, and the user of the
+yuno must be able to write in it. A failure to write the file is printed and sent
+to syslog. The watcher goes on.
+
+---
+
+(daemon_mark_stop_asked)=
+### [`daemon_mark_stop_asked()`](https://github.com/artgins/yunetas/blob/7.43.1/kernel/c/root-linux/src/ydaemon.c)
+
+`daemon_mark_stop_asked()` tells the watcher that somebody asked the yuno to
+stop, so [the end file](#entry-point-end-file) says `stopped`. `C_YUNO` calls it
+when a signal stops the yuno, and in its command `shutdown`. An application that
+ends by its own decision does not call it, and its end is `exited`. In a process
+that has no watcher, it does nothing. Since 7.44.0.
+
+```C
+void daemon_mark_stop_asked(void);
+```
+
+**Example**
+
+```C
+daemon_mark_stop_asked();   // an operator asked for this stop
+set_yuno_must_die();
+```
+
+---
+
 (get_relaunch_times)=
 ### [`get_relaunch_times()`](https://github.com/artgins/yunetas/blob/7.43.1/kernel/c/root-linux/src/ydaemon.c#L1317)
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **`check-yunos` says why a yuno does not run.** The row of each yuno has `end` (`exited`, `killed`, `stopped` or `not launched`), its
+  exit code or its signal, and its last three ERRORs. `end_last_error` has the message of the last one, for example *"TLS server without
+  its TLS context: exiting"*, and the ERROR before it names the certificate that is not in the node. `launched_at` says when the agent
+  launched the yuno. Before, the answer was only `not running`, and the cause was in the logcenter. The verdicts do not change. The agent
+  and the yuno must have this SDK: an older yuno has no `end`. See [`yuneta_agent.md`](docs/doc.yuneta.io/yunos/yuneta_agent.md).
+- **The watcher of a yuno writes how the yuno ended**, in the file `environment.end_file` of its configuration. The agent sets it for
+  the yunos that it launches. For the C API: `daemon_set_end_file()` and `daemon_mark_stop_asked()`.
+
 ## v7.43.1 (2026-12-28)
 
 A deploy center can stop the two long jobs of a source node. It is a small release: only `agent22` changes. If you do not start

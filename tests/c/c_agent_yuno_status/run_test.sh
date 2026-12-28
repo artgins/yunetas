@@ -6,7 +6,8 @@
 #   The agent is stopped in order and started again, with the yuno alive, and
 #   the client runs with --after-restart. Both ends are with 0 and with no
 #   "system memory not free", and no ERROR but the ones of a sandbox with no
-#   certificate for its 1993. The log of the yuno has one WARNING of a gobj
+#   certificate for its 1993, and the ones of a launch that fails on purpose
+#   (case 12). The log of the yuno has one WARNING of a gobj
 #   that ended without saying that its work was over (case 6).
 #
 #   Usage: run_test.sh <yuneta_agent binary> <status_teller binary> <ycommand binary>
@@ -102,8 +103,11 @@ cat "$WORK/agent2.log" >> "$WORK/agent.log"
 n=$(grep -ac "a gobj ended without saying that its work is over: not busy any more" "$WORK/yuno.log")
 [ "$n" = "1" ] || fail "$n WARNINGs of a gobj that ended busy, expected 1"
 grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "memory not free at the end of the agent or of the yuno"
-n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
+n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -av 'agent_secure_port' |
+    grep -avcE '"msg": "(Cannot run the yuno|run_yuno\(\) FAILED)"')
 [ "$n" = "0" ] || fail "$n ERRORs in the log of the agent"
+n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac '"msg": "Cannot run the yuno"')
+[ "$n" = "1" ] || fail "$n launches that failed, expected 1 (case 12)"
 grep -aq "ack not from a yuno: dropped" "$WORK/agent.log" && fail "a ycommand said a status to the agent"
 expect() {      # <times> <message in the log of the yuno>
     n=$(grep -a "^ERROR" "$WORK/yuno.log" | grep -ac "\"msg\": \"$2\"")
@@ -111,10 +115,11 @@ expect() {      # <times> <message in the log of the yuno>
 }
 expect 2 "The event loop of the yuno is blocked"
 expect 1 "The event loop was blocked, and turns again"
-expect 1 "Daemon relaunched"
+expect 2 "Daemon relaunched"         # cases 9 and 12
+expect 3 "It cannot go on: exiting"  # case 12: with 0, and twice with -1
 expect 2 "Cannot start without all required attributes"     # case 11: at its start, and at the play-yuno
 n=$(grep -ac "^ERROR" "$WORK/yuno.log")
-[ "$n" = "6" ] || fail "$n ERRORs in the log of the yuno, expected 6"
+[ "$n" = "13" ] || fail "$n ERRORs in the log of the yuno, expected 13"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40

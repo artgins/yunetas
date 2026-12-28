@@ -75,6 +75,18 @@ PUBLIC json_t *yuno_launched_signature(
 );
 
 /*
+ *  When the agent launched the yuno of `bin_path` and `role_plus_name` for
+ *  the last time, epoch: the date of the file of note_yuno_launch(), so a
+ *  restart of the agent does not lose it. 0: not known (never launched, or
+ *  by an agent up to 7.29.1).
+ */
+PUBLIC time_t yuno_launched_at(
+    hgobj gobj,
+    const char *bin_path,
+    const char *role_plus_name
+);
+
+/*
  *  The columns of the row `yuno` (not owned) that live in memory only (not
  *  persistent, not an fkey, not a hook): what the agent knows of a yuno
  *  that runs -- running, playing, its pids, its channel, its launch. A

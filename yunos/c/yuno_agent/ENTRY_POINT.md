@@ -157,6 +157,8 @@ the merged config and calls [`register_yuneta_environment()`](#register_yuneta_e
 later powers [`yuneta_realm_file()`](#yuneta_realm_file), [`yuneta_log_file()`](#yuneta_log_file) and the rest of
 the path helpers.
 
+With `--start`, `environment.end_file` goes to the watcher (§4.3.2).
+
 ### 3.8 `gobj_start_up()`
 
 Initializes the gobj registry, persistent-attrs subsystem, the four
@@ -397,8 +399,8 @@ the wait it came after (`relaunch_wait`, in seconds):
 MSGSET_SYSTEM "Daemon relaunched"  process=… pid=… relaunch_times=… relaunch_wait=… signal_code=… exit_code=…
 ```
 
-That log line is the **only** indication a watcher resurrection happened.
-If you see `relaunch_times > 0` after a quiet day, something crashed.
+If you see `relaunch_times > 0` after a quiet day, something crashed. For a
+yuno of the agent, `check-yunos` says it too, with the cause (§4.3.2).
 
 (entry-point-blocked-loop)=
 ### 4.3.1 A yuno whose loop is blocked
@@ -447,6 +449,89 @@ agent, `timeout_shell_command` is 20 seconds. These times are not counted:
 
 The watcher believes an old mark at its second look, five seconds later at most.
 So a machine that was frozen does not give a false alarm.
+
+(entry-point-end-file)=
+### 4.3.2 How the yuno ended: the end file
+
+A yuno that dies cannot say why, but its watcher lives after it. With
+`environment.end_file` in the configuration (7.44.0+), the watcher writes that
+file each time that the yuno ends:
+
+```json
+{
+    "environment": {
+        "end_file": "/yuneta/realms/example/bin/gate^one.end.json"
+    }
+}
+```
+
+The agent puts this key in the configuration of each yuno that it launches, as
+`bin/<role>^<name>.end.json`, and `check-yunos` reads the file
+([Why a yuno does not run](#yuneta-agent-yuno-end)). You do not write the key for
+those yunos. Without the key there is no file, and nothing else changes. A yuno
+built with an older SDK ignores the key.
+
+This is the file of a TLS server that has no certificate:
+
+```json
+{
+    "end": "exited",
+    "end_at": 1798466532,
+    "pid": 786143,
+    "exit_code": 0,
+    "signal": 0,
+    "relaunch": false,
+    "relaunch_times": 0,
+    "errors": [
+        {
+            "timestamp": "2026-12-28T15:02:12.504685263+0100",
+            "gclass": "C_TCP_S",
+            "gobj_name": "gate",
+            "state": "ST_STOPPED",
+            "function": "build_ssl_ctx",
+            "msgset": "OpenSSL",
+            "msg": "SSL_CTX_use_certificate_chain_file() FAILED",
+            "error": "error:80000002:system library::No such file or directory",
+            "cert": "/yuneta/store/certs/none.crt"
+        },
+        {
+            "timestamp": "2026-12-28T15:02:12.504710024+0100",
+            "gclass": "C_TCP_S",
+            "gobj_name": "gate",
+            "state": "ST_STOPPED",
+            "function": "start_listening",
+            "msgset": "Connect Disconnect",
+            "msg": "TLS server without its TLS context: exiting",
+            "url": "tcps://127.0.0.1:18443",
+            "exitOnError": -1,
+            "exiting": "0"
+        }
+    ]
+}
+```
+
+| `end` | The yuno |
+|-------|----------|
+| `stopped` | ended because somebody asked for it: a SIGQUIT to the watcher or to the yuno, `kill-yuno`, or its command `shutdown`. |
+| `killed` | was ended by a signal, in `signal`: a crash, the OOM killer, or a [blocked loop](#entry-point-blocked-loop). |
+| `exited` | ended by itself, with the code in `exit_code`. |
+
+- `relaunch` says that the watcher launches the yuno again (§4.3). When a stop
+  comes before that, the watcher writes the file again, with `stopped`.
+- `relaunch_times` counts the launches by the watcher before this end.
+- `errors` has the last three ERRORs of the yuno since its start, the oldest
+  first. Each one has its date, because an ERROR of hours before the end is
+  probably not its cause. The list is empty when `end` is `stopped`.
+- A text of an ERROR is cut at 256 bytes. The facts that are the same in every
+  record (the node, the process, the memory) are not there.
+
+How it works. The yuno and its watcher share a small block of memory. A log
+handler, `last_errors`, copies each ERROR there, and allocates nothing. So the
+errors are there also after a crash. The watcher writes the file aside and
+renames it: a reader sees all of it, or the one before.
+
+There is no file in two cases. The first is a yuno that lives and has not ended
+since its launch. The second is a watcher that ended before the yuno.
 
 ### 4.4 What the agent does and does not do
 

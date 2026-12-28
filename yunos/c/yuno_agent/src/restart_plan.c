@@ -27,10 +27,12 @@
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***************************************************************************/
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <limits.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "find_new_yunos.h"
 #include "yuno_config_file.h"
@@ -288,6 +290,42 @@ PUBLIC json_t *yuno_launched_signature(
         return NULL;
     }
     return load_json_from_file(gobj, bin_path, filename, 0);  // NULL: none (silent), or logged
+}
+
+/***************************************************************************
+ *  See restart_plan.h
+ ***************************************************************************/
+PUBLIC time_t yuno_launched_at(
+    hgobj gobj,
+    const char *bin_path,
+    const char *role_plus_name
+)
+{
+    char filename[NAME_MAX];
+    char path[PATH_MAX];
+    if(build_launch_file_name(gobj, filename, sizeof(filename), role_plus_name)<0) {
+        // Error already logged
+        return 0;
+    }
+    if(!build_path(path, sizeof(path), bin_path, filename, NULL)) {
+        return 0;   // Error already logged
+    }
+    struct stat st;
+    if(stat(path, &st) < 0) {
+        if(errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot stat the launch file of a yuno",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
+        return 0;
+    }
+    return st.st_mtime;
 }
 
 /***************************************************************************

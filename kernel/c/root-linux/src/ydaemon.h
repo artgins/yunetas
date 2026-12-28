@@ -38,6 +38,23 @@ PUBLIC int daemon_shutdown(const char *process_name);
  *  `path` must live until daemon_run() (an argv string does).
  */
 PUBLIC void daemon_set_pid_file(const char *path);
+
+/*
+ *  With --start: the file where the WATCHER writes how the yuno ended, each
+ *  time that it ends: by itself, by a signal or because somebody stopped
+ *  it, its exit code, whether it is launched again, and its last ERRORs.
+ *  The entry point gives it `environment.end_file` of the configuration.
+ *  `path` is copied. NULL or empty: no file. Return -1 if it does not fit
+ *  in PATH_MAX (said on stdout and in syslog): no file then.
+ */
+PUBLIC int daemon_set_end_file(const char *path);
+
+/*
+ *  Somebody asked the yuno to stop (a signal, the command `shutdown`): the
+ *  end file will say "stopped". C_YUNO calls it. A yuno that decides its
+ *  own end does not: "exited". Not run by the watcher, it does nothing.
+ */
+PUBLIC void daemon_mark_stop_asked(void);
 PUBLIC int daemon_run(
     void (*process)(
         const char *process_name,
