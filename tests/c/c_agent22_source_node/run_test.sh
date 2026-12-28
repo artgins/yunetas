@@ -7,7 +7,7 @@
 #   suite of the SDK. The node of the sandbox is in sandbox.sh: real git
 #   repositories, a fake yunetas.
 #
-#   Five phases run at once, each one with its agent22 and its node (a line
+#   Six phases run at once, each one with its agent22 and its node (a line
 #   for the control center takes 2 s). What they pin, phase "projects":
 #     1. Before any job, build-projects-status says idle and
 #        list-built-yunos gives an empty list. Refused: jobs=300 and lines=0
@@ -36,8 +36,9 @@
 #     6. A project that fails keeps its last copy, a new copy replaces the
 #        old one whole, and pull=0 leaves the project at its commit. A project
 #        that is not registered any more loses its copy.
-#     7. A job that gets a SIGTERM ends what it launched, and is failed,
-#        stopped, with its project. A job killed with SIGKILL is job-lost.
+#     7. build-projects-stop answers at once, and the job ends what it
+#        launched and is failed, stopped, with its project. With no job it is
+#        refused, not-running. A job killed with SIGKILL is job-lost.
 #     8. agent22-read-built-packages lists and reads the yunos and starts
 #        nothing. agent22-build-packages is the other way round.
 #     9. With no kernel/ (a node of packages): package-node.
@@ -51,9 +52,14 @@
 #    13. A job with tests that failed is done: its counts, failed_tests with
 #        failed, timeout and not-run, and the output of each one with
 #        test=<name>. yunetas test runs with 1024 open files, as in a shell.
-#    14. A build that fails is build-failed, a ctest with no test no-tests,
-#        and a job stopped in the middle keeps its counts.
-#   Phase "development": a development machine refuses the six commands.
+#    14. A build that fails is build-failed, a ctest with no test no-tests.
+#   Phase "stop", of test-sdk-stop:
+#    15. With no job: not-running. In the middle of the build, that left a part
+#        of the main agent on disk: the agent of before is back, whole.
+#    16. In the middle of the tests: the job keeps its counts, and nothing of
+#        it lives, not even a process that left its session and ignores the
+#        SIGTERM.
+#   Phase "development": a development machine refuses the eight commands.
 #
 #   Usage: run_test.sh <yuneta_agent22 binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -116,7 +122,10 @@ printf '127.0.0.1 localhost\n127.0.0.1 %s.sandbox.cc.test\n' "$MACHINE" > "$WORK
 #     test    a build that fails while /yuneta/test-build-fails is there, and
 #             then the output of ctest in /yuneta/ctest.out. It waits while
 #             /yuneta/hold-build is there, and before the line "HOLD" of
-#             that output while /yuneta/hold-test is there
+#             that output while /yuneta/hold-test is there. While
+#             /yuneta/cut-agent is there, its build leaves a part of the main
+#             agent on disk; while /yuneta/stray is there, its tests leave a
+#             process in a session of its own that ignores the SIGTERM
 cat > "$WORK/fake-yunetas" <<'FAKE'
 #!/bin/bash
 echo "$*" >> /yuneta/yunetas.calls
@@ -174,6 +183,10 @@ case "$1" in
         ;;
     test)
         echo "Running 'make install'"
+        if [ -e /yuneta/cut-agent ]; then
+            rm /yuneta/agent/yuneta_agent
+            echo "#!/bin/sh" > /yuneta/agent/yuneta_agent
+        fi
         hold hold-build
         if [ -e /yuneta/test-build-fails ]; then
             echo "make: *** [all] Error 2"
@@ -181,6 +194,10 @@ case "$1" in
         fi
         while IFS= read -r line; do
             if [ "$line" = HOLD ]; then
+                if [ -e /yuneta/stray ]; then
+                    setsid bash -c 'trap "" TERM; echo $$ > /yuneta/stray.pid; while :; do sleep 0.2; done' &
+                    sleep 0.3
+                fi
                 hold hold-test
                 continue
             fi
@@ -271,13 +288,13 @@ config = {
     },
     "environment": {"node_owner": "sandbox"},
 }
-for phase in ("projects", "read", "again", "suite", "development"):
+for phase in ("projects", "read", "again", "suite", "stop", "development"):
     config["global"]["Agent22.development_machine"] = phase == "development"
     with open(f"{work}/yuneta_agent22-{phase}.json", "w") as f:
         json.dump(config, f, indent=4)
 PY
 
-PHASES="projects read again suite development"
+PHASES="projects read again suite stop development"
 SRC=/yuneta/development/yunetas
 JOB=/yuneta/agent/build-projects
 REGISTRY=/yuneta/.yuneta/projects.json
@@ -363,10 +380,11 @@ timeout 300 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'SH touch /yuneta/hold-build' \
     'DATA build-projects pull=0 jobs=1' \
     "$(until_status build-projects '"step": "build"')" \
-    "SH kill \$(cat $JOB/pid)" \
+    'DATA build-projects-stop' \
     "$WAIT_BUILD" \
     'DATA build-projects-status lines=63' \
     'SH ! kill -0 $(cat /yuneta/hold.pid)' \
+    'DATA build-projects-stop' \
     'DATA build-projects pull=0 jobs=2 projects=proj2' \
     "$(until_status build-projects '"step": "build"')" \
     "SH kill -9 \$(cat $JOB/pid); sleep 0.5" \
@@ -423,12 +441,29 @@ timeout 300 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'DATA test-sdk jobs=3' \
     "$WAIT_TEST" \
     'DATA test-sdk-status lines=17' \
-    "SH cp $WORK/ctest.out /yuneta/ctest.out && touch /yuneta/hold-test" \
-    'DATA test-sdk jobs=2 serial=1' \
-    "$(until_status test-sdk '"failed": 1')" \
-    'SH kill $(cat /yuneta/agent/test-sdk/pid)' \
+    'help' &
+
+timeout 300 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WORK" stop \
+    'DATA test-sdk-stop' \
+    "SH mv /yuneta/yuneta_agent22.right /yuneta/agent/yuneta_agent22 && cp /yuneta/agent/yuneta_agent /yuneta/whole && touch /yuneta/hold-build /yuneta/cut-agent" \
+    'DATA test-sdk jobs=1' \
+    'SH for i in $(seq 1 100); do cmp -s /yuneta/whole /yuneta/agent/yuneta_agent || exit 0; sleep 0.1; done; exit 1' \
+    'DATA test-sdk-stop' \
     "$WAIT_TEST" \
     'DATA test-sdk-status lines=18' \
+    'SH cmp /yuneta/whole /yuneta/agent/yuneta_agent && test -x /yuneta/agent/yuneta_agent && test ! -e /yuneta/agent/test-sdk/before' \
+    "SH rm /yuneta/hold-build /yuneta/cut-agent; cp $WORK/ctest.out /yuneta/ctest.out && touch /yuneta/hold-test /yuneta/stray" \
+    'DATA test-sdk jobs=2 serial=1' \
+    "$(until_status test-sdk '"failed": 1')" \
+    'SH for i in $(seq 1 50); do kill -0 $(cat /yuneta/stray.pid) && exit 0; sleep 0.1; done; exit 1' \
+    'DATA test-sdk-stop' \
+    'DATA build-projects-stop' \
+    "$WAIT_TEST" \
+    'DATA test-sdk-status lines=19' \
+    'SH ! kill -0 $(cat /yuneta/stray.pid)' \
+    'SH ! kill -0 $(cat /yuneta/hold.pid)' \
+    "SH rm -rf $SRC/kernel" \
+    'DATA test-sdk-stop' \
     'help' &
 
 timeout 120 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WORK" development \
@@ -438,6 +473,8 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'DATA read-built-yuno project=proj1 role=db_one' \
     'DATA test-sdk' \
     'DATA test-sdk-status' \
+    'DATA build-projects-stop' \
+    'DATA test-sdk-stop' \
     'help' &
 wait
 
@@ -453,11 +490,12 @@ fail() {
     echo "TEST FAILED: $1"
     failed=1
 }
+#   A line that a phase sends more than once: N=2 is its second answer
 result_of() {   # the result of the answer to a line: 0, -1, or nothing
-    grep -F "LINE '$1': " "$OUT" | head -1 | sed -n 's/.*"EV_MT_COMMAND_ANSWER", \(-\{0,1\}[0-9]*\),.*/\1/p'
+    grep -F "LINE '$1': " "$OUT" | sed -n "${N:-1}p" | sed -n 's/.*"EV_MT_COMMAND_ANSWER", \(-\{0,1\}[0-9]*\),.*/\1/p'
 }
 data_of() {
-    grep -F "DATA '$1': " "$OUT" | head -1 | sed "s/^DATA '[^']*': //"
+    grep -F "DATA '$1': " "$OUT" | sed -n "${N:-1}p" | sed "s/^DATA '[^']*': //"
 }
 #   data_has <line> <python expression on d, the data>: it must be true.
 #   The expression is one of this file's (eval), never data of the agent.
@@ -478,6 +516,10 @@ started() {     # line
 refused() {     # line, reason
     [ "$(result_of "$1")" = "-1" ] || fail "'$1' was not refused"
     data_has "$1" "d['reason'] == '$2'"
+}
+stopping() {    # line
+    [ "$(result_of "$1")" = "0" ] || fail "'$1' did not stop the job"
+    data_has "$1" "d['state'] == 'running' and d['pid'] > 0 and len(d['job_id']) == 16"
 }
 busy() {        # line, the job that runs
     refused "$1" busy
@@ -566,6 +608,8 @@ sh_ok "cmp $JOB/yunos/proj1/manifest.json $WORK/proj1.manifest && test -e"
 data_has "build-projects-status lines=62" "p['proj1']['state'] == 'done' and p['proj1']['pull'] == 'not_asked' and p['proj1']['commits'] == 0 and p['proj1']['commit_before'] == p['proj1']['commit_after'] and d['pull'] is False"
 sh_ok "! cmp -s $JOB/yunos/proj1/manifest.json"
 #   A job that is stopped, and one that dies
+stopping "build-projects-stop"
+N=2 refused "build-projects-stop" not-running
 data_has "build-projects-status lines=63" "d['state'] == 'failed' and d['reason'] == 'stopped' and p['proj1']['state'] == 'failed' and p['proj1']['reason'] == 'stopped' and p['proj2']['state'] == 'waiting'"
 sh_ok '! kill -0 $(cat /yuneta/hold.pid)'
 data_has "build-projects-status lines=64" "d['state'] == 'failed' and d['reason'] == 'job-lost' and p['proj2']['state'] == 'running'"
@@ -609,12 +653,27 @@ grep -q "^test nice 10 oom 1000 files 1024 base $SRC$" "$WORK/yunetas-suite.limi
 grep -qx "test -j 3 --serial" "$WORK/yunetas-suite.calls" || fail "serial=1 did not run yunetas test --serial"
 data_has "test-sdk-status lines=16" "d['state'] == 'failed' and d['reason'] == 'build-failed' and d['build'] == 'failed' and d['total'] == 0 and d['failed_tests'] == [] and d['serial'] is True and 'Error 2' in d['detail']"
 data_has "test-sdk-status lines=17" "d['state'] == 'failed' and d['reason'] == 'no-tests' and d['build'] == 'done'"
-data_has "test-sdk-status lines=18" "d['state'] == 'failed' and d['reason'] == 'stopped' and d['total'] == 7 and d['passed'] == 1 and d['failed'] == 1 and d['failed_tests'][0]['name'] == 'test_two'"
+
+#   Phase stop
+OUT="$WORK/cc-stop.out"
+refused "test-sdk-stop" not-running
+sh_ok "cmp -s /yuneta/whole /yuneta/agent/yuneta_agent || exit 0"
+N=2 stopping "test-sdk-stop"
+data_has "test-sdk-status lines=18" "d['state'] == 'failed' and d['reason'] == 'stopped' and d['step'] == 'build' and d['total'] == 0 and any('the one of before is back' in l for l in d['log'])"
+sh_ok "cmp /yuneta/whole /yuneta/agent/yuneta_agent && test -x"
+sh_ok 'do kill -0 $(cat /yuneta/stray.pid) && exit 0'
+N=3 stopping "test-sdk-stop"
+refused "build-projects-stop" not-running
+data_has "test-sdk-status lines=19" "d['state'] == 'failed' and d['reason'] == 'stopped' and d['step'] == 'test' and d['total'] == 7 and d['passed'] == 1 and d['failed'] == 1 and d['failed_tests'][0]['name'] == 'test_two'"
+sh_ok '! kill -0 $(cat /yuneta/stray.pid)'
+sh_ok '! kill -0 $(cat /yuneta/hold.pid)'
+N=4 refused "test-sdk-stop" package-node
 
 #   Phase development
 OUT="$WORK/cc-development.out"
 for line in "build-projects" "build-projects-status" "list-built-yunos" \
-        "read-built-yuno project=proj1 role=db_one" "test-sdk" "test-sdk-status"; do
+        "read-built-yuno project=proj1 role=db_one" "test-sdk" "test-sdk-status" \
+        "build-projects-stop" "test-sdk-stop"; do
     refused "$line" development-machine
 done
 
@@ -638,5 +697,5 @@ if [ $failed -ne 0 ]; then
     done
     exit 1
 fi
-echo "TEST PASSED: build-projects pulls, builds and copies the yunos of the registered projects, one that fails does not stop the next ones and keeps its last copy; list-built-yunos and read-built-yuno give the copies and nothing else; test-sdk tests only the SDK that the node has, and gives its counts, the tests that failed and their output; the jobs refuse each other with data.job; a node of packages and a development machine refuse"
+echo "TEST PASSED: build-projects pulls, builds and copies the yunos of the registered projects, one that fails does not stop the next ones and keeps its last copy; list-built-yunos and read-built-yuno give the copies and nothing else; a job that is stopped ends all that it launched, and leaves the agents whole; test-sdk tests only the SDK that the node has, and gives its counts, the tests that failed and their output; the jobs refuse each other with data.job; a node of packages and a development machine refuse"
 exit 0

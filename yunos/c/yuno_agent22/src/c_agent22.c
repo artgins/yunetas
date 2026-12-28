@@ -205,6 +205,7 @@ PRIVATE json_t *read_check_projects_status(hgobj gobj);
 PRIVATE const char *job_that_runs(hgobj gobj, const char *except);
 PRIVATE BOOL test_sdk_builds(hgobj gobj);
 PRIVATE json_t *refuse_busy(hgobj gobj, const char *job, json_t *kw);
+PRIVATE json_t *stop_source_node_job(hgobj gobj, const char *name, const char *dir, const char *job, json_t *kw, hgobj src);
 PRIVATE json_t *refuse_not_source_node(hgobj gobj, const char *permission, json_t *kw, hgobj src);
 PRIVATE int jobs_of_job(hgobj gobj, int asked, int divisor);
 PRIVATE pid_t start_source_node_job(
@@ -278,10 +279,12 @@ PRIVATE json_t *cmd_check_projects(hgobj gobj, const char *cmd, json_t *kw, hgob
 PRIVATE json_t *cmd_check_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_projects(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_build_projects_stop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_built_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_built_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_test_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_test_sdk_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_test_sdk_stop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_file_chunk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -456,12 +459,14 @@ SDATACM2 (DTP_SCHEMA,    "check-projects",  0,                  0,              
 SDATACM2 (DTP_SCHEMA,    "check-projects-status",0,             0,                  0,              cmd_check_projects_status,"How the last check-projects goes: its state (idle, running, done, failed), its reason when it failed, and the projects checked so far, each with name, path, branch, commit, remote_commit, ahead, behind, dirty, error and error_detail. Permission build-packages"),
 SDATACM2 (DTP_SCHEMA,    "build-projects",  0,                  0,                  pm_build_projects,cmd_build_projects,"Bring the registered projects up to date (yunetas pull), build them (yunetas build) and keep a copy of the yunos of each one, in a process of its own: a project that fails does not stop the next ones, and keeps its last copy. It installs and restarts no yuno. For example: build-projects projects=myapp,otherapp. Only on a node that builds from source and is not a development machine. The answer comes at once: build-projects-status says how it goes, and list-built-yunos gives the yunos. Permission build-packages"),
 SDATACM2 (DTP_SCHEMA,    "build-projects-status",0,             0,                  pm_build_projects_status,cmd_build_projects_status,"How the last build-projects goes: its state (idle, running, done, failed), the SDK that the projects build with, each project with its state, its step, its commits before and after the pull, how many yunos it gave and why it failed, and the end of the log. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "build-projects-stop",0,               0,                  0,              cmd_build_projects_stop,"Stop the build-projects job that runs, with all that it launched. The project that was running is failed (stopped) and keeps its last copy, and the ones after it are not built. The answer comes at once: build-projects-status says when it ended. Refused (not-running) when no job of build-projects runs. Permission build-packages"),
 SDATACM2 (DTP_SCHEMA,    "list-built-yunos",0,                  0,                  pm_list_built_yunos,cmd_list_built_yunos,"The yunos that build-projects kept: for each project its commit, the SDK, the machine and the target of the build, and each yuno with its role, its size, its sha256 and its --print-role. Permission read-built-packages"),
 SDATACM2 (DTP_SCHEMA,    "read-built-yuno", 0,                  0,                  pm_read_built_yuno,cmd_read_built_yuno,"A chunk of a yuno that list-built-yunos gives, in base64 (content64). Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), with the sha256 of the list in each one, and compute the sha256 of the whole file at the end. For example: read-built-yuno project=myapp role=db_history offset=0. Permission read-built-packages"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nTests of the SDK of this node\n----------------------------"),
 SDATACM2 (DTP_SCHEMA,    "test-sdk",        0,                  0,                  pm_test_sdk,    cmd_test_sdk,   "Run the test suite of the SDK of this node (yunetas test), in a process of its own that gives way to the yunos. The tree of the SDK must have no changes and be at the commit of the two agents on disk: the job fails (dirty-tree, other-sdk) before it builds anything when it is not. Only on a node that builds from source and is not a development machine. The answer comes at once: test-sdk-status says how it goes. Permission build-packages"),
 SDATACM2 (DTP_SCHEMA,    "test-sdk-status", 0,                  0,                  pm_test_sdk_status,cmd_test_sdk_status,"How the last test-sdk goes: its state (idle, running, done, failed), its step, the counts of the tests, the ones that failed (failed_tests) and the end of the log, or of the output of one of them (test=<name>). A job with tests that failed is done. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "test-sdk-stop",   0,                  0,                  0,              cmd_test_sdk_stop,"Stop the test-sdk job that runs, with all that it launched. The counts that it had stay in test-sdk-status, and the two agents on disk stay whole. The answer comes at once: test-sdk-status says when it ended (state failed, reason stopped). Refused (not-running) when no job of test-sdk runs. Permission build-packages"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nFiles of the node\n-----------------"),
 SDATACM2 (DTP_SCHEMA,    "list-directory",  0,                  0,                  pm_list_directory,cmd_list_directory,"The entries of one directory of the node, not of its subdirectories, sorted by name: name, type, size, mtime, mode, owner and group, and the target of a link. Any directory that the user of the agents can read, " TEXT_OF(LIST_DIRECTORY_MAX_ENTRIES) " entries at most (truncated says that there were more). Refused busy while the link holds the answer of another request. Permission read-files"),
@@ -4554,6 +4559,14 @@ PRIVATE json_t *cmd_build_projects_status(hgobj gobj, const char *cmd, json_t *k
 }
 
 /***************************************************************************
+ *  Stop the build-projects job that runs
+ ***************************************************************************/
+PRIVATE json_t *cmd_build_projects_stop(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    return stop_source_node_job(gobj, "build-projects", BUILD_PROJECTS_DIR, BUILD_PROJECTS_JOB, kw, src);
+}
+
+/***************************************************************************
  *  The yunos that build-projects kept: the manifest.json of the copy of
  *  each project, by name of project, as its job wrote it. A project with no
  *  copy is no error: the list is empty. Nothing runs and no sha256 is
@@ -4967,6 +4980,14 @@ PRIVATE json_t *cmd_test_sdk_status(hgobj gobj, const char *cmd, json_t *kw, hgo
         jn_data, // owned
         kw  // owned
     );
+}
+
+/***************************************************************************
+ *  Stop the test-sdk job that runs
+ ***************************************************************************/
+PRIVATE json_t *cmd_test_sdk_stop(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    return stop_source_node_job(gobj, "test-sdk", TEST_SDK_DIR, TEST_SDK_JOB, kw, src);
 }
 
 
@@ -6203,6 +6224,94 @@ PRIVATE pid_t start_source_node_job(
         NULL
     );
     return pid;
+}
+
+/***************************************************************************
+ *  Ask the job `name` (build-projects, test-sdk) to stop: a SIGTERM to its
+ *  process, that ends what it launched and writes its last status (failed,
+ *  stopped). The signal goes only to a process that runs that job, and only
+ *  when it holds its lock: before, the job is not ready to take it, and the
+ *  signal would leave it with no last status. It answers at once.
+ ***************************************************************************/
+PRIVATE json_t *stop_source_node_job(
+    hgobj gobj,
+    const char *name,
+    const char *dir,
+    const char *job,
+    json_t *kw,         // owned
+    hgobj src
+)
+{
+    json_t *jn_refused = refuse_not_source_node(gobj, "build-packages", kw, src);
+    if(jn_refused) {
+        return jn_refused;  // kw consumed
+    }
+
+    char pid_text[32];
+    if(!job_alive(gobj, dir, job) ||
+            read_small_file(gobj, dir, "pid", pid_text, sizeof(pid_text)) <= 0) {
+        return refuse_command(gobj, "not-running",
+            json_sprintf("%s: no %s job runs", gobj_yuno_role_plus_name(), name),
+            kw  // owned
+        );
+    }
+    if(job_lock_held(gobj, dir) == 0) {
+        return refuse_command(gobj, "starting",
+            json_sprintf("%s: the %s job is starting: send %s-stop again",
+                gobj_yuno_role_plus_name(), name, name),
+            kw  // owned
+        );
+    }
+
+    pid_t pid = (pid_t)atoi(pid_text);
+    if(kill(pid, SIGTERM) < 0) {
+        if(errno == ESRCH) {
+            return refuse_command(gobj, "not-running",
+                json_sprintf("%s: the %s job ended now", gobj_yuno_role_plus_name(), name),
+                kw  // owned
+            );
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "kill() FAILED: the job is not stopped",
+            "job",          "%s", name,
+            "pid",          "%d", (int)pid,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return refuse_command(gobj, "stop-failed",
+            json_sprintf("%s: cannot stop the %s job: see the log", gobj_yuno_role_plus_name(), name),
+            kw  // owned
+        );
+    }
+
+    json_t *jn_status = read_job_status(gobj, dir, job);
+    json_t *jn_data = json_pack("{s:s, s:i, s:s}",
+        "job_id", kw_get_str(gobj, jn_status, "job_id", "", 0),
+        "pid", (int)pid,
+        "state", "running"
+    );
+    JSON_DECREF(jn_status)
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "A job of this node was asked to stop",
+        "job",          "%s", name,
+        "job_id",       "%s", kw_get_str(gobj, jn_data, "job_id", "", 0),
+        "pid",          "%d", (int)pid,
+        NULL
+    );
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: the %s job %s is asked to stop: %s-status says when it ended",
+            gobj_yuno_role_plus_name(), name, kw_get_str(gobj, jn_data, "job_id", "", 0), name),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
 }
 
 /***************************************************************************

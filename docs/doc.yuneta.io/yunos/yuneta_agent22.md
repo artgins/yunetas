@@ -104,8 +104,8 @@ machine in its own treedb and leaves it out of its sources of packages. On a
 development machine, `list-built-packages`,
 `read-built-package`, `build-package`, `build-package-status`,
 `check-projects`, `check-projects-status`, `build-projects`,
-`build-projects-status`, `list-built-yunos`, `read-built-yuno`, `test-sdk` and
-`test-sdk-status` refuse, with the reason
+`build-projects-status`, `list-built-yunos`, `read-built-yuno`, `test-sdk`,
+`test-sdk-status` and the two `-stop` commands refuse, with the reason
 `development-machine` (see
 [Reasons of a refusal](#agent22-refusal-reasons)). The default is false.
 
@@ -135,10 +135,12 @@ node and stream keystrokes/output to it:
 | `check-projects-status` | — | The projects of the last `check-projects` |
 | `build-projects` | `projects`, `pull`, `jobs` | Update and build the registered projects of a source node, and keep a copy of their yunos ([The yunos of the registered projects](#agent22-build-projects)) |
 | `build-projects-status` | `lines` | How the last `build-projects` goes |
+| `build-projects-stop` | — | Stop the `build-projects` job that runs (7.43.1+) |
 | `list-built-yunos` | `project` | The yunos of those copies |
 | `read-built-yuno` | `project`, `role`, `offset`, `length`, `sha256` | A chunk of one of them, in base64 |
 | `test-sdk` | `jobs`, `serial` | Run the test suite of the SDK of a source node ([The tests of the SDK](#agent22-test-sdk)) |
 | `test-sdk-status` | `lines`, `test` | How the last `test-sdk` goes |
+| `test-sdk-stop` | — | Stop the `test-sdk` job that runs (7.43.1+) |
 | `help` | — | Command help |
 
 A `write-tty` that cannot be written is refused, and the link to the control
@@ -1356,6 +1358,13 @@ copy. So a job that is `done` can have projects that failed: read the `state` an
 `list-built-yunos` gives the commit, the version of the SDK, the machine and the target of each build. Of each yuno it gives its
 size, its sha256 and what its `--print-role` says. A static yuno runs in any Linux of the same `machine`.
 
+To stop the job (7.43.1+), send `build-projects-stop`. The project that was running is `failed`, `stopped`, and keeps its last copy. The
+ones after it stay `waiting`:
+
+```bash
+$CC -c 'command-agent agent_id=<node> cmd2agent="build-projects-stop"'
+```
+
 Give `sha256` in each `read-built-yuno`. When a new build replaces the copy between two chunks, the read is refused with
 `changed`, so the file never mixes two copies.
 
@@ -1420,6 +1429,14 @@ A job with tests that failed is `done`. A job is `failed` when it cannot test:
 another SDK from its tests. Until the tests start, `upgrade-agent`, `restart-agent` and `set-leaf` are refused with `busy`. While
 the job runs, `build-package`, `build-projects` and `check-projects` are refused.
 
+To stop the job (7.43.1+), send `test-sdk-stop`. The answer comes at once, and the job ends in 25 seconds at most, with all that it
+launched. Its status is then `failed`, `stopped`, with the counts that it had. The two agents on disk stay whole, also when the stop comes
+in the middle of the build:
+
+```bash
+$CC -c 'command-agent agent_id=<node> cmd2agent="test-sdk-stop"'
+```
+
 The job gives way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. By default it runs `build_jobs` jobs, or half
 of the cores when `build_jobs` is 0. A test with a limit of time can fail (`"result": "timeout"`) only because the machine has a
 high load. Run it again alone before you look for a defect. The tests use fixed ports of `127.0.0.1`. In a source node,
@@ -1459,6 +1476,9 @@ change. A program reads `data.reason`:
 | `unknown-project` | `build-projects` | A name is not registered. The data has `unknown` and `registered`, two lists of names. |
 | `not-a-yuno` | `read-built-yuno` | `list-built-yunos` does not give that project and role. |
 | `changed` | `read-built-yuno` | The copy has another sha256 than the one asked. List again, and start at 0. |
+| `not-running` | `build-projects-stop`, `test-sdk-stop` | No job of that command runs. |
+| `starting` | `build-projects-stop`, `test-sdk-stop` | The job started an instant ago, and it cannot take the stop yet. Send it again. |
+| `stop-failed` | `build-projects-stop`, `test-sdk-stop` | The signal cannot be sent. The log of `agent22` says why. |
 | `unknown-test` | `test-sdk-status` | The name is not in `failed_tests`. |
 | `busy` | `build-package`, `upgrade-agent` | A `build-package` job runs. |
 | `busy` | `check-projects` | A `check-projects` job runs. |
@@ -1682,7 +1702,7 @@ start. After a change in the main agent, a restart of `agent22` was necessary.
 | `restart-agent` | `restart-agent` |
 | `set-leaf` | `set-leaf` |
 | `list-built-packages`, `read-built-package`, `list-built-yunos`, `read-built-yuno` | `read-built-packages` |
-| `build-package`, `check-projects`, `build-projects`, `test-sdk`, and the `-status` of each one | `build-packages` |
+| `build-package`, `check-projects`, `build-projects`, `test-sdk`, the `-status` of each one, `build-projects-stop` and `test-sdk-stop` | `build-packages` |
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 

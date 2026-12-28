@@ -243,7 +243,39 @@ What it does to a node that works:
 - The tests write in the home of the user of the agents and in `/tmp`, not in the stores of the yunos. They need some GB of disk.
 - A test with a time limit can fail in a machine with a high load. Run it again alone before you look for a defect.
 
-## 6. Why it is so
+## 6. `build-projects-stop` and `test-sdk-stop` (7.43.1+)
+
+Each one stops the job of its command. It has no parameters, and its permission is `build-packages`.
+
+```bash
+build-projects-stop
+test-sdk-stop
+```
+
+It answers at once `{"job_id", "pid", "state": "running"}`: the job is asked to stop, and it did not end yet. Ask with the `-status`
+command until `state` is `failed` and `reason` is `stopped`. It is `done` if the job ended first. That takes 25 seconds at most. A second stop meanwhile does no harm. Until
+the job ends, the other jobs are refused with `busy`.
+
+| `reason` | When |
+|---|---|
+| `not-running` | No job of that command runs: none ran, or the last one ended |
+| `starting` | The job started an instant ago, and it cannot take the stop yet. Send it again |
+| `stop-failed` | The signal cannot be sent. The log of `agent22` says why |
+
+What a stop leaves:
+
+- **Nothing of the job goes on.** The job sends a SIGTERM to all the processes that it launched, also the ones that left its session, and
+  a SIGKILL to the ones that live after 10 seconds. A test that gets the SIGKILL can leave its files in `/tmp`.
+- `build-projects`: the project that was running is `failed`, `stopped`, and it keeps its last copy. The ones before it have their new
+  copy, and the ones after it stay `waiting`.
+- `test-sdk`: the counts and the `failed_tests` that it had. **The two agents on disk stay whole.** While the job builds, it keeps the ones
+  that it found. If an agent on disk is not the one of the tree when the build ends before its time (a stop, a failure, a full disk), it
+  puts the one that it kept in its place. The rest of the SDK can be half installed: the next `yunetas build`, `build-package` or `test-sdk`
+  installs it again.
+
+`build-package` has no stop: it makes `outputs/` again from nothing, and a node with a half of it can build no project.
+
+## 7. Why it is so
 
 - **A copy for each project, and `project` in the commands.** The SDK and all the projects install in one directory,
   `outputs/yunos`. Two projects with a role in common overwrite each other there (`yunetas build` warns of it), and
@@ -259,7 +291,7 @@ What it does to a node that works:
   in its binary and writes it in the directory of the job, as it does with the one of `check-projects`.
 - **Half of the cores for the tests.** A suite takes the machine for many minutes, and the yunos of the node work meanwhile.
 
-## 7. Tests
+## 8. Tests
 
 `tests/c/c_agent22_source_node` runs the real `agent22` in a sandbox, with real git repositories and a false `yunetas`. Its
 `run_test.sh` says what it makes sure of.

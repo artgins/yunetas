@@ -5,8 +5,8 @@ sandbox, with the control center of
 [`c_agent22_write_tty`](../c_agent22_write_tty/README.md)
 (`control_center.py`). The test sends the commands of
 [`DESIGN-build-projects.md`](../../../yunos/c/yuno_agent22/DESIGN-build-projects.md):
-`build-projects`, `list-built-yunos`, `read-built-yuno`, `test-sdk` and the two
-status commands. A deploy center uses them on a node that builds from source.
+`build-projects`, `list-built-yunos`, `read-built-yuno`, `test-sdk`, and the
+`-status` and `-stop` commands. A deploy center uses them on a node that builds from source.
 
 ```bash
 ctest --test-dir build -R test_c_agent22_source_node --output-on-failure
@@ -26,7 +26,7 @@ namespaces of its own:
 A file `/yuneta/hold-build` or `/yuneta/hold-test` holds the job at that point,
 so that the test can send commands while a job runs.
 
-Five phases run at the same time: `projects`, `read`, `again`, `suite` and
+Six phases run at the same time: `projects`, `read`, `again`, `suite`, `stop` and
 `development`. The control center waits 2 seconds for each command, and with
 one phase the test takes more than two minutes. The header of `run_test.sh` says
 what each phase makes sure of.

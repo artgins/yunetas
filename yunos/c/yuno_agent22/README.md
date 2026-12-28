@@ -95,7 +95,7 @@ projects of a node*.
 to date, builds them, and keeps a copy of the yunos of each one.
 `list-built-yunos` and `read-built-yuno` give those copies to a deploy center.
 `test-sdk` (7.43.0+) runs the test suite of the SDK in a source node. Each one
-has its `-status` command. The two jobs are one file,
+has its `-status` command, and its `-stop` command (7.43.1+). The two jobs are one file,
 `src/source_node_job.py`, that the binary carries. The contract, field by
 field, is [`DESIGN-build-projects.md`](DESIGN-build-projects.md).
 

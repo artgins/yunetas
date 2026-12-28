@@ -32,6 +32,11 @@
 #                finds one copy or the other, never a part of each
 #     failed/    of test-sdk: <n>.log, the output of the test <n> of
 #                failed_tests
+#     before/    of test-sdk, while it builds: the two agents on disk, as
+#                they were
+#
+#   A SIGTERM stops the job (build-projects-stop, test-sdk-stop): it ends all
+#   that it launched, and its status is failed, stopped.
 #
 #   Both give way to the yunos of the node, as build-package does: a niceness
 #   of 10, and an oom_score_adj of 1000, so that the kernel ends the build
@@ -45,6 +50,7 @@
 #
 
 import collections
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -68,13 +74,15 @@ LOCK = os.path.join(DIR, "lock")
 LOG = os.path.join(DIR, "job.log")
 COPIES = os.path.join(DIR, "yunos")
 FAILED = os.path.join(DIR, "failed")
+BEFORE = os.path.join(DIR, "before")
 
 SDK = "/yuneta/development/yunetas"
 INSTALLED_YUNOS = os.path.join(SDK, "outputs", "yunos")
 AGENTS = ("/yuneta/agent/yuneta_agent", "/yuneta/agent/yuneta_agent22")
 
 LOCK_WAIT = 30              # s: agent22 holds the lock for an instant only
-END_WAIT = 10               # s that a command has to end after its SIGTERM
+END_WAIT = 10               # s that the processes of a command have to end after their SIGTERM
+KILL_WAIT = 5               # s to see them gone after their SIGKILL
 PRINT_ROLE_WAIT = 10        # s that a yuno has to answer its --print-role
 DETAIL_MAX = 300            # characters of the text of an error
 LINE_MAX = 4096             # bytes of a line of a log: a longer one is cut
@@ -83,6 +91,7 @@ PROJECT_LINE_MAX = 400      # characters of each one
 TEST_OUTPUT_MAX = 8388608   # bytes kept of the output of a test that failed
 TIMED_OUT = 124             # what run() gives for a command that did not end in time
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)    # the ones that stop the job
+PR_SET_CHILD_SUBREAPER = 36 # of linux/prctl.h
 
 #   A name that is a directory and a word of a command line
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
@@ -160,20 +169,56 @@ def say(text):
 
 #
 #   A command: its output goes to the log line by line as it comes, and to
-#   on_line(). It runs in a session of its own, so that the end of the job
-#   ends what it launched too (make, the compilers, ctest).
+#   on_line(). It runs in a session of its own, so that a signal to the
+#   session of the job does not reach it.
 #
-def end_command(p):
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(p.pid, sig)
-        except ProcessLookupError:
-            pass
-        try:
-            p.wait(timeout=END_WAIT)
-            return
-        except subprocess.TimeoutExpired:
+def adopt_orphans():
+    """
+    A process whose parent ends becomes a child of this job, and not of
+    init. So the job finds all that it launched: a test can leave a daemon, or
+    a process in a session of its own, that a signal to its group misses
+    """
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        say(f"prctl(PR_SET_CHILD_SUBREAPER) FAILED: {os.strerror(ctypes.get_errno())}")
+
+
+def descendants():
+    """The pids of the processes that this job launched, zombies out"""
+    children = collections.defaultdict(list)
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
             continue
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as f:
+                state, ppid = f.read().rpartition(")")[2].split()[:2]
+        except OSError:
+            continue        # it ended
+        children[int(ppid)].append((int(name), state))
+    pids = []
+    parents = [os.getpid()]
+    while parents:
+        for pid, state in children[parents.pop()]:
+            parents.append(pid)
+            if state != "Z":
+                pids.append(pid)
+    return pids
+
+
+def end_command(p):
+    """End a command, and all that it launched"""
+    for sig, wait in ((signal.SIGTERM, END_WAIT), (signal.SIGKILL, KILL_WAIT)):
+        for pid in descendants():
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        end_at = time.monotonic() + wait
+        while time.monotonic() < end_at:
+            p.poll()
+            if not descendants():
+                return
+            time.sleep(0.1)
+    say(f"processes that a SIGKILL did not end: {descendants()}")
 
 
 def run(args, cwd, timeout=None, on_line=None):
@@ -623,6 +668,28 @@ def check_sdk_is_the_installed_one(status):
                 f"{' with changes' if build.get('sdk_dirty') else ''}: build-package first"))
 
 
+#
+#   `yunetas test` installs the SDK of the tree, the agents too: a build that
+#   is cut in the middle of the copy of an agent leaves a part of it on disk,
+#   and the node has no agent at its next start. The one of before is kept as
+#   a second name of its file: the install makes a new file, it does not write
+#   in the old one.
+#
+def keep_agents():
+    shutil.rmtree(BEFORE, ignore_errors=True)
+    os.makedirs(BEFORE)
+    for agent in AGENTS:
+        os.link(agent, os.path.join(BEFORE, os.path.basename(agent)))
+
+
+def put_agents_back(status):
+    for agent in AGENTS:
+        build = (print_role(agent) or {}).get("build", {})
+        if build.get("sdk_commit") != status["sdk_commit"]:
+            os.replace(os.path.join(BEFORE, os.path.basename(agent)), agent)
+            say(f"{agent} was not whole: the one of before is back")
+
+
 def job_test_sdk(status, request, _home):
     status["sdk_version"] = read_match("YUNETA_VERSION", r"^YUNETA_VERSION=(\S+)")
     rc, commit = git(SDK, "rev-parse", "--verify", "HEAD")
@@ -642,6 +709,7 @@ def job_test_sdk(status, request, _home):
         write_json(STATUS, status)
         check_sdk_is_the_installed_one(status)
 
+        keep_agents()
         status["step"] = "build"
         write_json(STATUS, status)
         args = ["yunetas", "test", "-j", str(request["jobs"])]
@@ -653,12 +721,17 @@ def job_test_sdk(status, request, _home):
                 status["build"] = "done"
                 status["step"] = "test"
                 write_json(STATUS, status)
+                #   From here an upgrade-agent can change the agents
+                shutil.rmtree(BEFORE, ignore_errors=True)
             suite.line(line)
         rc, last = run(args, SDK, on_line=on_line)
     except Failed as e:
         return end_job(status, "failed", e.reason, e.detail)
     finally:
         suite.end_output()
+        if status["step"] == "build":
+            put_agents_back(status)
+        shutil.rmtree(BEFORE, ignore_errors=True)
 
     #   The exit code of `yunetas test` says a build that failed, not a test
     if status["step"] != "test":
@@ -699,6 +772,8 @@ def main():
     job = jobs[sys.argv[1]]
 
     os.umask(0o002)             # the group yuneta can write what a build writes
+    #   With the lock, agent22 can send a stop: it waits until on_signal()
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     lock = take_lock()
     if lock is None:
         return 1                # another job runs: `status` is its own
@@ -713,6 +788,8 @@ def main():
         signal.signal(signum, on_signal)
 
     try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+        adopt_orphans()
         os.nice(10)             # the yunos of the node go first
         try:
             with open("/proc/self/oom_score_adj", "w", encoding="ascii") as f:

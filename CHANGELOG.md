@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- **`agent22` stops a job of a source node**, with `build-projects-stop` and `test-sdk-stop`. The answer comes at once, and the job ends
+  in 25 seconds at most, with all that it launched. Its status is `failed`, with the reason `stopped`. A `test-sdk` keeps the counts that it
+  had, and a project that was building keeps its last copy. Before, a person had to do it in the node.
+
+### Fixed
+
+- **A `test-sdk` that is cut in the middle of its build does not leave a part of an agent on disk.** `yunetas test` installs the agents
+  of the tree before the tests. If the build fails (a full disk) or is stopped while it copies an agent, the job puts back the agent that
+  was there. Before, the node had no agent at its next start in that case.
+- **The end of a `build-projects` or `test-sdk` job by a signal, or of a pull by time, ends all that it launched.** Before, a process that a
+  test left in a session of its own went on.
+- The test `c_agent_orderly_stop` waits until the agent says that the yuno does not run. Before, it failed at times on a node with a high load.
+
 ## v7.43.0 (2026-12-28)
 
 A deploy center has a source node build its projects, takes their yunos, and runs the tests of the SDK there. The package sets up
