@@ -2694,19 +2694,31 @@ fi
 #
 # Its unit does not say it here: Type=exec is "active" as soon as its script
 # runs, so a nginx that cannot load its libraries passed the question above,
-# and the install ended without a word (Ubuntu 26.10, up to 7.44.0). Run as
-# yuneta, because root runs no file of /yuneta that yuneta can write: with no
-# terminal of root (setsid), with a limit of time, and only its printable text
-# is said.
+# and the install ended without a word (Ubuntu 26.10, up to 7.44.0).
+#
+# nginx is a file that yuneta can write, so it runs as yuneta and cannot hold
+# this script or its terminal: a session of its own (setsid), a limit of time
+# that root keeps (timeout outside setpriv), and its output in a file of 32 KB
+# at most, because a process that it leaves would keep a pipe open. Only its
+# printable text is said, with no backslash: the echo of dash reads \033.
 if [ -x /yuneta/bin/nginx/sbin/nginx ]; then
     _web_rc=0
-    _web_out="$(setsid -w setpriv --reuid=yuneta --regid=yuneta --init-groups --reset-env -- \
-        timeout 10 /yuneta/bin/nginx/sbin/nginx -v 2>&1 </dev/null)" || _web_rc=$?
+    _web_file="$(mktemp)" || _web_file="/dev/null"
+    (
+        ulimit -f 64
+        exec timeout -k 2 10 setsid -w \
+            setpriv --reuid=yuneta --regid=yuneta --init-groups --reset-env -- \
+            /yuneta/bin/nginx/sbin/nginx -v
+    ) > "$_web_file" 2>&1 < /dev/null || _web_rc=$?
     if [ "$_web_rc" -ne 0 ]; then
-        _web_out="$(printf '%s' "${_web_out:-exit code ${_web_rc}}" | tr '\n' ' ' | tr -cd '[:print:]' | cut -c1-500)"
+        _web_out="$(head -c 500 "$_web_file" | tr '\n' ' ' | tr -cd '[:print:]' | tr -d '\\' | sed 's, *$,,')"
+        _web_out="${_web_out:-exit code ${_web_rc}}"
         warn "the web server cannot run on this node, which serves NO web: ${_web_out}"
         warn "the agents do not need it. See https://doc.yuneta.io/installation#package-web-server"
         logger -t yuneta_agent_deb "WARNING: the web server cannot run on this node: ${_web_out}" || true
+    fi
+    if [ "$_web_file" != "/dev/null" ]; then
+        rm -f "$_web_file"
     fi
 fi
 

@@ -140,7 +140,7 @@ NGINX="${WORK}/nginx"
 printf '#!/bin/sh\necho "nginx version: x" >&2\n' > "$NGINX"
 chmod 0755 "$NGINX"
 stub logger 'echo "logger $*"'
-stub setpriv 'if [ -n "${LOADER:-}" ]; then echo "$LOADER" >&2; exit 127; fi
+stub setpriv 'if [ -n "${LOADER:-}" ]; then printf "%s\\n" "$LOADER" >&2; exit 127; fi
 while [ "$1" != "--" ]; do shift; done; shift; exec "$@"'
 
 for pk in deb rpm; do
@@ -152,8 +152,8 @@ for pk in deb rpm; do
     awk '/^# --- can the web server run on this node\? ---$/{f=1} f; f && /^fi$/{exit}' "$src" \
         | sed "s,/yuneta/bin/nginx/sbin/nginx,${NGINX},g" > "${WORK}/said.sh"
     check ".$pk: the question to the web server found" "$(grep -c '^if ' "${WORK}/said.sh")" "1"
-    check ".$pk: nginx runs as yuneta, with no terminal of root and with a limit of time" \
-        "$(grep -cE 'setsid -w setpriv --reuid=yuneta --regid=yuneta --init-groups --reset-env -- |^ +timeout 10 [^ ]* -v 2>&1 </dev/null\)' "${WORK}/said.sh")" "2"
+    check ".$pk: the limit of time is of root, and nginx runs as yuneta with no terminal of root" \
+        "$(tr -s ' \\\n' ' ' < "${WORK}/said.sh" | grep -cE 'exec timeout -k 2 10 setsid -w setpriv --reuid=yuneta --regid=yuneta --init-groups --reset-env -- [^ ]*nginx -v \) > "\$_web_file" 2>&1 < /dev/null')" "1"
     { echo "set -eu"; grep -m1 '^warn() {' "$src"; cat "${WORK}/said.sh"; echo "echo end"; } > "${WORK}/run.sh"
 
     LOADER="" PATH="${STUBS}:${PATH}" sh "${WORK}/run.sh" > "${WORK}/out" 2>&1
@@ -170,6 +170,27 @@ for pk in deb rpm; do
     check ".$pk, one that answers with control characters: only its text" \
         "$(sed -n 's/.*WARNING: the web server cannot run on this node, which serves NO web: //p' "${WORK}/out")" \
         "one two ]0;title three"
+
+    LOADER='one \033]0;title\007 two' \
+        PATH="${STUBS}:${PATH}" sh "${WORK}/run.sh" > "${WORK}/out" 2>&1
+    check ".$pk, one that answers with an escape written as text: no escape on the terminal" \
+        "$(sed -n 's/.*WARNING: the web server cannot run on this node, which serves NO web: //p' "${WORK}/out")" \
+        "one 033]0;title007 two"
+
+    # A program that does not end, leaves another one, and both keep the output
+    printf '#!/bin/sh\ntrap "" TERM\nsleep 8 &\nsleep 8\nsleep 8\n' > "$NGINX"
+    sed 's/timeout -k 2 10/timeout -k 1 1/' "${WORK}/run.sh" > "${WORK}/run3.sh"
+    begin="$(date +%s)"
+    LOADER="" PATH="${STUBS}:${PATH}" sh "${WORK}/run3.sh" > "${WORK}/out" 2>&1
+    check ".$pk, one that does not end: the install goes on in time" \
+        "$( [ "$(($(date +%s) - begin))" -lt 5 ] && tail -n 1 "${WORK}/out")" "end"
+    check ".$pk, one that does not end: said" "$(grep -c 'serves NO web: exit code 137' "${WORK}/out")" "1"
+    printf '#!/bin/sh\nwhile :; do echo 0123456789; done >&2\n' > "$NGINX"
+    LOADER="" PATH="${STUBS}:${PATH}" sh "${WORK}/run3.sh" > "${WORK}/out" 2>&1
+    check ".$pk, one that writes with no end: the install goes on" "$(tail -n 1 "${WORK}/out")" "end"
+    check ".$pk, one that writes with no end: 500 characters at most" \
+        "$( [ "$(sed -n 's/.*serves NO web: //p' "${WORK}/out" | wc -c)" -le 501 ] && echo short)" "short"
+    printf '#!/bin/sh\necho "nginx version: x" >&2\n' > "$NGINX"
 
     { sed 's,^if \[ -x [^ ]* \],if [ -x /no/such/nginx ],' "${WORK}/run.sh"; } > "${WORK}/run2.sh"
     LOADER="x" PATH="${STUBS}:${PATH}" sh "${WORK}/run2.sh" > "${WORK}/out" 2>&1
