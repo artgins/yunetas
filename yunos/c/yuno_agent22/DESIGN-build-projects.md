@@ -1,7 +1,6 @@
-# Design: the yunos of the projects of a source node
+# Design: the yunos of the projects of a source node, and the tests of its SDK
 
-Status: **a proposal, not started** (2026-12-28). It is the contract between `agent22` and a
-deploy center.
+Status: **for SDK 7.43.0** (2026-12-28). It is the contract between `agent22` and a deploy center.
 
 A deploy center can build and take the package of a source node (`build-package`,
 `read-built-package`). It cannot do it with the yunos of the projects that are registered in that
@@ -21,11 +20,14 @@ list-built-yunos project=myapp
 read-built-yuno project=myapp role=db_history offset=0
 ```
 
+Two more run the tests of the SDK in a source node: `test-sdk` and `test-sdk-status`, in
+[section 5](#5-test-sdk-and-test-sdk-status).
+
 `build-package` does not change. The SDK and the projects go up apart, so that the cause of a failure
 is clear. Nothing here installs or restarts a yuno.
 
 Each refusal is a result of -1 with its cause in `data.reason`, as in the other commands of
-`agent22`. The four commands refuse with `no-permission`, `development-machine` and `package-node`.
+`agent22`. The six commands refuse with `no-permission`, `development-machine` and `package-node`.
 The tables below give the other causes.
 
 ## 1. `build-projects`
@@ -49,10 +51,10 @@ It answers at once:
 | `bad-registry` | `~/.yuneta/projects.json` cannot be read |
 | `no-projects` | No project is registered |
 | `unknown-project` | A name is not registered. `data.unknown` has those names, and `data.registered` the ones of the registry. Nothing starts |
-| `busy` | Another job runs. `data.job` is `build-projects`, `build-package` or `check-projects` |
+| `busy` | Another job runs. `data.job` is `build-projects`, `build-package`, `check-projects` or `test-sdk` |
 | `launch-failed` | The job did not start |
 
-While this job runs, `build-package` and `check-projects` are refused with `busy`. `upgrade-agent` is
+While this job runs, `build-package`, `check-projects` and `test-sdk` are refused with `busy`. `upgrade-agent` is
 not: the job does not touch the agents.
 
 For each project, in the order of the registry:
@@ -181,7 +183,61 @@ list is empty. It gives a list with the `manifest.json` of each project:
 Give `sha256` in each chunk. Then a file never mixes two copies, and there is nothing to compare between
 chunks. Compute the sha256 of the whole file at the end, as with a package.
 
-## 5. Why it is so
+## 5. `test-sdk` and `test-sdk-status`
+
+`test-sdk` runs `yunetas test` in a source node: it builds the tests, and runs them. Its permission is
+`build-packages`.
+
+```bash
+test-sdk jobs=4
+test-sdk-status lines=40
+test-sdk-status test=timeranger2/test_compress lines=200
+```
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `jobs` | integer | 0 | Jobs of make and of ctest, never more than `build_jobs` of the `agent22`. 0: `build_jobs`, and when that is 0 too, half of the cores |
+| `serial` | boolean | 0 | 1: one test after another. `jobs` stays for make |
+
+It answers at once `{"job_id", "pid", "state": "running", "jobs", "serial"}`, or it refuses with `bad-parameter`,
+`busy` (`data.job`) or `launch-failed`. While it runs, `build-package`, `build-projects` and `check-projects` are
+refused with `busy`. `upgrade-agent` is refused too, but only until the tests start.
+
+**The job tests the SDK that the node has, and installs no other one.** `yunetas test` installs the SDK of the tree before
+the tests, the agents on disk too. So the job compares first: the tree must have no changes, and its commit must be the one of
+the two agents on disk (`sdk_commit` of their `--print-role`). If not, the job fails with `dirty-tree` or `other-sdk`, and
+nothing changes. That is the case of a tree where a person did a `git pull` after the last `build-package`.
+
+`test-sdk-status` gives:
+
+| Field | Values |
+|---|---|
+| `state` | `idle`, `running`, `done`, `failed`. **`done` with `failed` over 0 is a job that ended, with tests that failed** |
+| `reason` | Empty, or why the JOB failed: `dirty-tree`, `other-sdk`, `build-failed`, `no-tests`, `stopped`, `job-lost`, `job-error` |
+| `detail` | The text of it, for a person |
+| `job_id`, `pid`, `started_at`, `ended_at`, `jobs`, `serial` | As in the other jobs |
+| `sdk_version`, `sdk_commit` | The SDK under test |
+| `step` | Empty, `check`, `build`, `test` |
+| `build` | Empty (not yet), `done`, `failed` |
+| `total`, `passed`, `failed`, `skipped` | Counts of tests. They grow while the tests run. `total` is 0 until the first one ends |
+| `failed_tests` | A list of `{"name": "timeranger2/test_compress", "result": "failed", "seconds": 1.25}`. `result` is `failed`, `timeout` or `not-run` |
+| `log` | The last `lines` lines of the log of the job. With `test`, the last lines of the output of that test |
+
+`test` is a name of `failed_tests`. Another name is refused with `unknown-test`.
+
+What it does to a node that works:
+
+- The job runs with a niceness of 10 and an `oom_score_adj` of 1000, as `build-package`. The yunos go first, and when the memory
+  ends the kernel ends the tests.
+- The tests listen on fixed ports, nearly all of `127.0.0.1`. Two benchmarks listen for some seconds on every address (2222 and
+  2223). `python3 scripts/check_test_ports.py --list` gives the ports. If a yuno of the node listens on one of them, a test fails,
+  and a test can connect to that yuno. On 2026-12-28 no yuno of the source nodes had one of them. Look at it again when a realm
+  gets new ports: `ss -ltn`.
+- The tests of the agent run in network, mount and process namespaces of their own.
+- The tests write in the home of the user of the agents and in `/tmp`, not in the stores of the yunos. They need some GB of disk.
+- A test with a time limit can fail in a machine with a high load. Run it again alone before you look for a defect.
+
+## 6. Why it is so
 
 - **A copy for each project, and `project` in the commands.** The SDK and all the projects install in one directory,
   `outputs/yunos`. Two projects with a role in common overwrite each other there (`yunetas build` warns of it), and
@@ -194,10 +250,12 @@ chunks. Compute the sha256 of the whole file at the end, as with a package.
   before: `build-packages` brings and builds the last commit of a project, and `read-built-packages` reads its
   yunos, that can be of a closed project. The CHANGELOG must say it.
 
-## 6. Tests
+## 7. Tests
 
 - The job, against a false `yunetas` and two repositories in a temporary directory: a pull that brings commits, one that is
   refused, a build that fails with a last copy that stays, two projects with a role in common, a project with no
   `yunos/build`, and a job that dies.
 - The commands: each cause of refusal, `busy` in both directions, a copy that changes between two chunks, a role with
   `/` or `..`, and a link in the copy.
+- `test-sdk`, against a false `yunetas` that writes what ctest writes: all pass, one fails (its output), one ends by time, a
+  build that fails, a tree with changes, and a tree at another commit than the agents.

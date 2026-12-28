@@ -443,9 +443,11 @@ write_enabled_file() {
 #
 #   ${WRITTEN_BY} of the yuneta-agent package, one time. From
 #   now on this file is of the node: the package does not write it again.
-#   Put here what is of this node. For example, the addresses of your own
-#   users (the ignoreip of a jail replaces the one of [DEFAULT], so the
-#   loopback goes too):
+#   Put here what is of this node: above all, the addresses of your own users,
+#   when they are known. A page or an email of a third party can make the
+#   browser of a user ask this node for three .php, and the jail bans that
+#   user. The ignoreip of a jail replaces the one of [DEFAULT], so the
+#   loopback goes too:
 #
 #       ignoreip = 127.0.0.1/8 ::1 198.51.100.0/24
 #
@@ -505,6 +507,9 @@ enable_jails() {
     rc=0
     put_file "$tmp" "$ENABLED_FILE" || rc=1
     rm -f "$tmp"
+    if [ "$rc" -eq 0 ]; then
+        say "a page of a third party can make the browser of a user ask for a .php, and the jail bans that user: put the addresses of your users in ignoreip, in that file"
+    fi
     return "$rc"
 }
 
