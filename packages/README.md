@@ -226,6 +226,23 @@ packages/tests/test-install-package.sh
 packages/tests/test-install-sh.sh
 ```
 
+The web server has a test of what the packages say about it. The two scripts
+that make the packages read the libraries of nginx from its binary, and write
+them as dependencies of the package (after 7.44.0). The test runs that part
+with stubs for `objdump`, `ldd` and `dpkg-query`. It also examines the wait of
+the unit, and what the install says when nginx cannot run:
+
+```bash
+packages/tests/test-package-webserver.sh
+```
+
+To see the dependencies of a package that is made:
+
+```bash
+dpkg-deb -f packages/deb/dist/yuneta-agent-<version>-<release>-amd64.deb Depends
+rpm -qp --requires packages/rpm/dist/yuneta-agent-<version>-<release>.el9.x86_64.rpm | grep '^lib'
+```
+
 The user `yuneta` and its groups, in the `postinst` and in the `%post`, have
 their own test, with stubs for the commands that change users:
 

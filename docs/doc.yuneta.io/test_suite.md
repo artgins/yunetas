@@ -1063,6 +1063,7 @@ packages/tests/test-node-certs.sh
 packages/tests/test-yuneta-fail2ban.sh
 packages/tests/test-yuneta-webserver.sh
 packages/tests/test-package-groups.sh
+packages/tests/test-package-webserver.sh
 packages/tests/test-install-sh.sh
 ```
 
@@ -1076,6 +1077,7 @@ packages/tests/test-install-sh.sh
 | **`packages/tests/test-node-certs.sh`** | The root program of the certificate commands of the agent (`node-certs`), run as a normal user in a fake root, with stubs for `certbot`, `setpriv`, `setsid`, `chown`, `systemctl` and `systemd-run`. An issue adds the name to `certs.list` as the owner, unless the whole name is there: `www.example.com`, `my-app.example.com` and a comment do not count (up to 7.34.57 they did). A last line with no end is not joined to the new name, and an empty list stays empty. A dry run and a failed issue change nothing. A delete takes out only that name, keeps the other names of its line, the other lines and the comments, and leaves a comment when no name is left, because an empty list copies every certificate. `start` refuses a bad name and a request that is a link. |
 | **`packages/tests/test-yuneta-webserver.sh`** | The program that decides the user of nginx (`yuneta-webserver`), run as a normal user in a fake root, with stubs for `nginx`, `setpriv`, `stat` and `chown`. When nginx passes its test as the owner, `run` gives to the owner the five directories of temporary files with their content, before nginx starts. It gives no link, no file with two names, and nothing of the rest of the prefix. `test` touches none of them. When the test fails, `run` starts nginx as root and removes only the empty levels. If the machine has a nginx, one check starts it in the fake root with a `client_body_temp` that it cannot enter: a body of 1 MB gets 200 (500 up to 7.34.57). |
 | **`packages/tests/test-package-groups.sh`** | The user `yuneta` and its groups in the `postinst` of the `.deb` and in the `%post` of the `.rpm`, with stubs for `id`, `getent`, `adduser`, `useradd`, `usermod`, `groupadd` and `gpasswd`. A new user gets the groups of the default list that exist. A user that was there gets no group (up to 7.34.57 it got them at each upgrade), unless `YUNETA_GROUPS` gives a list. The `.rpm` takes `yuneta` out of the group `root`, unless the list names `root`. |
+| **`packages/tests/test-package-webserver.sh`** | The web server in the scripts that make the packages. Each library that nginx links is a dependency of the package, read from the binary with stubs for `objdump`, `ldd` and `dpkg-query`: a package one time only, `libssl3t64` with `libssl3` as its alternative, and a library of no package refused. `nginx -v` in the `postinst` and in the `%post`, with stubs for `setpriv` and `logger`: a nginx that cannot run is said with its cause, and the install continues. The wait of the unit before each new start grows in the `.deb`, and not in the `.rpm`. No unit has a limit of starts. |
 
 **Source:** `packages/tests/`
 

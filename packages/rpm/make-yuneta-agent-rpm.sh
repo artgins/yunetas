@@ -1290,6 +1290,9 @@ KillSignal=SIGQUIT
 KillMode=mixed
 TimeoutStopSec=30
 
+#   Every 2 s, with no limit. The .deb makes the wait grow to 1 minute
+#   (RestartSteps, RestartMaxDelaySec): they are of systemd 254, and EL9 has
+#   252, which only warns that it does not know them.
 Restart=on-failure
 RestartSec=2
 
@@ -1912,6 +1915,35 @@ find "${STAGE}" \( -type f -o -type d \) -perm /022 -exec chmod go-w {} +
 #-----------------------------------------------------#
 mkdir -p "${RPMTOP}/BUILD" "${RPMTOP}/RPMS" "${RPMTOP}/SOURCES" "${RPMTOP}/SPECS" "${RPMTOP}/SRPMS"
 
+#
+# The libraries of the web server: nginx is the one binary of the package that
+# links the libraries of the system (OpenSSL, PCRE2, zlib, libcrypt), and
+# "AutoReqProv: no" finds none. They are read from the binary that goes in the
+# package, with the name that rpm gives to a library. Up to 7.44.0 the package
+# did not name them.
+#
+webserver_requires() {  # binary
+    local bin="$1" needed lib
+    if ! needed="$(objdump -p "$bin" | awk '$1 == "NEEDED" { print $2 }')" || [ -z "$needed" ]; then
+        echo "[-] Cannot read the libraries of $bin" >&2
+        return 1
+    fi
+    for lib in $needed; do
+        if [ "$lib" != "libc.so.6" ]; then
+            echo "Requires:       ${lib}()(64bit)"
+        fi
+    done
+}
+
+WEBSERVER_REQUIRES=""
+if [ -x "${STAGE}/yuneta/bin/nginx/sbin/nginx" ]; then
+    if ! WEBSERVER_REQUIRES="$(webserver_requires "${STAGE}/yuneta/bin/nginx/sbin/nginx")"; then
+        exit 2
+    fi
+    echo "[i] Libraries of the web server:"
+    echo "${WEBSERVER_REQUIRES}"
+fi
+
 # Build the %files list from the stage (everything under /yuneta + /var/crash),
 # with /etc config files tagged %config(noreplace) individually below.
 cat > "${SPEC}" <<SPEC_EOF
@@ -1934,6 +1966,8 @@ AutoReqProv:    no
 
 Requires:       shadow-utils, rsync, rsyslog, chkconfig, initscripts, sudo, gdb
 Requires:       logrotate
+# The libraries of nginx (webserver_requires)
+${WEBSERVER_REQUIRES}
 # setpriv is in util-linux; logger, setsid and flock in util-linux-core,
 # which util-linux requires (the scripts of the package drop to yuneta with
 # setpriv and setsid, and copy-certs.sh logs with logger and locks with
@@ -2630,6 +2664,18 @@ elif command -v systemctl >/dev/null 2>&1; then
     if ! systemctl is-active --quiet yuneta-webserver.service; then
         warn "yuneta-webserver.service did NOT start - the node is not serving web. Diagnose: systemctl status yuneta-webserver.service ; journalctl -xeu yuneta-webserver.service ; ls -Z /usr/libexec/yuneta/yuneta-webserver (203/EXEC means SELinux refused the label, see above)"
     fi
+fi
+
+# --- can the web server run on this node? ---
+#
+# Its unit does not say it here: Type=exec is "active" as soon as its script
+# runs, so a nginx that cannot load its libraries passed the question above,
+# and the install ended without a word (Ubuntu 26.10 with the .deb, up to
+# 7.44.0). Run as yuneta: root runs no file of /yuneta that yuneta can write.
+if [ -x /yuneta/bin/nginx/sbin/nginx ] && ! _web_out="$(setpriv --reuid=yuneta --regid=yuneta \
+        --init-groups --reset-env -- /yuneta/bin/nginx/sbin/nginx -v 2>&1)"; then
+    warn "the web server cannot run on this node, which serves NO web: ${_web_out}"
+    warn "the agents do not need it. See https://doc.yuneta.io/installation#package-web-server"
 fi
 
 # Start the service (install and upgrade) — HONESTLY.

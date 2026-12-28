@@ -50,8 +50,8 @@ flight on an older kernel. Below 5.6 a yuno cannot run at all.
 | Distribution | Kernel | Yuneta |
 |---|---|---|
 | Debian 13 (trixie) | 6.12 | ✅ (staging and production nodes) |
-| Debian 12 (bookworm) | 6.1 | ✅ (production nodes) |
-| Ubuntu 24.04 and later | 6.8+ | ✅ by its kernel (the development machine runs Ubuntu 26.04, kernel 7.0). No package install is tested there |
+| Debian 12 (bookworm) | 6.1 | ✅ (production nodes). The [web server of the package](#package-web-server) does not start there |
+| Ubuntu 24.04 and later | 6.8+ | ✅ by its kernel (the development machine runs Ubuntu 26.04, kernel 7.0). No package install is tested there. The [web server of the package](#package-web-server) does not start on 24.04, and on 26.10 it needs `libssl3t64` |
 | RHEL / Rocky / Alma 9 | 5.14 | ✅ — Red Hat backports io_uring into its 5.14: on Rocky 9.7 (`5.14.0-611`) every operation above is there, `CANCEL_ALL \| ANY` and `SENDMSG_ZC` included. It is **disabled by default**: [enable it](#io_uring-required) |
 | RHEL / Rocky / Alma **8** | 4.18 | ❌ **no io_uring at all**: Yuneta does not run |
 | Any other kernel below 5.19 | | ❌ not supported |
@@ -195,6 +195,58 @@ The package needs no other package, so you can install it on a machine
 without Yuneta. It does not go on a node with a `yuneta-agent` older than
 7.37.2, because that package has the same files. Upgrade `yuneta-agent`
 first. [Benchmarks](benchmarks.md) describes each program.
+
+(package-web-server)=
+### The web server of the package
+
+The package brings a web server, nginx, in `/yuneta/bin/nginx`. The other
+binaries of the package contain all their libraries. nginx does not: it uses
+the OpenSSL, the PCRE2 and the zlib of the distro, and thus gets their security
+updates. So the `.deb` of a release does not start its web server on all
+distros:
+
+| Distro | OpenSSL of the distro | The web server of the `.deb` |
+|---|---|---|
+| Debian 13 | 3.5 | Starts |
+| Ubuntu 26.04 | 3.5 | Starts |
+| Ubuntu 26.10 | 4.0, and 3.5 in the package `libssl3t64` | Starts when `libssl3t64` is installed |
+| Debian 12 | 3.0 | Does not start |
+| Ubuntu 24.04 | 3.0 | Does not start |
+
+The agents and the tools run on all of them.
+
+The packages after 7.44.0 name the libraries of nginx as dependencies, so the
+install on Ubuntu 26.10 brings `libssl3t64`. If the package of the node is
+7.44.0 or older, install it by hand:
+
+```bash
+/yuneta/bin/nginx/sbin/nginx -v             # the version of nginx, or the library that it does not find
+sudo apt install libssl3t64
+sudo systemctl restart yuneta-webserver
+```
+
+The `.deb` is built on Debian 13, and its nginx uses a function of OpenSSL 3.2
+(`SSL_CTX_compress_certs`). No package of Debian 12 or of Ubuntu
+24.04 has it. To serve web on such a node,
+[build from source](#package-to-source): the build makes an nginx for the
+libraries of the node.
+
+When the web server cannot run, the install of a package after 7.44.0 says it,
+with the cause:
+
+```text
+[postinst] WARNING: the web server cannot run on this node, which serves NO web: /yuneta/bin/nginx/sbin/nginx: error while loading shared libraries: libssl.so.3: cannot open shared object file: No such file or directory
+```
+
+systemd starts a web server that fails again, with no limit of starts. In the
+`.deb` the wait before each start grows from 2 seconds to 1 minute, in ten
+starts (after 7.44.0, with systemd 254 or later). In the `.rpm`, and in older
+packages, it is always 2 seconds. After you repair the cause, restart the
+service. Then you do not wait for the next start, and the wait is 2 seconds
+again.
+
+The nginx of the 7.44.0 `.deb` was tested in a container of each distro of the
+table on 2026-12-28.
 
 ### Files in the system directories
 
@@ -476,7 +528,8 @@ A container of the target distro builds each package: **`debian:13`** for the
 `.deb` (glibc 2.41) and **`rockylinux:9`** for the `.rpm` (glibc 2.34). This
 build base decides if a node can *compile* against the SDK of the package. See
 the glibc warning below. It has no effect on the binaries of the package, which
-run on any node.
+run on any node. The one exception is
+[the web server](#package-web-server).
 
 The script does all the work in one run. There is no second step:
 
@@ -549,7 +602,8 @@ and with no difference of layout. The full inventory is in
 > glibc, the binary corrupts its heap at run time. You get a SIGABRT in
 > `_int_malloc` some seconds after the start, with no framework error before it
 > and a stack that shows unrelated code. The **binaries of the package continue
-> to work**, because they are self-contained. Only the *build* fails. Before
+> to work**, because they are self-contained (nginx is not, see
+> [The web server of the package](#package-web-server)). Only the *build* fails. Before
 > you build on a node, do this test:
 >
 > ```bash

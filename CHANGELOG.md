@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The package installs the libraries of its web server.** nginx uses the OpenSSL, the PCRE2 and the zlib of the distro, and neither the
+  `.deb` nor the `.rpm` named them. Ubuntu 26.10 has OpenSSL 4 and does not install `libssl.so.3`, so there the web server never started.
+  The `.deb` now depends on `libssl3t64` (or `libssl3`), `libpcre2-8-0`, `zlib1g` and `libcrypt1`, and the `.rpm` on the same libraries. The
+  script that makes the package reads them from the binary. On a node with 7.44.0: `sudo apt install libssl3t64` and `sudo systemctl
+  restart yuneta-webserver`.
+- **The install says that the web server cannot run, and why.** Before, an install on Ubuntu 26.10 ended without a word. On Debian 12 and
+  Ubuntu 24.04 the web server of the `.deb` does not start, because their OpenSSL is 3.0 and it needs 3.2. The agents run there. The table of
+  the distros is in [The web server of the package](https://doc.yuneta.io/installation#package-web-server).
+- The test `packages/tests/test-yuneta-agent-cert.sh` knows the three programs of fail2ban that 7.43.0 added. It failed since then.
+
+### Changed
+
+- **A web server that cannot start does not try every 2 seconds for ever.** In the `.deb`, the wait before each new start grows from 2 seconds
+  to 1 minute, in ten starts, and there is no limit of starts. It needs systemd 254 or later, so the `.rpm` (EL9) does not change. After you
+  repair the cause, `sudo systemctl restart yuneta-webserver` does not wait.
+
 ## v7.44.0 (2026-12-28)
 
 `check-yunos` says why a yuno does not run: how it ended, and its last errors. The watcher of each yuno writes it, so the yunos must be

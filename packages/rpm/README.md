@@ -104,6 +104,8 @@ and the install and remove logic are different:
 | dev-deps helper    | `install-yuneta-dev-deps.sh` (apt)    | same name, `dnf` + EPEL + CRB                 |
 | PAM limits         | `common-session*`                     | `system-auth` / `password-auth` (default-on) |
 | Log rotation       | `Depends: logrotate`                  | `Requires: logrotate` (base repo, no EPEL)   |
+| Libraries of nginx | `Depends`, one package for each library | `Requires`, the name of each library: `libssl.so.3()(64bit)` (after 7.44.0) |
+| Wait before the web server starts again | Grows from 2 s to 1 minute (after 7.44.0) | Always 2 s: the systemd of EL9 (252) does not know the keys |
 | Intrusion banning  | `Recommends: fail2ban`, banaction nftables/iptables | `Recommends: fail2ban` (EPEL), banaction firewalld |
 | Open a package of a release (a deploy center) | `Recommends: rpm2cpio, cpio` (`dpkg-deb` is in `dpkg`) | `Recommends: cpio` (`rpm2cpio` is in `rpm`). `dpkg-deb` (EPEL `dpkg`) is not recommended |
 

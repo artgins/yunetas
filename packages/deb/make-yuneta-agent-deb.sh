@@ -572,8 +572,18 @@ KillSignal=SIGQUIT
 KillMode=mixed
 TimeoutStopSec=30
 
+#   The wait before each new start grows from 2 s to 1 minute in ten starts,
+#   with no limit of starts: a web server that cannot start (a library that
+#   is not there, a port that another process holds) tried every 2 s for
+#   ever, up to 7.44.0. systemd counts the starts since the last one that
+#   somebody asked (start, restart, reset-failed): a long good run does not
+#   set the count to zero, so there are ten steps, and not a few. The two
+#   keys of the wait are of systemd 254; an older one (Debian 12) ignores
+#   them with a warning, and waits 2 s.
 Restart=on-failure
 RestartSec=2
+RestartSteps=10
+RestartMaxDelaySec=60
 
 #   OOMPolicy=continue: the OOM killer kills ONE process with SIGKILL. When
 #   it is a worker, the master starts a new one; when it is the master,
@@ -1452,6 +1462,66 @@ install -m 0755 "${WORKDIR}/etc/init.d/yuneta_agent" "${WORKDIR}/yuneta/agent/se
 # so a node can have the one that its action does not run, or none, and then
 # fail2ban counts every ban and applies none. An upgrade brings them too: apt
 # installs a Recommends that is new in the package.
+#
+# The libraries of the web server: nginx is the one binary of the package that
+# links the libraries of the system (OpenSSL, PCRE2, zlib, libcrypt). They are
+# read from the binary that goes in the package, because a package made on
+# another distro links other ones (libssl4 on Ubuntu 26.10). Up to 7.44.0 the
+# package did not name them, and on a node without libssl.so.3 the web server
+# never started.
+#
+# With no version: on a distro whose OpenSSL is too old for this nginx
+# (Debian 12, Ubuntu 24.04) the agents still install and run, and the postinst
+# says that the web server does not. A name that ends in t64 has the old name
+# as its alternative: libssl3t64 of Debian 13 is libssl3 in Debian 12.
+#
+webserver_depends() {   # binary
+    local bin="$1" needed libs lib path package depends=""
+    if ! needed="$(objdump -p "$bin" | awk '$1 == "NEEDED" { print $2 }')" || [ -z "$needed" ]; then
+        echo "[-] Cannot read the libraries of $bin" >&2
+        return 1
+    fi
+    if ! libs="$(ldd "$bin")"; then
+        echo "[-] ldd cannot read $bin" >&2
+        return 1
+    fi
+    for lib in $needed; do
+        if [ "$lib" = "libc.so.6" ]; then
+            continue
+        fi
+        path="$(awk -v lib="$lib" '$1 == lib && $3 ~ /^\// { print $3 }' <<< "$libs")"
+        if [ -z "$path" ]; then
+            echo "[-] $bin needs $lib, and this machine does not have it" >&2
+            return 1
+        fi
+        # dpkg knows the path that the package ships: /lib or /usr/lib
+        package="$( { dpkg-query -S "$path" || dpkg-query -S "/usr${path}" || dpkg-query -S "${path#/usr}"; } 2>/dev/null \
+            | awk -F: '!/^diversion / { print $1; exit }')" || true
+        if [ -z "$package" ]; then
+            echo "[-] $bin needs $path, a file of no package of this machine: the .deb cannot say what it needs" >&2
+            return 1
+        fi
+        case ", ${depends}, " in
+            *", ${package}, "*|*", ${package} | "*)
+                continue
+                ;;
+        esac
+        if [ "$package" != "${package%t64}" ]; then
+            package="${package} | ${package%t64}"
+        fi
+        depends="${depends}, ${package}"
+    done
+    printf '%s' "$depends"
+}
+
+WEBSERVER_DEPENDS=""
+if [ -x "${WORKDIR}/yuneta/bin/nginx/sbin/nginx" ]; then
+    if ! WEBSERVER_DEPENDS="$(webserver_depends "${WORKDIR}/yuneta/bin/nginx/sbin/nginx")"; then
+        exit 2
+    fi
+    echo "[i] Dependencies of the web server: ${WEBSERVER_DEPENDS#, }"
+fi
+
 cat > "${WORKDIR}/DEBIAN/control" <<EOF
 Package: ${PROJECT}
 Version: ${VERSION}-${RELEASE}
@@ -1460,7 +1530,7 @@ Priority: optional
 Architecture: ${ARCHITECTURE}
 Homepage: https://yuneta.io
 Maintainer: ArtGins S.L. <support@artgins.com>
-Depends: adduser, lsb-base, rsync, locales, rsyslog, init-system-helpers, gdb, logrotate
+Depends: adduser, lsb-base, rsync, locales, rsyslog, init-system-helpers, gdb, logrotate${WEBSERVER_DEPENDS}
 Recommends: curl, vim, sudo, tree, pipx, fail2ban, nftables, iptables, net-tools, locate, qrencode, librsvg2-bin, python3, rpm2cpio, cpio
 Suggests: git, mercurial, make, cmake, ninja-build, gcc, clang, g++, python3-dev, python3-pip, python3-setuptools, python3-tk, python3-wheel, python3-venv, python3-websockets, libjansson-dev, libpcre2-dev, liburing-dev, libcurl4-openssl-dev, zlib1g-dev, libssl-dev, perl, dos2unix, postgresql-server-dev-all, libpq-dev, kconfig-frontends, telnet, patch, gettext, snapd, gh
 Description: Yuneta's Agent
@@ -2618,6 +2688,19 @@ if command -v systemctl >/dev/null 2>&1; then
     fi
 else
     sysctl -p /etc/sysctl.d/99-yuneta-core.conf >/dev/null 2>&1 || true
+fi
+
+# --- can the web server run on this node? ---
+#
+# Its unit does not say it here: Type=exec is "active" as soon as its script
+# runs, so a nginx that cannot load its libraries passed the question above,
+# and the install ended without a word (Ubuntu 26.10, up to 7.44.0). Run as
+# yuneta: root runs no file of /yuneta that yuneta can write.
+if [ -x /yuneta/bin/nginx/sbin/nginx ] && ! _web_out="$(setpriv --reuid=yuneta --regid=yuneta \
+        --init-groups --reset-env -- /yuneta/bin/nginx/sbin/nginx -v 2>&1)"; then
+    warn "the web server cannot run on this node, which serves NO web: ${_web_out}"
+    warn "the agents do not need it. See https://doc.yuneta.io/installation#package-web-server"
+    logger -t yuneta_agent_deb "WARNING: the web server cannot run on this node: ${_web_out}" || true
 fi
 
 if [ "$(cat /proc/sys/kernel/core_pattern 2>/dev/null)" != "/var/crash/core.%e" ]; then

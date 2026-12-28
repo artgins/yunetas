@@ -236,6 +236,25 @@ The `postinst` script runs automatically after file extraction. It does these ac
   starts the unit. The reason is that the unit cannot take `:80` and `:443`
   while the old master holds them. That is a short interruption of the web
   server of the node, at upgrade time only.
+- When the server fails, systemd starts it again, with no limit of starts. The
+  wait before each start grows from 2 seconds to 1 minute, in ten starts
+  (`RestartSteps` and `RestartMaxDelaySec`, after 7.44.0). systemd counts the
+  starts since the last `systemctl start`, `restart` or `reset-failed`, and a
+  long good run does not set the count to zero. The systemd of Debian 12 (252)
+  does not know the two keys. It ignores them with a warning, and waits 2
+  seconds.
+- `postinst` runs `nginx -v` as `yuneta`. If nginx cannot run, for example
+  because a library is not there, `postinst` prints a `WARNING` with the cause
+  and the install continues (after 7.44.0). The state of the unit does not say
+  it: the unit is active as soon as its script starts.
+
+The libraries of nginx are dependencies of the package. The builder reads them
+from the nginx that it packs, with `objdump`, `ldd` and `dpkg-query`, because a
+package made on another distro links other ones. If a library belongs to no
+package of the build machine, the builder stops. The dependencies have no
+version, so the agents install also on a distro with an old OpenSSL, where the
+web server does not start. The table of the distros is in
+[The web server of the package](https://doc.yuneta.io/installation#package-web-server).
 
 #### 2.9. PAM Limits
 - Adds `session required pam_limits.so` to `/etc/pam.d/common-session` and `/etc/pam.d/common-session-noninteractive` (if not already present)
@@ -789,7 +808,7 @@ sudo systemctl restart yuneta_agent22     # agent22 alone
 
 | Type | Packages |
 |------|----------|
-| Depends | `adduser`, `lsb-base`, `rsync`, `locales`, `rsyslog`, `init-system-helpers`, `gdb`, `logrotate` |
+| Depends | `adduser`, `lsb-base`, `rsync`, `locales`, `rsyslog`, `init-system-helpers`, `gdb`, `logrotate`, and the libraries of nginx: `libcrypt1`, `libpcre2-8-0`, `libssl3t64` or `libssl3`, `zlib1g` (after 7.44.0) |
 | Recommends | `curl`, `vim`, `sudo`, `tree`, `pipx`, `fail2ban`, `net-tools`, `locate`, `qrencode` (for `yuneta-node-label --svg`), `librsvg2-bin` and `python3` (for `yuneta-node-label --print`), `rpm2cpio` and `cpio` (for a deploy center, which takes the `yuneta_agent` out of each `.rpm` of a release) |
 | Suggests | Full development toolchain (`git`, `cmake`, `gcc`, `clang`, `python3-dev`, crypto/compression libs, and others) |
 

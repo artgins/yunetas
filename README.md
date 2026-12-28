@@ -83,6 +83,10 @@ latest, give its tag: `… | sudo sh -s -- 7.8.6`.
 > 2.43), Debian 12 (2.36). To develop there, build on a matching node and push
 > the binaries with `yunetas sync-binaries`. Or build the framework from source
 > (below) on that machine.
+>
+> The web server of the package (nginx) uses the OpenSSL of the distribution. The
+> one of the `.deb` does not start on Debian 12 or on Ubuntu 24.04. See
+> [The web server of the package](https://doc.yuneta.io/installation#package-web-server).
 
 [Installation](https://doc.yuneta.io/installation/) tells what the script does
 step by step, and gives the full list of verified distributions.
