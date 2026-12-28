@@ -2,7 +2,7 @@
 # `yunetas sync-binaries`
 
 Operator tool of the [`yunetas` CLI](../yunetas-cli.md) (module
-`yunetas.agent_tools.sync_binaries`, [source](https://github.com/artgins/tui_yunetas.py/blob/1.8.0/yunetas/agent_tools/sync_binaries.py)) that
+`yunetas.agent_tools.sync_binaries`, [source](https://github.com/artgins/tui_yunetas.py/blob/1.8.1/yunetas/agent_tools/sync_binaries.py)) that
 reconciles the freshly built yuno binaries with what the local `yuneta_agent` already has installed,
 and — after confirmation — pushes the differences via `install-binary` /
 `update-binary`.
@@ -120,4 +120,4 @@ no local build stops the command with an error and exit 2 (since CLI 0.23.3).
 - [Deploying yunos step by step](../deploying-yunos.md) — the scenario-driven
   deploy guide (this script is its push engine for binaries).
 - [Tools](../tools.md) — overview of `tools/` (build infrastructure + agent scripts).
-- [`tools/README.md`](https://github.com/artgins/yunetas/blob/7.43.1/tools/README.md).
+- [`tools/README.md`](https://github.com/artgins/yunetas/blob/7.44.0/tools/README.md).

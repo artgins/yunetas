@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.44.0 (2026-12-28)
+
+`check-yunos` says why a yuno does not run: how it ended, and its last errors. The watcher of each yuno writes it, so the yunos must be
+built with this SDK and launched again. The verdicts and the rest of the answers do not change.
+
 ### Added
 
 - **`check-yunos` says why a yuno does not run.** The row of each yuno has `end` (`exited`, `killed`, `stopped` or `not launched`), its
