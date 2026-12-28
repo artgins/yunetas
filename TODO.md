@@ -26,6 +26,12 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
+- **`webstats` counts a ban that fail2ban did not apply.** It reads the `Ban` lines of `fail2ban.log`, and fail2ban
+  writes one also when the action fails: *"Failed to execute ban jail 'sshd' action 'nftables'"*, an ERROR of the same
+  log, `accumulate_fail2ban_line()` drops it. On two nodes with no `nft` (2026-12-28), 964 of 964 bans of `sshd` failed, and the report said
+  nothing of it: it warned only because the jail of the web was off. With that jail on, the report shows
+  those clients as banned. Read those lines too, and say in "Needs attention" how many bans failed and in which jail.
+
 - **A build from source leaves directories of `/yuneta` that the group cannot
   write.** The rule of `/yuneta` is `g+ws` in each directory that the group can
   enter, as the `postinst` of the `.deb` sets it. Nothing is writable by others.
@@ -1014,6 +1020,13 @@ out of this file with the release that has it.
       authority can also ask for a maximum. (2) A snap marks records, and one of them can be in an old
       file: a topic of history must be out of the snaps, or its marked files stay. (3) How many periods `users_accesses` keeps by default, or
       none: today it keeps everything.
+
+- **The script that sets up fail2ban belongs in the package** (user, 2026-12-28). `deploy-fail2ban.sh` (495 lines, and its test) has
+  five equal copies, one in each operations repository, and a node that nobody passes it to has the jails of the web off and can have no
+  `nft`: two nodes were so for a week. The part that runs in the node goes to `tools/fail2ban/`, next to the two scripts
+  that it calls. Root runs it by hand: it installs the command of the ban action, tests the configuration, enables
+  the jails of the web, and shows them. It needs a `--check` that changes nothing. The package does not run it: the system policy of a node
+  belongs to who runs the node. The copies become a few lines that send the files of the node and call it.
 
 ### gui_agent
 
