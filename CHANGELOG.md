@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.43.1 (2026-12-28)
+
+A deploy center can stop the two long jobs of a source node. It is a small release: only `agent22` changes. If you do not start
+`build-projects` or `test-sdk` in a node, the update brings nothing new to it.
+
 ### Added
 
 - **`agent22` stops a job of a source node**, with `build-projects-stop` and `test-sdk-stop`. The answer comes at once, and the job ends
