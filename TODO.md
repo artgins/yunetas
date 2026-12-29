@@ -1149,6 +1149,13 @@ kernel was not touched.
   it keeps the key of the row that had the focus, and at each
   `renderComplete`, only if the focus is in `<body>`, gives it back to the row
   with that key. Here the key can be the `index` of Tabulator.
+- **The title of a window does not fit on a phone** (deploy center, 2026-12-29).
+  `.yui-window-title` of `C_YUI_WINDOW` is one line that scrolls sideways, also
+  when the window is a sheet that fills the screen (`is-mobile-sheet`). With a
+  long `title_prefix` (`realm → node`) the end of the name is off the screen.
+  The deploy center (GUI 0.64.1) puts it in several lines there: the prefix
+  above, and the kind below it, smaller. With a short prefix the header keeps
+  its height of 47 px. Do the same here, for every application.
 - **A plural noun cannot change language in place.** `refresh_language()`
   re-translates by key and cannot pass a count, so the count nouns
   (`t(key, {count})`) carry no key and their views re-render on
