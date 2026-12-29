@@ -130,6 +130,20 @@ async def can_execute(ws, names):
     return r.get("data") or {}
 
 
+async def can_send(ws, inner_commands, params):
+    """What can-execute says of command-yuno with those inner commands"""
+    r = await ask(ws, ("can-execute commands=command-yuno inner_commands=%s %s" % (inner_commands, params)).rstrip())
+    rows = (r.get("data") or {}).get("commands") or [{}]
+    return [x["can_execute"] for x in rows[0].get("inner_commands") or []]
+
+
+async def can_reset(ws, params):
+    """What can-execute says of stats-yuno stats=__reset__"""
+    r = await ask(ws, ("can-execute commands=stats-yuno stats=__reset__ " + params).rstrip())
+    rows = (r.get("data") or {}).get("commands") or [{}]
+    return rows[0].get("can_reset_stats")
+
+
 async def wait_running(ws, running):
     for i in range(300):    # up to 30 s
         r = await ask(ws, "list-yunos yuno_role=logcenter")
@@ -329,24 +343,33 @@ async def main():
 
     #   5. guarded (command-yuno, with a deny by service) and scoped (a
     #      grant by service), with a yuno that runs: a service has several
-    #      names in the yuno, the role names one
+    #      names in the yuno, the role names one. can-execute (7.44.5+)
+    #      says it before, for the inner command and that name
     check("a yuno runs and answers root", await run_a_yuno(root))
     ws = sessions["guarded"]
     to_yuno = "command-yuno yuno_role=logcenter command=help"
+    said = await can_send(ws, "help", "yuno_role=logcenter service=other")
     r = await ask(ws, to_yuno + " service=other")
     check("guarded: a service that is not denied: the yuno answers: %s" % r.get("comment"),
         runs(r) and "Service not found" in (r.get("comment") or ""))
+    check("guarded: can-execute said so: %s" % said, said == [True])
     for name in ("service=logcenter", "service=LogCenter", "service=__yuno__", "service=__YUNO__",
                  "service=__root__", "service=__Root__", "service=x", "service=X",
                  "service=__default_service__", "", "service=Emailer"):
+        said = await can_send(ws, "help", "yuno_role=logcenter " + name)
         r = await ask(ws, (to_yuno + " " + name).rstrip())
         check("guarded: %s refused: %s" % (name or "no service", r.get("comment")), refused(r))
+        check("guarded: can-execute said so of %s: %s" % (name or "no service", said), said == [False])
     ws = sessions["scoped"]
+    said = await can_send(ws, "help", "yuno_role=logcenter service=logcenter")
     r = await ask(ws, to_yuno + " service=logcenter")
-    check("scoped: its service runs", r.get("result") == 0)
+    check("scoped: its service runs, and can-execute said so: %s" % said,
+        r.get("result") == 0 and said == [True])
     for name in ("service=__yuno__", "service=x", ""):
+        said = await can_send(ws, "help", "yuno_role=logcenter " + name)
         r = await ask(ws, (to_yuno + " " + name).rstrip())
         check("scoped: %s refused: %s" % (name or "no service", r.get("comment")), refused(r))
+        check("scoped: can-execute said so of %s: %s" % (name or "no service", said), said == [False])
 
     #   5b. the statistics of that yuno (7.44.4+): who reads them cannot set
     #       them to zero, that is a permission of its own (reset-yuno-stats)
@@ -357,16 +380,24 @@ async def main():
             r.get("result") == 0 and "Error" in (r.get("data") or {}))
     for name in ("", "service=logcenter", "service=LogCenter", "service=__yuno__", "service=x",
                  "service=__default_service__"):
+        said = await can_reset(sessions["reader"], "yuno_role=logcenter " + name)
         r = await ask_stats(sessions["reader"], (stats + " stats=__reset__ " + name).rstrip())
         check("reader: stats=__reset__ %s refused: %s" % (name or "(no service)", r.get("comment")),
             refused(r) and "reset-yuno-stats" in (r.get("comment") or ""))
+        check("reader: can-execute said so of %s: %s" % (name or "(no service)", said), said is False)
     for name in ("", "service=logcenter"):
+        said = await can_reset(sessions["counter"], "yuno_role=logcenter " + name)
         r = await ask_stats(sessions["counter"], (stats + " stats=__reset__ " + name).rstrip())
         check("counter: stats=__reset__ %s runs: %s" % (name or "(no service)", r.get("comment")),
             r.get("result") == 0 and "Error" in (r.get("data") or {}))
+        check("counter: can-execute said so of %s: %s" % (name or "(no service)", said), said is True)
     for name in ("service=LogCenter", "service=__yuno__", "service=x", "service=__default_service__"):
+        said = await can_reset(sessions["counter"], "yuno_role=logcenter " + name)
         r = await ask_stats(sessions["counter"], stats + " stats=__reset__ " + name)
         check("counter: stats=__reset__ %s refused: %s" % (name, r.get("comment")), refused(r))
+        check("counter: can-execute said so of %s: %s" % (name, said), said is False)
+    said = await can_reset(sessions["counter"], "id=nosuch")
+    check("counter: can-execute of a yuno that is not there, with no service: %s" % said, said is False)
     r = await ask_stats(root, stats + " stats=__reset__")
     check("root: stats=__reset__ runs: %s" % r.get("comment"), r.get("result") == 0)
 
@@ -374,6 +405,12 @@ async def main():
     #       of agent-read) shows it, agent-reset-log-counters sets it to
     #       zero, and each one does nothing else
     to_log = "command-yuno yuno_role=logcenter "
+    log_params = "yuno_role=logcenter service=logcenter"
+    said = await can_send(sessions["reader"], "display-summary,reset-counters,Display-summary", log_params)
+    check("reader: can-execute of three inner commands, the last is not a plain name: %s" % said,
+        said == [True, False, False])
+    said = await can_send(root, "display-summary,reset-counters", log_params)
+    check("root: can-execute of the two: %s" % said, said == [True, True])
     r = await ask(sessions["reader"], to_log + "service=logcenter command=display-summary")
     check("reader: display-summary runs: %s" % sorted(r.get("data") or {})[:3], r.get("result") == 0)
     for line in ("service=logcenter command=reset-counters", "service=logcenter command=tail",
@@ -393,6 +430,9 @@ async def main():
     r = await ask(ws, "kill-yuno yuno_role=logcenter")
     check("center: kill-yuno of the yuno that runs: %s" % r.get("comment"), r.get("result") == 0)
     check("center: the yuno stopped", await wait_running(ws, False))
+    said = [await can_send(sessions["guarded"], "help", "yuno_role=logcenter service=" + x) for x in ("other", "x")]
+    check("guarded: can-execute says the same of a yuno that does not run: %s" % said,
+        said == [[True], [False]])
     #   its channel is closed and its process can live some ms more: run-yuno
     #   launches no second one beside it. The sweep of the agent after the
     #   deactivate-snap of promoter can start it first ("already running")

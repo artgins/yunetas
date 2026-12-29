@@ -4,10 +4,11 @@
 #   closed leaf of a deploy center), and drive it from its 1991 as users
 #   with one role each: client.py checks what each one can run. Then the
 #   agent is stopped in order, and its log must have no "BAD gbuf_decref()"
-#   and no "system memory not free", 22 ERRORs "No permission to execute
-#   command" (the refusals of the gate: can-execute adds none) and 18 "No
-#   permission to command-yuno of the command" and one "... of a command that is not a
-#   plain name" (the refusals of command-yuno).
+#   and no "system memory not free", 23 ERRORs "No permission to execute
+#   command" (the refusals of the gate), 24 "No permission to command-yuno of
+#   the command" and one "... of a command that is not a plain name" (the
+#   refusals of command-yuno), and 10 "No permission to reset the statistics
+#   of a yuno": can-execute adds none.
 #
 #   Usage: run_test.sh <yuneta_agent binary> <logcenter binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.

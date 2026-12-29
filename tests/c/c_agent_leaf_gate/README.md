@@ -15,8 +15,8 @@ lists are added to the roles that the agent seeds:
 | `center` | `agent-deploy` and `agent-read`, as the user of a deploy center |
 | `promoter` | `test-promote`, with its child role `test-promote-store` |
 | `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
-| `guarded` | `agent-operate`, and `test-not-those-services` (`command-yuno`, with a deny by `service`: `__yuno__`, `logcenter`, `Emailer`) |
-| `scoped` | `agent-operate`, and `test-one-service` (`command-yuno` by `service`: `logcenter`) |
+| `guarded` | `agent-operate`, `agent-read`, and `test-not-those-services` (`command-yuno`, with a deny by `service`: `__yuno__`, `logcenter`, `Emailer`) |
+| `scoped` | `agent-operate`, `agent-read`, and `test-one-service` (`command-yuno` by `service`: `logcenter`) |
 | `cleaner` | `agent-reset-log-counters` |
 | `counter` | `agent-read`, and `test-reset-one-service` (the permission `reset-yuno-stats` by `service`: `logcenter`) |
 | `nobody` | none |
@@ -77,8 +77,14 @@ loopback, root) and as each user with a password.
    -403 for `reset-counters`, for `tail`, for the same command of another
    service, and with no service. `cleaner` runs `reset-counters`, and gets
    -403 for the rest, `list-yunos` too.
-9. `center` stops that yuno with `kill-yuno` and starts it again with
-   `run-yuno`, when its process is gone.
+9. `can-execute` with `inner_commands` and with `stats=__reset__` (7.44.5+):
+   in 6 and 7, `guarded`, `scoped`, `reader` and `counter` ask it before each
+   command and for each name of the service, and the command does what
+   `can-execute` said. In 8 it answers for three inner commands at the same
+   time, and a name that is not plain is a no. It says the same when the yuno
+   does not run, and a no when nothing says the yuno nor the service.
+10. `center` stops that yuno with `kill-yuno` and starts it again with
+    `run-yuno`, when its process is gone.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
 *"BAD gbuf_decref()"*, no *"system memory not free"*, 23 ERRORs *"No

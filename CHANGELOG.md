@@ -1,5 +1,31 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **`can-execute` answers for the commands that `command-yuno` sends, and for the reset of the statistics.** Before, it said only that the
+  user can run `command-yuno`. To know if a yuno gets `display-summary` or `reset-counters`, a deploy center had to send the command, and
+  each refusal left an ERROR in the log of the node. The new parameters are `inner_commands` and `stats`, with the `service` and the yuno
+  of the command. Without them, the answer does not change:
+
+  ```bash
+  ycommand -c 'can-execute commands=command-yuno inner_commands=display-summary,reset-counters yuno_role=logcenter service=logcenter'
+  ycommand -c 'can-execute commands=stats-yuno stats=__reset__ yuno_role=logcenter service=logcenter'
+  ```
+
+  Only the agent changes. See [What can I run here?](https://doc.yuneta.io/yuneta-agent#yuneta-agent-can-execute).
+- **`install-dependencies.sh --only-js` installs only Node.js and `mystmd`.** It installs no package of the distro and does not call `sudo`:
+
+  ```bash
+  ./install-dependencies.sh --only-js
+  ```
+
+### Fixed
+
+- **`install-dependencies.sh` says why Node.js does not start.** Node.js 26 needs the library `libatomic`, which `gcc` brings. On a machine
+  without it, the script said only that npm was not able to install `mystmd`. Now it shows the error and names the package to install.
+
 ## v7.44.4 (2026-12-29)
 
 It changes the agent (`yuneta_agent`) only. A yuno of 7.44.0 does not need a rebuild.

@@ -1631,13 +1631,46 @@ For a user with `agent-deploy` and `agent-read`, on a closed leaf:
 | `can_execute` | `true` when the gate lets the user run the command. |
 | `known` | `false` when this agent has no command with that name, for example because the agent is older. |
 
-The answer is about the gate only. A command can ask another permission when
-it runs:
+`can_execute` is about the gate only. Two commands ask a permission of their
+own when they run, and `can-execute` answers for them too, when you ask it
+(7.44.5+):
 
-- `shoot-snap`, `activate-snap`, `deactivate-snap` and `remove-snap` ask
-  `create`, `update` or `delete` in the treedb of the agent.
-- `command-yuno` asks the permission `command-yuno`, by the service and by the
-  inner command.
+```bash
+# Can I send these commands to the service logcenter of that yuno?
+ycommand -c 'can-execute commands=command-yuno inner_commands=display-summary,reset-counters yuno_role=logcenter service=logcenter'
+
+# Can I set its statistics to zero?
+ycommand -c 'can-execute commands=stats-yuno stats=__reset__ yuno_role=logcenter service=logcenter'
+```
+
+For a user with `agent-read`, the row of each command has one field more:
+
+```json
+{
+    "command": "command-yuno", "can_execute": true, "known": true,
+    "inner_commands": [
+        {"command": "display-summary", "can_execute": true},
+        {"command": "reset-counters", "can_execute": false}
+    ]
+}
+```
+
+```json
+{"command": "stats-yuno", "can_execute": true, "known": true, "can_reset_stats": false}
+```
+
+Give `can-execute` the same `service` and the same yuno (`id`, `realm_id`,
+`yuno_role`, `yuno_name`, `yuno_release`, `yuno_tag`) that you give to
+`command-yuno` or to `stats-yuno`. The answer depends on them, because a role
+can name a service, and the name of a yuno is also a name of its service
+`__yuno__`. A yuno that does not run counts too. Write them in the line of the
+command, as in the examples: a `service` in the kw of the message is the
+service of the agent that gets the command. An agent before 7.44.5 refuses the
+new parameters with *"command has no option"* and executes nothing.
+
+The snaps are not in the answer: `shoot-snap`, `activate-snap`,
+`deactivate-snap` and `remove-snap` ask `create`, `update` or `delete` in the
+treedb of the agent.
 
 A `true` is also not a promise that the command does its work: `delete-yuno`
 refuses a yuno that runs. An agent before 7.42.3 answers *"command not

@@ -1135,6 +1135,13 @@ async def main():
         and r.get("data") == {"username": "yuneta", "command_authz": False, "commands": [
             {"command": "kill-yuno", "can_execute": True, "known": True},
             {"command": "nosuch-command", "can_execute": False, "known": False}]})
+    r = await ask(ws, "can-execute commands=command-yuno,stats-yuno inner_commands=help stats=__reset__"
+        " service=logcenter", {})
+    check("20. can-execute of an inner command and of a reset, the gate off: %s" % (r.get("data"),),
+        (r.get("data") or {}).get("commands") == [
+            {"command": "command-yuno", "can_execute": True, "known": True,
+                "inner_commands": [{"command": "help", "can_execute": True}]},
+            {"command": "stats-yuno", "can_execute": True, "known": True, "can_reset_stats": True}])
 
     #   21. delete-realm removes the directory of the realm (7.42.4+)
     await delete_realm_and_directory(ws)

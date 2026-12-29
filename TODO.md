@@ -1085,23 +1085,6 @@ leaf*). What remains:
   - The local user `yuneta` (a peer of `127.0.0.*`) keeps root. The seal of
     the node (`NODE_SEALING.md`) closes that door, not the gate. Until the
     seal, the gate stops the remote operators only.
-- **`can-execute` does not answer for the command inside `command-yuno`**
-  (Yuneta Deploy, 2026-12-29). It asks only what the gate asks, so it says
-  `true` for `command-yuno` to a user that cannot send `display-summary` to
-  `logcenter`. The client knows it only when it sends the command, and each
-  refusal is an ERROR in the log of the node (*"No permission to command-yuno
-  of the command"*). A screen that reads the errors of a node adds one to them
-  each time. The same is true of `stats-yuno stats=__reset__` and its
-  permission `reset-yuno-stats`. Proposed: new optional parameters of
-  `can-execute` name the service and the inner command, for example
-  `can-execute commands=command-yuno service=logcenter inner_commands=display-summary,reset-counters`.
-  Without them, the answer is the one of today. Two conditions:
-    - The same functions that refuse the command give the answer
-      (`user_can_command_yuno()`, `user_can_reset_yuno_stats()`). Do not write a
-      copy of their rules.
-    - `cmd_command_yuno()` also asks for `__yuno__` when the service is the name of
-      the yuno, and it knows that only from the list of the yunos. `can-execute`
-      needs the same list, or its `true` is wrong in that case.
 
 ### gui_treedb
 

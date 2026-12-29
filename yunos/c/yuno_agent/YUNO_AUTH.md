@@ -1170,7 +1170,9 @@ center (`agent-deploy`, `agent-operate`, `agent-read`, `agent-test`, and
 file of its agent. With the gate off, the flags change nothing. `can-execute`
 (7.42.3+) says which commands the gate lets the user run, and executes
 nothing. `stats-yuno stats=__reset__` asks a permission of its own,
-`reset-yuno-stats` (7.44.4+). See
+`reset-yuno-stats` (7.44.4+). `can-execute` answers for that permission and for
+the one of `command-yuno` with the parameters `stats` and `inner_commands`
+(7.44.5+). See
 [A closed leaf](#yuneta-agent-closed-leaf).
 
 ### 4.6 `EVF_AUTHZ_SUBSCRIBE` — the subscription check, gated opt-in

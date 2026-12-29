@@ -389,6 +389,22 @@ PRIVATE hgobj answer_requester(
     BOOL *for_agent
 );
 PRIVATE BOOL answer_is_of_its_yuno(hgobj gobj, gobj_event_t event, json_t *jn_md, json_t *kw);
+PRIVATE size_t plain_name_length(const char *line);
+PRIVATE BOOL user_can_command_yunos(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    const char *inner_command,
+    json_t *iter,
+    hgobj src
+);
+PRIVATE BOOL user_can_reset_yunos(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    json_t *iter,
+    hgobj src
+);
 PRIVATE const char *ack_yuno_id(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE BOOL tty_event_from_console(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE BOOL request_from_command(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
@@ -1298,6 +1314,15 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_can_execute[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "commands",     0,              0,          "Names of commands of the agent, with commas between them (kill-yuno,delete-yuno). Empty: every command of the agent"),
+SDATAPM (DTP_STRING,    "inner_commands",0,             0,          "For command-yuno: names of the commands to send with it, with commas between them (display-summary,reset-counters)"),
+SDATAPM (DTP_STRING,    "stats",        0,              0,          "For stats-yuno: `__reset__` asks whether the user can set the statistics to zero"),
+SDATAPM (DTP_STRING,    "service",      0,              0,          "With inner_commands or stats: the service of the yuno, as in command-yuno and stats-yuno"),
+SDATAPM (DTP_STRING,    "id",           0,              0,          "With inner_commands or stats: id of the yuno"),
+SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "With inner_commands or stats: Realm Id"),
+SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "With inner_commands or stats: Yuno Role"),
+SDATAPM (DTP_STRING,    "yuno_name",    0,              0,          "With inner_commands or stats: Yuno Name"),
+SDATAPM (DTP_STRING,    "yuno_release", 0,              0,          "With inner_commands or stats: Yuno Release"),
+SDATAPM (DTP_STRING,    "yuno_tag",     0,              0,          "With inner_commands or stats: Yuno Tag"),
 SDATA_END()
 };
 
@@ -2506,6 +2531,48 @@ PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  "kill-yuno, delete-yuno" -> ["kill-yuno", "delete-yuno"]
+ ***************************************************************************/
+PRIVATE json_t *names_to_list(const char *line)
+{
+    json_t *jn_names = json_array();
+    int size = 0;
+    const char **names = split2(line, ", ", &size);
+    for(int i=0; i<size; i++) {
+        json_array_append_new(jn_names, json_string(names[i]));
+    }
+    split_free2(names);
+    return jn_names;
+}
+
+/***************************************************************************
+ *  The yunos that command-yuno and stats-yuno would take with the same
+ *  parameters. The ones that do not run count too: a deploy center asks
+ *  before it starts them.
+ ***************************************************************************/
+PRIVATE json_t *yunos_of_can_execute(hgobj gobj, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *keys[] = {
+        "id", "realm_id", "yuno_role", "yuno_name", "yuno_release", "yuno_tag", NULL
+    };
+    json_t *filter = json_object();
+    for(int i=0; keys[i]; i++) {
+        const char *value = kw_get_str(gobj, kw, keys[i], "", 0);
+        if(!empty_string(value)) {
+            json_object_set_new(filter, keys[i], json_string(value));
+        }
+    }
+    return gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        filter, // owned
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+}
+
+/***************************************************************************
  *  Whether the user that asks can execute some commands of this agent, with
  *  nothing executed and no ERROR of a refusal in the log: a deploy center
  *  asks before a plan of several steps, and not in the middle of it.
@@ -2513,9 +2580,11 @@ PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  *  It asks what the gate asks (refuse_command_without_authz() of
  *  command_parser.c): `__execute_command__` with the name of the command,
  *  only while the gate is on, only for a command that carries SDF_AUTHZ_X
- *  and only for a user that came from outside. What a command asks later,
- *  when it runs, is not here: the snaps ask the treedb of the agent, and
- *  command-yuno asks its own permission.
+ *  and only for a user that came from outside. Of what a command asks later,
+ *  when it runs, two permissions are here, when they are asked for:
+ *  command-yuno of each one of `inner_commands`, and reset-yuno-stats of
+ *  `stats=__reset__`, with the functions of the two commands. The others are
+ *  not: the snaps ask the treedb of the agent.
  *
  *  `command_authz` (the name that the card of the agent uses) says whether
  *  the gate is on: with it off every command is `true`, for every user.
@@ -2525,18 +2594,19 @@ PRIVATE json_t *cmd_can_execute(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
     BOOL command_authz = gobj_read_bool_attr(gobj_yuno(), "enable_command_authz");
     const sdata_desc_t *cmd_table = gobj_command_desc(gobj, NULL, FALSE);
+    const char *service = kw_get_str(gobj, kw, "service", "", 0);
 
     /*
      *  The names asked, or every command of the table (a row with no name is
      *  the title of a section)
      */
-    json_t *jn_names = json_array();
-    int size = 0;
-    const char **names = split2(kw_get_str(gobj, kw, "commands", "", 0), ", ", &size);
-    for(int i=0; i<size; i++) {
-        json_array_append_new(jn_names, json_string(names[i]));
+    json_t *jn_names = names_to_list(kw_get_str(gobj, kw, "commands", "", 0));
+    json_t *jn_inner_names = names_to_list(kw_get_str(gobj, kw, "inner_commands", "", 0));
+    BOOL ask_reset = strstr(kw_get_str(gobj, kw, "stats", "", 0), "__reset__")? TRUE : FALSE;
+    json_t *iter = NULL;
+    if(json_array_size(jn_inner_names)>0 || ask_reset) {
+        iter = yunos_of_can_execute(gobj, kw, src);
     }
-    split_free2(names);
     if(json_array_size(jn_names)==0) {
         for(const sdata_desc_t *it = cmd_table; it && it->name; it++) {
             if(!empty_string(it->name)) {
@@ -2570,12 +2640,39 @@ PRIVATE json_t *cmd_can_execute(hgobj gobj, const char *cmd, json_t *kw, hgobj s
                 refused++;
             }
         }
-        json_array_append_new(jn_commands, json_pack("{s:s, s:b, s:b}",
+        json_t *jn_row = json_pack("{s:s, s:b, s:b}",
             "command", name,
             "can_execute", can_execute,
             "known", cnf_cmd? 1 : 0
-        ));
+        );
+        json_array_append_new(jn_commands, jn_row);
+
+        BOOL gate = command_authz && !empty_string(username);
+        if(cnf_cmd && strcmp(cnf_cmd->name, "command-yuno")==0 && json_array_size(jn_inner_names)>0) {
+            json_t *jn_inner = json_array();
+            size_t idx2; json_t *jn_inner_name;
+            json_array_foreach(jn_inner_names, idx2, jn_inner_name) {
+                const char *inner_command = json_string_value(jn_inner_name);
+                BOOL can_send = can_execute && (!gate || (
+                    plain_name_length(inner_command) == strlen(inner_command) &&
+                    user_can_command_yunos(gobj, username, service, inner_command, iter, src)
+                ));
+                json_array_append_new(jn_inner, json_pack("{s:s, s:b}",
+                    "command", inner_command,
+                    "can_execute", can_send
+                ));
+            }
+            json_object_set_new(jn_row, "inner_commands", jn_inner);
+        }
+        if(cnf_cmd && strcmp(cnf_cmd->name, "stats-yuno")==0 && ask_reset) {
+            BOOL can_reset = can_execute && (!gate ||
+                user_can_reset_yunos(gobj, username, service, iter, src)
+            );
+            json_object_set_new(jn_row, "can_reset_stats", can_reset? json_true() : json_false());
+        }
     }
+    JSON_DECREF(iter)
+    JSON_DECREF(jn_inner_names)
 
     json_t *jn_comment;
     if(command_authz) {
@@ -8939,6 +9036,47 @@ PRIVATE BOOL service_is_the_yuno(hgobj gobj, json_t *iter, const char *service)
 }
 
 /***************************************************************************
+ *  Can the user send `inner_command` to `service` of these yunos? It is
+ *  asked by each name that a role can have of the service: the one name of
+ *  scope_name_of_service(), the name as it was written (its deny counts
+ *  too), and `__yuno__` when it is the name of the yuno.
+ ***************************************************************************/
+PRIVATE BOOL user_can_command_yunos(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    const char *inner_command,
+    json_t *iter,   // not owned, the yunos. NULL: not known yet
+    hgobj src
+)
+{
+    char scope_name[NAME_MAX+1];
+    const char *scope = scope_name_of_service(scope_name, sizeof(scope_name), service);
+    if(!user_can_command_yuno(gobj, username, scope, inner_command, src)) {
+        return FALSE;
+    }
+    if(scope && strcmp(scope, service)!=0 &&
+            !user_can_command_yuno(gobj, username, service, inner_command, src)) {
+        return FALSE;
+    }
+    if(scope && iter && service_is_the_yuno(gobj, iter, service) &&
+            !user_can_command_yuno(gobj, username, "__yuno__", inner_command, src)) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Length of the plain name ([a-z0-9-]) at the beginning of a line: the
+ *  only inner command that command-yuno takes with the gate on
+ ***************************************************************************/
+PRIVATE size_t plain_name_length(const char *line)
+{
+    size_t len = strspn(line, "abcdefghijklmnopqrstuvwxyz0123456789-");
+    return len < NAME_MAX? len : 0;
+}
+
+/***************************************************************************
  *  The user cannot send that command to that service (logged)
  ***************************************************************************/
 PRIVATE json_t *no_permission_to_command_yuno(
@@ -9022,6 +9160,42 @@ PRIVATE BOOL user_can_reset_yuno_stats(
 }
 
 /***************************************************************************
+ *  The service of a stats-yuno in that yuno: the one given, or its role
+ *  (the default of stats_to_yuno())
+ ***************************************************************************/
+PRIVATE const char *stats_service_of_yuno(hgobj gobj, json_t *yuno, const char *service)
+{
+    return empty_string(service)? kw_get_str(gobj, yuno, "yuno_role", "", 0) : service;
+}
+
+/***************************************************************************
+ *  Can the user set to zero the statistics of `service` in all these yunos?
+ *  With no yuno and no service nothing says which one: only a user that can
+ *  reset any.
+ ***************************************************************************/
+PRIVATE BOOL user_can_reset_yunos(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    json_t *iter,   // not owned, the yunos
+    hgobj src
+)
+{
+    if(json_array_size(iter)==0) {
+        return user_can_reset_yuno_stats(gobj, username, service, iter, src);
+    }
+    int idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        if(!user_can_reset_yuno_stats(
+            gobj, username, stats_service_of_yuno(gobj, yuno, service), iter, src
+        )) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -9060,8 +9234,8 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
          *  it would be read otherwise by the parser), the rest is refused
          */
         const char *line = json_string_value(jn_command);
-        size_t len = strspn(line, "abcdefghijklmnopqrstuvwxyz0123456789-");
-        if(len == 0 || len >= sizeof(inner_command) || (line[len] != 0 && line[len] != ' ')) {
+        size_t len = plain_name_length(line);
+        if(len == 0 || (line[len] != 0 && line[len] != ' ')) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_AUTH,
@@ -9082,14 +9256,7 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         }
         snprintf(inner_command, sizeof(inner_command), "%.*s", (int)len, line);
         const char *service = kw_get_str(gobj, kw, "service", "", 0);
-        char scope_name[NAME_MAX+1];
-        const char *scope = scope_name_of_service(scope_name, sizeof(scope_name), service);
-        BOOL allowed = user_can_command_yuno(gobj, username, scope, inner_command, src);
-        if(allowed && scope && strcmp(scope, service)!=0) {
-            // a role can have the name as it was written: its deny counts too
-            allowed = user_can_command_yuno(gobj, username, service, inner_command, src);
-        }
-        if(!allowed) {
+        if(!user_can_command_yunos(gobj, username, service, inner_command, NULL, src)) {
             JSON_DECREF(jn_command);
             return no_permission_to_command_yuno(gobj, username, service, inner_command, kw);
         }
@@ -9122,8 +9289,7 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 
     if(gate) {
         const char *service = kw_get_str(gobj, kw, "service", "", 0);
-        if(!empty_string(service) && service_is_the_yuno(gobj, iter, service) &&
-                !user_can_command_yuno(gobj, username, "__yuno__", inner_command, src)) {
+        if(!user_can_command_yunos(gobj, username, service, inner_command, iter, src)) {
             JSON_DECREF(iter)
             JSON_DECREF(jn_command);
             return no_permission_to_command_yuno(gobj, username, service, inner_command, kw);
@@ -9209,10 +9375,9 @@ PRIVATE json_t *cmd_stats_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     BOOL gate = gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username);
     if(gate && strstr(stats, "__reset__")) {
         json_array_foreach(iter, idx, yuno) {
-            const char *service = kw_get_str(gobj, kw, "service", "", 0);
-            if(empty_string(service)) {
-                service = kw_get_str(gobj, yuno, "yuno_role", "", 0);
-            }
+            const char *service = stats_service_of_yuno(
+                gobj, yuno, kw_get_str(gobj, kw, "service", "", 0)
+            );
             if(user_can_reset_yuno_stats(gobj, username, service, iter, src)) {
                 continue;
             }
