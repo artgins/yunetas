@@ -772,6 +772,9 @@ ycommand -c 'snaps'                              # find the snap name
 ycommand -c 'activate-snap name=pre-upgrade-<YYYYMMDD>'
 ```
 
+To have the agent do this by itself when nobody confirms that the deploy went well, use
+[`back_to` and `confirm_within`](#yuneta-agent-confirm-restart) of `deactivate-snap` (7.44.5+).
+
 `activate-snap` runs the same restart cycle: it restarts the yunos whose
 launch changes (since 7.28.11, and `all=1` for every yuno). With the snap active,
 the OLD releases become primary, so the yunos that the upgrade changed go back
@@ -825,9 +828,10 @@ check-yunos                                      # is another yuno busy?
 shoot-snap name=pre-upgrade-20261229
 install-binary id=<role> content64=<in the kw>   # and create-config, create-yuno
                                                  # now write "promoting" in the disk
-deactivate-snap ignore_busy=1                    # the answer can be lost
+deactivate-snap ignore_busy=1 back_to=pre-upgrade-20261229 confirm_within=300   # the answer can be lost
 # the new process of the yuno starts here
 check-yunos since=<when the deploy started>      # until "restarting" is false
+confirm-restart                                  # it is correct: the node does not go back
 ```
 
 - **Write the state before you send `deactivate-snap`.** The agent kills the yuno before it
@@ -847,9 +851,17 @@ check-yunos since=<when the deploy started>      # until "restarting" is false
 - **The way back starts the OLD release of the yuno that deploys.** That release must know how to
   read the state and continue. So the first deploy of a yuno that learns to do this is made
   from the console.
-- **If the new release does not start, nobody goes back.** Go back from the console, with
-  [Recipe E](#dy-recipe-rollback). The agent says the fall in `list-alerts` and by email
-  (`alert_to`) only if the yuno connected one time. If it never connected, only `check-yunos` says it.
+- **If the new release does not start, the agent goes back.** `back_to` and `confirm_within`
+  ([7.44.5+](#yuneta-agent-confirm-restart)) make it activate the snap when `confirm-restart` does not come in time.
+  The new release sends it only after it looked at its own work: its link, its stores, its realms.
+- **The old release can find that it came back.** `restart_confirm` of `check-yunos` says `went back`, with the
+  time and the cause. Then it does not deploy the same release again.
+- **With an older agent, nobody goes back.** An agent before 7.44.5 refuses the two parameters in the text of the
+  command, but it ignores them in the `kw`, and restarts the node. Ask it before, with
+  `can-execute commands=confirm-restart`: an older agent answers `"known": false`. With such an agent, go back from the
+  console, with [Recipe E](#dy-recipe-rollback). It says the
+  fall in `list-alerts` and by email (`alert_to`) only if the yuno connected one time. If it never connected, only
+  `check-yunos` says it.
 
 An `install-binary` of 38 MB takes about 1.7 s of CPU in the agent (measured 2026-12-29 on a laptop,
 with the binary in the text of the command). The agent does nothing else in that time. It is the

@@ -324,6 +324,7 @@ PRIVATE char variable_config[]= "\
                             'shoot-snap',                           \n\
                             'activate-snap',                        \n\
                             'deactivate-snap',                      \n\
+                            'confirm-restart',                      \n\
                             'remove-snap',                          \n\
                             'replicate-node',                       \n\
                             'upgrade-node',                         \n\

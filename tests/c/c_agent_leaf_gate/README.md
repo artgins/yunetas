@@ -41,11 +41,12 @@ loopback, root) and as each user with a password.
 3. `deployer` passes the gate with `install-binary` (a bad binary: -1, not
    -403), runs `node-wrap-key`, `kill-yuno` and `run-yuno` (7.42.3+), shoots a
    snap and removes it (the child role `agent-deploy-store` gives `create` and
-   `delete` in the treedb of the agent), and gets -403 for `list-yunos` (no
+   `delete` in the treedb of the agent), passes the gate with `confirm-restart`, and gets -403 for `list-yunos` (no
    `agent-read`), `disable-yuno` and `command-yuno`.
    `promoter` runs the three commands of a promotion (`shoot-snap`,
    `find-new-yunos create=1`, `deactivate-snap`), and gets -403 for
-   `install-binary`, `activate-snap`, `remove-snap` and `list-yunos`.
+   `install-binary`, `activate-snap`, `remove-snap` and `list-yunos`. It
+   gets -403 for `deactivate-snap` with `back_to` too, because that activates a snap.
    `can-execute` (7.42.3+) says what `reader` and `center` can run of five
    commands, and then each one runs its command: the gate does what
    `can-execute` said. It says `known: false` for a command that the agent

@@ -1353,6 +1353,10 @@ ycommand -c 'activate-snap name=<rollback-tag>'
 # content (a save is never written into a snap, since 7.24.0).
 ```
 
+The agent can activate it by itself when nobody confirms the restart in time (7.44.5+):
+`deactivate-snap back_to=<rollback-tag> confirm_within=300`, and then `confirm-restart` to stay on the
+new release. See [A restart that goes back by itself](#yuneta-agent-confirm-restart).
+
 Removing the pin is `deactivate-snap`, and it does NOT keep you where you
 are. Before its reload it runs `promote_highest_release_yunos()`, which puts
 the **highest** non-disabled release of every yuno back on top. While the bad

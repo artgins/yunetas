@@ -15,6 +15,19 @@
   ```
 
   Only the agent changes. See [What can I run here?](https://doc.yuneta.io/yuneta-agent#yuneta-agent-can-execute).
+- **A restart of the node that goes back by itself when nobody confirms it.** `deactivate-snap` has two new parameters, `back_to` and
+  `confirm_within`, and the agent has a new command, `confirm-restart`. If `confirm-restart` does not come in that time, the agent activates
+  the snap `back_to`. It is for a yuno that deploys its own node, and for a node that can lose its link in the middle of a deploy:
+
+  ```bash
+  ycommand -c 'deactivate-snap back_to=pre-upgrade-20261229 confirm_within=300'
+  ycommand -c 'confirm-restart'      # the node is correct: it stays
+  ```
+
+  The wait is on disk, so it goes on after a restart of the agent. `check-yunos` says it in `restart_confirm`. A node that went back has the
+  alert `restart_not_confirmed`. While a restart waits, the agent refuses another one. Without the two parameters nothing changes. The role
+  `agent-deploy` has the new command. Only the agent changes. See
+  [A restart that goes back by itself](https://doc.yuneta.io/yuneta-agent#yuneta-agent-confirm-restart).
 - **`install-dependencies.sh --only-js` installs only Node.js and `mystmd`.** It installs no package of the distro and does not call `sudo`:
 
   ```bash

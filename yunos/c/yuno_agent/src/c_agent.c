@@ -82,6 +82,8 @@
 #define STATS_HISTORY_RETRY_FIRST   5000            // ms: a store that does not open is tried again,
 #define STATS_HISTORY_RETRY_MAX     600000          // the wait doubles up to this
 #define STATS_HISTORY_SLACK         1000            // ms that a reading can come before its period: the C_TIMERs tick each second
+#define RESTART_CONFIRM_MAX         86400           // s: confirm_within of deactivate-snap
+#define RESTART_CONFIRM_LEAST       60              // s: left for the confirmation when the agent starts again
 
 /*
  *  restart-agent22: agent22's binary, its unit, the pid file its worker
@@ -223,6 +225,10 @@ PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy
 PRIVATE void keep_min_sdk(hgobj gobj, const char *yuno_id, const char *min_sdk_version);
 PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said);
 PRIVATE json_t *refuse_snap_of_older_sdk(hgobj gobj, const char *cmd, json_t *kw);
+PRIVATE json_t *snap_too_old_for_stores(hgobj gobj, const char *name, json_t **pjn_old);
+PRIVATE BOOL restart_waits_confirm(hgobj gobj);
+PRIVATE void rearm_restart_confirm(hgobj gobj);
+PRIVATE void restart_not_confirmed(hgobj gobj);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
 PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
 PRIVATE void orderly_stop_deadline(hgobj gobj);
@@ -578,6 +584,7 @@ PRIVATE json_t *cmd_list_snaps(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 PRIVATE json_t *cmd_shoot_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_deactivate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_confirm_restart(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE json_t *cmd_realms_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1364,6 +1371,8 @@ PRIVATE sdata_desc_t pm_deactivate_snap[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_BOOLEAN,   "all",          0,              "0",        "Restart every yuno, not only the ones whose launch changes"),
 SDATAPM (DTP_BOOLEAN,   "ignore_busy",  0,              "0",        "Restart also a yuno that says it is busy (busy of check-yunos). Without it nothing changes when a yuno to restart is busy"),
+SDATAPM (DTP_STRING,    "back_to",      0,              0,          "Snap that the agent activates by itself when nobody confirms this restart (confirm-restart) in confirm_within seconds"),
+SDATAPM (DTP_INTEGER,   "confirm_within",0,             "0",        "With back_to: seconds to confirm the restart (confirm-restart), counted from this command. 86400 at most"),
 SDATA_END()
 };
 
@@ -1562,7 +1571,8 @@ SDATACM2 (DTP_SCHEMA,   "snaps",            SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "snap-content",     SDF_AUTHZ_X,        0,                  pm_snap_content,cmd_snap_content, "Show snap content"),
 SDATACM2 (DTP_SCHEMA,   "shoot-snap",       SDF_AUTHZ_X,        0,                  pm_shoot_snap,  cmd_shoot_snap, "Shoot snap"),
 SDATACM2 (DTP_SCHEMA,   "activate-snap",    SDF_AUTHZ_X,        0,                  pm_activate_snap,cmd_activate_snap,"Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
-SDATACM2 (DTP_SCHEMA,   "deactivate-snap",  SDF_AUTHZ_X,        0,                  pm_deactivate_snap,cmd_deactivate_snap,"De-Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
+SDATACM2 (DTP_SCHEMA,   "deactivate-snap",  SDF_AUTHZ_X,        0,                  pm_deactivate_snap,cmd_deactivate_snap,"De-Activate snap; restarts the yunos whose launch changes (all=1: every yuno). With back_to and confirm_within, the node goes back to a snap when nobody confirms the restart"),
+SDATACM2 (DTP_SCHEMA,   "confirm-restart",  SDF_AUTHZ_X,        0,                  0,              cmd_confirm_restart,"Confirm the restart that waits for it (back_to of deactivate-snap): the node does not go back"),
 SDATACM2 (DTP_SCHEMA,   "remove-snap",      SDF_AUTHZ_X,        0,                  pm_remove_snap, cmd_remove_snap,"Remove a snap: what it held can be deleted, its records stay on disk"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nReplication\n-----------"),
@@ -1609,6 +1619,7 @@ SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
+SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
@@ -1710,6 +1721,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t restart_wait_until; // msectimer: the relaunch goes on anyway
     BOOL restart_sparing;       // after the wait: the yunos left alive are watched, each launched when gone
     json_t *restart_held;       // restart_nodes(): ids the operator stopped or disabled in its first wait
+    hgobj restart_confirm_timer;    // the deadline of the restart to confirm (attr restart_confirm)
 
     hgobj orderly_stop_timer;   // the nearest deadline of orderly_stops
     json_t *orderly_stops;      // yunos told to end: [{yuno_id, yuno_role, yuno_name, until, pids: [[pid, start_time]]}]
@@ -2033,6 +2045,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->console_timer = gobj_create_pure_child("console_pause", C_TIMER, 0, gobj);
     priv->webserver_confirm_timer = gobj_create_pure_child("webserver_confirm", C_TIMER, 0, gobj);
     priv->webserver_pending = NULL;
+    priv->restart_confirm_timer = gobj_create_pure_child("restart_confirm", C_TIMER, 0, gobj);
 
     /*-----------------------------*
      *      run-yuno play=0
@@ -2272,6 +2285,7 @@ PRIVATE int mt_stop(hgobj gobj)
         clear_timeout(priv->cert_sync_timer);
     }
     clear_timeout(priv->restart_wait_timer);
+    clear_timeout(priv->restart_confirm_timer);
     clear_timeout(priv->orderly_stop_timer);
     clear_timeout(priv->alerts_timer);
     priv->alerts_email_armed = FALSE;
@@ -2381,6 +2395,7 @@ PRIVATE int mt_play(hgobj gobj)
 
     set_timeout(priv->timer, 3000); // for util_yunos_running
 
+    rearm_restart_confirm(gobj);
     start_stats_history(gobj);
 
     return 0;
@@ -2403,6 +2418,7 @@ PRIVATE int mt_pause(hgobj gobj)
      *  after the close: an ERROR "hgobj NULL or DESTROYED" with a stack,
      *  and the yunos were told nothing.
      */
+    clear_timeout(priv->restart_confirm_timer); // its way back needs the treedb closed below
     stop_stats_history(gobj);
     json_object_clear(priv->watches);
     watch_rearm_timer(gobj);
@@ -6905,9 +6921,10 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     json_int_t n_ok = json_integer_value(json_object_get(jn_counts, "ok"));
     BOOL all_ok = (size_t)n_ok == checked;
     BOOL restarting = json_object_size(priv->restart_wait) > 0;
-    json_t *jn_data = json_pack("{s:b, s:b, s:I, s:o, s:o}",
+    json_t *jn_data = json_pack("{s:b, s:b, s:O, s:I, s:o, s:o}",
         "all_ok", all_ok,
         "restarting", restarting,
+        "restart_confirm", gobj_read_json_attr(gobj, "restart_confirm"),
         "checked", (json_int_t)checked,
         "counts", jn_counts,
         "yunos", jn_yunos
@@ -6916,9 +6933,10 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: %d yunos checked, %s%s",
+        json_sprintf("%s: %d yunos checked, %s%s%s",
             gobj_yuno_role_plus_name(), (int)checked, all_ok? "all ok" : "NOT all ok",
-            restarting? ", a restart of the node goes on" : ""
+            restarting? ", a restart of the node goes on" : "",
+            restart_waits_confirm(gobj)? ", the restart waits for its confirmation (confirm-restart)" : ""
         ),
         0,
         jn_data, // owned
@@ -11055,12 +11073,334 @@ PRIVATE json_t *cmd_list_snaps(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
+ *  The restart to confirm (back_to and confirm_within of deactivate-snap).
+ *  The agent does not judge whether the restart went well: check-yunos does
+ *  not see a yuno that runs and cannot do its work, and the one who asked can
+ *  be a yuno that the restart itself ends. Somebody says it with
+ *  confirm-restart, or the agent activates the snap `back_to` by itself.
+ *  The wait is the attr restart_confirm, on disk: the agent, or the machine,
+ *  can restart in the middle.
+ ***************************************************************************/
+PRIVATE BOOL restart_waits_confirm(hgobj gobj)
+{
+    json_t *jn_confirm = gobj_read_json_attr(gobj, "restart_confirm");  // not owned
+    return strcmp(kw_get_str(gobj, jn_confirm, "state", "", 0), "waiting")==0;
+}
+
+/***************************************************************************
+ *  Whether `name` is the snap of the last restart to confirm
+ ***************************************************************************/
+PRIVATE BOOL is_back_to(hgobj gobj, const char *name)
+{
+    json_t *jn_confirm = gobj_read_json_attr(gobj, "restart_confirm");  // not owned
+    return strcmp(kw_get_str(gobj, jn_confirm, "back_to", "", 0), name)==0;
+}
+
+/***************************************************************************
+ *  In memory and on disk. -1: it is not on disk (Error already logged)
+ ***************************************************************************/
+PRIVATE int write_restart_confirm(hgobj gobj, json_t *jn_confirm) // owned
+{
+    gobj_write_new_json_attr(gobj, "restart_confirm", jn_confirm);
+    return gobj_save_persistent_attrs(gobj, json_string("restart_confirm"));
+}
+
+/***************************************************************************
+ *  A restart waits: another one would leave no way to know which of the two
+ *  is confirmed, and the snap to go back to cannot go
+ ***************************************************************************/
+PRIVATE json_t *refuse_while_restart_waits(hgobj gobj, const char *cmd, json_t *kw)
+{
+    json_t *jn_confirm = gobj_read_json_attr(gobj, "restart_confirm");  // not owned
+    const char *back_to = kw_get_str(gobj, jn_confirm, "back_to", "", 0);
+    const char *asked_by = kw_get_str(gobj, jn_confirm, "asked_by", "", 0);
+    json_int_t left = kw_get_int(gobj, jn_confirm, "confirm_by", 0, 0) - (json_int_t)time(NULL);
+    return msg_iev_build_response(gobj, -1,
+        json_sprintf(
+            "%s: %s refused, nothing done: the last restart%s%s%s waits for its confirmation, %d s more. "
+            "confirm-restart to keep it, or activate-snap name='%s' to go back now",
+            gobj_yuno_role_plus_name(), cmd,
+            empty_string(asked_by)? "" : ", asked by ", asked_by, empty_string(asked_by)? "" : ",",
+            left > 0? (int)left : 0, back_to),
+        0, json_incref(jn_confirm), kw);
+}
+
+/***************************************************************************
+ *  back_to and confirm_within of deactivate-snap, taken out of `kw`. What
+ *  can stop the way back is looked at now, when somebody reads the answer,
+ *  and not at its time.
+ *  Return NULL to go on, with the wait in `*pjn_confirm` (owned by the
+ *  caller; NULL: none asked), or the refusal (`kw` owned then).
+ ***************************************************************************/
+PRIVATE json_t *restart_confirm_of_command(
+    hgobj gobj,
+    const char *cmd,
+    json_t *kw,     // owned only when refused
+    json_t **pjn_confirm,
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t confirm_within = kw_get_int(gobj, kw, "confirm_within", 0, 0);
+    json_object_del(kw, "confirm_within");
+    json_t *jn_back_to = json_string(kw_get_str(gobj, kw, "back_to", "", 0));
+    json_object_del(kw, "back_to");
+    const char *back_to = json_string_value(jn_back_to);
+    const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
+
+    if(empty_string(back_to) && confirm_within == 0) {
+        JSON_DECREF(jn_back_to)
+        return NULL;
+    }
+
+    json_t *jn_why = NULL;
+    json_t *jn_old = NULL;
+    int result = -1;
+    if(empty_string(back_to) || strcmp(back_to, "__clear__")==0) {
+        jn_why = json_sprintf("confirm_within needs back_to, the snap to go back to");
+    } else if(confirm_within <= 0 || confirm_within > RESTART_CONFIRM_MAX) {
+        jn_why = json_sprintf("back_to needs confirm_within, from 1 to %d seconds", RESTART_CONFIRM_MAX);
+    } else if(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username) &&
+            !gobj_user_has_authz(
+                gobj,
+                "__execute_command__",
+                json_pack("{s:s, s:s}",
+                    "command", "activate-snap",
+                    "__username__", username
+                ),
+                src
+            )) {
+        result = -403;
+        jn_why = json_sprintf("back_to activates a snap, and '%s' has no permission to 'activate-snap'", username);
+    } else {
+        json_t *jn_snaps = gobj_list_snaps(priv->resource, json_pack("{s:s}", "name", back_to), gobj);
+        if(json_array_size(jn_snaps) == 0) {
+            jn_why = json_sprintf("snap not found: '%s'", back_to);
+        } else {
+            jn_why = snap_too_old_for_stores(gobj, back_to, &jn_old);
+        }
+        JSON_DECREF(jn_snaps)
+    }
+    if(jn_why) {
+        json_t *jn_comment = json_sprintf("%s: %s refused, nothing done: %s",
+            gobj_yuno_role_plus_name(), cmd, json_string_value(jn_why));
+        JSON_DECREF(jn_why)
+        JSON_DECREF(jn_back_to)
+        return msg_iev_build_response(gobj, result, jn_comment, 0, jn_old, kw);
+    }
+
+    json_int_t now = (json_int_t)time(NULL);
+    *pjn_confirm = json_pack("{s:s, s:o, s:I, s:s, s:I, s:I, s:I, s:s}",
+        "state", "waiting",
+        "back_to", jn_back_to,  // owned
+        "confirm_within", confirm_within,
+        "asked_by", username,
+        "asked_at", now,
+        "confirm_by", now + confirm_within,
+        "ended_at", (json_int_t)0,
+        "why", ""
+    );
+    return NULL;
+}
+
+/***************************************************************************
+ *  The alert of a node that went back by itself, or could not
+ ***************************************************************************/
+PRIVATE void restart_confirm_alert(hgobj gobj, BOOL on, const char *detail)
+{
+    gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+        "alert", on,
+        "why", "restart_not_confirmed",
+        "detail", detail
+    ), gobj);
+}
+
+/***************************************************************************
+ *  The snap was deactivated: the wait, already on disk, begins, and
+ *  `jn_resp` (not owned, the answer of the treedb) says it
+ ***************************************************************************/
+PRIVATE void begin_restart_confirm(hgobj gobj, json_t *jn_confirm /* not owned */, json_t *jn_resp)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *back_to = kw_get_str(gobj, jn_confirm, "back_to", "", KW_REQUIRED);
+    json_int_t confirm_within = kw_get_int(gobj, jn_confirm, "confirm_within", 0, KW_REQUIRED);
+
+    restart_confirm_alert(gobj, FALSE, "");
+    set_timeout(priv->restart_confirm_timer, confirm_within * 1000);
+
+    json_object_set_new(jn_resp, "comment", json_sprintf(
+        "%s. Confirm it with confirm-restart in %d s, or the node goes back to the snap '%s'",
+        kw_get_str(gobj, jn_resp, "comment", "", 0), (int)confirm_within, back_to
+    ));
+    json_object_set(jn_resp, "data", jn_confirm);
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Restart of the node: it waits for its confirmation",
+        "back_to",      "%s", back_to,
+        "confirm_within", "%d", (int)confirm_within,
+        "asked_by",     "%s", kw_get_str(gobj, jn_confirm, "asked_by", "", 0),
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  The wait is over. -1: it is not on disk (Error already logged)
+ ***************************************************************************/
+PRIVATE int end_restart_confirm(hgobj gobj, const char *state, const char *why)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->restart_confirm_timer);
+
+    json_t *jn_confirm = json_deep_copy(gobj_read_json_attr(gobj, "restart_confirm"));
+    json_object_set_new(jn_confirm, "state", json_string(state));
+    json_object_set_new(jn_confirm, "ended_at", json_integer((json_int_t)time(NULL)));
+    json_object_set_new(jn_confirm, "why", json_string(why));
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Restart of the node: the wait for its confirmation is over",
+        "state",        "%s", state,
+        "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
+        "why",          "%s", why,
+        NULL
+    );
+    return write_restart_confirm(gobj, jn_confirm);
+}
+
+/***************************************************************************
+ *  Somebody restarts the node with nothing to confirm: how the one before
+ *  ended does not matter any more
+ ***************************************************************************/
+PRIVATE void forget_restart_confirm(hgobj gobj)
+{
+    if(json_object_size(gobj_read_json_attr(gobj, "restart_confirm")) == 0) {
+        return;
+    }
+    restart_confirm_alert(gobj, FALSE, "");
+    write_restart_confirm(gobj, json_object());     // Error already logged
+}
+
+/***************************************************************************
+ *  The agent starts, or a confirmation was not written: the wait goes on.
+ *  While the agent was down nobody could confirm, so there is some time in
+ *  any case; and never more than the time asked, whatever the clock did.
+ ***************************************************************************/
+PRIVATE void rearm_restart_confirm(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!restart_waits_confirm(gobj)) {
+        return;
+    }
+    json_t *jn_confirm = json_deep_copy(gobj_read_json_attr(gobj, "restart_confirm"));
+    json_int_t confirm_within = kw_get_int(gobj, jn_confirm, "confirm_within", 0, 0);
+    json_int_t now = (json_int_t)time(NULL);
+    json_int_t left = kw_get_int(gobj, jn_confirm, "confirm_by", 0, 0) - now;
+    left = MIN(MAX(left, RESTART_CONFIRM_LEAST), MAX(confirm_within, 1));
+    set_timeout(priv->restart_confirm_timer, left * 1000);
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Restart of the node: it goes on waiting for its confirmation",
+        "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
+        "left",         "%d", (int)left,
+        NULL
+    );
+    json_object_set_new(jn_confirm, "confirm_by", json_integer(now + left));
+    write_restart_confirm(gobj, jn_confirm);    // Error already logged
+}
+
+/***************************************************************************
+ *  Nobody confirmed the restart in its time: back to the snap, also with a
+ *  busy yuno. A snap that is too old now for a store (a yuno said it after
+ *  the restart) is not activated: an old binary would write there what
+ *  nobody can read later.
+ ***************************************************************************/
+PRIVATE void restart_not_confirmed(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!restart_waits_confirm(gobj)) {
+        return;     // confirmed with the timer already in the loop
+    }
+    json_t *jn_confirm = json_incref(gobj_read_json_attr(gobj, "restart_confirm"));
+    const char *back_to = kw_get_str(gobj, jn_confirm, "back_to", "", KW_REQUIRED);
+    int confirm_within = (int)kw_get_int(gobj, jn_confirm, "confirm_within", 0, KW_REQUIRED);
+
+    json_t *jn_old = NULL;
+    json_t *jn_why = snap_too_old_for_stores(gobj, back_to, &jn_old);
+    if(!jn_why) {
+        json_t *jn_resp = gobj_command(
+            priv->resource,
+            "activate-snap",
+            json_pack("{s:s}", "name", back_to),
+            gobj
+        );
+        if(kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED) < 0) {
+            jn_why = json_string(kw_get_str(gobj, jn_resp, "comment", "", 0));
+        }
+        JSON_DECREF(jn_resp)
+    }
+
+    json_t *jn_detail;
+    if(jn_why) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Restart of the node not confirmed in time, and it cannot go back to the snap",
+            "back_to",      "%s", back_to,
+            "confirm_within", "%d", confirm_within,
+            "why",          "%s", json_string_value(jn_why),
+            "yunos",        "%j", jn_old? jn_old : json_null(),
+            NULL
+        );
+        jn_detail = json_sprintf(
+            "nobody confirmed the restart in %d s, and the node cannot go back to the snap '%s': %s",
+            confirm_within, back_to, json_string_value(jn_why));
+        end_restart_confirm(gobj, "cannot go back", json_string_value(jn_why)); // Error already logged
+    } else {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Restart of the node not confirmed in time: back to the snap",
+            "back_to",      "%s", back_to,
+            "confirm_within", "%d", confirm_within,
+            NULL
+        );
+        jn_detail = json_sprintf(
+            "nobody confirmed the restart in %d s: the node went back to the snap '%s'",
+            confirm_within, back_to);
+        end_restart_confirm(gobj, "went back", "not confirmed in time");    // Error already logged
+    }
+    restart_confirm_alert(gobj, TRUE, json_string_value(jn_detail));
+    BOOL goes_back = jn_why? FALSE : TRUE;
+    JSON_DECREF(jn_detail)
+    JSON_DECREF(jn_why)
+    JSON_DECREF(jn_old)
+    JSON_DECREF(jn_confirm)
+
+    if(goes_back) {
+        restart_nodes(gobj, FALSE);
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(restart_waits_confirm(gobj) && is_back_to(gobj, kw_get_str(gobj, kw, "name", "", 0))) {
+        return refuse_while_restart_waits(gobj, cmd, kw);
+    }
     return gobj_command(priv->resource, cmd, kw, src);
 }
 
@@ -11081,6 +11421,11 @@ PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    BOOL waits = restart_waits_confirm(gobj);   // the way back by hand, before its time
+    if(waits && !is_back_to(gobj, kw_get_str(gobj, kw, "name", "", 0))) {
+        return refuse_while_restart_waits(gobj, cmd, kw);
+    }
+
     BOOL all = kw_get_bool(gobj, kw, "all", 0, 0);
     json_object_del(kw, "all");     // the agent's, not the treedb's
     BOOL ignore_busy = kw_get_bool(gobj, kw, "ignore_busy", 0, 0);
@@ -11098,6 +11443,11 @@ PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj
     json_t *jn_resp = gobj_command(priv->resource, cmd, kw, src);
     int ret = kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED);
     if(ret>=0) {
+        if(waits) {
+            end_restart_confirm(gobj, "went back", "activate-snap");
+        } else {
+            forget_restart_confirm(gobj);
+        }
         ret = restart_nodes(gobj, all);
     }
     return jn_resp;
@@ -11110,6 +11460,10 @@ PRIVATE json_t *cmd_deactivate_snap(hgobj gobj, const char *cmd, json_t *kw, hgo
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(restart_waits_confirm(gobj)) {
+        return refuse_while_restart_waits(gobj, cmd, kw);
+    }
+
     BOOL all = kw_get_bool(gobj, kw, "all", 0, 0);
     json_object_del(kw, "all");     // the agent's, not the treedb's
     BOOL ignore_busy = kw_get_bool(gobj, kw, "ignore_busy", 0, 0);
@@ -11118,12 +11472,76 @@ PRIVATE json_t *cmd_deactivate_snap(hgobj gobj, const char *cmd, json_t *kw, hgo
     if(jn_busy) {
         return busy_yunos_response(gobj, cmd, jn_busy, kw);
     }
+
+    json_t *jn_confirm = NULL;
+    json_t *jn_refused = restart_confirm_of_command(gobj, cmd, kw, &jn_confirm, src);
+    if(jn_refused) {
+        return jn_refused;
+    }
+
+    /*
+     *  On disk before the restart: one that cannot be written would not go
+     *  back after a restart of the agent
+     */
+    json_t *jn_before = json_incref(gobj_read_json_attr(gobj, "restart_confirm"));
+    if(jn_confirm && write_restart_confirm(gobj, json_incref(jn_confirm)) < 0) {
+        gobj_write_new_json_attr(gobj, "restart_confirm", jn_before);
+        JSON_DECREF(jn_confirm)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s refused, nothing done: cannot save the wait for the confirmation (see the log)",
+                gobj_yuno_role_plus_name(), cmd),
+            0, 0, kw);
+    }
+
     json_t *jn_resp = gobj_command(priv->resource, cmd, kw, src);
     int ret = kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED);
-    if(ret>=0) {
+    if(ret<0) {
+        if(jn_confirm) {
+            write_restart_confirm(gobj, json_incref(jn_before));    // Error already logged
+        }
+    } else {
+        if(jn_confirm) {
+            begin_restart_confirm(gobj, jn_confirm, jn_resp);
+        } else {
+            forget_restart_confirm(gobj);
+        }
         ret = restart_nodes(gobj, all);
     }
+    JSON_DECREF(jn_before)
+    JSON_DECREF(jn_confirm)
     return jn_resp;
+}
+
+/***************************************************************************
+ *  Command: confirm-restart
+ ***************************************************************************/
+PRIVATE json_t *cmd_confirm_restart(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_t *jn_before = json_incref(gobj_read_json_attr(gobj, "restart_confirm"));
+    if(!restart_waits_confirm(gobj)) {
+        const char *state = kw_get_str(gobj, jn_before, "state", "", 0);
+        json_t *jn_comment = json_sprintf("%s: no restart waits for its confirmation%s%s",
+            gobj_yuno_role_plus_name(),
+            empty_string(state)? "" : ", the last one: ", state);
+        return msg_iev_build_response(gobj, -1, jn_comment, 0, jn_before, kw);
+    }
+    if(end_restart_confirm(gobj, "confirmed", "") < 0) {
+        /*
+         *  Not on disk: after a restart of the agent it would wait again,
+         *  and go back. It goes on waiting, and the one who asks knows it.
+         */
+        gobj_write_new_json_attr(gobj, "restart_confirm", jn_before);
+        rearm_restart_confirm(gobj);
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: cannot save the confirmation (see the log): the restart waits for it yet",
+                gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    json_t *jn_comment = json_sprintf("%s: restart confirmed, the node does not go back to the snap '%s'",
+        gobj_yuno_role_plus_name(), kw_get_str(gobj, jn_before, "back_to", "", 0));
+    JSON_DECREF(jn_before)
+    return msg_iev_build_response(gobj, 0, jn_comment, 0,
+        json_incref(gobj_read_json_attr(gobj, "restart_confirm")), kw);
 }
 
 /***************************************************************************
@@ -20355,23 +20773,20 @@ PRIVATE const char *sdk_of_binary(hgobj gobj, const char *path, json_t *jn_versi
 }
 
 /***************************************************************************
- *  Refuse a snap that would start a yuno with a binary of an SDK that cannot
- *  open its stores: an SDK of before 7.38.0 does not look at that, and would
- *  write there what the later ones do not expect. The data of the answer:
+ *  Why a snap cannot be activated: it would start a yuno with a binary of an
+ *  SDK that cannot open its stores. An SDK of before 7.38.0 does not look at
+ *  that, and would write there what the later ones do not expect. A binary
+ *  that does not say its SDK counts as an old one. `*pjn_old` (owned by the
+ *  caller, NULL when the snap cannot be read):
  *      [{id, yuno_role, yuno_name, role_version, yuneta_version, min_sdk_version}]
- *  A binary that does not say its SDK counts as an old one.
- *  Return NULL when the snap can be activated.
+ *  Return a json string, or NULL when the snap can be activated.
  ***************************************************************************/
-PRIVATE json_t *refuse_snap_of_older_sdk(
-    hgobj gobj,
-    const char *cmd,
-    json_t *kw      // owned only when refused
-)
+PRIVATE json_t *snap_too_old_for_stores(hgobj gobj, const char *name, json_t **pjn_old)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    *pjn_old = NULL;
     json_t *jn_min_sdk = gobj_read_json_attr(gobj, "yunos_min_sdk");    // not owned
-    const char *name = kw_get_str(gobj, kw, "name", "", 0);
     if(json_object_size(jn_min_sdk) == 0 || empty_string(name) || strcmp(name, "__clear__") == 0) {
         return NULL;
     }
@@ -20379,10 +20794,9 @@ PRIVATE json_t *refuse_snap_of_older_sdk(
     json_t *jn_content = gobj_command(priv->resource, "snap-content",
         json_pack("{s:s, s:s}", "name", name, "topic_name", "yunos"), gobj);
     if(kw_get_int(gobj, jn_content, "result", -1, KW_REQUIRED) < 0) {
-        json_t *jn_comment = json_sprintf("%s: %s refused, nothing done: %s",
-            gobj_yuno_role_plus_name(), cmd, kw_get_str(gobj, jn_content, "comment", "", 0));
+        json_t *jn_error = json_string(kw_get_str(gobj, jn_content, "comment", "", 0));
         JSON_DECREF(jn_content)
-        return msg_iev_build_response(gobj, -1, jn_comment, 0, 0, kw);
+        return jn_error;
     }
 
     json_t *jn_old = json_array();
@@ -20428,16 +20842,39 @@ PRIVATE json_t *refuse_snap_of_older_sdk(
     }
 
     json_t *jn_first = json_array_get(jn_old, 0);
-    json_t *jn_comment = json_sprintf(
-        "%s: %s refused, nothing done: the snap has %d yuno(s) with a binary too old for their stores, "
-        "the first %s %s^%s (SDK %s, it needs %s): ignore_min_sdk=1 to go on",
-        gobj_yuno_role_plus_name(), cmd, (int)json_array_size(jn_old),
+    json_t *jn_why = json_sprintf(
+        "the snap has %d yuno(s) with a binary too old for their stores, "
+        "the first %s %s^%s (SDK %s, it needs %s)",
+        (int)json_array_size(jn_old),
         kw_get_str(gobj, jn_first, "id", "", 0),
         kw_get_str(gobj, jn_first, "yuno_role", "", 0),
         kw_get_str(gobj, jn_first, "yuno_name", "", 0),
         kw_get_str(gobj, jn_first, "yuneta_version", "", 0),
         kw_get_str(gobj, jn_first, "min_sdk_version", "", 0)
     );
+    *pjn_old = jn_old;
+    return jn_why;
+}
+
+/***************************************************************************
+ *  The refusal of activate-snap for that, NULL when the snap can be activated
+ ***************************************************************************/
+PRIVATE json_t *refuse_snap_of_older_sdk(
+    hgobj gobj,
+    const char *cmd,
+    json_t *kw      // owned only when refused
+)
+{
+    json_t *jn_old = NULL;
+    json_t *jn_why = snap_too_old_for_stores(gobj, kw_get_str(gobj, kw, "name", "", 0), &jn_old);
+    if(!jn_why) {
+        return NULL;
+    }
+    json_t *jn_comment = json_sprintf("%s: %s refused, nothing done: %s%s",
+        gobj_yuno_role_plus_name(), cmd, json_string_value(jn_why),
+        jn_old? ": ignore_min_sdk=1 to go on" : ""
+    );
+    JSON_DECREF(jn_why)
     return msg_iev_build_response(gobj, -1, jn_comment, 0, jn_old, kw);
 }
 
@@ -26084,6 +26521,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->webserver_confirm_timer) {
         webserver_revert_pending(gobj, "not confirmed in time");
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->restart_confirm_timer) {
+        restart_not_confirmed(gobj);
         KW_DECREF(kw);
         return 0;
     }

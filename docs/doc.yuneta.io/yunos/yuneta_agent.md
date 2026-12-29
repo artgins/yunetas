@@ -1434,7 +1434,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 
 | Role | The commands |
 |---|---|
-| `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
+| `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap`, `confirm-restart` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
 | `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
 | `agent-reset-log-counters` | (7.44.4+) `command-yuno` for `reset-counters` of the yuno `logcenter`, and nothing else ([below](#agent-read-log-summary)). |
@@ -1733,11 +1733,14 @@ permissions, with the gate on or off:
 | `activate-snap`, `deactivate-snap` | `update` |
 | `remove-snap` | `delete` and `create` |
 | `find-new-yunos create=1` | none |
+| `confirm-restart` | none |
 
 So on a node with the gate off, a user that has a session with the agent and
 no role in its treedb can run `find-new-yunos create=1`, and `shoot-snap` is
 refused. With the gate on, `__execute_command__` is asked twice for a snap: in
 the agent and in its treedb. For that reason the second role has it too.
+`deactivate-snap` with [`back_to`](#yuneta-agent-confirm-restart) activates a snap later. So with the
+gate on, the user also needs the permission to run `activate-snap`.
 
 (yuneta-agent-info-certs)=
 ## The certificates of the node (`info-certs`)
@@ -2498,6 +2501,7 @@ The answer gives a summary and a row for each yuno:
 {
     "all_ok": false,
     "restarting": false,
+    "restart_confirm": {},
     "checked": 2,
     "counts": {"ok": 1, "not running": 0, "wrong release": 0, "not playing": 0, "restarted": 1, "degraded": 0},
     "yunos": [
@@ -2548,6 +2552,9 @@ true from the answer of that command until the last yuno is launched. While it
 is true, a yuno can be `not running` for that reason only, so wait until it is
 false before you read the verdicts. The agent stops to wait for a yuno that
 does not end 5 minutes after its SIGKILL, and `restarting` is false then.
+
+`restart_confirm` (7.44.5+) is the last restart [that somebody must confirm](#yuneta-agent-confirm-restart).
+It is empty when the last restart had nothing to confirm.
 
 How the agent counts. It notes each open of a yuno in memory: the time, the
 pid and the `launch_id` of its identity card. Each launch by the agent has a
@@ -2687,7 +2694,7 @@ An alert has one of three kinds:
 |---|---|---|
 | `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. | The yuno connects again, for example because its watcher launched it. |
 | `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
-| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`. | It says that the alert is over. |
+| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `restart_not_confirmed`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`. | It says that the alert is over. |
 
 The three are over too when the agent stops the yuno (`kill-yuno`,
 `deactivate-snap`), and when somebody disables or deletes it. The agent says its own
@@ -2849,7 +2856,79 @@ then the old binary writes plain records in an encrypted store.
   `yuno_disabled` says it. If no other yuno is in the list, use `ignore_min_sdk=1`.
 - A binary that does not say its SDK counts as an old one. Then `yuneta_version`
   is empty.
-- Only `activate-snap` looks at it. `update-binary` and `install-binary` do not.
+- Only `activate-snap` and the [way back](#yuneta-agent-confirm-restart) of `deactivate-snap` look at
+  it. `update-binary` and `install-binary` do not.
+
+(yuneta-agent-confirm-restart)=
+## A restart that goes back by itself (`back_to`, `confirm-restart`)
+
+After a deploy, somebody must look at the node and go back if it is not correct. Sometimes nobody
+can: the yuno that deploys is one of the yunos that restart, or the node lost its link. With
+`back_to` and `confirm_within` (7.44.5+), the agent goes back by itself when nobody confirms the
+restart in time:
+
+```bash
+ycommand -c 'shoot-snap name=pre-upgrade-20261229'
+# ... install the new binaries and configurations, find-new-yunos create=1 ...
+ycommand -c 'deactivate-snap back_to=pre-upgrade-20261229 confirm_within=300'
+ycommand -c 'check-yunos'          # is the node correct?
+ycommand -c 'confirm-restart'      # yes: it stays
+```
+
+With no `confirm-restart` in 300 seconds, the agent activates the snap `pre-upgrade-20261229`, as
+[Recipe E](#dy-recipe-rollback) does by hand. To go back before that time, activate the same snap:
+
+```bash
+ycommand -c 'activate-snap name=pre-upgrade-20261229'
+```
+
+Without the two parameters, `deactivate-snap` does the same as always. The agent does not judge if
+the restart was good. A yuno can run and play, and not do its work, and `check-yunos` does not see that.
+So the one who confirms decides what to look at.
+
+`check-yunos` says the restart in `restart_confirm`, and the answer of `deactivate-snap` has the same data:
+
+```json
+{
+    "state": "waiting",
+    "back_to": "pre-upgrade-20261229",
+    "confirm_within": 300,
+    "asked_by": "deployer@example.com",
+    "asked_at": 1798571611,
+    "confirm_by": 1798571911,
+    "ended_at": 0,
+    "why": ""
+}
+```
+
+| `state` | The node |
+|---|---|
+| `waiting` | restarted, and waits for `confirm-restart` until `confirm_by`. |
+| `confirmed` | stays as it is. |
+| `went back` | activated the snap. `why` is `not confirmed in time`, or `activate-snap` when a person did it. |
+| `cannot go back` | stays as it is, with nobody that confirmed it. `why` has the cause. |
+
+- **The time starts with the command**, so it includes the restart. The agent waits up to 10 seconds
+  for the old processes, plus [`timeout_orderly_stop`](#yuneta-agent-orderly-stop). Then each
+  yuno needs its own time to start. The maximum is 86400 seconds.
+- **The snap must exist, and its binaries must be able to open the stores.** The agent looks at both before it restarts
+  a yuno, and refuses the command with nothing done ([`min_sdk_version`](#yuneta-agent-min-sdk)). It looks again at the
+  end of the time. If a yuno of the new release changed its store in the meantime, the old binary cannot open it. Then the
+  agent does not go back: `cannot go back`.
+- **Only one restart waits.** Until its end, the agent refuses another `deactivate-snap`, the
+  activation of another snap, and `remove-snap` of the snap to go back to.
+- **The way back is of the whole node.** It also undoes what other people changed after the snap. It
+  does not ask if a yuno is [busy](#yuneta-agent-busy). It restarts only the yunos whose launch changes.
+- **A snap holds versions, not files.** It does not bring back a binary that `update-binary` replaced.
+- **The wait is on disk.** If the agent or the machine restarts, the wait goes on. The
+  agent then gives at least 60 seconds to confirm, or `confirm_within` if that is less.
+- **When the node goes back by itself, it is said.** The log has a WARNING, or an ERROR when the node cannot go back. The
+  [alert](#yuneta-agent-alerts) `restart_not_confirmed` starts, and it is over at the next restart of the node
+  that somebody asks for.
+- **After the way back the snap is active.** To leave it, see [Recipe E](#dy-recipe-rollback).
+
+`confirm-restart` answers `-1` when no restart waits, and its data has the last one. If the answer to a
+first `confirm-restart` was lost, send it again and look at `state`.
 
 (yuneta-agent-list-stores)=
 ## The stores of the node and their copies (`list-stores`)

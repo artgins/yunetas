@@ -272,8 +272,8 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   answers `-1` *"…: replicate-binaries is not implemented"*.)
 - Configs / realms: `create-config`, `edit-config`, `update-config`,
   `view-config`, `delete-config`, and the `*-realm` family.
-- Snapshots: `shoot-snap`, `activate-snap`, `deactivate-snap`, `snaps`,
-  `snap-content`.
+- Snapshots: `shoot-snap`, `activate-snap`, `deactivate-snap`,
+  `confirm-restart`, `remove-snap`, `snaps`, `snap-content`.
 - Observability: `read-file`, `read-binary-file`, `read-json`, the `dir-*`
   family (`dir-logs`, `dir-realms`, `dir-store`, …), `top`, `stats-yuno`,
   `trace-on-yuno` / `trace-off-yuno`, `command-yuno`.

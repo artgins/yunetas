@@ -268,6 +268,9 @@ async def main():
     check("reader: remove-snap refused: %s" % r.get("comment"), refused(r))
     r = await ask(ws, "remove-snap name=gate-test")
     check("deployer: remove-snap runs: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "confirm-restart")
+    check("deployer: confirm-restart passes the gate: %s" % r.get("comment"),
+        r.get("result") == -1 and "no restart waits" in (r.get("comment") or ""))
 
     #   3b. promoter (two roles of the json file): the three commands of a
     #       promotion and nothing else
@@ -282,6 +285,10 @@ async def main():
                  "remove-snap name=gate-promote", "list-yunos"):
         r = await ask(ws, line)
         check("promoter: %s refused: %s" % (line, r.get("comment")), refused(r))
+    #   back_to activates a snap: it asks that permission too
+    r = await ask(ws, "deactivate-snap back_to=gate-promote confirm_within=5")
+    check("promoter: deactivate-snap with back_to refused: %s" % r.get("comment"),
+        r.get("result") == -403 and "no permission to 'activate-snap'" in (r.get("comment") or ""))
 
     #   3c. can-execute (7.42.3+): what the gate would say of each command,
     #       for the user that asks. Each answer is compared with the command
@@ -444,6 +451,20 @@ async def main():
     check("center: run-yuno starts it again: %s" % r.get("comment"),
         r.get("result") == 0 or "already running" in (r.get("comment") or ""))
     check("center: the yuno runs", await wait_running(ws, True))
+
+    #   7. a restart that nobody confirms: the agent goes back by itself, with
+    #      the gate on too
+    for line in ("shoot-snap name=gate-back", "deactivate-snap back_to=gate-back confirm_within=2"):
+        r = await ask(ws, line)
+        check("center: %s: %s" % (line, r.get("comment")), r.get("result") == 0)
+    check("center: the one who asked is said: %s" % r.get("data"), (r.get("data") or {}).get("asked_by") == "center")
+    for i in range(60):     # up to 6 s
+        r = await ask(ws, "check-yunos")
+        said = (r.get("data") or {}).get("restart_confirm") or {}
+        if said.get("state") != "waiting":
+            break
+        await asyncio.sleep(0.1)
+    check("center: not confirmed, it went back: %s" % said, said.get("state") == "went back")
 
     for ws in list(sessions.values()) + [root]:
         await ws.close()
