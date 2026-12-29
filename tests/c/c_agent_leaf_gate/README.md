@@ -5,7 +5,7 @@ of `c_agent_sandbox` (namespaces of its own: a tmpfs on `/yuneta`, a
 `/etc/passwd` where uid 0 is `yuneta`, a loopback nobody else sees), with
 the gate of the commands on: a closed leaf of a deploy center (7.34.40+). Its
 `agent.json` turns the gate on (`"yuno": {"enable_command_authz": true}`) and
-seeds eight users in `Authz.initial_load`, with a capital `A`, so that its
+seeds ten users in `Authz.initial_load`, with a capital `A`, so that its
 lists are added to the roles that the agent seeds:
 
 | User | Roles |
@@ -17,6 +17,8 @@ lists are added to the roles that the agent seeds:
 | `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
 | `guarded` | `agent-operate`, and `test-not-those-services` (`command-yuno`, with a deny by `service`: `__yuno__`, `logcenter`, `Emailer`) |
 | `scoped` | `agent-operate`, and `test-one-service` (`command-yuno` by `service`: `logcenter`) |
+| `cleaner` | `agent-reset-log-counters` |
+| `counter` | `agent-read`, and `test-reset-one-service` (the permission `reset-yuno-stats` by `service`: `logcenter`) |
 | `nobody` | none |
 
 `client.py` speaks to the agent's `1991`, as `yuneta` (a peer of the
@@ -64,15 +66,26 @@ loopback, root) and as each user with a password.
    `logcenter`), and `Emailer`, as the role writes it. Up to 7.34.57 eight
    of them passed. `scoped` reaches `logcenter`, and gets -403 for
    `__yuno__`, `x` and no service.
-7. `center` stops that yuno with `kill-yuno` and starts it again with
+7. `reader` and `counter` read the statistics of that yuno (`stats-yuno`).
+   `reader` gets -403 for `stats=__reset__`, with no service and with each
+   name of one. `counter` resets the ones of `logcenter`, by its name or with
+   no service, and gets -403 for `LogCenter`, `__yuno__`, `x` and
+   `__default_service__`. Root resets them. Up to 7.44.3 `reader` was able
+   to reset them all.
+8. The summary of the errors of `logcenter`. `reader` reads it
+   (`display-summary`, by its child role `agent-read-log-summary`), and gets
+   -403 for `reset-counters`, for `tail`, for the same command of another
+   service, and with no service. `cleaner` runs `reset-counters`, and gets
+   -403 for the rest, `list-yunos` too.
+9. `center` stops that yuno with `kill-yuno` and starts it again with
    `run-yuno`, when its process is gone.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
-*"BAD gbuf_decref()"*, no *"system memory not free"*, 22 ERRORs *"No
+*"BAD gbuf_decref()"*, no *"system memory not free"*, 23 ERRORs *"No
 permission to execute command"* (the refusals of the gate: `can-execute` adds
-none), 18 *"No
-permission to command-yuno of the command"* and one *"... of a command that
-is not a plain name"*.
+none), 24 *"No
+permission to command-yuno of the command"*, 10 *"No permission to reset the
+statistics of a yuno"* and one *"... of a command that is not a plain name"*.
 
 Skipped (77) without the agent binary, the `logcenter` binary, `ip`, python
 `websockets` or unprivileged namespaces.

@@ -41,6 +41,16 @@
                     "parameters": {"service": "logcenter"}
                 },
                 {
+                    "id": "test-reset-one-service",
+                    "disabled": false,
+                    "description": "reset the statistics of the service logcenter only",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent",
+                    "permission": "reset-yuno-stats",
+                    "parameters": {"service": "logcenter"}
+                },
+                {
                     "id": "test-promote",
                     "disabled": false,
                     "description": "the three commands of a promotion",
@@ -74,6 +84,8 @@
                 {"id": "guarded", "roles": ["roles^agent-operate^users", "roles^test-not-those-services^users"]},
                 {"id": "scoped", "roles": ["roles^agent-operate^users", "roles^test-one-service^users"]},
                 {"id": "promoter", "roles": ["roles^test-promote^users"]},
+                {"id": "cleaner", "roles": ["roles^agent-reset-log-counters^users"]},
+                {"id": "counter", "roles": ["roles^agent-read^users", "roles^test-reset-one-service^users"]},
                 {"id": "nobody", "roles": []}
             ]
         },

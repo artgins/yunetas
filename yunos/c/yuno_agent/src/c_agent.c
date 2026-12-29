@@ -1001,6 +1001,11 @@ SDATAPM (DTP_STRING,    "service",      0,              0,          "Service of 
 SDATAPM (DTP_STRING,    "command",      0,              0,          "Name of the inner command (the first word of its line)"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_authz_reset_yuno_stats[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "service",      0,              0,          "Service of the yuno whose statistics are set to zero"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_command_yuno[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id of yuno"),
@@ -1016,7 +1021,7 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_stats_yuno[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id of yuno"),
-SDATAPM (DTP_STRING,    "stats",        0,              0,          "Statistic to be executed in matched yunos"),
+SDATAPM (DTP_STRING,    "stats",        0,              0,          "Statistic to be executed in matched yunos (`__reset__` sets them to zero: with the gate on it needs the permission reset-yuno-stats)"),
 SDATAPM (DTP_STRING,    "service",      0,              0,          "Target service (default: matched yuno_role; pass `__yuno__` to query the top C_YUNO attrs)"),
 SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "Realm Id"),
 SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "Yuno Role"),
@@ -1636,6 +1641,7 @@ SDATAAUTHZ (DTP_SCHEMA, "check-store",      0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "delete-store",     0,      0,      0,      "Permission to delete a directory of /yuneta/store (delete-store)"),
 SDATAAUTHZ (DTP_SCHEMA, "crash-yuno",       0,      0,      0,      "Permission to crash a running yuno on purpose (crash-yuno)"),
 SDATAAUTHZ (DTP_SCHEMA, "command-yuno",     0,      0,      pm_authz_command_yuno, "Permission to send a command to a yuno with command-yuno, asked only while the gate is on (enable_command_authz of the yuno, a leaf): a role scopes it by the service and by the name of the inner command"),
+SDATAAUTHZ (DTP_SCHEMA, "reset-yuno-stats", 0,      0,      pm_authz_reset_yuno_stats, "Permission to set to zero the statistics of a yuno (stats-yuno stats=__reset__), asked only while the gate is on (enable_command_authz of the yuno, a leaf): a role scopes it by the service"),
 SDATA_END()
 };
 
@@ -8967,6 +8973,55 @@ PRIVATE json_t *no_permission_to_command_yuno(
 }
 
 /***************************************************************************
+ *  Can the user set to zero the statistics of `service` (NULL: not known,
+ *  the scopes by service fail closed, as in user_can_command_yuno())?
+ ***************************************************************************/
+PRIVATE BOOL user_can_reset_service(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    hgobj src
+)
+{
+    json_t *kw_authz = json_pack("{s:s}",
+        "__username__", username
+    );
+    if(service) {
+        json_object_set_new(kw_authz, "service", json_string(service));
+    }
+    return gobj_user_has_authz(gobj, "reset-yuno-stats", kw_authz, src);
+}
+
+/***************************************************************************
+ *  Can the user set to zero the statistics of `service` in these yunos? It
+ *  is asked by each name that a role can have of the service, as
+ *  cmd_command_yuno() does.
+ ***************************************************************************/
+PRIVATE BOOL user_can_reset_yuno_stats(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    json_t *iter,   // not owned, the yunos
+    hgobj src
+)
+{
+    char scope_name[NAME_MAX+1];
+    const char *scope = scope_name_of_service(scope_name, sizeof(scope_name), service);
+    if(!user_can_reset_service(gobj, username, scope, src)) {
+        return FALSE;
+    }
+    if(scope && strcmp(scope, service)!=0 &&
+            !user_can_reset_service(gobj, username, service, src)) {
+        return FALSE;
+    }
+    if(scope && service_is_the_yuno(gobj, iter, service) &&
+            !user_can_reset_service(gobj, username, "__yuno__", src)) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -9140,11 +9195,57 @@ PRIVATE json_t *cmd_stats_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     }
 
     /*------------------------------------------------*
+     *      Check AUTHZS, while the gate is on
+     *------------------------------------------------*/
+    /*
+     *  The gate lets stats-yuno through to who only reads the node
+     *  (agent-read), and a `__reset__` writes: it sets the counters to zero,
+     *  and logcenter empties its log of the day. So it asks a permission of
+     *  its own, by the service: the one given, or the role of each yuno (the
+     *  default of stats_to_yuno()). Up to 7.44.3 nothing asked it.
+     */
+    int idx; json_t *yuno;
+    const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
+    BOOL gate = gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username);
+    if(gate && strstr(stats, "__reset__")) {
+        json_array_foreach(iter, idx, yuno) {
+            const char *service = kw_get_str(gobj, kw, "service", "", 0);
+            if(empty_string(service)) {
+                service = kw_get_str(gobj, yuno, "yuno_role", "", 0);
+            }
+            if(user_can_reset_yuno_stats(gobj, username, service, iter, src)) {
+                continue;
+            }
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "No permission to reset the statistics of a yuno",
+                "yuno_id",      "%s", kw_get_str(gobj, yuno, "id", "", 0),
+                "service",      "%s", service,
+                "username",     "%s", username,
+                NULL
+            );
+            json_t *jn_comment = json_sprintf(
+                "%s: No permission 'reset-yuno-stats' to reset the statistics of the service '%s'",
+                gobj_yuno_role_plus_name(),
+                service
+            );
+            JSON_DECREF(iter)
+            return msg_iev_build_response(gobj,
+                -403,
+                jn_comment,
+                0,
+                0,
+                kw  // owned
+            );
+        }
+    }
+
+    /*------------------------------------------------*
      *      Send stats
      *------------------------------------------------*/
     int sent = 0;
     json_t *jn_unreached = json_array();
-    int idx; json_t *yuno;
     json_array_foreach(iter, idx, yuno) {
         /*
          *  Command to yuno
@@ -18193,6 +18294,8 @@ PRIVATE int refresh_leaf_roles(hgobj gobj)
         "agent-operate",
         "agent-read",
         "agent-read-copies",
+        "agent-read-log-summary",
+        "agent-reset-log-counters",
         "agent-test",
         0
     };

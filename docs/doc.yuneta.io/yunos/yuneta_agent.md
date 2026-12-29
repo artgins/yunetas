@@ -1429,17 +1429,18 @@ the agent. A restart of the agent applies both:
 }
 ```
 
-The agent seeds four roles for a leaf. Each one names its commands in the
+The agent seeds these roles for a leaf. Each one names its commands in the
 scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 
 | Role | The commands |
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
+| `agent-reset-log-counters` | (7.44.4+) `command-yuno` for `reset-counters` of the yuno `logcenter`, and nothing else ([below](#agent-read-log-summary)). |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
-What these four roles and `agent-read-copies` grant follows the binary (7.34.46+). The seeds of
+What these roles, `agent-read-copies` and `agent-read-log-summary` grant follows the binary (7.34.46+). The seeds of
 `Authz.initial_load` create a role that is missing and never rewrite a role
 that the store has. So at each start the agent compares the fields of the
 grant of each of these roles (`permission`, `permissions` and
@@ -1495,6 +1496,50 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
 A user who must see only that, and no more of the node, has the role
 `agent-read-copies` and not `agent-read`.
 
+(agent-read-log-summary)=
+Who has `agent-read` can also see the summary of the errors of a leaf
+(7.44.4+), which its yuno `logcenter` keeps: each message, and how many times it came.
+To set that summary to zero is a role of its own, `agent-reset-log-counters`.
+It is not a child of another role, because `reset-counters` also empties the
+current file of the log. Name the service:
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary'   # agent-read
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=reset-counters'    # agent-reset-log-counters
+```
+
+A user who does both has the two roles in the json file of the agent:
+
+```json
+{"id": "viewer@example.com", "roles": ["roles^agent-read^users", "roles^agent-reset-log-counters^users"]}
+```
+
+(reset-yuno-stats)=
+`stats-yuno` with `stats=__reset__` sets to zero the statistics of a yuno, and
+`logcenter` then empties the current file of its log. While the gate is on, the
+agent asks for it the permission `reset-yuno-stats` (7.44.4+). No role of the agent has
+it, except root. Up to 7.44.3 any user with `stats-yuno` was able to do it, so also one
+with only `agent-read`. To give it, write a role of your own. `service` is optional,
+and it is the service whose statistics the user can set to zero:
+
+```json
+{
+    "id": "reset-gate-stats",
+    "service": "agent",
+    "permission": "reset-yuno-stats",
+    "parameters": {"service": ["gate_mqtts"]}
+}
+```
+
+```bash
+ycommand -c 'stats-yuno id=7 stats=__reset__'                    # runs, if the role of yuno 7 is gate_mqtts
+ycommand -c 'stats-yuno id=7 service=__yuno__ stats=__reset__'   # -403
+```
+
+With no `service`, `stats-yuno` asks the service that has the name of the
+role of the yuno, and the agent asks the permission for that name. The user
+needs `agent-read` too, for `stats-yuno` itself.
+
 A role can also give or deny `command-yuno` by `service`. Write the name in
 lower case, and write `__yuno__` for the yuno itself. A yuno takes other
 names for the same service, so the agent compares one name: `AUTHZ` is
@@ -1549,8 +1594,8 @@ What else to know:
 - The card of the agent says `command_authz`, `true` or `false`, so a deploy
   center sees which leaves are closed.
 - A refusal is answered with `-403` and logged as an ERROR (*"No permission
-  to execute command"*, or *"No permission to command-yuno of the
-  command"*).
+  to execute command"*, *"No permission to command-yuno of the
+  command"*, or *"No permission to reset the statistics of a yuno"*).
 
 (yuneta-agent-can-execute)=
 ### What can I run here? (`can-execute`)

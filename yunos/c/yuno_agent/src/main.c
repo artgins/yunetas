@@ -174,9 +174,14 @@ PRIVATE char fixed_config[]= "\
  *  `agent-deploy` has `run-yuno` and `kill-yuno` too (7.42.3+): a yuno is
  *  stopped before it is deleted, and started again if that is refused.
  *  `agent-read-copies` (7.41.0+), also a child of agent-read, gives
- *  command-yuno for the two lists of the copies of the stores. With the gate
- *  off they grant what they name and change nothing else. What the four and
- *  agent-read-copies grant (`permission`, `permissions`, `parameters`)
+ *  command-yuno for the two lists of the copies of the stores.
+ *  `agent-read-log-summary` (7.44.4+), one more child of agent-read, gives
+ *  it for the summary of the errors of the node (display-summary of the
+ *  yuno logcenter). `agent-reset-log-counters` (7.44.4+) sets that summary
+ *  to zero, and with it the log of the day: no other role has it, nor is it
+ *  a child of one. With the gate
+ *  off they grant what they name and change nothing else. What all of these
+ *  but the two of the treedb grant (`permission`, `permissions`, `parameters`)
  *  follows this binary (7.34.46+): the seeds never rewrite a role that the store has, so the
  *  agent writes these fields over the stored ones at each start when they
  *  differ (refresh_leaf_roles() of c_agent.c). A command added to one of
@@ -520,6 +525,48 @@ PRIVATE char variable_config[]= "\
                             'permission': 'command-yuno',           \n\
                             'parameters': {                         \n\
                                 'command': ['list-copies', 'list-sources']\n\
+                            }                                       \n\
+                        }                                           \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-read-log-summary',                 \n\
+                    'disabled': false,                              \n\
+                    'description': 'child of agent-read: the summary of the errors of the node, of the yuno logcenter (display-summary), with command-yuno',\n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': 'roles^agent-read^roles',     \n\
+                    'service': 'agent',                             \n\
+                    'permissions': [                                \n\
+                        {                                           \n\
+                            'permission': '__execute_command__',    \n\
+                            'parameters': {'command': ['command-yuno']}\n\
+                        },                                          \n\
+                        {                                           \n\
+                            'permission': 'command-yuno',           \n\
+                            'parameters': {                         \n\
+                                'service': 'logcenter',             \n\
+                                'command': ['display-summary']      \n\
+                            }                                       \n\
+                        }                                           \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-reset-log-counters',               \n\
+                    'disabled': false,                              \n\
+                    'description': 'set that summary and its counters to zero, and empty the log of the day (reset-counters of the yuno logcenter), with command-yuno',\n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent',                             \n\
+                    'permissions': [                                \n\
+                        {                                           \n\
+                            'permission': '__execute_command__',    \n\
+                            'parameters': {'command': ['command-yuno']}\n\
+                        },                                          \n\
+                        {                                           \n\
+                            'permission': 'command-yuno',           \n\
+                            'parameters': {                         \n\
+                                'service': 'logcenter',             \n\
+                                'command': ['reset-counters']       \n\
                             }                                       \n\
                         }                                           \n\
                     ]                                               \n\

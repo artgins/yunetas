@@ -89,6 +89,15 @@ async def ask(ws, line, dst_service="agent", **kw_cmd):
     return got[-1]["kw"] if got and got[-1].get("event") == "EV_MT_COMMAND_ANSWER" else {}
 
 
+async def ask_stats(ws, line):
+    """stats-yuno: the yuno answers with EV_MT_STATS_ANSWER, a refusal of
+    the agent is the answer of a command"""
+    await ws.send(command(line, "agent", {}))
+    ends = ("EV_MT_STATS_ANSWER", "EV_MT_COMMAND_ANSWER")
+    got = await answers(ws, 10, lambda g: g[-1].get("event") in ends)
+    return got[-1]["kw"] if got and got[-1].get("event") in ends else {}
+
+
 async def connect():
     for i in range(300):    # the agent is starting: up to 30 s
         try:
@@ -165,13 +174,13 @@ async def main():
     r = await ask(root, "install-binary id=x content64=aGk=")
     check("root: install-binary passes the gate (a bad binary): %s" % r.get("comment"),
         runs(r) and r.get("result") == -1)
-    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped", "nobody"):
+    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped", "cleaner", "counter", "nobody"):
         r = await ask(root, "command-agent service=authz command=set-user-pwd"
             " username=%s password=%s-secret" % (user, user))
         check("root: set-user-pwd of %s: %s" % (user, r.get("comment")), r.get("result") == 0)
 
     sessions = {}
-    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped"):
+    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped", "cleaner", "counter"):
         ws, ack = await session(user, user + "-secret")
         check("a session of %s with its password" % user, ack.get("result") == 0)
         sessions[user] = ws
@@ -338,6 +347,46 @@ async def main():
     for name in ("service=__yuno__", "service=x", ""):
         r = await ask(ws, (to_yuno + " " + name).rstrip())
         check("scoped: %s refused: %s" % (name or "no service", r.get("comment")), refused(r))
+
+    #   5b. the statistics of that yuno (7.44.4+): who reads them cannot set
+    #       them to zero, that is a permission of its own (reset-yuno-stats)
+    stats = "stats-yuno yuno_role=logcenter"
+    for user in ("reader", "counter"):
+        r = await ask_stats(sessions[user], stats)
+        check("%s: stats-yuno runs: %s" % (user, sorted(r.get("data") or {})[:3]),
+            r.get("result") == 0 and "Error" in (r.get("data") or {}))
+    for name in ("", "service=logcenter", "service=LogCenter", "service=__yuno__", "service=x",
+                 "service=__default_service__"):
+        r = await ask_stats(sessions["reader"], (stats + " stats=__reset__ " + name).rstrip())
+        check("reader: stats=__reset__ %s refused: %s" % (name or "(no service)", r.get("comment")),
+            refused(r) and "reset-yuno-stats" in (r.get("comment") or ""))
+    for name in ("", "service=logcenter"):
+        r = await ask_stats(sessions["counter"], (stats + " stats=__reset__ " + name).rstrip())
+        check("counter: stats=__reset__ %s runs: %s" % (name or "(no service)", r.get("comment")),
+            r.get("result") == 0 and "Error" in (r.get("data") or {}))
+    for name in ("service=LogCenter", "service=__yuno__", "service=x", "service=__default_service__"):
+        r = await ask_stats(sessions["counter"], stats + " stats=__reset__ " + name)
+        check("counter: stats=__reset__ %s refused: %s" % (name, r.get("comment")), refused(r))
+    r = await ask_stats(root, stats + " stats=__reset__")
+    check("root: stats=__reset__ runs: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   5c. the summary of the errors: agent-read-log-summary (a child role
+    #       of agent-read) shows it, agent-reset-log-counters sets it to
+    #       zero, and each one does nothing else
+    to_log = "command-yuno yuno_role=logcenter "
+    r = await ask(sessions["reader"], to_log + "service=logcenter command=display-summary")
+    check("reader: display-summary runs: %s" % sorted(r.get("data") or {})[:3], r.get("result") == 0)
+    for line in ("service=logcenter command=reset-counters", "service=logcenter command=tail",
+                 "service=archive_keeper command=display-summary", "command=display-summary"):
+        r = await ask(sessions["reader"], to_log + line)
+        check("reader: command-yuno %s refused: %s" % (line, r.get("comment")), refused(r))
+    r = await ask(sessions["cleaner"], to_log + "service=logcenter command=reset-counters")
+    check("cleaner: reset-counters runs: %s" % r.get("comment"), r.get("result") == 0)
+    for line in ("service=logcenter command=display-summary", "service=__yuno__ command=reset-counters"):
+        r = await ask(sessions["cleaner"], to_log + line)
+        check("cleaner: command-yuno %s refused: %s" % (line, r.get("comment")), refused(r))
+    r = await ask(sessions["cleaner"], "list-yunos")
+    check("cleaner: list-yunos refused: %s" % r.get("comment"), refused(r))
 
     #   6. center stops the yuno that runs and starts it again
     ws = sessions["center"]

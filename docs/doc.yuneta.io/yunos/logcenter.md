@@ -176,7 +176,7 @@ affected: logcenter reads its own file.
 | `display-summary` | — | Return the summary report (includes internal errors) |
 | `send-summary` | — | E-mail the summary report now (via `emailsender`). The answer is `-1` if `emailsender` does not take it, see [The summary e-mail](#logcenter-summary-email) |
 | `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled` |
-| `reset-counters` | — | Zero the priority counters and summary trees |
+| `reset-counters` | — | Zero the priority counters and summary trees, and empty the current log file. `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
 | `search` | `text`, `maxcount` | Search the stored log records |
 | `tail` | `lines` | Output the last `lines` log records (default 100) |
 | `restart-yuneta-on-queue-alarm` | `enable`, `queue_restart_limit`, `timeout_restart_yuneta` | Configure the queue-alarm self-heal |

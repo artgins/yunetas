@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Changed behavior of the agents
+
+- **With the gate on, `stats-yuno stats=__reset__` needs a permission of its own, `reset-yuno-stats`.** No role of the agent has it, except
+  root. Before, a user with only `agent-read`, the role that reads the node, was able to set to zero the statistics of any yuno. In `logcenter`
+  that also empties the current file of the log. The same user was already refused `reset-counters`. The reset button of gui_agent uses this
+  command, so on a closed leaf it works only for root and for the users to whom you give the permission. A role can give it for one service:
+
+  ```json
+  {"id": "reset-gate-stats", "service": "agent", "permission": "reset-yuno-stats", "parameters": {"service": ["gate_mqtts"]}}
+  ```
+
+  A node with the gate off, the default, sees no change. Update a staging node first.
+- **Every user with `agent-read` can also see the summary of the errors of the node.** It is the new child role `agent-read-log-summary`:
+
+  ```bash
+  ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary'
+  ```
+
+### Added
+
+- **The agent: the role `agent-reset-log-counters`**, for a user who sets that summary to zero on a closed leaf, with `reset-counters` of
+  `logcenter`. It gives nothing else, and no other role includes it, because `reset-counters` also empties the current file of the log.
+  Link the user in the json file of the agent, once the node has this version:
+
+  ```json
+  {"id": "viewer@example.com", "roles": ["roles^agent-read^users", "roles^agent-reset-log-counters^users"]}
+  ```
+
 ### Fixed
 
 - **`view-yuno-config` and `edit-yuno-config` answer the configuration of the yuno.** They always answered *"Yuno without configuration"*, and

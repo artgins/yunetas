@@ -94,13 +94,18 @@ if grep -aq "system memory not free" "$WORK/agent.log"; then
     failed=1
 fi
 n=$(grep -ac "No permission to execute command" "$WORK/agent.log")
-if [ "$n" != "22" ]; then
-    echo "TEST FAILED: $n x \"No permission to execute command\", expected 22 (the refusals of the gate, none of can-execute)"
+if [ "$n" != "23" ]; then
+    echo "TEST FAILED: $n x \"No permission to execute command\", expected 23 (the refusals of the gate, none of can-execute)"
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of the command" "$WORK/agent.log")
-if [ "$n" != "18" ]; then
-    echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 18"
+if [ "$n" != "24" ]; then
+    echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 24"
+    failed=1
+fi
+n=$(grep -ac "No permission to reset the statistics of a yuno" "$WORK/agent.log")
+if [ "$n" != "10" ]; then
+    echo "TEST FAILED: $n x \"No permission to reset the statistics of a yuno\", expected 10"
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of a command that is not a plain name" "$WORK/agent.log")

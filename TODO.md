@@ -30,16 +30,6 @@ Severity in parentheses where one was assigned.
   then runs the two `ExecStop` of its unit with an empty `$MAINPID`: *"kill: Usage: ..."* and *"pkill: not a number: -x"*. Nothing is wrong,
   but the 15 lines look like an error. Fix: the two commands do nothing when `$MAINPID` is empty, in both units
   (`packages/templates/yuneta_agent*.service`). Seen 2026-12-28.
-- **Who has only `agent-read` can set to zero the statistics of a yuno, and empty the log of the day.** `stats-yuno` is a command of that
-  role, and the agent passes `stats=__reset__` to the yuno without a check. `mt_stats()` of `C_LOGCENTER` then runs `reset_counters()` and
-  `truncate_data_log_file()`. `command-yuno ... command=reset-counters`, which does the same, is refused (-403). Seen by the deploy center
-  and proved in the sandbox of `c_agent_leaf_gate` on 2026-12-29. Fix: with the gate of the commands on, `cmd_stats_yuno()` asks the
-  permission `__reset_stats__` (it is in the kernel, `gobj.c`) for a `__reset__`. `agent-read` does not have it. The reset button of
-  gui_agent uses this command, so the roles that need it must get the permission in the same version.
-- **No role lets a user read the summary of the errors of a node, or set it to zero.** `display-summary` and `reset-counters` of the service
-  `logcenter` need `command-yuno`. Proposal: two roles in the binary, as `agent-read-copies`. The first one is a child of `agent-read`, with
-  only `display-summary` of `logcenter`. The second one stands alone, with only `reset-counters` of `logcenter`. It is not part of
-  `agent-operate`, because that role has no command that destroys data, and this one empties the log of the day.
 - **A yuno that calls `system()` is deaf to its signals after 1408 calls.** `system()` blocks
   SIGCHLD, so each child that ends wakes up the io_uring read of the signalfd with nothing to
   read, and at the 128th the kernel ends that read with `EAGAIN` (measured 2026-12-26:
