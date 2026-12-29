@@ -1632,9 +1632,19 @@ it in a script of yours that must say what it installs:
 ./install-dependencies.sh --js
 ```
 
-If you write both options, the last one counts.
+If the machine has the rest already, install only this part (since 7.44.5). The
+script installs no package of the distro and no CLI, and it does not call
+`sudo`. It needs `curl`, and Node.js needs `libatomic` (the package
+`libatomic1` on Debian and Ubuntu), which `gcc` brings:
 
-If this part fails, the script says it and installs the rest. Node.js has no
+```bash
+./install-dependencies.sh --only-js
+```
+
+If you write more than one of these options, the last one counts.
+
+If this part fails, the script says it and installs the rest. With `--only-js`
+there is no rest, and the exit code is 1. Node.js has no
 official binary for some machines, for example riscv64. There, the script does
 not build Node.js from source, because that takes hours.
 
