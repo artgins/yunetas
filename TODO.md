@@ -1097,8 +1097,8 @@ leaf*). What remains:
   `can-execute commands=command-yuno service=logcenter inner_commands=display-summary,reset-counters`.
   Without them, the answer is the one of today. Two conditions:
     - The same functions that refuse the command give the answer
-      (`user_can_command_yuno()`, `user_can_reset_yuno_stats()`), not from a copy
-      of their rules.
+      (`user_can_command_yuno()`, `user_can_reset_yuno_stats()`). Do not write a
+      copy of their rules.
     - `cmd_command_yuno()` also asks for `__yuno__` when the service is the name of
       the yuno, and it knows that only from the list of the yunos. `can-execute`
       needs the same list, or its `true` is wrong in that case.
