@@ -1,5 +1,23 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- **`view-yuno-config` and `edit-yuno-config` answer the configuration of the yuno.** They always answered *"Yuno without configuration"*, and
+  the agent logged an ERROR (*"path NOT FOUND"*, `config_ids`), because they read a field that the topic `yunos` does not have. Now they find
+  the configuration as the agent does when it starts the yuno: by its role, its name and its `name_version`. A newer configuration that the
+  yuno does not have yet does not count. The new test is `tests/c/c_agent_yuno_config`:
+
+  ```bash
+  ycommand -c 'view-yuno-config id=2'
+  ```
+
+  When the configuration is not there, the answer names it:
+  *"Configuration 'logcenter.artgins' version '1' not found"*.
+- **The web console of the agents shows the answers of `stats-yuno`, `view-config`, `read-file` and seven other commands** (gui_agent 1.9.4,
+  already published). It stayed on "running…" with them.
+
 ## v7.44.3 (2026-12-29)
 
 It repairs the `.deb` of riscv64, which 7.44.1 and 7.44.2 cannot make. No `.c` file changes. A node of another architecture gains nothing with

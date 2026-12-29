@@ -50,7 +50,6 @@
 #define SDATA_GET_STR(hs, field)  kw_get_str(gobj, (hs), (field), "", KW_REQUIRED)
 #define SDATA_GET_INT(hs, field)  kw_get_int(gobj, (hs), (field), 0, KW_REQUIRED)
 #define SDATA_GET_BOOL(hs, field)  kw_get_bool(gobj, (hs), (field), 0, KW_REQUIRED)
-#define SDATA_GET_ITER(hs, field)  kw_get_list(gobj, (hs), (field), 0, KW_REQUIRED)
 #define SDATA_GET_JSON(hs, field)  kw_get_dict_value(gobj, (hs), (field), 0, KW_REQUIRED)
 
 #define SDATA_SET_STR(hs, key, value) json_object_set_new((hs), (key), json_string(value))
@@ -23526,16 +23525,21 @@ PRIVATE int ac_edit_yuno_config(hgobj gobj, gobj_event_t event, json_t *kw, hgob
      *------------------------------------------*/
     resource = "configurations";
 
-    json_t *iter_config_ids = SDATA_GET_ITER(yuno, "config_ids");
-    int found = json_array_size(iter_config_ids);
-    if(found == 0) {
+    json_t *hs_config = get_yuno_config(gobj, yuno, TRUE);
+    if(!hs_config) {
+        json_t *jn_comment = json_sprintf("%s: Configuration '%s.%s' version '%s' not found",
+            gobj_yuno_role_plus_name(),
+            SDATA_GET_STR(yuno, "yuno_role"),
+            SDATA_GET_STR(yuno, "yuno_name"),
+            SDATA_GET_STR(yuno, "name_version")
+        );
         JSON_DECREF(iter)
         return gobj_send_event(
             src,
             event,
             msg_iev_build_response(gobj,
                 -1,
-                json_sprintf("%s: Yuno without configuration", gobj_yuno_role_plus_name()),
+                jn_comment,
                 0,
                 0,
                 kw  // owned
@@ -23543,27 +23547,13 @@ PRIVATE int ac_edit_yuno_config(hgobj gobj, gobj_event_t event, json_t *kw, hgob
             gobj
         );
     }
-    if(found > 1) {
-        JSON_DECREF(iter)
-        return gobj_send_event(
-            src,
-            event,
-            msg_iev_build_response(gobj,
-                -1,
-                json_sprintf("%s: Yuno with too much configurations. Not supported",
-                    gobj_yuno_role_plus_name()),
-                0,
-                0,
-                kw  // owned
-            ),
-            gobj
-        );
-    }
+    JSON_DECREF(iter)
 
     /*
      *  Convert result in json
      */
-    json_t *jn_data = iter;
+    json_t *jn_data = json_array();
+    json_array_append_new(jn_data, hs_config);
 
     /*
      *  Inform
@@ -23646,16 +23636,21 @@ PRIVATE int ac_view_yuno_config(hgobj gobj, gobj_event_t event, json_t *kw, hgob
      *------------------------------------------*/
     resource = "configurations";
 
-    json_t *iter_config_ids = SDATA_GET_ITER(yuno, "config_ids");
-    int found = json_array_size(iter_config_ids);
-    if(found == 0) {
+    json_t *hs_config = get_yuno_config(gobj, yuno, TRUE);
+    if(!hs_config) {
+        json_t *jn_comment = json_sprintf("%s: Configuration '%s.%s' version '%s' not found",
+            gobj_yuno_role_plus_name(),
+            SDATA_GET_STR(yuno, "yuno_role"),
+            SDATA_GET_STR(yuno, "yuno_name"),
+            SDATA_GET_STR(yuno, "name_version")
+        );
         JSON_DECREF(iter)
         return gobj_send_event(
             src,
             event,
             msg_iev_build_response(gobj,
                 -1,
-                json_sprintf("%s: Yuno without configuration", gobj_yuno_role_plus_name()),
+                jn_comment,
                 0,
                 0,
                 kw  // owned
@@ -23663,27 +23658,13 @@ PRIVATE int ac_view_yuno_config(hgobj gobj, gobj_event_t event, json_t *kw, hgob
             gobj
         );
     }
-    if(found > 1) {
-        JSON_DECREF(iter)
-        return gobj_send_event(
-            src,
-            event,
-            msg_iev_build_response(gobj,
-                -1,
-                json_sprintf("%s: Yuno with too much configurations. Not supported",
-                    gobj_yuno_role_plus_name()),
-                0,
-                0,
-                kw  // owned
-            ),
-            gobj
-        );
-    }
+    JSON_DECREF(iter)
 
     /*
      *  Convert result in json
      */
-    json_t *jn_data = iter;
+    json_t *jn_data = json_array();
+    json_array_append_new(jn_data, hs_config);
 
     /*
      *  Inform
