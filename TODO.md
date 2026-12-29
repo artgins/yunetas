@@ -871,6 +871,12 @@ out of this file with the release that has it.
 - **What is here now and is not in a snap** (asked by the deploy center, 2026-12-26). `activate-snap` does not
   remove the yunos with a new id that were created after the snap. The deploy center deletes them one by one before it
   goes back. Proposed: a command that lists them, and a parameter that deletes them.
+- **The step `package` of `build-package` says which half failed** (asked by the deploy center, 2026-12-29). Step 5 of
+  `build_package_job.sh` compiles and makes the package, and its `status` says `step_name=package` for both. The deploy
+  center reads the end of the log to tell them apart, by two texts: `[i] PROJECT=` (first line of the scripts of the
+  `.deb` and the `.rpm`) and `Error: the builder failed` (`yunetas package`). Until this is done, do not change these two
+  texts. Proposed: a new field in `status` with `compile` or `package`, and another one with the line of the error. They
+  are added, and `step_name` stays the same.
 
 ### archive_keeper and archive_sender
 
