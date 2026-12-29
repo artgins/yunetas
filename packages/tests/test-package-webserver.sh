@@ -67,10 +67,20 @@ awk '/^webserver_requires\(\) \{/{f=1} f; f && /^\}/{exit}' "$RPM" > "${WORK}/re
 check ".deb: the function found" "$(grep -c '^webserver_depends()' "${WORK}/depends.sh")" "1"
 check ".rpm: the function found" "$(grep -c '^webserver_requires()' "${WORK}/requires.sh")" "1"
 
-# The libraries of the binary: NEEDED. The machine: LDD and PACKAGES
+# The libraries of the binary: NEEDED. The machine: LDD, PACKAGES, and
+# DIVERTED, a path that dpkg also knows as a diversion of libc6. dpkg says it
+# in the language of the machine
 stub objdump 'for l in ${NEEDED:-}; do echo "  NEEDED               $l"; done'
 stub ldd 'printf "%s\n" "${LDD:-}"'
-stub dpkg-query 'printf "%s\n" "${PACKAGES:-}" | grep -F ": $2" | grep -E ": ([^ ]*,)?[^ ]*$" ||
+stub dpkg-query 'if [ -n "${DIVERTED:-}" ] && [ "$2" = "$DIVERTED" ]; then
+    if [ "${LC_ALL:-}" = "C" ]; then
+        printf "diversion by libc6 from: %s\ndiversion by libc6 to: %s.usr-is-merged\n" "$2" "$2"
+    else
+        printf "desviado por libc6 de: %s\ndesviado por libc6 a: %s.usr-is-merged\n" "$2" "$2"
+    fi
+    exit 0
+fi
+printf "%s\n" "${PACKAGES:-}" | grep -F ": $2" | grep -E ": ([^ ]*,)?[^ ]*$" ||
     { echo "dpkg-query: no path found matching pattern $2" >&2; exit 1; }'
 
 depends() {
@@ -108,6 +118,23 @@ libssl3:amd64: /usr/lib/x86_64-linux-gnu/libssl.so.3
 libssl3:amd64: /usr/lib/x86_64-linux-gnu/libcrypto.so.3
 zlib1g:amd64: /lib/x86_64-linux-gnu/libz.so.1"
 check ".deb: a package with no t64" "$(depends)" "Depends: logrotate, libcrypt1, libssl3, zlib1g"
+
+# riscv64: nginx names the loader too, and ldd writes it with no arrow
+check ".deb: the loader is of libc: not named, not refused" \
+    "$(NEEDED="libz.so.1 libc.so.6 ld-linux-riscv64-lp64d.so.1"
+       LDD="	linux-vdso.so.1 (0x1)
+	libz.so.1 => /lib/riscv64-linux-gnu/libz.so.1 (0x1)
+	libc.so.6 => /lib/riscv64-linux-gnu/libc.so.6 (0x1)
+	/lib/ld-linux-riscv64-lp64d.so.1 (0x1)"
+       PACKAGES="zlib1g:riscv64: /usr/lib/riscv64-linux-gnu/libz.so.1"
+       depends)" "Depends: logrotate, zlib1g"
+
+# dpkg answers the diversion of /lib, and the package is the one of /usr/lib
+check ".deb: a diverted library, in the language of the machine: its package" \
+    "$(export DIVERTED="/lib/x86_64-linux-gnu/libz.so.1" LC_ALL="es_ES.UTF-8"
+       NEEDED="libz.so.1"
+       PACKAGES="zlib1g:amd64: /usr/lib/x86_64-linux-gnu/libz.so.1"
+       depends 2>/dev/null)" "Depends: logrotate, zlib1g"
 
 PACKAGES="libcrypt1:amd64: /usr/lib/x86_64-linux-gnu/libcrypt.so.1
 zlib1g:amd64: /usr/lib/x86_64-linux-gnu/libz.so.1"

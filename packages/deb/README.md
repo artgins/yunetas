@@ -250,10 +250,11 @@ The `postinst` script runs automatically after file extraction. It does these ac
 
 The libraries of nginx are dependencies of the package. The builder reads them
 from the nginx that it packs, with `objdump`, `ldd` and `dpkg-query`, because a
-package made on another distro links other ones. If a library belongs to no
-package of the build machine, the builder stops. The dependencies have no
-version, so the agents install also on a distro with an old OpenSSL, where the
-web server does not start. The table of the distros is in
+package made on another distro links other ones. It leaves out the C library
+and its loader (`libc.so.6`, `ld-linux*`), because each system has them. If a
+library belongs to no package of the build machine, the builder stops. The
+dependencies have no version, so the agents install also on a distro with an
+old OpenSSL, where the web server does not start. The table of the distros is in
 [The web server of the package](https://doc.yuneta.io/installation#package-web-server).
 
 #### 2.9. PAM Limits

@@ -1486,16 +1486,23 @@ webserver_depends() {   # binary
         return 1
     fi
     for lib in $needed; do
-        if [ "$lib" = "libc.so.6" ]; then
-            continue
-        fi
+        # Both are of libc6. On riscv64 the binary names the loader, and ldd
+        # writes it with no arrow
+        case "$lib" in
+            libc.so.6|ld-linux*)
+                continue
+                ;;
+        esac
         path="$(awk -v lib="$lib" '$1 == lib && $3 ~ /^\// { print $3 }' <<< "$libs")"
         if [ -z "$path" ]; then
             echo "[-] $bin needs $lib, and this machine does not have it" >&2
             return 1
         fi
-        # dpkg knows the path that the package ships: /lib or /usr/lib
-        package="$( { dpkg-query -S "$path" || dpkg-query -S "/usr${path}" || dpkg-query -S "${path#/usr}"; } 2>/dev/null \
+        # dpkg knows the path that the package ships: /lib or /usr/lib. For
+        # a diverted one it answers only the diversion, with success, and in
+        # the language of the machine
+        package="$( export LC_ALL=C
+            { dpkg-query -S "$path"; dpkg-query -S "/usr${path}"; dpkg-query -S "${path#/usr}"; } 2>/dev/null \
             | awk -F: '!/^diversion / { print $1; exit }')" || true
         if [ -z "$package" ]; then
             echo "[-] $bin needs $path, a file of no package of this machine: the .deb cannot say what it needs" >&2

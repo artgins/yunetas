@@ -1,6 +1,9 @@
 # **Changelog**
 
-## Unreleased
+## v7.44.3 (2026-12-29)
+
+It repairs the `.deb` of riscv64, which 7.44.1 and 7.44.2 cannot make. No `.c` file changes. A node of another architecture gains nothing with
+this version, and a yuno of 7.44.0 does not need a rebuild.
 
 ### Added
 
@@ -13,6 +16,16 @@
   ```
 
   `--js` asks for them by name, and does the same as no option.
+
+### Fixed
+
+- **`yunetas package` makes the `.deb` on riscv64 again.** Since 7.44.1 the package names the libraries that its web server needs. On riscv64,
+  nginx also names the loader of the C library. The script did not find its path, because `ldd` writes the loader in another form. It stopped
+  with *"nginx needs ld-linux-riscv64-lp64d.so.1, and this machine does not have it"*. The loader is part of `libc6`, so the package does not
+  name it. The complete package was made on a riscv64 machine with the new script.
+- **The dependencies of the web server do not depend on the language of the machine.** `dpkg-query` translates its answer about a diverted file.
+  On a machine in Spanish, the text *"desviado por libc6 de"* became a dependency. For a diverted file, the script now also
+  asks for the path in `/usr`. No published package had this defect. The test is `packages/tests/test-package-webserver.sh`.
 
 ## v7.44.2 (2026-12-28)
 
