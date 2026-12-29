@@ -813,6 +813,68 @@ starts the node again on the release you rolled back from.
 Details, including why snap-tagged binaries refuse deletion, in
 [Yuno lifecycle §6.6](../../yunos/c/yuno_agent/YUNO_LIFECYCLE.md).
 
+(dy-own-node)=
+## A yuno that deploys its own node
+
+A yuno can send the commands of this page to the agent of its node, by its service
+[`agent_client`](#ipc-command-own-agent). For example, a deploy center that deploys the
+realms of its own machine. `deactivate-snap` can then restart the yuno that asked for it:
+
+```bash
+check-yunos                                      # is another yuno busy?
+shoot-snap name=pre-upgrade-20261229
+install-binary id=<role> content64=<in the kw>   # and create-config, create-yuno
+                                                 # now write "promoting" in the disk
+deactivate-snap ignore_busy=1                    # the answer can be lost
+# the new process of the yuno starts here
+check-yunos since=<when the deploy started>      # until "restarting" is false
+```
+
+- **Write the state before you send `deactivate-snap`.** The agent kills the yuno before it
+  writes the answer, so the answer is usually lost. The restart does not need the one who
+  asked: the agent ends it by itself. A refusal does arrive, because then the agent stops nothing.
+- **The yuno must not refuse itself.** A yuno that says that it is
+  [busy](#yuneta-agent-busy) during a deploy makes the agent refuse `deactivate-snap` and
+  `activate-snap`. Look first in `check-yunos` that no other yuno is busy. Then send
+  `ignore_busy=1`.
+- **The promotion is of the whole node, not of a realm.** `deactivate-snap` promotes the
+  highest release of each yuno, also one that waits in another realm. It restarts only the
+  yunos whose launch changed. It also launches each enabled yuno that is stopped. To keep a
+  yuno stopped, use `disable-yuno`. The way back with `activate-snap` is of the whole node too.
+- **The yunos start in the order of `start_priority`.** The agent does not wait for one before it
+  launches the next. Yunos of one realm, for example `auth_bff` and `controlcenter`, start in any
+  order.
+- **The way back starts the OLD release of the yuno that deploys.** That release must know how to
+  read the state and continue. So the first deploy of a yuno that learns to do this is made
+  from the console.
+- **If the new release does not start, nobody goes back.** Go back from the console, with
+  [Recipe E](#dy-recipe-rollback). The agent says the fall in `list-alerts` and by email
+  (`alert_to`) only if the yuno connected one time. If it never connected, only `check-yunos` says it.
+
+An `install-binary` of 38 MB takes about 1.7 s of CPU in the agent (measured 2026-12-29 on a laptop,
+with the binary in the text of the command). The agent does nothing else in that time. It is the
+same work when the command comes through the control center. The maximum of a message is
+the biggest block of memory of each side: 512 MB in the agent, and `MEM_MAX_BLOCK` in the `main.c`
+of the yuno that sends. The base64 text is one third bigger than the binary.
+
+(dy-restart-controlcenter)=
+### When the deploy restarts the control center
+
+The agents connect again by themselves. They try every 10 seconds, with no longer waits. In a restart
+of 2026-12-26, the 18 agents of a control center were back 11 seconds after its start.
+
+A control center does not say that it is busy, so the agent does not refuse its restart. Look at these
+things before:
+
+- A deploy of another node that goes through this control center. Its commands in flight get no answer.
+- An open console. The person who has it must open it again.
+- An open enrollment window. It is only in memory, and the restart closes it.
+
+The copies of the stores (`archive_sender` to `archive_keeper`) have a connection of their own and do not go
+through the control center. The restart of the control center does not touch them. A restart of
+`archive_sender` or `archive_keeper` does. No alert [`node_lost`](#controlcenter-node-lost) comes, because its time
+is 10 minutes.
+
 ## Remote nodes (wss + OAuth2)
 
 Everything above targets the **local** agent over `ws://127.0.0.1:1991`. To

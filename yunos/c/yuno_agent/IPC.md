@@ -729,8 +729,11 @@ checks permissions, calls the handler synchronously, returns a `json_t *`
 response (typically built with `msg_iev_build_response`, see §5.4).
 
 When `gobj` is a `C_IEVENT_CLI`: builds an `EV_MT_COMMAND` ievent, sends
-it over the WS, blocks on the answer event `EV_MT_COMMAND_ANSWER`. (Or, if
-the caller passed an async pattern, the response arrives as a callback.)
+it over the WS and returns `NULL` at once. Nothing blocks. The answer arrives
+later, as the event `EV_MT_COMMAND_ANSWER` in the service that asked. If the
+link is not in session, the return is not `NULL`: it is the refusal (`-1`,
+*"service '…' not in session"*), and no event follows. See
+[the recipe](#ipc-command-remote-yuno).
 
 ### 5.3 The three command events
 
@@ -1064,22 +1067,79 @@ The framework will forward the `__subscribing__` ievent and re-deliver
 remote publications as local events on `my_local_service`. Identical
 syntax to local — only the source gobj differs.
 
+(ipc-command-remote-yuno)=
 ### 9.4 Call a command on a remote yuno
 
-Once the identity card is ACKed:
+The gobj that asks must be a **service**, because the answer is sent to its
+name. It declares `EV_MT_COMMAND_ANSWER` as a public event:
 
 ```c
-json_t *resp = gobj_command(
-    c_ievent_cli_instance,
-    "list-yunos",
-    json_pack("{s:s}", "filter", "running"),
-    my_local_service
-);
+event_type_t event_types[] = {
+    {EV_MT_COMMAND_ANSWER,  EVF_PUBLIC_EVENT},
+    {NULL, 0}
+};
 ```
 
-`resp` is the same shape `msg_iev_build_response` builds locally. If you
-need the async pattern, which does not block, pass a subscriber-style kw and
-listen for `EV_MT_COMMAND_ANSWER`.
+Put a mark of your own in a stack of `__md_iev__`. The answer brings it back,
+and you know which request it answers:
+
+```c
+json_t *kw_command = json_pack("{s:s}", "yuno_role", "logcenter");
+msg_iev_push_stack(gobj, kw_command, "my_request", json_pack("{s:s}", "mark", mark));
+
+json_t *jn_resp = gobj_command(gobj_client, "list-yunos", kw_command, gobj);
+if(jn_resp) {
+    /*
+     *  Not sent: the link is not in session. No answer will come
+     */
+    const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+    // … end the request with this comment
+    JSON_DECREF(jn_resp)
+}
+```
+
+```c
+PRIVATE int ac_mt_command_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    json_t *jn_request = msg_iev_get_stack(gobj, kw, "my_request", FALSE);
+    const char *mark = kw_get_str(gobj, jn_request, "mark", "", 0);
+    int result = (int)kw_get_int(gobj, kw, "result", -1, 0);
+    // … find the request by its mark. Drop an answer with another mark
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+If the link closes, the answers of the requests in flight do not come. Subscribe
+to `EV_ON_CLOSE` of the `C_IEVENT_CLI` and end them there. Give each request a
+time limit too.
+
+(ipc-command-own-agent)=
+#### The agent of the node: `agent_client`
+
+Each yuno that the agent launches has a service `agent_client`, a `C_IEVENT_CLI`
+to its agent (`ws://127.0.0.1:1991`). A yuno can send the commands of the agent
+by it:
+
+```c
+hgobj agent_client = gobj_find_service("agent_client", FALSE);
+if(!agent_client) {
+    // the yuno was launched by hand, with no agent
+}
+json_t *jn_resp = gobj_command(agent_client, "check-yunos", kw_command, gobj);
+```
+
+- The agent sees the local user `yuneta`, with the role `root`. The gate of
+  [a closed leaf](#yuneta-agent-closed-leaf) refuses nothing to it. So the yuno
+  must keep its own list of the commands that it sends.
+- The audit of the agent writes `yuneta`, not the person who asked. Write that
+  person in the records of your yuno.
+- When the agent restarts, for example in its upgrade, the link closes. The yuno
+  connects again by itself.
+- Send a `content64` in the `kw`, not in the text of the command.
+
+If the command restarts the yuno that sends it, read
+[A yuno that deploys its own node](#dy-own-node).
 
 ### 9.5 Expose a new command to the SPA
 

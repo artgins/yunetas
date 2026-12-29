@@ -299,6 +299,25 @@ application's gate (one application).
   spawning yunos, `/var/crash`). An OCI image as the build environment is the
   portable form of the matrix option. Not urgent while every node is ours.
 
+- **A restart that goes back by itself when nobody confirms it** (Yuneta Deploy, 2026-12-29). A deploy
+  center that deploys its own node dies in the `deactivate-snap`. If its new release does not start, nobody goes back.
+  The same occurs in a node that loses its link in the middle of a deploy. The request was
+  `deactivate-snap back_to=<snap> check_realm=<realm> check_timeout=<s>`: the agent looks at the yunos of the realm.
+  Proposed: the agent does not judge. The one who asks for the restart must confirm it in a time:
+
+  ```bash
+  deactivate-snap back_to=<snap> confirm_in=300    # with no confirmation in 300 s, the agent activates the snap
+  confirm-restart                                  # the new release starts, looks at check-yunos and confirms
+  ```
+
+  This also covers a yuno that runs and plays but lost its link or cannot do its work, which `check-yunos` does not see.
+  Both parameters are new and optional, so nothing changes without them. To decide:
+    - The wait must be on disk, because the agent can restart in the middle.
+    - The snap is of the whole node: the way back also undoes what others changed after the shot. A second
+      restart must be refused while one waits.
+    - The agent goes back with `ignore_busy`. It checks `min_sdk` of the snap when the wait starts, not when it ends.
+    - It must be said: an alert (`list-alerts`, email) and a field in `check-yunos`.
+
 - **The node uuid** (`yuneta-node-uuid`, after 7.29.1; since 7.31.3 a
   function of the machine: the chip, or the DMI uuid + the lowest on-board
   MAC). The cases left as they are:
