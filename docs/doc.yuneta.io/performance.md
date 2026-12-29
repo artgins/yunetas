@@ -1,9 +1,11 @@
 (performance-history)=
 # Performance
 
-Every Yuneta release is measured before it is tagged, and a release that moves
-a lot of code ships a performance report. This page keeps the history: the
-trend of the main figures, report after report, and a link to each report.
+A Yuneta release with large changes in its C code is measured before it is
+tagged, and a release that moves a lot of code ships a performance report. A
+release of small fixes is not measured (since 7.42.1). This page keeps the
+history: the trend of the main figures, report after report, and a link to each
+report.
 
 Two kinds of figures are kept:
 

@@ -45,9 +45,11 @@ written after the release, so its links name `main` too.
 
 ## Studies without a report page, newest first
 
-A release of small fixes that changes `.c` files carries a study and no page:
-its raw figures in `<version>.json`, a section and a column on
-[doc.yuneta.io/performance](https://doc.yuneta.io/performance/).
+Some releases have a study and no page: the raw figures in `<version>.json`,
+and a section and a column on
+[doc.yuneta.io/performance](https://doc.yuneta.io/performance/). Since 7.42.1, a
+release of small fixes has no study. The next study compares with the last
+release that has one.
 
 | Release | Against | Raw figures |
 |---------|---------|-------------|

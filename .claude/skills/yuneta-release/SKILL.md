@@ -58,11 +58,17 @@ Moved from the root `CLAUDE.md`, which keeps the prohibitions.
      logs a WARNING at each start (7.34.45 did it to the agent). A new
      store takes the literal, so the test suite does not show it.
   Surface gaps as a punch list before committing/tagging.
+- **A performance study only for a release with large changes in the C code**
+  (user, 2026-12-26, about 7.42.1). A large change is one in a path that the study
+  measures: timeranger2 append/read/open, tr_treedb writes, c_treedb, the event
+  loop, the protocols. A release of small fixes has no study, even when it
+  changes `.c` files: read the diff first (`objdiff.py` of the kit in
+  `~/.yuneta/perf-kit` says which functions change). It says in its CHANGELOG
+  section or in its report that it has none. In doubt, ask the user before you
+  start: a study takes half an hour or more.
 - **Performance variations are studied, not assumed** (rule of 2026-09-23).
-  Every round of changes that touches a hot path (timeranger2 append/read/open,
-  tr_treedb writes, c_treedb, the event loop, protocols) compares speed
-  against the last STUDIED release (below), and so does a release that
-  carries such a round.
+  A release with such a change compares speed against the last STUDIED
+  release (below).
   `yunetas test` keeps each ctest run in `build/<timestamp>.j<N>.txt` (CLI
   0.21.1+; older runs have no `.j<N>`). Compare runs of ONE job count: under
   `-j` only the `RUN_SERIAL` tests (the benchmarks, the
@@ -81,22 +87,18 @@ Moved from the root `CLAUDE.md`, which keeps the prohibitions.
   against the tag just before when that tag has none: that leaves the
   unmeasured releases in between a hole nobody looked at. The `previous` of
   a report's json names that studied release.
-- **Every release that changes `.c` files carries a study, and a loss is
-  located by release** (rule of 2026-10-22). The A/B against the previous
-  release, its raw `performance/reports/<version>.json`, a section and a row
-  of the trend on the docs' performance page; the selling `.html` (below)
-  only when the change is large. So from now on the previous release is the
-  last studied one, and no study spans unmeasured releases. A release that
-  changes no `.c` (JS, tests, packaging) needs none: it cannot move a C
-  figure. And where a study does span releases (the gaps left before this
-  rule), every figure that got slower outside its noise is BISECTED BY TAG:
-  build the releases in between, measure only that figure on each,
-  alternated, until the release where it appears is named -- then the commit
-  when cheap -- and the report says it ("appeared in 7.27.3, commit ...").
+- **What a study leaves, and a loss is located by release** (rule of
+  2026-10-22). The A/B, its raw `performance/reports/<version>.json`, and a
+  section and a row of the trend on the docs' performance page. A study spans
+  every release after the last studied one, so each figure that got slower
+  outside its noise is BISECTED BY TAG: build the releases in between, measure
+  only that figure on each, alternated, until the release where it appears is
+  named -- then the commit when cheap -- and the report says it ("appeared in
+  7.27.3, commit ...").
 - **A release with a large change in the `.c` files ships a performance
   report: an `.html` with charts that SELLS the release** (rule of
-  2026-09-23; a release of small fixes ships no `.html`, only its study and
-  its row, see above). When such a version is generated,
+  2026-09-23; a release of small fixes ships no `.html` and has no study,
+  see above). When such a version is generated,
   collect the performance figures (the A/B against the last studied release, the
   timing tests of `build/*.txt`, the benchmarks under `performance/c/` —
   appends/s, TLS round-trips, message rates, binary sizes) and build a
