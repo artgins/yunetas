@@ -986,7 +986,7 @@ never goes into code or committed configuration.
 | `get-idp-user` | `manage-idp-users` | One account, by `user_id` (the uuid Keycloak gives, not the email). |
 | `update-idp-user` | `manage-idp-users` | Change `firstName`, `lastName`, `enabled`, `emailVerified`, `requiredActions`. An absent parameter is left unchanged. |
 | `delete-idp-user` | `manage-idp-users` | Delete the account in the IdP. The local authz record is not touched. |
-| `send-idp-user-actions` | `manage-idp-users` | Email the user the link to run `actions` (default `["UPDATE_PASSWORD"]`, or for example `VERIFY_EMAIL`). |
+| `send-idp-user-actions` | `manage-idp-users` | Email the user the link to run `actions` (default `["UPDATE_PASSWORD"]`, or for example `VERIFY_EMAIL`). If Keycloak cannot send the email, the `error_code` is `email_send_failed`. |
 
 `user_id` also answers to `id`, which is unusable through `command-yuno`
 (the agent reads `id` as the yuno to address).

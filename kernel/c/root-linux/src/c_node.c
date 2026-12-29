@@ -1494,6 +1494,9 @@ PRIVATE int mt_delete_node(
     int idx; json_t *jn_pkey2_name;
     json_array_foreach(pkey2s_list, idx, jn_pkey2_name) {
         const char *pkey2_name = json_string_value(jn_pkey2_name);
+        if(empty_string(pkey2_name)) {
+            continue;   // a topic with `'pkey2s': ''` has none
+        }
         const char *key2 = kw_get_str(gobj, kw, pkey2_name, 0, 0);
         node = treedb_get_instance( // WARNING Return is NOT YOURS, pure node
             priv->tranger,

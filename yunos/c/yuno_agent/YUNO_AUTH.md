@@ -2259,6 +2259,7 @@ with permission `*` on service `*` passes all three.
 | `nothing_to_update`   | `update-idp-user` was called with no field to change                               |
 | `unknown_role`        | The `role` of `register-idp-user` is not in `treedb_authzs`                        |
 | `kc_unavailable`      | No configuration, or Keycloak is unreachable, or Keycloak answered 5xx             |
+| `email_send_failed`   | `send-idp-user-actions` only: Keycloak answered 500, because its SMTP server is not configured or refused the email. The account did not change |
 | `kc_token_refused`    | Keycloak refused the client credentials (401 or 403): wrong secret, no `manage-users` role, or no admin API in the token audience (`kc-admin-api`) |
 | `user_not_found`      | Keycloak answered 404: no account with that `user_id`                              |
 | `user_already_exists` | Keycloak answered 409                                                              |
@@ -2330,7 +2331,9 @@ the `authz` service for the other half.
 **`send-idp-user-actions` is the invitation email again**, with the actions you
 choose. The default is `UPDATE_PASSWORD`, and `VERIFY_EMAIL` is the other common
 one. It needs the same `kc_email_client_id` and `kc_redirect_uri` as the
-registration, and the realm needs SMTP.
+registration, and the realm needs SMTP. If Keycloak cannot send the email, the
+answer is `-1` with the `error_code` `email_send_failed` (up to 7.44.5 it was
+`kc_unavailable`, which said that Keycloak was down).
 
 ```bash
 ycommand -c 'command-yuno id=<yuno> service=idp command=list-idp-users search=alice max=10'

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A yuno that called `system()` many times became deaf to its signals.** `system()` blocks SIGCHLD, so each child wakes up the read of
+  the signals with nothing to read. After 128 children the kernel ends that read. The yuno logged an ERROR, read again and counted a
+  failure. After 11 failures (1408 calls) it did not read again: a SIGQUIT did nothing. Now such an end is not a failure, and nothing is
+  logged. No yuno of the SDK calls `system()`, but an application can. Each yuno takes the fix with its next build.
+- **`send-idp-user-actions` answers `email_send_failed` when Keycloak cannot send the email.** It answered `kc_unavailable`, which says that
+  Keycloak is down. Only the status 500 of this command changes.
+- **`delete-yuno`, `delete-binary` and `delete-config` of one version, while a snap is active, say why they refuse.** A record made after the
+  shot is not in the active snap. The answer was *"node not found"*, with two ERRORs in the log of the agent. Now it is *"the active snap does
+  not have it. Deactivate the snap first (deactivate-snap)"*. See
+  [Deleting records](https://doc.yuneta.io/yuneta-agent#deleting-records-the-delete-commands).
+- **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
+  from the delete of a node of each topic with an empty `pkey2s`.
+- **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the
+  agent ended by itself. Now they do nothing in that case. The unit comes with the package.
+
 ### JavaScript
 
 - **gobj-ui 7.44.0**: on a phone, the title of a window is whole. It was one line that scrolled sideways, and the end of a long name

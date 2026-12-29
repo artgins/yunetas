@@ -1177,6 +1177,14 @@ PRIVATE BOOL kc_http_failed(hgobj gobj, IDP_PENDING *p, json_t *kw, int expected
 
     const char *kc_msg = peer_json_str(kw_get_dict(gobj, kw, "body", NULL, 0), "errorMessage");
     const char *code = (status>=400 && status<500)? "kc_validation_error" : "kc_unavailable";
+    if(status == 500 && p && strcmp(p->op, IDP_OP_ACTIONS)==0) {
+        /*
+         *  What Keycloak answers when its SMTP server refuses the email:
+         *  the account and Keycloak are fine. Up to 7.44.5 it was
+         *  kc_unavailable. A 502, 503 or 504 comes from what is in front.
+         */
+        code = "email_send_failed";
+    }
     if(p) {
         kc_answer(gobj, p, -1,
             empty_string(kc_msg)?

@@ -66,6 +66,8 @@
 #define KW_GET(__name__, __default__, __func__) \
     __name__ = __func__(gobj, kw, #__name__, __default__, 0);
 
+#define SIGNAL_READ_AT_ONCE_MSEC    10  // 128 children take longer, a read that fails by itself does not
+
 /***************************************************************
  *              Structures
  ***************************************************************/
@@ -106,6 +108,7 @@ PRIVATE int capture_signals(hgobj gobj);
 PRIVATE void load_memory_stats(hgobj gobj);
 PRIVATE void add_disk_path(json_t *disk_paths, const char *path);
 PRIVATE void load_disk_stats(hgobj gobj);
+PRIVATE void start_reading_signals(hgobj gobj);
 PRIVATE void read_signals_again(hgobj gobj, yev_event_h yev_event);
 PRIVATE hgclass get_gclass_from_gobj(const char *gobj_name);
 PRIVATE int trace_set_value(json_t *kw, int *value);
@@ -662,6 +665,7 @@ typedef struct _PRIVATE_DATA {
 
     yev_event_h yev_signal;
     int signal_read_failures;   // in a row, see read_signals_again()
+    uint64_t t_signal_read_at_once; // a read of the signals that ends before it ended at once
 
     json_t *disk_paths;         // {"<st_dev>": "<a path of the yuno on it>"}, see load_disk_stats()
     json_t *publications;       // publish-stats: {"<requester> <service>": {...}}, see publish_stats_tick()
@@ -853,7 +857,7 @@ PRIVATE int yev_loop_callback(yev_event_h yev_event)
                      */
                     if(gbuf) {
                         gbuffer_clear(gbuf);
-                        yev_start_event(yev_event);
+                        start_reading_signals(gobj);
                     }
                 } else if(gobj_is_running(gobj)) {
                     read_signals_again(gobj, yev_event);
@@ -1116,7 +1120,7 @@ PRIVATE int mt_start(hgobj gobj)
         priv->t_cert_check = start_msectimer(MIN(priv->timeout_cert_check, FIRST_CERT_CHECK) * 1000);
     }
 
-    yev_start_event(priv->yev_signal);
+    start_reading_signals(gobj);
 
     return 0;
 }
@@ -5827,6 +5831,17 @@ PRIVATE int capture_signals(hgobj gobj)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void start_reading_signals(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->t_signal_read_at_once = start_msectimer(SIGNAL_READ_AT_ONCE_MSEC);
+    yev_start_event(priv->yev_signal);
+}
+
+/***************************************************************************
  *  The read of the signals ended while the yuno runs: nobody stopped it
  *  (mt_stop() stops it after the yuno is no longer running). Up to 7.28.1 it
  *  was not read again, and said nothing: from then on the yuno was deaf to
@@ -5836,6 +5851,12 @@ PRIVATE int capture_signals(hgobj gobj)
  *  closed under it (that number may be another file by now, so it is not
  *  closed here). Ten failures in a row and it is no longer read, said: a
  *  read that fails at once must not loop.
+ *
+ *  An EAGAIN that did not come at once is no failure. system() blocks
+ *  SIGCHLD, so each child it waits for wakes up the read with no signal to
+ *  give, and io_uring ends the read with EAGAIN after 128 of those. Up to
+ *  7.44.5 each one counted, and a yuno that called system() 1408 times with
+ *  no signal between them was deaf to its signals.
  ***************************************************************************/
 PRIVATE void read_signals_again(hgobj gobj, yev_event_h yev_event)
 {
@@ -5854,6 +5875,15 @@ PRIVATE void read_signals_again(hgobj gobj, yev_event_h yev_event)
         fd_is[n] = 0;
     }
     BOOL is_signalfd = strstr(fd_is, "signalfd")? TRUE : FALSE;
+
+    if(is_signalfd && result == -EAGAIN && test_msectimer(priv->t_signal_read_at_once)) {
+        gbuffer_t *gbuf = yev_get_gbuf(yev_event);
+        if(gbuf) {
+            gbuffer_clear(gbuf);
+        }
+        start_reading_signals(gobj);
+        return;     // not an error, see above
+    }
 
     priv->signal_read_failures++;
     if(priv->signal_read_failures > 10) {
@@ -5887,7 +5917,7 @@ PRIVATE void read_signals_again(hgobj gobj, yev_event_h yev_event)
         if(gbuf) {
             gbuffer_clear(gbuf);
         }
-        yev_start_event(yev_event);
+        start_reading_signals(gobj);
         return;
     }
 
@@ -5895,7 +5925,7 @@ PRIVATE void read_signals_again(hgobj gobj, yev_event_h yev_event)
     priv->yev_signal = 0;
     capture_signals(gobj);
     if(priv->yev_signal) {
-        yev_start_event(priv->yev_signal);
+        start_reading_signals(gobj);
     }
 }
 

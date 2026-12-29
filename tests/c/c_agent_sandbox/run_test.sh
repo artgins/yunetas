@@ -185,6 +185,13 @@ if [ "$n" != "1" ]; then
     echo "TEST FAILED: $n WARNINGs \"a snapshot still holds it\", expected 1 (17: the delete-config that the snap stops)"
     failed=1
 fi
+for msg in "Secondary key not found in topic" "kw must be list or dict" "node not found"; do
+    n=$(grep -a "$msg" "$WORK/agent.log" | grep -ac "ERROR")
+    if [ "$n" != "0" ]; then
+        echo "TEST FAILED: $n ERRORs \"$msg\", expected 0 (21: delete-realm, 22: a delete with a snap active)"
+        failed=1
+    fi
+done
 n=$(grep -ac "The grant of a role of a leaf written from the binary" "$WORK/agent.log")
 if [ "$n" != "0" ]; then
     echo "TEST FAILED: $n x \"The grant of a role of a leaf written from the binary\" at the first start, expected 0 (a new store)"

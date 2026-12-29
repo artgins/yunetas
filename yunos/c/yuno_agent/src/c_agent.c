@@ -5401,6 +5401,49 @@ PRIVATE int count_yunos_using(
 }
 
 /***************************************************************************
+ *  A delete of one release or version, with a snap active that does not have
+ *  the id. The treedb loaded the instances of the id and no primary, and its
+ *  delete needs the primary. Returns the comment of the refusal, NULL when
+ *  the delete can go on. Up to 7.44.5 the delete was tried: it failed with
+ *  "node not found", and logged an ERROR with a stack.
+ ***************************************************************************/
+PRIVATE json_t *refusal_of_a_target_out_of_the_snap(
+    hgobj gobj,
+    const char *topic_name,
+    const char *what,           // "yuno", "binary", "configuration"
+    json_t *targets,            // NOT owned, list_delete_targets() with a pkey2
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *tranger = gobj_read_pointer_attr(priv->resource, "tranger");
+    if(!tranger || current_snap_tag(tranger, priv->treedb_agentdb_name) == 0) {
+        return NULL;
+    }
+
+    int idx; json_t *node;
+    json_array_foreach(targets, idx, node) {
+        json_t *primary = gobj_get_node(
+            priv->resource,
+            topic_name,
+            json_pack("{s:s}", "id", SDATA_GET_ID(node)),
+            json_pack("{s:b}", "only_id", 1),
+            src
+        );
+        if(!primary) {
+            return json_sprintf(
+                "%s: cannot delete %s '%s': the active snap does not have it. "
+                "Deactivate the snap first (deactivate-snap)",
+                gobj_yuno_role_plus_name(), what, SDATA_GET_ID(node)
+            );
+        }
+        JSON_DECREF(primary)
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  The instances a delete of `node` takes, and whether it takes the whole
  *  key. A delete of the PRIMARY takes every version of the id: c_node's
  *  delete of the primary's own version reaches treedb_delete_node(), which
@@ -5549,6 +5592,13 @@ PRIVATE json_t *cmd_delete_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  was not looked at when the primary's was given.
      */
     BOOL by_instance = !empty_string(kw_get_str(gobj, kw, "version", "", 0));
+    if(by_instance) {
+        json_t *refusal = refusal_of_a_target_out_of_the_snap(gobj, resource, "binary", iter, src);
+        if(refusal) {
+            JSON_DECREF(iter)
+            return msg_iev_build_response(gobj, -1, refusal, 0, 0, kw);
+        }
+    }
     json_t *jn_units = json_array();    // [{"node": what is deleted, "whole": BOOL, "taken": [instances]}]
     int idx; json_t *node;
     json_array_foreach(iter, idx, node) {
@@ -6430,6 +6480,13 @@ PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  (count_yunos_using validates each via gobj_get_node). force overrides.
      */
     BOOL by_instance = !empty_string(kw_get_str(gobj, kw, "version", "", 0));
+    if(by_instance) {
+        json_t *refusal = refusal_of_a_target_out_of_the_snap(gobj, resource, "configuration", iter, src);
+        if(refusal) {
+            JSON_DECREF(iter)
+            return msg_iev_build_response(gobj, -1, refusal, 0, 0, kw);
+        }
+    }
     int deleted = 0;
     json_t *jn_taken_counts = json_array();    // the versions each delete takes
     int idx; json_t *node;
@@ -7574,6 +7631,13 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     /*
      *  Check conditions to delete
      */
+    if(by_instance) {
+        json_t *refusal = refusal_of_a_target_out_of_the_snap(gobj, resource, "yuno", iter, src);
+        if(refusal) {
+            JSON_DECREF(iter)
+            return msg_iev_build_response(gobj, -1, refusal, 0, 0, kw);
+        }
+    }
     int idx; json_t *node;
     json_array_foreach(iter, idx, node) {
         /*

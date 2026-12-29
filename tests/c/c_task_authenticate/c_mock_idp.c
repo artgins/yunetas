@@ -386,6 +386,11 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             gobj_send_event(gobj_bottom_gobj(src), EV_DROP, 0, gobj);
         } else if(gobj_read_integer_attr(gobj, "admin_status") == 200) {
             send_resp(gobj, src, 200, "200 OK", json_pack("{s:s}", "id", "abc"));
+        } else if(gobj_read_integer_attr(gobj, "admin_status") == 500) {
+            send_resp(gobj, src, 500, "500 Internal Server Error",
+                json_pack("{s:s}", "errorMessage", "Failed to send execute actions email"));
+        } else if(gobj_read_integer_attr(gobj, "admin_status") == 503) {
+            send_resp(gobj, src, 503, "503 Service Unavailable", json_object());
         } else {
             send_resp(gobj, src, 204, "204 No Content", json_object());
         }

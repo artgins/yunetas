@@ -672,8 +672,8 @@ User=yuneta
 RuntimeDirectory=yuneta_agent
 PIDFile=/run/yuneta_agent/yuneta_agent.pid
 ExecStart=/yuneta/agent/yuneta_agent --config-file=/yuneta/agent/yuneta_agent.json --start --pid-file=/run/yuneta_agent/yuneta_agent.pid
-ExecStop=-/bin/kill -QUIT $MAINPID
-ExecStop=-/usr/bin/pkill -QUIT -P $MAINPID -x yuneta_agent
+ExecStop=-/bin/sh -c '[ -z "$$MAINPID" ] || kill -QUIT "$$MAINPID"'
+ExecStop=-/bin/sh -c '[ -z "$$MAINPID" ] || pkill -QUIT -P "$$MAINPID" -x yuneta_agent'
 ExecStopPost=-/bin/sh -c 'cg=$$(systemctl show -p ControlGroup --value %n); for r in /sys/fs/cgroup /sys/fs/cgroup/unified /sys/fs/cgroup/systemd; do [ -n "$$cg" ] && [ -r "$$r$$cg/cgroup.procs" ] || continue; for p in $$(cat "$$r$$cg/cgroup.procs"); do if [ "$$(cat /proc/$$p/comm 2>/dev/null)" = "yuneta_agent" ]; then kill -KILL $$p && logger -t yuneta_agent "ExecStopPost: pid $$p left in %n after its stop: killed"; fi; done; exit 0; done; logger -t yuneta_agent "ExecStopPost: no cgroup.procs of %n found: nothing checked"; exit 0'
 KillMode=process
 SuccessExitStatus=SIGKILL
@@ -691,7 +691,10 @@ What each line keeps from this chapter:
   agent (the child of `$MAINPID`). The watcher ends with it. Not `--stop`
   (§4.5), which ends every process of the name: systemd runs `ExecStop`
   also when the watcher ended on its own, and if `ExecStop` used `--stop`, a second agent that met the
-  first one running and left takes the first one with it.
+  first one running and left takes the first one with it. In that case
+  `$MAINPID` is empty and there is nobody to ask, so each line does nothing. Up to
+  7.44.5 the two commands ran with no pid, and a `yshutdown` left the usage
+  text of `kill` in the journal.
 - **`SuccessExitStatus=SIGKILL`.** A hand-run `--stop` whose agent is not
   gone in 10 s ends the watcher with SIGKILL. Without it, the unit reads
   `failed`. (Up to 7.25.21 every `--stop` did.)

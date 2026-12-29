@@ -439,6 +439,21 @@ ycommand -c 'delete-config id=gate.main force=1'          # deleted: the snap lo
 *"referenced by snap N (rollback)"*. A version saved after the shot carries no
 tag in memory, so the treedb refuses it, as above.
 
+While a snap is active, the agent has only the records of that snap. A yuno, a
+binary or a configuration made after the shot is not one of them, so
+`delete-yuno yuno_release=`, `delete-binary version=` and `delete-config version=`
+refuse it and say why. Up to 7.44.5 the answer was *"node not found"*, and the
+agent logged two ERRORs. The record was not deleted. Deactivate the snap, and then
+delete it:
+
+```bash
+ycommand -c 'delete-config id=gate.new version=1'
+# -> "…: cannot delete configuration 'gate.new': the active snap does not have it.
+#     Deactivate the snap first (deactivate-snap)"
+ycommand -c 'deactivate-snap'                             # it starts the yunos of the node again
+ycommand -c 'delete-config id=gate.new version=1'         # deleted
+```
+
 A delete that takes the whole yuno also removes the attributes the yuno saved
 of its own. That is `delete-yuno whole=1`, and `delete-yuno yuno_release=`
 with the yuno's only release (since 7.30.24, and up to 7.30.23 only `whole=1`

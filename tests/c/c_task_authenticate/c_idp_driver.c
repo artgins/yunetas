@@ -47,7 +47,12 @@
  *          18. a request that comes while the client of the last one closes
  *               (its C_TCP in ST_WAIT_STOPPED): it waits for that close and
  *               goes, 0, with no log. The C_TCP used to be started at once: an
- *               ERROR ("Initial wrong tcp state") and a WARNING.
+ *               ERROR ("Initial wrong tcp state") and a WARNING;
+ *          19. the email of send-idp-user-actions that Keycloak cannot send
+ *               (its SMTP server refuses it, a 500): email_send_failed. It
+ *               used to be kc_unavailable;
+ *       20-21. a 503 to the same command, and a 500 to another one:
+ *               kc_unavailable, as before.
  *
  *          The answer of a request that must be dropped is never awaited:
  *          C_IDP_KEYCLOAK serves one request at a time, so the answer of
@@ -94,6 +99,7 @@ typedef struct {
     int         gone;               /* GONE_*: the answer of the command must be dropped */
     BOOL        with_gbuffer;       /* the kw of the command carries a gbuffer */
     BOOL        closing;            /* the command comes while the client of the last request closes */
+    int         admin_status;       /* HTTP status of the /admin/ answer, 0 the good one */
 } step_t;
 
 /***************************************************************************
@@ -102,38 +108,42 @@ typedef struct {
 #define SHORT_TOKEN "{\"access_token\": \"AT\", \"expires_in\": 1}"
 PRIVATE const step_t steps[] = {
     /* 1 */
-    {"get-idp-user", 8192, 0, 0, -1, "kc_unavailable", 1, 0, "{}", FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 8192, 0, 0, -1, "kc_unavailable", 1, 0, "{}", FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 2 */
-    {"get-idp-user", 0, 1, 0, 0, NULL, 2, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 1, 0, 0, NULL, 2, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 3 */
-    {"get-idp-user", 0, 9, 0, -1, "kc_unavailable", 3, 0, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 9, 0, -1, "kc_unavailable", 3, 0, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 4 */
-    {"get-idp-user", 0, 0, 1, 0, NULL, 1, 2, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 1, 0, NULL, 1, 2, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 5 */
-    {"get-idp-user", 0, 0, 9, -1, "kc_unavailable", 1, 3, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 9, -1, "kc_unavailable", 1, 3, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 6 */
-    {"delete-idp-user", 0, 0, 1, -1, "kc_unavailable", 1, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"delete-idp-user", 0, 0, 1, -1, "kc_unavailable", 1, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 7 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": \"1\"}", FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": \"1\"}", FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 8 */
-    {"list-idp-users", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"list-idp-users", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 9-10 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": -5}", TRUE, GONE_NONE, FALSE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": -5}", TRUE, GONE_NONE, FALSE, FALSE, 0},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 11-12 */
     {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1,
-        "{\"access_token\": \"AT\", \"expires_in\": 9223372036854775807}", TRUE, GONE_NONE, FALSE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+        "{\"access_token\": \"AT\", \"expires_in\": 9223372036854775807}", TRUE, GONE_NONE, FALSE, FALSE, 0},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 13-14 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": 0}", TRUE, GONE_NONE, FALSE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": 0}", TRUE, GONE_NONE, FALSE, FALSE, 0},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 0},
     /* 15-16: two GETs each, the one dropped and the "sync" one  */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_CLOSED, FALSE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_TAKEN, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_CLOSED, FALSE, FALSE, 0},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_TAKEN, FALSE, FALSE, 0},
     /* 17 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, TRUE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, TRUE, FALSE, 0},
     /* 18 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, TRUE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, TRUE, 0},
+    /* 19-21 */
+    {"send-idp-user-actions", 0, 0, 0, -1, "email_send_failed", 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 500},
+    {"send-idp-user-actions", 0, 0, 0, -1, "kc_unavailable", 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 503},
+    {"get-idp-user", 0, 0, 0, -1, "kc_unavailable", 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE, 500},
 };
 #define NSTEPS ((int)(sizeof(steps)/sizeof(steps[0])))
 
@@ -391,6 +401,7 @@ PRIVATE void post_step(hgobj gobj)
     gobj_write_integer_attr(priv->gobj_mock, "token_seen", 0);
     gobj_write_integer_attr(priv->gobj_mock, "admin_seen", 0);
     gobj_write_integer_attr(priv->gobj_mock, "admin_status",
+        st->admin_status? st->admin_status :
         strcmp(st->command, "delete-idp-user") == 0? 204 : 200);
     const char *token_body = st->token_body? st->token_body : SHORT_TOKEN;
     json_t *jn_token = anystring2json(token_body, strlen(token_body), FALSE);

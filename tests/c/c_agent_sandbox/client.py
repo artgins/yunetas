@@ -98,7 +98,7 @@
 #      --after-restart (run_test.sh restarts the agent on the same store)
 #      agent-read grants the commands of the binary again, and the range
 #      was kept on disk. Up to 7.34.45 neither one came back.
-#  20-21. See the comment of each one in main().
+#  20-22. See the comment of each one in main().
 #
 #   kill-yuno answers when the yuno left the agent, and its watcher ends
 #   right after: until then a run-yuno is refused ("alive but not
@@ -1145,6 +1145,46 @@ async def main():
 
     #   21. delete-realm removes the directory of the realm (7.42.4+)
     await delete_realm_and_directory(ws)
+
+    #   22. A yuno created after a snap, and a delete of its release (and of
+    #       its config, by its version) with that snap active: the snap does
+    #       not have the id, so the treedb has its instance and no primary.
+    #       The delete is refused and names the snap, with no ERROR in the
+    #       log (run_test.sh). Up to 7.44.5 it failed with "node not found"
+    #       and an ERROR with a stack. With no snap active it is deleted.
+    r = await ask(ws, "shoot-snap", {"name": "sandbox22"}, secs=30)
+    check("22. shoot-snap sandbox22: %s" % r.get("comment"), r.get("result") == 0)
+    nid = "sandbox_n"
+    for cmd, kw in (
+        ("create-config", {"id": "logcenter.n", "content64": config64}),
+        ("create-yuno", {"id": nid, "realm_id": "w.prod.test", "yuno_role": "logcenter",
+            "yuno_name": "n", "yuno_disabled": True}),
+    ):
+        r = await ask(ws, cmd, kw, secs=30)
+        check("22. %s after the snap: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    r = await ask(ws, "list-yunos", {"id": nid})
+    rows = r.get("data") or []
+    release = rows[0].get("yuno_release") if rows else ""
+    r = await ask(ws, "list-configs", {"id": "logcenter.n"})
+    rows = r.get("data") or []
+    version = rows[0].get("version") if rows else ""
+    r = await ask(ws, "activate-snap", {"name": "sandbox22"}, secs=60)
+    check("22. activate-snap sandbox22: %s" % r.get("comment"), r.get("result") == 0)
+    for cmd, kw, what in (
+        ("delete-yuno", {"id": nid, "yuno_release": release}, "yuno 'sandbox_n'"),
+        ("delete-config", {"id": "logcenter.n", "version": version}, "configuration 'logcenter.n'"),
+    ):
+        r = await ask(ws, cmd, kw)
+        check("22. %s %s with the snap active: refused, naming the snap: %s" % (cmd, kw, r.get("comment")),
+            r.get("result") == -1 and (r.get("comment") or "").endswith(
+                ": cannot delete %s: the active snap does not have it. "
+                "Deactivate the snap first (deactivate-snap)" % what))
+    r = await ask(ws, "deactivate-snap", {}, secs=60)
+    check("22. deactivate-snap: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "delete-yuno", {"id": nid, "yuno_release": release})
+    check("22. delete-yuno with no snap active: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "list-yunos-instances", {"id": nid})
+    check("22. the yuno is gone", not (r.get("data") or []))
 
     #   19. What a role of a leaf grants follows the binary (7.34.46+). The
     #       seeds create a role that is missing and never rewrite one that

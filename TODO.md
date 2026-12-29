@@ -26,27 +26,6 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-- **An agent that ends by itself leaves the usage text of `kill` in the journal.** `yshutdown` (or a `killall`) ends the agent, and systemd
-  then runs the two `ExecStop` of its unit with an empty `$MAINPID`: *"kill: Usage: ..."* and *"pkill: not a number: -x"*. Nothing is wrong,
-  but the 15 lines look like an error. Fix: the two commands do nothing when `$MAINPID` is empty, in both units
-  (`packages/templates/yuneta_agent*.service`). Seen 2026-12-28.
-- **A yuno that calls `system()` is deaf to its signals after 1408 calls.** `system()` blocks
-  SIGCHLD, so each child that ends wakes up the io_uring read of the signalfd with nothing to
-  read, and at the 128th the kernel ends that read with `EAGAIN` (measured 2026-12-26:
-  `system()` number 128, never with 400 `posix_spawn()`). `read_signals_again()` (`c_yuno.c`) logs the
-  ERROR *"the read of the signals ended while the yuno runs"*, reads again and counts a
-  failure. The count goes back to 0 only when a signal comes, so the 11th one is the last. No yuno of
-  the SDK calls `system()` (they use `run_process2()`), but an application can. Fix: an
-  `EAGAIN` that did not come at once is no failure, it is read again with no log. Test: 1500
-  `system("true")` and a SIGQUIT, in `tests/c/c_yuno_signal_read`.
-- **`send-idp-user-actions` answers `kc_unavailable` when the email fails.**
-  Keycloak answers 500 to `execute-actions-email` when its SMTP server
-  refuses the message, and every 5xx maps to `kc_unavailable` ("Keycloak is
-  not available"). The account and Keycloak are fine. `register-idp-user`
-  already reports the same failure as the warning `email_send_failed`, so
-  this command can answer the error code `email_send_failed`. Seen
-  2026-11-23 with a test address in example.org.
-
 - **A knocking node that comes back with another key: the control center
   keeps the first one** (`c_controlcenter.c`, seen 2026-11-14 at the node
   uuid change of 7.31.3). Done since: the agent logs the comment of a
@@ -105,12 +84,6 @@ Severity in parentheses where one was assigned.
   marker names. Closing it means marking each listed read with its published
   list, or as data.
 
-- **`delete-realm` that ends well leaves an ERROR in the log of the agent** (said by the deploy center with 7.42.0,
-  2026-12-26, not reproduced here): `treedb_get_instance()`, *"Secondary key not found in topic"*, topic `realms`, with an
-  empty `pkey2_name`. The topic has no secondary key, and somebody asks for it. The realm is deleted.
-- **`delete-yuno` with an active snap leaves two ERRORs** (the same report): *"kw must be list or dict"* and *"node not
-  found"*, for a yuno whose id is not in the snap. To see it: `shoot-snap`, `activate-snap`, `create-yuno` with a new id, and `delete-yuno
-  id=<id> yuno_release=<release>`. The yuno is deleted.
 - **A round of a live replica can have a file with a size that its disk cannot hold.** Its bytes are a hole, so the
   room of the disk is not a limit. On xfs the file can have 8 exabytes, and on ext4 16 terabytes. Then the check of
   that replica reads it for years, and the checks of the other replicas wait for it. No real store has such a file: only a node with a

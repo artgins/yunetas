@@ -17,11 +17,19 @@
  *          the SIGQUIT. Its mt_stop() asks the stop again, as a stop that
  *          reaches a daemon twice does: "Exit to die" must be said once.
  *
+ *          With `system_calls` the fd is not swapped: the yuno calls
+ *          system() that many times instead, 10 in each cycle of the loop,
+ *          and then sends the SIGQUIT. system() blocks SIGCHLD, so each
+ *          child wakes up the read with no signal to give, and io_uring ends
+ *          it with EAGAIN after 128 of those. Up to 7.44.5 each end counted
+ *          as a failure, and after 11 (1408 calls) the yuno was deaf.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <fcntl.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -30,6 +38,7 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
+#define SYSTEM_CALLS_PER_CYCLE  10  // few: a read that ended is armed again in the next cycle
 
 /***************************************************************************
  *              Structures
@@ -48,6 +57,7 @@
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag----------------default-----description--*/
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,          "subscriber of output-events. Not a child gobj."),
+SDATA (DTP_INTEGER,     "system_calls",     SDF_RD,             "0",        "Calls to system() before the SIGQUIT, in place of the swap of the signalfd"),
 SDATA_END()
 };
 
@@ -68,6 +78,7 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     int step;
+    json_int_t system_calls;    // the ones left
 } PRIVATE_DATA;
 
 
@@ -89,6 +100,7 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    priv->system_calls = gobj_read_integer_attr(gobj, "system_calls");
 }
 
 /***************************************************************************
@@ -128,7 +140,11 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    set_timeout(priv->timer, 100);
+    if(priv->system_calls > 0) {
+        gobj_post_event(gobj, EV_CALL_SYSTEM, 0, gobj);
+    } else {
+        set_timeout(priv->timer, 100);
+    }
     return 0;
 }
 
@@ -262,6 +278,39 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     return 0;
 }
 
+/***************************************************************************
+ *  Some calls to system() in each cycle, so that the loop gets the end of
+ *  the read between them; the last cycle sends the SIGQUIT
+ ***************************************************************************/
+PRIVATE int ac_call_system(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    for(int i = 0; i < SYSTEM_CALLS_PER_CYCLE && priv->system_calls > 0; i++) {
+        priv->system_calls--;
+        if(system("true") != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "system() failed",
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            priv->system_calls = 0;
+        }
+    }
+
+    if(priv->system_calls > 0) {
+        gobj_post_event(gobj, EV_CALL_SYSTEM, 0, gobj);
+    } else {
+        raise(SIGQUIT);     // only a yuno that still reads its signals stops
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
 
 
 
@@ -292,6 +341,7 @@ GOBJ_DEFINE_GCLASS(C_TEST_SIGNAL);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_CALL_SYSTEM);
 
 /***************************************************************************
  *
@@ -314,6 +364,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *          Define States
      *----------------------------------------*/
     ev_action_t st_idle[] = {
+        {EV_CALL_SYSTEM,            ac_call_system,             0},
         {EV_TIMEOUT,                ac_timeout,                 0},
         {0,0,0}
     };
@@ -324,6 +375,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     };
 
     event_type_t event_types[] = {
+        {EV_CALL_SYSTEM,            0},
         {EV_TIMEOUT,                0},
         {0, 0}
     };

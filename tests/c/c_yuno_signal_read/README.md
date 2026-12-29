@@ -18,6 +18,12 @@ ends with no stop asked (`read_signals_again()` in `c_yuno.c`).
   a daemon twice does (its watcher passes its SIGQUIT on, and whoever stops
   it sends one too): *"Exit to die"* must be logged once. Up to 7.29.3 it was
   logged a second time, after *"Pausing yuno"*.
+- `test2`: `C_TEST_SIGNAL` calls `system("true")` 1500 times, 10 in each cycle
+  of the loop, and then sends the SIGQUIT. `system()` blocks SIGCHLD, so each
+  child wakes up the read with no signal to give, and io_uring ends the read
+  with `EAGAIN` after 128 of those. The yuno reads again, logs nothing, and stops
+  at the SIGQUIT. Up to 7.44.5 each end was an ERROR and counted as a failure:
+  after the 11th (1408 calls) the yuno was deaf to its signals, and the test hung.
 
 ## Run
 
