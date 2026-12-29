@@ -1137,6 +1137,14 @@ kernel was not touched.
   function is in gobj-ui's `I18N_KEY_FUNCTIONS`. Declaring app key functions
   in `package.json` (next to `attr_keys` / `array_keys`) would let the check
   see them.
+- **`yui_table_set_data()` keeps the page, the filters and the scroll, and
+  loses the focus of the keyboard** (deploy center, 2026-12-29). Each answer
+  draws the rows again, so a focus in a row (`on_row`) or in a button of a
+  cell goes to `<body>`. It is also lost when Tabulator draws again because
+  the size changed (`follow_box`). The deploy center solves it for one table:
+  it keeps the key of the row that had the focus, and at each
+  `renderComplete`, only if the focus is in `<body>`, gives it back to the row
+  with that key. Here the key can be the `index` of Tabulator.
 - **A plural noun cannot change language in place.** `refresh_language()`
   re-translates by key and cannot pass a count, so the count nouns
   (`t(key, {count})`) carry no key and their views re-render on

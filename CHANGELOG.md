@@ -1,6 +1,8 @@
 # **Changelog**
 
-## Unreleased
+## v7.44.4 (2026-12-29)
+
+It changes the agent (`yuneta_agent`) only. A yuno of 7.44.0 does not need a rebuild.
 
 ### Changed behavior of the agents
 
