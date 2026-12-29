@@ -30,6 +30,16 @@ Severity in parentheses where one was assigned.
   then runs the two `ExecStop` of its unit with an empty `$MAINPID`: *"kill: Usage: ..."* and *"pkill: not a number: -x"*. Nothing is wrong,
   but the 15 lines look like an error. Fix: the two commands do nothing when `$MAINPID` is empty, in both units
   (`packages/templates/yuneta_agent*.service`). Seen 2026-12-28.
+- **The console of gui_agent stays on "running…" with the commands that read a file or a configuration.** `view-config`, `view-yuno-config`,
+  `read-json`, `read-file`, `read-binary-file`, `running-keys`, `running-bin` and the two `edit-` commands answer with an event of their own
+  (`EV_VIEW_CONFIG`, `EV_READ_FILE`...). The control center relays them. `C_AGENT_LINK` does not declare them, so the transport drops the
+  answer. `stats-yuno` had the same defect up to gui_agent 1.9.2. Fix: the link declares these events and the console shows their data as
+  text, read only. The answer to an `edit-` command says that it needs `ycommand`. Seen 2026-12-29.
+- **`view-yuno-config` and `edit-yuno-config` always answer "Yuno without configuration"** and log an ERROR *"path NOT FOUND"* of `config_ids`.
+  `ac_view_yuno_config()` and `ac_edit_yuno_config()` (`c_agent.c`) read a field that the topic `yunos` does not have: it is
+  `configurations` now. With the name corrected they still answer the record of the yuno, and not the one of its configuration. Fix: find the
+  configuration by its id and by the `name_version` of the yuno, as `get_yuno_config()` does, and answer as `view-config`. No test runs these
+  two commands. Until then, use `view-config id=<configuration>`. Seen 2026-12-29.
 - **A yuno that calls `system()` is deaf to its signals after 1408 calls.** `system()` blocks
   SIGCHLD, so each child that ends wakes up the io_uring read of the signalfd with nothing to
   read, and at the 128th the kernel ends that read with `EAGAIN` (measured 2026-12-26:
