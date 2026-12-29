@@ -299,6 +299,10 @@ application's gate (one application).
   spawning yunos, `/var/crash`). An OCI image as the build environment is the
   portable form of the matrix option. Not urgent while every node is ours.
 
+- **liburing 2.16** (2026-12-29) goes in the next full release. It came out on the day of 7.44.5, which changes the agent only, and a new
+  library means a rebuild of every yuno. It has no security advisory. Its fixes are in the checks of its sanitizer, the setup of a
+  ring on memory of the application, and the registered waits.
+
 - **The node uuid** (`yuneta-node-uuid`, after 7.29.1; since 7.31.3 a
   function of the machine: the chip, or the DMI uuid + the lowest on-board
   MAC). The cases left as they are:
