@@ -2221,7 +2221,15 @@ PRIVATE int test_bad_lists(void)
     result += expect_answer("4. a round that no disk has", say(world.keeper, json_pack("{s:s, s:i, s:I, s:I, s:I, s:I, s:i, s:i, s:I}",
         "cmd", "replica-round", "try", 1, "from_epoch", world.picture_epoch, "from_round", world.picture_round,
         "epoch", world.picture_epoch, "round", world.picture_round + 1, "t", 1, "files", 1, "bytes", (json_int_t)1 << 60)),
-        "more bytes than the disk");
+        "a round has more bytes than the disk");
+
+    /*
+     *  A file whose size no disk has: its bytes are a hole, so the round is small
+     */
+    say(world.keeper, begin_frame(path_store, epoch));
+    result += expect_answer("4. a file that no disk has", say_round(world.keeper, world.picture_epoch, world.picture_round,
+        "[\"file\",\"tracks/big\",1152921504606846975,1152921504606846976,0,1,0,[]]\n"), "a file has more bytes than the disk");
+    result += expect_int("4. it is not there", in_root("test -z \"$(find node -name big)\""), 0);
 
     /*
      *  A file with a hole and no bytes
@@ -2233,8 +2241,8 @@ PRIVATE int test_bad_lists(void)
     result += expect_int("4. it is there", in_root("test $(stat -c %s node/store/tree-1/store/tracks/hole) = 5"), 0);
 
     /*
-     *  A file that the disk cannot have: the replica says it, and it is good with another base.
-     *  The limit is of the process, because an xfs can have it, and nobody ends to read it
+     *  A file that the keeper cannot write: the replica says it, and it is good with another base.
+     *  The limit is of the process, and the file is twice as large
      */
     struct rlimit no_limit;
     getrlimit(RLIMIT_FSIZE, &no_limit);
@@ -2243,7 +2251,7 @@ PRIVATE int test_bad_lists(void)
     result += expect_int("4. a limit", setrlimit(RLIMIT_FSIZE, &limit), 0);
     say(world.keeper, begin_frame(path_store, epoch));
     const char *answer = say_round(world.keeper, world.picture_epoch, world.picture_round + 1,
-        "[\"file\",\"tracks/big\",9223372036854775806,9223372036854775807,0,1,0,[]]\n");
+        "[\"file\",\"tracks/big\",536870911,536870912,0,1,0,[]]\n");
     if(!strstr(answer, "tracks/big")) {     // it can go to the tree before the answer
         result += expect_answer("4. a file that is too big", answer, "replica-");
     }

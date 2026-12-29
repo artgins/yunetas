@@ -57,17 +57,6 @@ Severity in parentheses where one was assigned.
   not come. Log: `LastTest.<node>-7.27.7.log`, `test_c_fs` section, kept in
   the release notes of 7.27.7.
 
-- **`test_fs_watcher_overflow` failed once under `ctest -j8`** (7.29.2 release
-  suite, dev machine, 2026-10-29; passed alone and in a second full pass,
-  348/348, and in the 25 runs before it). Case "renamed in overflow: the old
-  path is forgotten": the paths were right (old forgotten, new indexed, one
-  overflow), but the INFO *"watched tree rescanned after lost inotify
-  events"* was never seen. The test runs the loop while `root_overflows == 0
-  || fs_event->rescan_dirs`, up to 200000 turns, then 10 more: either the
-  turns ran out under load before the pass ended, or the pass ended without
-  its INFO. fs_watcher did not change in 7.29.2. Next: count the turns the
-  loop took and print them on failure, so a recurrence says which.
-
 - **`validate-locales` cannot see 180 keys of gui_agent and 79 of
   gui_treedb** (found 2026-10-29, in gui_agent 1.1.9). They reach `t()` as
   backend data (auth error codes), are asked for by gobj-ui at run time, go
@@ -83,11 +72,6 @@ Severity in parentheses where one was assigned.
   reaching one of those reads, or a value at run time outside the list its
   marker names. Closing it means marking each listed read with its published
   list, or as data.
-
-- **A round of a live replica can have a file with a size that its disk cannot hold.** Its bytes are a hole, so the
-  room of the disk is not a limit. On xfs the file can have 8 exabytes, and on ext4 16 terabytes. Then the check of
-  that replica reads it for years, and the checks of the other replicas wait for it. No real store has such a file: only a node with a
-  damaged disk, or a hostile one, says it. Proposed: the keeper refuses a file larger than its file system.
 
 ### Projects (code outside this repo)
 

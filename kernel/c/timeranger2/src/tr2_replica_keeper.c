@@ -190,6 +190,7 @@ struct tr2_replica_keeper_s {
     json_int_t received;
     json_int_t acked;
     json_int_t files;       // of the list
+    json_int_t largest;     // of the sizes that the list says
     sha256_ctx_t hash;
     list_t check;
     disk_run_t log_run;
@@ -1927,6 +1928,7 @@ PRIVATE int take_bytes(tr2_replica_keeper_t *keeper, json_t *kw, const char *dat
         return refuse(keeper, "a round is not the one that was sent", "");
     }
     keeper->files = 0;
+    keeper->largest = 0;
     if(open_list(keeper, &keeper->check, keeper->open.number, keeper->open.size, round) < 0) {
         return -1;
     }
@@ -1944,6 +1946,9 @@ PRIVATE tr2_ship_t check_unit(tr2_replica_keeper_t *keeper)
     if(ret > 0) {
         BOOL good = is_good_line(jn_line, &keeper->check, keeper->round.list);
         keeper->files += keeper->check.part > 0? 1: 0;
+        if(good && keeper->check.part == 2) {
+            keeper->largest = MAX(keeper->largest, json_integer_value(json_array_get(jn_line, 3)));
+        }
         JSON_DECREF(jn_line)
         if(good) {
             return TR2_SHIP_BUSY;
@@ -1954,6 +1959,14 @@ PRIVATE tr2_ship_t check_unit(tr2_replica_keeper_t *keeper)
         return TR2_SHIP_BUSY;
     }
     close_list(&keeper->check);
+    if(is_too_much(keeper, keeper->largest)) {
+        /*
+         *  Its bytes did not come, they are a hole: the disk takes it, and
+         *  a check of the replica would read it for years
+         */
+        refuse(keeper, "a file has more bytes than the disk of its keeper", "");
+        return TR2_SHIP_BUSY;
+    }
     if(need_room(keeper, keeper->round.list, keeper->files) <= 0) {
         return TR2_SHIP_FAILED;
     }

@@ -14,6 +14,9 @@
   shot is not in the active snap. The answer was *"node not found"*, with two ERRORs in the log of the agent. Now it is *"the active snap does
   not have it. Deactivate the snap first (deactivate-snap)"*. See
   [Deleting records](https://doc.yuneta.io/yuneta-agent#deleting-records-the-delete-commands).
+- **The keeper of a live replica refuses a file larger than its disk.** The bytes of such a file do not come, they are a hole, so the disk
+  took it. Then the check of that replica read it for years, and the checks of the other replicas waited. Only a node with a damaged disk, or a
+  hostile one, sends it. Only `archive_keeper` changes.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the
