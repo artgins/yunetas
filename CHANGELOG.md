@@ -1,5 +1,12 @@
 # **Changelog**
 
+## Unreleased
+
+### JavaScript
+
+- **gobj-ui 7.44.0**: on a phone, the title of a window is whole. It was one line that scrolled sideways, and the end of a long name
+  was off the screen. gui_agent 1.9.5, gui_treedb 1.6.9 and the project templates take it.
+
 ## v7.44.5 (2026-12-29)
 
 It changes the agent (`yuneta_agent`) only. A yuno of 7.44.0 does not need a rebuild. `can-execute commands=confirm-restart` says if an agent
