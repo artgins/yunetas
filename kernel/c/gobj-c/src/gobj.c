@@ -6680,6 +6680,8 @@ PUBLIC int gobj_free_iter(json_t *iter)
 /***************************************************************************
  *  Return the object searched by path.
  *  The separator of tree's gobj must be '`'
+ *  The path can begin with the name of `gobj_`: it is only that, the gobj is
+ *  itself (up to 7.44.5 it was not found).
  ***************************************************************************/
 PUBLIC hgobj gobj_search_path(hgobj gobj_, const char *path_)
 {
@@ -6694,9 +6696,9 @@ PUBLIC hgobj gobj_search_path(hgobj gobj_, const char *path_)
     int list_size = 0;
     const char **ss = split2(path, delimiter, &list_size);
 
-    hgobj child = 0;
+    hgobj found = 0;
     const char *key = 0;
-    for(int i=0; i<list_size && gobj; i++) {
+    for(int i=0; i<list_size; i++) {
         key = *(ss + i);
 
         const char *gclass_name_ = 0;
@@ -6709,15 +6711,10 @@ PUBLIC hgobj gobj_search_path(hgobj gobj_, const char *path_)
             gobj_name_ = (char *)key;
         }
 
-        if(gobj_name_) {
-            if(strcmp(gobj_name_, gobj_name(gobj))==0) {
-                if(!gclass_name_) {
-                    continue;
-                }
-                if(strcmp(gclass_name_, gobj_gclass_name(gobj))==0) {
-                    continue;
-                }
-            }
+        if(i == 0 && strcmp(gobj_name_, gobj_name(gobj))==0 &&
+                (!gclass_name_ || strcmp(gclass_name_, gobj_gclass_name(gobj))==0)) {
+            found = gobj;
+            continue;
         }
 
         json_t *jn_filter = json_pack("{s:s}",
@@ -6727,19 +6724,19 @@ PUBLIC hgobj gobj_search_path(hgobj gobj_, const char *path_)
             json_object_set_new(jn_filter, "__gclass_name__", json_string(gclass_name_));
         }
 
-        child = gobj_find_child(
+        found = gobj_find_child(
             gobj,
             jn_filter
         );
-        if(!child) {
+        if(!found) {
             break;
         }
-        gobj = child;
+        gobj = found;
     }
 
     split_free2(ss);
     GBMEM_FREE(path)
-    return child;
+    return found;
 }
 
 /***************************************************************************

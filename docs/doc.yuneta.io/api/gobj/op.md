@@ -310,6 +310,8 @@ Returns a handle to the `gobj` if found, otherwise returns `NULL`.
 
 If `path` is `__default_service__`, it returns the default service `gobj`. If `path` is `__yuno__` or `__root__`, it returns the root `gobj`.
 
+After 7.44.5 it finds the yuno by its full name too, for example ``C_YUNO^myapp``. Before, only `__yuno__` found it.
+
 ---
 
 (gobj_find_service)=
@@ -734,6 +736,15 @@ Returns the `hgobj` instance found at the specified path, or `NULL` if no matchi
 **Notes**
 
 The function supports searching by both gclass and gobj names. If a segment contains a '^', it is treated as 'gclass^gobj_name'.
+
+The first segment can be the name of `gobj` itself. A path with only that segment returns `gobj`. The other segments are always children:
+
+```C
+hgobj yuno = gobj_yuno();                                       // C_YUNO^myapp
+gobj_search_path(yuno, "C_YUNO^myapp");                         // the yuno
+gobj_search_path(yuno, "C_YUNO^myapp`C_IOGATE^__input_side__"); // its child
+gobj_search_path(yuno, "__input_side__");                       // the same child
+```
 
 ---
 

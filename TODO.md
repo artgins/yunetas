@@ -481,10 +481,6 @@ out of this file with the release that has it.
   not done because of its price: the clock in each turn costs from 1 to 1.6% of
   the raw loop (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO` says
   how late a tick came, and it has no price.
-- **`gobj_find_gobj()` does not find the yuno by its full name.** It answers
-  NULL for `C_YUNO^<name>`, because `gobj_search_path()` returns a child or
-  nothing. It finds the yuno only as `__yuno__`. To decide: return the gobj when
-  the path is its own.
 - **The live replica: what comes later** (`kernel/c/timeranger2/DESIGN-live-replica.md` §12). Programs in
   the machine of the replica that hear the new records. The daily copy made from the replica, so the data goes one
   time by the network. No comparison with the base after an orderly stop of the yuno. `replicate-node` and `upgrade-node` of

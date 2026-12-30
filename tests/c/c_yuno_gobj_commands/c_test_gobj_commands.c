@@ -16,6 +16,8 @@
  *            4. The traces saved by main_test1.c, where a level is a number,
  *               not a name: left out with an ERROR. Up to 7.44.5 it turned
  *               on all the traces of its gclass, and the first global one.
+ *            5. A gobj by its path: the yuno by its full name. Up to 7.44.5
+ *               only `__yuno__` found it.
  *
  *          One gclass with two roles: the driver, a service, and the
  *          volatil gobj (`is_volatil_child`), which publishes EV_STOPPED
@@ -25,6 +27,7 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <limits.h>
 
 #include "c_test_gobj_commands.h"
 
@@ -224,6 +227,22 @@ PRIVATE void run_checks(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char comment[256];
+
+    /*
+     *  5. a gobj by its path
+     */
+    hgobj yuno = gobj_yuno();
+    char path[PATH_MAX];
+    check(gobj, "the yuno by its full name", gobj_find_gobj(gobj_full_name(yuno)) == yuno);
+    check(gobj, "a child by its full name", gobj_find_gobj(gobj_full_name(priv->timer)) == priv->timer);
+    check(gobj, "the name of the gobj and of its child is the gobj", gobj_search_path(gobj, gobj_name(priv->timer)) == gobj);
+    snprintf(path, sizeof(path), "%s`%s", gobj_name(gobj), gobj_name(priv->timer));
+    check(gobj, "a child with the name of its parent", gobj_search_path(gobj, path) == priv->timer);
+    snprintf(path, sizeof(path), "%s`nobody", gobj_full_name(yuno));
+    check(gobj, "a path that ends in nobody", gobj_find_gobj(path) == NULL);
+    check(gobj, "a name of nobody", gobj_find_gobj("nobody") == NULL);
+    check(gobj, "view-gobj of the yuno by its full name",
+        ask_yuno(gobj, "view-gobj", json_pack("{s:s}", "gobj_name", gobj_full_name(yuno)), 0, 0) == 0);
 
     /*
      *  4. what the yuno did at its start with the traces saved

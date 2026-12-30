@@ -7197,9 +7197,6 @@ PRIVATE int cb_is_that_gobj(hgobj child, void *user_data, void *user_data2, void
  ***************************************************************************/
 PRIVATE BOOL is_gobj_alive(hgobj gobj, hgobj src, const char *full_name)
 {
-    if(src == gobj) {
-        return TRUE;    // gobj_find_gobj() does not find the yuno by its full name
-    }
     hgobj found = gobj_find_gobj(full_name);
     if(!found || found == src) {
         return found? TRUE : FALSE;

@@ -653,6 +653,9 @@
   the exception: it is built without the libc, so it cannot have them.
 - **liburing 2.16** (it was 2.15). It has no fix of security. **A node that builds from source must run
   `./extrae.sh && ./configure-libs.sh` again in `kernel/c/linux-ext-libs`, then `yunetas clean` and `yunetas build`.**
+- **`gobj_find_gobj()` did not find the yuno by its full name.** `C_YUNO^<name>` answered nothing, so the commands that take a `gobj_name`
+  did not know the yuno with the name that they show for it, only as `__yuno__`. And a path that names a child with the name of its parent
+  gave the parent. Now a path is found segment by segment, and its first one can be the gobj where the search begins.
 
 ### JavaScript
 

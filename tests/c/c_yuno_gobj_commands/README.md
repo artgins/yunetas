@@ -12,6 +12,10 @@ Tests the commands of `C_YUNO` that work on one gobj (`c_yuno.c`).
   - `remove-persistent-attrs` of a gobj that is not a service. It answers `-1`
     with a WARNING. Up to 7.44.5 it answered `0` and left a file with an empty
     dict.
+  - `view-gobj` of the yuno by its full name. The test also asks
+    `gobj_find_gobj()` and `gobj_search_path()` for the yuno, for a child with
+    the name of its parent, and for a gobj that is not there. Up to 7.44.5 the
+    yuno was found only as `__yuno__`.
 
   The test also writes the traces that the yuno finds saved at its start, with
   a number where the name of a level goes. The yuno leaves them out, with an
