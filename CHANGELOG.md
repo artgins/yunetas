@@ -415,7 +415,9 @@
   a value from outside with a CR and a LF added headers, or a second request. Now the request is not sent, with an ERROR, and the action answers `-1`.
 - **The gc of the attached files refuses while a treedb of the same store is closed.** A `C_TRANGER` can hold several treedbs, and they share
   `__assets__` and its files. `gc-assets` reads what is in memory, so it took the files of a treedb that was closed. Now `gc-assets`, and the
-  `delete-node` of an asset, refuse while a treedb of that store with `file` columns is closed, and say its name.
+  `delete-node` of an asset, refuse while a treedb of that store with `file` columns is closed, and say its name. A gc that is refused removes
+  only the files that no row of `__assets__` names. It read the rows of the open treedbs, so it took the files of a row that a treedb wrote
+  before it was closed. Now it reads every row of the topic.
 - **`C_TRANGER`, `C_NODE`, `C_TREEDB`: the largest values of a peer.** A page with a very large `limit` answered no rows (`get-page`, `list-keys`). A
   `before` that is a real or a boolean was read as "no `before`", so `compress-key-files` compressed every old file: now it is refused. A peer that asks a
   replica to open a treedb with no store gets a refusal and a WARNING, not an ERROR and a CRITICAL. And *"Cannot delete node: has down links"* and

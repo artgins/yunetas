@@ -1317,11 +1317,18 @@ PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
     const char *test = "12b. a treedb of the tranger is closed";
     set_expected_results(
         test,
-        json_pack("[{s:s},{s:s},{s:s}]",
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
             "msg", "Creating TreeDB schema file",
             "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
                    "(open it first, or take away its schema file if it is gone)",
-            "msg", "cannot delete asset, a treedb of this tranger with files is closed: its links are unknown"
+            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
+                   "(open it first, or take away its schema file if it is gone)",
+            "msg", "cannot delete asset, a treedb of this tranger with files is closed: its links are unknown",
+            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
+                   "(open it first, or take away its schema file if it is gone)",
+            "msg", "The schema file of a closed treedb has no topics, or a topic with no columns",
+            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
+                   "(open it first, or take away its schema file if it is gone)"
         ),
         NULL, NULL, 1
     );
@@ -1347,6 +1354,19 @@ PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
     }
     treedb_close_db(tranger, "treedb_files3");
 
+    /*  The first treedb was open before the row was written: it is not in
+     *  its index. A refused gc sweeps the bytes no row names, and a row
+     *  names these  */
+    json_t *report = treedb_gc_files2(tranger, TREEDB_NAME, FALSE);
+    if(!kw_get_str(0, report, "refused", 0, 0) ||
+            json_array_size(json_object_get(report, "blobs")) != 0 ||
+            !blob_exists(tranger, id_m, "image/png")) {
+        printf("%s  FAIL: a refused gc took the bytes of the closed treedb%s\n", On_Red BWhite, Color_Off);
+        print_json("report", report);
+        result += -1;
+    }
+    JSON_DECREF(report)
+
     /*  The row is in the topic, and the first treedb reads it at its open  */
     treedb_close_db(tranger, TREEDB_NAME);
     if(!treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0)) {
@@ -1370,11 +1390,36 @@ PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
         result += -1;
     }
 
+    const char *directory = kw_get_str(0, tranger, "directory", "", KW_REQUIRED);
+    const char *schema_file = "treedb_files3.treedb_schema.json";
+
+    /*  A schema can be a dict of topics (treedb_open_db() takes it), and
+     *  one that cannot be read is not a treedb with no files  */
+    json_t *by_list = load_json_from_file(0, directory, schema_file, 0);
+    json_t *by_dict = json_object();
+    int idx; json_t *topic;
+    json_array_foreach(json_object_get(by_list, "topics"), idx, topic) {
+        json_object_set(by_dict, kw_get_str(0, topic, "topic_name", "", 0), topic);
+    }
+    json_t *others[] = {
+        json_pack("{s:o}", "topics", by_dict),
+        json_pack("{s:s}", "id", "no topics here"),
+        NULL
+    };
+    for(int i = 0; others[i]; i++) {
+        save_json_to_file(0, directory, schema_file, 02770, 0660, 0, TRUE, FALSE, others[i]);
+        taken = treedb_gc_files(tranger, TREEDB_NAME, FALSE);
+        if(taken || !blob_exists(tranger, id_m, "image/png")) {
+            printf("%s  FAIL: the gc was not refused with the schema %d%s\n", On_Red BWhite, i, Color_Off);
+            result += -1;
+        }
+        JSON_DECREF(taken)
+    }
+    JSON_DECREF(by_list)
+
     /*  The treedb is gone for good: its schema file is taken away  */
     char path[PATH_MAX];
-    build_path(path, sizeof(path),
-        kw_get_str(0, tranger, "directory", "", KW_REQUIRED), "treedb_files3.treedb_schema.json", NULL
-    );
+    build_path(path, sizeof(path), directory, schema_file, NULL);
     if(unlink(path) < 0) {
         printf("%s  FAIL: no schema file%s\n", On_Red BWhite, Color_Off);
         result += -1;

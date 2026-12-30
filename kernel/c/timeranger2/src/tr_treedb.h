@@ -951,7 +951,10 @@ PUBLIC json_t *treedb_import_files(
  *        ...  (deactivate it first)");
  *      - what the snapshots hold cannot be read whole: a tagged record that
  *        cannot be read may name any blob;
- *      - a topic that links assets did not load whole.
+ *      - a topic that links assets did not load whole;
+ *      - a treedb of the tranger with `file` columns is closed: what its
+ *        nodes link is not in memory. Known by its schema file, that a
+ *        "persistent" open leaves.
  */
 PUBLIC json_t *treedb_gc_files(
     json_t *tranger,

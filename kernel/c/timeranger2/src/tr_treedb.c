@@ -21406,30 +21406,41 @@ PRIVATE const char *asset_linked_by_other_treedb(
 }
 
 /***************************************************************************
- *  Has a schema a column flagged 'file'?
+ *  Has a schema a column flagged 'file'? Its topics, and the columns of
+ *  each one, are a list or a dict: treedb_open_db() takes the two.
+ *  Return 1 if it has, 0 if not, -1 if it cannot be told (no log).
  ***************************************************************************/
-PRIVATE BOOL schema_has_file_columns(hgobj gobj, json_t *jn_schema)
+PRIVATE int schema_has_file_columns(hgobj gobj, json_t *jn_schema)
 {
+    json_t *jn_topics = json_object_get(jn_schema, "topics");
+    if(!json_is_array(jn_topics) && !json_is_object(jn_topics)) {
+        return -1;
+    }
+
+    int ret = 0;
+    json_t *topics = kwid_new_list(gobj, jn_schema, 0, "topics");
     int idx; json_t *topic;
-    json_array_foreach(json_object_get(jn_schema, "topics"), idx, topic) {
-        json_t *cols = json_object_get(topic, "cols");
-        if(json_is_object(cols)) {
-            const char *col_name; json_t *col;
-            json_object_foreach(cols, col_name, col) {
-                if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
-                    return TRUE;
-                }
-            }
-        } else {
-            int idx2; json_t *col;
-            json_array_foreach(cols, idx2, col) {
-                if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
-                    return TRUE;
-                }
+    json_array_foreach(topics, idx, topic) {
+        json_t *jn_cols = json_object_get(topic, "cols");
+        if(!json_is_array(jn_cols) && !json_is_object(jn_cols)) {
+            ret = -1;
+            continue;
+        }
+        json_t *cols = kwid_new_list(gobj, topic, 0, "cols");
+        int idx2; json_t *col;
+        json_array_foreach(cols, idx2, col) {
+            if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
+                ret = 1;
+                break;
             }
         }
+        JSON_DECREF(cols)
+        if(ret == 1) {
+            break;
+        }
     }
-    return FALSE;
+    JSON_DECREF(topics)
+    return ret;
 }
 
 /***************************************************************************
@@ -21462,8 +21473,18 @@ PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size
         json_t *jn_schema = load_json_from_file(gobj, directory, filename, 0);
         if(!jn_schema) {
             ret = -1;   // Error already logged
-        } else if(schema_has_file_columns(gobj, jn_schema)) {
-            ret = 1;
+        } else {
+            ret = schema_has_file_columns(gobj, jn_schema);
+            if(ret < 0) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_TREEDB,
+                    "msg",          "%s", "The schema file of a closed treedb has no topics, or a topic with no columns",
+                    "directory",    "%s", directory,
+                    "filename",     "%s", filename,
+                    NULL
+                );
+            }
         }
         if(ret != 0) {
             snprintf(bf, bfsize, "%s", name);
@@ -21625,10 +21646,12 @@ PRIVATE BOOL file_topics_loaded_whole(hgobj gobj, json_t *tranger)
  *  never reached its rename. Everything else in the store is read through
  *  the rows, so nothing but this pass will ever see them again.
  *
- *  `.blobs` is the TRANGER's, shared by every treedb it holds, so what
- *  counts as named is the union of every treedb's __assets__ index -- and
- *  every open treedb loads the whole topic, so that union is every row on
- *  disk. Master only, like the whole gc.
+ *  `.blobs` is the TRANGER's, shared by every treedb it holds, and so is
+ *  the topic __assets__: what counts as named is every KEY of the topic.
+ *  The index of a treedb is what it loaded at its open plus what it wrote
+ *  itself. A row that ANOTHER treedb wrote after that open is in no index
+ *  once the other is closed, and its bytes went with a gc that was refused
+ *  (up to 7.44.5). Master only, like the whole gc.
  ***************************************************************************/
 PRIVATE int sweep_orphan_blobs(
     hgobj gobj,
@@ -21676,6 +21699,12 @@ PRIVATE int sweep_orphan_blobs(
             json_object_set_new(known, id, json_true());
         }
     }
+    json_t *keys = tranger2_list_keys(tranger, TREEDB_ASSETS_TOPIC);
+    int idx; json_t *jn_key;
+    json_array_foreach(keys, idx, jn_key) {
+        json_object_set_new(known, json_string_value(jn_key), json_true());
+    }
+    JSON_DECREF(keys)
 
     blob_sweep_ctx_t ctx = {
         .gobj = gobj,
