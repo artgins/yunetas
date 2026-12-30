@@ -21,6 +21,9 @@
  *            or "not_done", as tr2restore says them. A program that did not
  *            say one (it was killed, it is not there) is "not_done".
  *
+ *          A test that takes more than `timeout` is killed, and it is
+ *          "not_done": the others wait for it.
+ *
  *          At play, the same program removes what a test that was cut left.
  *          A pause or a stop kills the test that is on, and forgets the ones
  *          that wait, with no answer.
@@ -49,6 +52,7 @@
  ***************************************************************************/
 #define KILL_MS         1000        // a killed program can be waiting for the disk
 #define KILL_LOOK_MS    10
+#define UNKILLED_S      3600        // the log says again that a killed program does not end
 #define SAID_SIZE       (64*1024)   // of the result
 #define LOG_TAIL_SIZE   1024        // of its log, for the log of this yuno
 
@@ -61,6 +65,7 @@ extern char **environ;
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+PRIVATE void kill_and_wait(hgobj gobj);
 PRIVATE void kill_program(hgobj gobj);
 PRIVATE void close_program(hgobj gobj);
 PRIVATE void post_test_next(hgobj gobj);
@@ -93,6 +98,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_STRING,  "tests_directory",  SDF_RD,             "",         "Absolute directory where the copies are restored. It exists"),
 SDATA (DTP_STRING,  "tr2restore_path",  SDF_RD,             "/yuneta/bin/tr2restore", "The program that restores a copy"),
 SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent of the disk that must be free with a copy restored"),
+SDATA (DTP_INTEGER, "timeout",          SDF_RD,             "86400",    "Seconds that a test can take: then its program is killed. 0: no limit"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,          "more user data"),
@@ -130,6 +136,8 @@ typedef struct _PRIVATE_DATA {
     int said;                   // the stdout of the program, a file of the memory
     int logs;                   // its stderr, another one
     yev_event_h yev_program;
+    hgobj timer;                // the time of a test
+    BOOL timed_out;
 } PRIVATE_DATA;
 
 
@@ -155,6 +163,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->said = -1;
     priv->logs = -1;
     priv->jn_waiting = json_array();
+    priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
 
     /*
      *  CHILD subscription model
@@ -197,6 +206,9 @@ PRIVATE int mt_start(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_stop(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->timer);
     kill_program(gobj);
     return 0;
 }
@@ -218,6 +230,9 @@ PRIVATE int mt_play(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_pause(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->timer);
     kill_program(gobj);
     return 0;
 }
@@ -319,11 +334,23 @@ PRIVATE int yev_program_callback(yev_event_h yev_event)
         close(priv->pidfd);
         priv->pidfd = -1;
     }
-    if(!exited || priv->pid <= 0) {
+    if(priv->pid <= 0) {
         if(gobj_is_playing(gobj)) {
             post_test_next(gobj);   // paused and played again while the event of the killed one was stopping
         }
         return 0;   // stopped by this gobj (kill_program)
+    }
+    if(!exited) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_YEV_LOOP,
+            "msg",          "%s", "The poll of the program of a test of a copy ended before the program: it is killed",
+            "pid",          "%d", (int)priv->pid,
+            NULL
+        );
+        kill_and_wait(gobj);
+        gobj_send_event(gobj, EV_TEST_EXITED, json_pack("{s:i, s:i}", "exit_code", -1, "signal", SIGKILL), gobj);
+        return 0;
     }
 
     int status = 0;
@@ -343,6 +370,31 @@ PRIVATE int yev_program_callback(yev_event_h yev_event)
 }
 
 /***************************************************************************
+ *  Nobody tells the end of this program any more: it is waited for here
+ ***************************************************************************/
+PRIVATE void kill_and_wait(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    kill(priv->pid, SIGKILL);
+    uint64_t t_end = start_msectimer(KILL_MS);
+    pid_t pid;
+    while((pid = waitpid(priv->pid, NULL, WNOHANG)) == 0 && !test_msectimer(t_end)) {
+        usleep(KILL_LOOK_MS*1000);
+    }
+    if(pid == 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The program of a test of a copy is killed and does not end yet, it waits for the disk: it ends alone",
+            "pid",          "%d", (int)priv->pid,
+            NULL
+        );
+    }
+    priv->pid = -1;
+}
+
+/***************************************************************************
  *  A pause or a stop: the test that is on ends here, with no result, and the
  *  ones that wait are forgotten
  ***************************************************************************/
@@ -353,22 +405,7 @@ PRIVATE void kill_program(hgobj gobj)
     json_array_clear(priv->jn_waiting);
     JSON_DECREF(priv->jn_testing)
     if(priv->pid > 0) {
-        kill(priv->pid, SIGKILL);
-        uint64_t t_end = start_msectimer(KILL_MS);
-        pid_t pid;
-        while((pid = waitpid(priv->pid, NULL, WNOHANG)) == 0 && !test_msectimer(t_end)) {
-            usleep(KILL_LOOK_MS*1000);
-        }
-        if(pid == 0) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "The program of a test of a copy is killed and does not end yet, it waits for the disk: it ends alone",
-                "pid",          "%d", (int)priv->pid,
-                NULL
-            );
-        }
-        priv->pid = -1;
+        kill_and_wait(gobj);
     }
     close_program(gobj);
     if(priv->yev_program) {
@@ -420,11 +457,11 @@ PRIVATE int start_program(hgobj gobj, const char *path)
 
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&actions, priv->said, 1);
-    posix_spawn_file_actions_adddup2(&actions, priv->logs, 2);
-    posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+    posix_spawn_file_actions_init(&actions);    // it cannot fail, as the ones of `attr`
+    int err = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    err = err? err: posix_spawn_file_actions_adddup2(&actions, priv->said, 1);
+    err = err? err: posix_spawn_file_actions_adddup2(&actions, priv->logs, 2);
+    err = err? err: posix_spawn_file_actions_addclosefrom_np(&actions, 3);
     posix_spawnattr_init(&attr);
     sigset_t no_signals, all_signals;
     sigemptyset(&no_signals);
@@ -435,7 +472,7 @@ PRIVATE int start_program(hgobj gobj, const char *path)
 
     pid_t pid = -1;
     mode_t own_umask = umask((mode_t)umask_of_children());
-    int err = posix_spawn(&pid, program, &actions, &attr, (char *const *)argv, environ);
+    err = err? err: posix_spawn(&pid, program, &actions, &attr, (char *const *)argv, environ);
     umask(own_umask);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
@@ -476,6 +513,11 @@ PRIVATE int start_program(hgobj gobj, const char *path)
             POLLIN
         );
         if(priv->yev_program && yev_start_event(priv->yev_program) == 0) {
+            json_int_t timeout = gobj_read_integer_attr(gobj, "timeout");
+            priv->timed_out = FALSE;
+            if(timeout > 0) {
+                set_timeout(priv->timer, timeout*1000);
+            }
             return 0;
         }
         // Error already logged
@@ -584,6 +626,7 @@ PRIVATE int ac_test_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 
     int exit_code = (int)kw_get_int(gobj, kw, "exit_code", -1, KW_REQUIRED);
     int signal_number = (int)kw_get_int(gobj, kw, "signal", 0, KW_REQUIRED);
+    clear_timeout(priv->timer);
     char logs[LOG_TAIL_SIZE];
     char error[PATH_MAX + 512] = "";
     char result[32] = "not_done";
@@ -599,6 +642,9 @@ PRIVATE int ac_test_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
             strcmp(said_result, "bad") == 0 || strcmp(said_result, "not_done") == 0)) {
         snprintf(result, sizeof(result), "%s", said_result);
         snprintf(error, sizeof(error), "%s", text_of(jn_said, "error"));
+    } else if(priv->timed_out) {
+        snprintf(error, sizeof(error), "it did not end in %ld seconds, and it was killed",
+            (long)gobj_read_integer_attr(gobj, "timeout"));
     } else if(signal_number > 0) {
         snprintf(error, sizeof(error), "the program that tests it was killed, signal %d", signal_number);
     } else {
@@ -642,6 +688,35 @@ PRIVATE int ac_test_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 
     end_test(gobj, result, error);
     post_test_next(gobj);
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  A test takes too long: a disk that does not answer. Its result is given
+ *  when the program ends, and one that waits for the disk can take its time
+ *  to end
+ ***************************************************************************/
+PRIVATE int ac_test_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", priv->timed_out?
+            "The program of a test of a copy was killed and does not end, it waits for the disk: no other copy is tested":
+            "A test of a copy takes too long: it is killed",
+        "source",       "%s", text_of(priv->jn_testing, "source"),
+        "copy_id",      "%s", text_of(priv->jn_testing, "copy_id"),
+        "timeout",      "%ld", (long)gobj_read_integer_attr(gobj, "timeout"),
+        "pid",          "%d", (int)priv->pid,
+        NULL
+    );
+    priv->timed_out = TRUE;
+    kill(priv->pid, SIGKILL);
+    set_timeout(priv->timer, UNKILLED_S*1000);
 
     KW_DECREF(kw);
     return 0;
@@ -709,6 +784,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_COPY,              ac_test_copy,           0},
         {EV_TEST_NEXT,              ac_test_next,           0},     // a second copy came: it waits
         {EV_TEST_EXITED,            ac_test_exited,         0},
+        {EV_TIMEOUT,                ac_test_timeout,        0},
         {0,0,0}
     };
 
@@ -726,6 +802,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_NEXT,              0},
         {EV_COPY_TESTED,            EVF_OUTPUT_EVENT},
         {EV_TEST_EXITED,            0},
+        {EV_TIMEOUT,                0},
         {NULL, 0}
     };
 

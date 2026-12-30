@@ -106,6 +106,7 @@ typedef struct {
     json_int_t topics;
     json_int_t keys;
     json_int_t records;
+    json_int_t no_key;          // records not read, their key of the store is not here
 } test_t;
 
 /***************************************************************************
@@ -451,12 +452,41 @@ PRIVATE int read_record_cb(
 }
 
 /***************************************************************************
+ *  Did a load fail because the key that encrypted a record is not here? Any
+ *  other failure is of the copy
+ ***************************************************************************/
+PRIVATE BOOL is_for_no_key(test_t *test, json_t *tranger)
+{
+    json_t *jn_info = tranger2_keys_info(tranger);
+    json_int_t no_key = kw_get_int(0, jn_info, "not_read`no_key", 0, KW_REQUIRED);
+    JSON_DECREF(jn_info)
+    if(no_key <= test->no_key) {
+        return FALSE;
+    }
+    test->no_key = no_key;
+    first_error[0] = 0;     // it is no error of the copy
+    return TRUE;
+}
+
+/***************************************************************************
  *  Every record of a topic. Return -1: it says the result
  ***************************************************************************/
 PRIVATE int read_topic(test_t *test, json_t *tranger, const char *topic_name)
 {
-    if(!tranger2_open_topic(tranger, topic_name, FALSE)) {
+    json_t *topic = tranger2_open_topic(tranger, topic_name, FALSE);
+    if(!topic) {
         return test_is(test, "bad", "a topic of the restored store cannot be opened: %s: %s", topic_name, first_error);
+    }
+
+    /*
+     *  What is read is what was restored, and nothing else of the disk
+     */
+    char directory[PATH_MAX];
+    if(!build_path(directory, sizeof(directory), test->restored, topic_name, NULL)) {
+        return test_is(test, "not_done", "the path of a topic is too long: %s", topic_name);
+    }
+    if(strcmp(kw_get_str(0, topic, "directory", "", KW_REQUIRED), directory) != 0) {
+        return test_is(test, "bad", "a topic of the restored store is of another directory: %s", topic_name);
     }
     test->topics++;
     json_t *jn_keys = tranger2_list_keys(tranger, topic_name);
@@ -479,7 +509,7 @@ PRIVATE int read_topic(test_t *test, json_t *tranger, const char *topic_name)
         if(iterator) {
             tranger2_close_iterator(tranger, iterator);
         }
-        if(!good) {
+        if(!good && !is_for_no_key(test, tranger)) {
             test_is(test, "bad", "the records of a key of the restored store cannot be read: %s, key '%s': %s",
                 topic_name, key, first_error);
             break;
@@ -524,12 +554,9 @@ PRIVATE int read_store(test_t *test, const char *directory)
     }
     JSON_DECREF(jn_topics)
 
-    json_t *jn_info = tranger2_keys_info(tranger);
-    if(test->result && json_integer_value(json_object_get(json_object_get(jn_info, "not_read"), "no_key")) > 0) {
+    if(!test->result && test->no_key > 0) {
         test->result = "encrypted";     // it has records of when it encrypted, and its manifest says that it does not
-        test->error[0] = 0;
     }
-    JSON_DECREF(jn_info)
     tranger2_shutdown(tranger);
     return test->result? -1: 0;
 }
@@ -610,6 +637,21 @@ PRIVATE void test_copy(test_t *test, const char *copy, const char *directory, in
 }
 
 /***************************************************************************
+ *  A copy is only read: the directory of the tests cannot be inside it
+ ***************************************************************************/
+PRIVATE BOOL is_inside(const char *directory, const char *copy)
+{
+    char real_directory[PATH_MAX];
+    char real_copy[PATH_MAX];
+    if(!copy || !realpath(directory, real_directory) || !realpath(copy, real_copy)) {
+        return FALSE;   // what is not there is said later
+    }
+    size_t len = strlen(real_copy);
+    return (strncmp(real_directory, real_copy, len) == 0 &&
+        (real_directory[len] == 0 || real_directory[len] == '/'))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  --test. Return the exit code
  ***************************************************************************/
 PRIVATE int run_test(const char *copy, const char *directory, int free_percent)
@@ -626,10 +668,13 @@ PRIVATE int run_test(const char *copy, const char *directory, int free_percent)
     setpriority(PRIO_PROCESS, 0, 10);
     syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0));
 
-    if(build_path(lock_path, sizeof(lock_path), directory, TEST_LOCK, NULL)) {
+    BOOL inside = is_inside(directory, copy);
+    if(!inside && build_path(lock_path, sizeof(lock_path), directory, TEST_LOCK, NULL)) {
         lock = open(lock_path, O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0660);
     }
-    if(lock < 0) {
+    if(inside) {
+        test_is(&test, "not_done", "the directory of the tests is inside the copy: %s", directory);
+    } else if(lock < 0) {
         test_is(&test, "not_done", "the directory of the tests cannot be written: %s: %s", directory, strerror(errno));
     } else if(flock(lock, LOCK_EX|LOCK_NB) < 0) {
         test_is(&test, "not_done", "another test works in '%s'", directory);

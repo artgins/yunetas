@@ -338,7 +338,8 @@ affected: logcenter reads its own file.
 
 | Command | Parameters | Description |
 |---------|------------|-------------|
-| `display-summary` | `details`, `previous` | Return the summary report (includes internal errors). `details=1` adds [who, when and an example](#logcenter-summary-details) of each error. `previous=1` is [the summary of the previous file](#logcenter-previous-summary) |
+| `display-summary` | `details`, `previous` | Return the summary report (includes internal errors). `details=1` adds [who and when](#logcenter-summary-details) of each error. `previous=1` is [the summary of the previous file](#logcenter-previous-summary) |
+| `display-summary-examples` | `previous` | The rows of `details=1`, each with [an example](#logcenter-summary-examples): its first record |
 | `send-summary` | — | E-mail the summary report now (via `emailsender`). The answer is `-1` if `emailsender` does not take it, see [The summary e-mail](#logcenter-summary-email) |
 | `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled` |
 | `reset-counters` | `keep_file` | Zero the priority counters and summary trees, and empty the current log file. With `keep_file=1` the log file stays (7.44.6+). `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
@@ -393,7 +394,7 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 ```json
 {
     "Global Counters": { "Alert": 0, "Critical": 0, "Error": 2, "Warning": 39, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0, "Lost": 0 },
-    "Since": "2026-12-30T00:00:01.000000000+0100",
+    "Since": "2026-12-30T00:00:01.0+0100",
     "Node Owner": "artgins",
     "Global Errors":   { "App": { "email NOT sent": 1 }, "Liburing": { "getaddrinfo() FAILED": 1 } },
     "Global Warnings": { "Info": { "No authz db, authz only to local access": 1 } },
@@ -403,8 +404,12 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 
 `Since` is the time of the first count: the start of the log file, or the last `reset-counters`.
 
+A `logcenter` of 7.44.5 or earlier does not know `details` and `previous`. It ignores them, and answers the current summary
+with `result` 0. So a program looks at the answer: a summary with no `Since` is of an old `logcenter`, and an answer to
+`previous=1` with no `Until` is not the previous summary.
+
 (logcenter-summary-details)=
-### Who, when and an example (`details=1`)
+### Who and when (`details=1`)
 
 The summary says how many times each error came. With `details=1` it also has `Details`: a list with one row for each
 warning, error, critical and alert, the worst level first (7.44.6+):
@@ -421,16 +426,14 @@ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-
         "msg": "path NOT FOUND, default value returned",
         "detail": "device`id",
         "count": 3,
-        "first": "2026-12-30T09:12:40.000000000+0100",
-        "last": "2026-12-30T11:02:05.000000000+0100",
-        "yunos": { "gate^one": 2, "gate^two": 1 },
-        "example": { "timestamp": "2026-12-30T09:12:40.120000000+0100", "process": "gate^one", "msg": "..." }
+        "first": "2026-12-30T09:12:40.0+0100",
+        "last": "2026-12-30T11:02:05.0+0100",
+        "yunos": { "gate^one": 2, "gate^two": 1 }
     }
 ]
 ```
 
 - `first` and `last` are the times at which `logcenter` received the first and the last record.
-- `example` is the first record. If it has more than 1 KB, it is its first KB, as a string.
 - `yunos` names 20 yunos at most. The others are in `(others)`.
 - The list has 2000 rows at most. The counters of the summary have the rest.
 - INFO records have no details.
@@ -463,6 +466,24 @@ each table of the errors of a database:
     }
 }
 ```
+
+(logcenter-summary-examples)=
+### An example of each error (`display-summary-examples`)
+
+The command answers the same rows in `Details`. Each one has the field `example`, its first record (7.44.6+):
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary-examples'
+```
+
+```json
+"example": { "timestamp": "2026-12-30T09:12:40.120000000+0100", "process": "gate^one", "msg": "..." }
+```
+
+- If the record has more than 1 KB, `example` is its first KB, as a string.
+- With `previous=1`, the rows are of the previous file.
+- It is a command apart because a record can have data that not everybody can see. A role of the agent that has only
+  `display-summary`, for example `agent-read-log-summary`, does not get the examples. Whoever can use `search` and `tail` can use it.
 
 (logcenter-previous-summary)=
 ### The summary of the previous file (`previous=1`)

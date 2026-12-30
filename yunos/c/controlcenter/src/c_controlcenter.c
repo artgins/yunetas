@@ -463,6 +463,7 @@ PRIVATE const char *username_of(hgobj gobj, json_t *kw, hgobj src);
 PRIVATE BOOL requester_listens(hgobj requester);
 PRIVATE BOOL requester_is_listening(hgobj gobj, hgobj requester, gobj_event_t event);
 PRIVATE hgobj channel_of_side(hgobj side, hgobj g);
+PRIVATE BOOL can_read_node_errors(hgobj gobj, hgobj subscriber, const char *refusal);
 PRIVATE json_int_t connection_number(hgobj channel);
 PRIVATE BOOL same_connection(hgobj gobj, json_t *kw, hgobj channel);
 PRIVATE void report_twin_agents(hgobj gobj, json_t *identity_card);
@@ -514,6 +515,7 @@ PRIVATE hgobj requester_of_answer(
     size_t dst_service_size
 );
 PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj requester);
+PRIVATE BOOL client_takes_no_more(hgobj gobj, gobj_event_t event, hgobj channel);
 PRIVATE void stamp_answering_agent(hgobj gobj, json_t *kw, hgobj agent_channel);
 PRIVATE json_t *sent_to_node(hgobj gobj, const char *agent_id, hgobj agent_srv);
 PRIVATE BOOL is_from_agent_side(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
@@ -994,21 +996,36 @@ PRIVATE int mt_subscription_added(hgobj gobj, json_t *subs)
     if(event != EV_NODE_ERRORS || !gobj_typeof_gclass(subscriber, C_IEVENT_SRV)) {
         return 0;
     }
-    const char *permission = "read-node-errors";
-    if(!gobj_user_has_authz(gobj, permission, json_object(), subscriber)) {
-        const char *username = gobj_read_str_attr(subscriber, "__username__");
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_AUTH,
-            "msg",          "%s", "No permission to subscribe event",
-            "event",        "%s", event,
-            "permission",   "%s", permission,
-            "username",     "%s", username? username : "",
-            NULL
-        );
-        return -1;
+    return can_read_node_errors(gobj, subscriber, "No permission to subscribe event")? 0: -1;
+}
+
+/***************************************************************************
+ *      Framework Method publication_pre_filter
+ *  What is published to a web client has the bound of what is relayed to
+ *  it. And the errors of the nodes go to who has the permission NOW: a user
+ *  can lose the role with its session open. The subscription stays, so the
+ *  events come again if the role does.
+ *  Return: 0 not published to this subscriber, 1 go on
+ ***************************************************************************/
+PRIVATE BOOL mt_publication_pre_filter(hgobj gobj, json_t *subs, gobj_event_t event, json_t *kw)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj subscriber = (hgobj)(size_t)kw_get_int(gobj, subs, "subscriber", 0, 0);
+    if(!subscriber || !gobj_typeof_gclass(subscriber, C_IEVENT_SRV)) {
+        return TRUE;
     }
-    return 0;
+
+    if(event == EV_NODE_ERRORS && !can_read_node_errors(gobj, subscriber,
+            "The user of a subscription has no permission now: event not published to it")) {
+        return FALSE;
+    }
+
+    hgobj channel = channel_of_side(priv->gobj_top_side, subscriber);
+    if(channel && client_takes_no_more(gobj, event, channel)) {
+        return FALSE;
+    }
+    return TRUE;
 }
 
 /***************************************************************************
@@ -5319,6 +5336,39 @@ PRIVATE hgobj channel_of_side(hgobj side, hgobj g)
 }
 
 /***************************************************************************
+ *  Can the user of a session of a web client read the errors of the nodes?
+ *  The WARNING goes once in each connection: a client can ask, and lose the
+ *  permission, as many times as it wants
+ ***************************************************************************/
+PRIVATE BOOL can_read_node_errors(hgobj gobj, hgobj subscriber, const char *refusal)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "read-node-errors";
+    if(gobj_user_has_authz(gobj, permission, json_object(), subscriber)) {
+        return TRUE;
+    }
+    hgobj channel = channel_of_side(priv->gobj_top_side, subscriber);
+    if(!channel) {
+        channel = subscriber;
+    }
+    if(!json_is_true(gobj_read_user_data(channel, "node_errors_refused"))) {
+        const char *username = gobj_read_str_attr(subscriber, "__username__");
+        gobj_write_user_data(channel, "node_errors_refused", json_true());
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", refusal,
+            "event",        "%s", EV_NODE_ERRORS,
+            "permission",   "%s", permission,
+            "username",     "%s", username? username : "",
+            NULL
+        );
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  The number of the web client connection a channel of __top_side__
  *  holds now (given by ac_on_open), 0 if none.
  ***************************************************************************/
@@ -6106,56 +6156,64 @@ PRIVATE BOOL is_from_agent_side(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 }
 
 /***************************************************************************
+ *  What waits for a web client (`channel`, of __top_side__) is bounded, in
+ *  messages and in bytes: one that does not take what the agents send it (a
+ *  console's output, the answers of an agent) or what this control center
+ *  publishes is dropped, ONE WARNING. Up to 7.30.26 its queue grew with all
+ *  of it, in this yuno; and a bound in messages alone let a client hold
+ *  sixteen answers of 24 MB (C_TCP's cur_tx_bytes: what it holds to send).
+ *  Return TRUE if nothing must be sent to it.
+ ***************************************************************************/
+PRIVATE BOOL client_takes_no_more(hgobj gobj, gobj_event_t event, hgobj channel)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_is_true(gobj_read_user_data(channel, "cc_dropping"))) {
+        return TRUE;        // dropped already, said once
+    }
+    if(gobj_parent(channel) != priv->gobj_top_side) {
+        return FALSE;
+    }
+
+    json_int_t max_tx_queue = gobj_read_integer_attr(gobj, "client_max_tx_queue");
+    json_int_t max_tx_bytes = gobj_read_integer_attr(gobj, "client_max_tx_bytes");
+    json_int_t tx_queue = (max_tx_queue > 0 && gobj_has_bottom_attr(channel, "cur_tx_queue"))?
+        gobj_read_integer_attr(channel, "cur_tx_queue") : 0;
+    json_int_t tx_bytes = (max_tx_bytes > 0 && gobj_has_bottom_attr(channel, "cur_tx_bytes"))?
+        gobj_read_integer_attr(channel, "cur_tx_bytes") : 0;
+    if((max_tx_queue <= 0 || tx_queue < max_tx_queue) &&
+            (max_tx_bytes <= 0 || tx_bytes < max_tx_bytes)) {
+        return FALSE;
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "web client that does not take what is relayed to it, dropped",
+        "client",       "%s", gobj_short_name(channel),
+        "peername",     "%s", gobj_read_str_attr(channel, "peername"),
+        "event",        "%s", event,
+        "tx_queue",     "%ld", (long)tx_queue,
+        "client_max_tx_queue", "%ld", (long)max_tx_queue,
+        "tx_bytes",     "%ld", (long)tx_bytes,
+        "client_max_tx_bytes", "%ld", (long)max_tx_bytes,
+        NULL
+    );
+    gobj_write_user_data(channel, "cc_dropping", json_true());
+    gobj_send_event(channel, EV_DROP, 0, gobj);
+    return TRUE;
+}
+
+/***************************************************************************
  *  Send `event` (kw owned) back to its requester, if it is listening
  ***************************************************************************/
 PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj requester)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(!requester_is_listening(gobj, requester, event)) {
+    if(!requester_is_listening(gobj, requester, event) || client_takes_no_more(gobj, event, requester)) {
         KW_DECREF(kw);
         return 0;
-    }
-
-    /*
-     *  What waits for a web client is bounded, in messages and in bytes:
-     *  one that does not take what the agents send it (a console's output,
-     *  the answers of an agent) is dropped, ONE WARNING. Up to 7.30.26 its
-     *  queue grew with all of it, in this yuno; and a bound in messages
-     *  alone let a client hold sixteen answers of 24 MB (C_TCP's
-     *  cur_tx_bytes: what it holds to send).
-     */
-    if(json_is_true(gobj_read_user_data(requester, "cc_dropping"))) {
-        KW_DECREF(kw);      // dropped already, said once
-        return 0;
-    }
-    json_int_t max_tx_queue = gobj_read_integer_attr(gobj, "client_max_tx_queue");
-    json_int_t max_tx_bytes = gobj_read_integer_attr(gobj, "client_max_tx_bytes");
-    if(gobj_parent(requester) == priv->gobj_top_side) {
-        json_int_t tx_queue = (max_tx_queue > 0 && gobj_has_bottom_attr(requester, "cur_tx_queue"))?
-            gobj_read_integer_attr(requester, "cur_tx_queue") : 0;
-        json_int_t tx_bytes = (max_tx_bytes > 0 && gobj_has_bottom_attr(requester, "cur_tx_bytes"))?
-            gobj_read_integer_attr(requester, "cur_tx_bytes") : 0;
-        if((max_tx_queue > 0 && tx_queue >= max_tx_queue) ||
-                (max_tx_bytes > 0 && tx_bytes >= max_tx_bytes)) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PROTOCOL,
-                "msg",          "%s", "web client that does not take what is relayed to it, dropped",
-                "client",       "%s", gobj_short_name(requester),
-                "peername",     "%s", gobj_read_str_attr(requester, "peername"),
-                "event",        "%s", event,
-                "tx_queue",     "%ld", (long)tx_queue,
-                "client_max_tx_queue", "%ld", (long)max_tx_queue,
-                "tx_bytes",     "%ld", (long)tx_bytes,
-                "client_max_tx_bytes", "%ld", (long)max_tx_bytes,
-                NULL
-            );
-            gobj_write_user_data(requester, "cc_dropping", json_true());
-            gobj_send_event(requester, EV_DROP, 0, gobj);
-            KW_DECREF(kw);
-            return 0;
-        }
     }
 
     hgobj agent_channel = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
@@ -7151,6 +7209,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(channel_gobj) {
             gobj_write_user_data(channel_gobj, "cc_connection", json_integer(++priv->connections));
             gobj_write_user_data(channel_gobj, "cc_dropping", json_false());
+            gobj_write_user_data(channel_gobj, "node_errors_refused", json_false());
         }
     }
     if(src == priv->gobj_input_side) {
@@ -7283,8 +7342,6 @@ PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
     const char *node_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
     json_t *jn_errors = json_object_get(kw, "errors");
-    json_t *jn_node = node_accepted_with_key(gobj, node_id? node_id : "",
-        json_string_value(gobj_read_user_data(channel_gobj, "node_key")));
 
     uint64_t window_end = (uint64_t)json_integer_value(gobj_read_user_data(channel_gobj, "log_errors_window"));
     json_int_t in_window = json_integer_value(gobj_read_user_data(channel_gobj, "log_errors_in_window"));
@@ -7294,13 +7351,16 @@ PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     gobj_write_user_data(channel_gobj, "log_errors_in_window", json_integer(++in_window));
 
+    BOOL too_often = in_window > MAX_LOG_ERRORS_PER_MINUTE? TRUE: FALSE;
+    json_t *jn_node = too_often? NULL: node_accepted_with_key(gobj, node_id? node_id : "",
+        json_string_value(gobj_read_user_data(channel_gobj, "node_key")));
     const char *refusal = NULL;
-    if(!jn_node) {
+    if(too_often) {
+        refusal = "The agent of a node tells its errors too often: the rest of the minute is ignored";
+    } else if(!jn_node) {
         refusal = "The errors of a node are ignored: it is not accepted with its key";
     } else if(!json_is_array(jn_errors)) {
         refusal = "The errors of a node are not a list: ignored";
-    } else if(in_window > MAX_LOG_ERRORS_PER_MINUTE) {
-        refusal = "The agent of a node tells its errors too often: the rest of the minute is ignored";
     }
 
     json_t *jn_clean = json_array();
@@ -7976,6 +8036,7 @@ PRIVATE const GMETHODS gmt = {
     .mt_reading                 = mt_reading,
     .mt_authenticate            = mt_authenticate,
     .mt_subscription_added      = mt_subscription_added,
+    .mt_publication_pre_filter  = mt_publication_pre_filter,
 };
 
 /*------------------------*

@@ -336,8 +336,9 @@ Declares an overlay. `close_fn` is what the Back button and Escape call to take
 the overlay down.
 
 With `opts.escape` set to `false` the shell does not take Escape for it. It is for
-an overlay that hears the key itself. An overlay that pushes its own handler after
-this call keeps it, because the shell asks the last handler first.
+an overlay that hears the key itself, or that pushes its own handler before this
+call. An overlay that pushes its own handler after this call keeps it, because the
+shell asks the last handler first.
 
 With `opts.keep_on_navigate` set to `true` the overlay is a panel of navigation,
 and it stays when the route changes. The default is off, because an overlay that

@@ -767,8 +767,16 @@ PRIVATE int do_test_follower(const char *path_root, int base)
         "master", 0,
         "on_critical_error", 0
     ), yev_loop) : NULL;
-    if(!tm || !tranger2_open_topic(tm, TOPIC_NAME, TRUE) ||
-            !tf || !tranger2_open_topic(tf, TOPIC_NAME, TRUE)) {
+    BOOL opened = (tm && tf && tranger2_open_topic(tm, TOPIC_NAME, TRUE))? TRUE : FALSE;
+    if(opened) {
+        /*
+         *  A feed is given, at its open, the files written in the second its
+         *  follower read the topic: here only the keys of FEED_KEYS have a life
+         */
+        sleep(2);
+        opened = tranger2_open_topic(tf, TOPIC_NAME, TRUE)? TRUE : FALSE;
+    }
+    if(!opened) {
         printf("%sERROR%s --> the master and the follower did not open\n", On_Red BWhite, Color_Off);
         if(tf) {
             tranger2_shutdown(tf);

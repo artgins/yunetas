@@ -532,6 +532,7 @@ PRIVATE int do_test(void)
         const char *ignore_keys[]= {
             "__timeranger2__.json",
             "iterators_by_id",  // an index of "iterators": test_iterator_index checks it
+            "wr_files_since",   // when the master opened the topic
             NULL
         };
         json_t *expected_ = string2json(helper_quote2doublequote(expected), TRUE);
@@ -698,6 +699,7 @@ PRIVATE int do_test(void)
         const char *ignore_keys[]= {
             "__timeranger2__.json",
             "iterators_by_id",  // an index of "iterators": test_iterator_index checks it
+            "wr_files_since",   // when the master opened the topic
             "load_record_callback",
             "2000-01-02.json",
             "2000-01-02.md2",
@@ -770,6 +772,7 @@ PRIVATE int do_test(void)
         const char *ignore_keys[]= {
             "__timeranger2__.json",
             "iterators_by_id",  // an index of "iterators": test_iterator_index checks it
+            "wr_files_since",   // when the master opened the topic
             NULL
         };
         json_t *expected_ = string2json(helper_quote2doublequote(expected), TRUE);
@@ -931,6 +934,7 @@ PRIVATE int do_test(void)
         const char *ignore_keys[]= {
             "__timeranger2__.json",
             "iterators_by_id",  // an index of "iterators": test_iterator_index checks it
+            "wr_files_since",   // when the master opened the topic
             "load_record_callback",
             NULL
         };
@@ -1117,6 +1121,7 @@ PRIVATE int do_test(void)
         const char *ignore_keys[]= {
             "__timeranger2__.json",
             "iterators_by_id",  // an index of "iterators": test_iterator_index checks it
+            "wr_files_since",   // when the master opened the topic
             "load_record_callback",
             "2000-01-02.json",
             "2000-01-02.md2",
@@ -1443,6 +1448,7 @@ PRIVATE int do_test2(void)
         const char *ignore_keys[]= {
             "__timeranger2__.json",
             "iterators_by_id",  // an index of "iterators": test_iterator_index checks it
+            "wr_files_since",   // when the master opened the topic
             NULL
         };
         json_t *expected_ = string2json(helper_quote2doublequote(expected), TRUE);

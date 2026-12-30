@@ -103,7 +103,8 @@ node is a development machine (`"Agent22.development_machine": true`).
 
    `failed_part` is `compile`, `package` or empty in the three cases of step 5,
    and `error_line` is the first error of the log of the step: the one of the
-   compiler and not the one of `make` after it, with its quotes in ASCII. When
+   compiler and not the one of `make` after it, with its quotes in ASCII. With
+   `package` it is the first error of the builder, not a line of the build before it. When
    the log has none, it is what the job says. A job that ends well has both
    empty.
 

@@ -12,8 +12,9 @@
  *          PHASE_DETAILS: five records of three yunos, from a plain socket,
  *              and a warning of this process. `display-summary details=1`
  *              has one row for each error or warning, the worst level
- *              first, with its yunos, its detail and its first record as
- *              the example. Without `details` it has no rows. `previous=1`
+ *              first, with its yunos and its detail, and no example: only
+ *              `display-summary-examples` has the first record. Without
+ *              `details` it has no rows. `previous=1`
  *              answers -1: there is no previous log file.
  *          PHASE_TOLD: one EV_LOG_ERRORS has those rows, one for each yuno,
  *              and the alert mem_low of logcenter.
@@ -316,6 +317,29 @@ PRIVATE BOOL row_is(json_t *jn_row, const char *level, const char *detail, int c
 /***************************************************************************
  *
  ***************************************************************************/
+PRIVATE BOOL has_examples(json_t *jn_rows)
+{
+    size_t idx; json_t *jn_row;
+    json_array_foreach(jn_rows, idx, jn_row) {
+        if(json_object_get(jn_row, "example")) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+PRIVATE void check_example(hgobj gobj, BOOL previous)
+{
+    json_t *jn_resp = ask(gobj, "display-summary-examples", json_pack("{s:b}", "previous", previous));
+    json_t *jn_rows = json_object_get(json_object_get(jn_resp, "data"), "Details");
+    json_t *jn_example = json_object_get(detail_row(jn_rows, PATH_MSG, NULL), "example");
+    const char *timestamp = json_string_value(json_object_get(jn_example, "timestamp"));
+    check(gobj, timestamp && strncmp(timestamp, "2020-01-02T10:00:00", 19)==0,
+        previous? "the example of the previous file is the first record": "the example is the first record", jn_resp
+    );
+    JSON_DECREF(jn_resp)
+}
+
 PRIVATE void check_details(hgobj gobj)
 {
     json_t *jn_resp = ask(gobj, "display-summary", json_pack("{s:b}", "details", 1));
@@ -331,9 +355,7 @@ PRIVATE void check_details(hgobj gobj)
     json_t *jn_yunos = json_pack("{s:i, s:i}", "gate^one", 2, "gate^two", 1);
     check(gobj, json_equal(json_object_get(jn_row, "yunos"), jn_yunos), "the yunos of the path", jn_row);
     JSON_DECREF(jn_yunos)
-    json_t *jn_example = json_object_get(jn_row, "example");
-    const char *timestamp = json_string_value(json_object_get(jn_example, "timestamp"));
-    check(gobj, timestamp && strncmp(timestamp, "2020-01-02T10:00:00", 19)==0, "the example is the first record", jn_row);
+    check(gobj, !has_examples(jn_rows), "the summary gives no example", jn_rows);
     check(gobj, json_is_string(json_object_get(jn_row, "first")) && json_is_string(json_object_get(jn_row, "last")),
         "the first and the last time", jn_row
     );
@@ -358,6 +380,11 @@ PRIVATE void check_details(hgobj gobj)
 
     jn_resp = ask(gobj, "display-summary", json_pack("{s:b}", "previous", 1));
     check(gobj, kw_get_int(gobj, jn_resp, "result", 0, 0)==-1, "no previous summary yet", jn_resp);
+    JSON_DECREF(jn_resp)
+
+    check_example(gobj, FALSE);
+    jn_resp = ask(gobj, "display-summary-examples", json_pack("{s:b}", "previous", 1));
+    check(gobj, kw_get_int(gobj, jn_resp, "result", 0, 0)==-1, "no previous examples yet", jn_resp);
     JSON_DECREF(jn_resp)
 }
 
@@ -454,6 +481,8 @@ PRIVATE void check_new_file(hgobj gobj)
     check(gobj, json_array_size(jn_rows)==6 && row_is(detail_row(jn_rows, PATH_MSG, NULL), "WARNING", "a`b", 3),
         "the details of the previous file", jn_rows
     );
+    check(gobj, !has_examples(jn_rows), "the previous summary gives no example", jn_rows);
+    check_example(gobj, TRUE);
     check(gobj, json_is_string(json_object_get(jn_data, "Since")) && json_is_string(json_object_get(jn_data, "Until")) &&
         json_object_get(jn_data, "Global Errors"),
         "the times and the errors of the previous file", jn_data

@@ -77,6 +77,7 @@ set(SRCS
     test_out_of_order_append
     test_pkey_path_traversal
     test_topic_path_traversal
+    test_fields_of_disk
     test_read_never_exits
     test_iterator_index
     test_late_record

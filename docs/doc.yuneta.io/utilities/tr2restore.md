@@ -71,9 +71,9 @@ its records. Then it removes `.restore-test`. It runs with a low priority of pro
 | `result` | Exit code | |
 |---|---|---|
 | `good` | 0 | The copy can be restored, and all its records can be read |
-| `encrypted` | 0 | The files are good. The store is encrypted, so the test did not read its records |
+| `encrypted` | 0 | The files are good. The store is encrypted, so the test did not read its records. If a file of the store is damaged, the result is `bad` |
 | `bad` | 1 | The copy cannot be restored, or a record cannot be read. `error` says why |
-| `not_done` | 2 | The test says nothing about the copy: there is no room, another test runs in `DIRECTORY`, or the copy needs a later SDK. `error` says why |
+| `not_done` | 2 | The test says nothing about the copy: there is no room, another test runs in `DIRECTORY`, `DIRECTORY` is inside the copy, or the copy needs a later SDK. `error` says why |
 
 Only one test can run in a `DIRECTORY`. If something cuts a test, the next one removes what it left. With no `COPY`, it only does that:
 

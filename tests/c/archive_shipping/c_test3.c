@@ -30,7 +30,8 @@
  *             with test-restore. A copy that cannot be restored has an
  *             alert, until a good test. Nothing stays of them. The rows of
  *             list-copies newest=1. The keeper of 6 has its directory of the
- *             tests inside the one of the copies: it tests nothing.
+ *             tests inside the one of the copies: it tests nothing. A test
+ *             that does not end is killed, and the copy is not failed.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
@@ -317,6 +318,27 @@ PRIVATE BOOL is_restore(hgobj gobj, const char *name, const char *state)
     BOOL is = strcmp(kw_get_str(0, jn_row, "restore_state", "", KW_REQUIRED), state) == 0? TRUE: FALSE;
     JSON_DECREF(jn_row)
     return is;
+}
+
+/***************************************************************************
+ *  Another program for the tests of the copies, with its seconds
+ ***************************************************************************/
+PRIVATE void write_to_tester(hgobj gobj, const char *program, int timeout)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_testers = gobj_match_children_tree(
+        priv->keeper,
+        json_pack("{s:s}", "__gclass_name__", "C_COPY_TESTER")
+    );
+    check(json_array_size(jn_testers) == 1, "8. the one that tests the copies");
+    size_t idx; json_t *jn_tester;
+    json_array_foreach(jn_testers, idx, jn_tester) {
+        hgobj tester = (hgobj)(size_t)json_integer_value(jn_tester);
+        gobj_write_str_attr(tester, "tr2restore_path", program);
+        gobj_write_integer_attr(tester, "timeout", timeout);
+    }
+    gobj_free_iter(jn_testers);
 }
 
 /***************************************************************************
@@ -874,11 +896,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(in_base(gobj, "test -z \"$(ls -A tests | grep -v lock)\""), "8. what was restored stays");
             jn_row = newest_row(gobj, "db");
             check(strcmp(kw_get_str(0, jn_row, "copy_id", "", 0), priv->db_before) == 0 &&
-                kw_get_int(0, jn_row, "copies", 0, KW_REQUIRED) == 2 && kw_get_int(0, jn_row, "damaged_copies", -1, KW_REQUIRED) == 0,
+                kw_get_int(0, jn_row, "copies", 0, KW_REQUIRED) == 2 && kw_get_int(0, jn_row, "damaged_copies", -1, KW_REQUIRED) == 0 &&
+                !kw_get_str(0, jn_row, "arriving_copy_id", "?", KW_REQUIRED)[0],
                 "8. the newest copy of the store");
             check(kw_get_str(0, jn_row, "restored_copy_id", "", KW_REQUIRED)[0] != 0 &&
                 kw_get_int(0, jn_row, "restored_t", 0, KW_REQUIRED) > 0 && !kw_get_str(0, jn_row, "restore_error", "", KW_REQUIRED)[0],
                 "8. the copy that was restored");
+            check(kw_get_int(0, jn_row, "restore_test_days", 0, KW_REQUIRED) == 1 &&
+                !kw_get_bool(0, jn_row, "restore_late", 1, KW_REQUIRED), "8. a source that was restored now is late");
             JSON_DECREF(jn_row)
             jn_row = newest_row(gobj, "never");
             check(strcmp(kw_get_str(0, jn_row, "state", "", 0), "missing") == 0 &&
@@ -908,15 +933,60 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(!has_alert("restore_failed", "test_node/db"), "8. the alert of the other one");
             check(in_base(gobj, "test -z \"$(ls -A tests | grep -v lock)\""), "8. what was restored of a bad one stays");
             in_base(gobj, "truncate -s +1 kept/test_node/files/%s/store/a/file1", priv->files_before);
+            in_base(gobj, "mv tests tests_away");
             command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "files"));
             next_step(gobj);
             break;
 
         case 10:
+            if(is_restore(gobj, "files", "testing")) {
+                break;
+            }
+            jn_row = newest_row(gobj, "files");
+            check(strcmp(kw_get_str(0, jn_row, "restore_state", "", 0), "failed") == 0 &&
+                strstr(kw_get_str(0, jn_row, "restore_error", "", KW_REQUIRED), "shorter") != NULL,
+                "8. a test that was not done takes out the failed one");
+            JSON_DECREF(jn_row)
+            check(has_alert("restore_failed", "test_node/files"), "8. a test that was not done ends the alert");
+            in_base(gobj, "mv tests_away tests");
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "files"));
+            next_step(gobj);
+            break;
+
+        case 11:
             if(!is_restore(gobj, "files", "ok")) {
                 break;
             }
             check(!has_alert("restore_failed", "test_node/files"), "8. the alert is over");
+            check(in_base(gobj, "printf '#!/bin/sh\\nexec sleep 3600\\n' >hung && chmod +x hung"), "8. a program that hangs");
+            {
+                char hung[PATH_MAX];
+                build_path(hung, sizeof(hung), priv->base, "hung", NULL);
+                write_to_tester(gobj, hung, 1);
+            }
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "files"));
+            next_step(gobj);
+            break;
+
+        case 12:
+            if(is_restore(gobj, "files", "testing")) {
+                break;
+            }
+            jn_row = newest_row(gobj, "files");
+            check(strcmp(kw_get_str(0, jn_row, "restore_state", "", 0), "not_done") == 0 &&
+                strstr(kw_get_str(0, jn_row, "restore_error", "", KW_REQUIRED), "did not end in 1 seconds") != NULL,
+                "8. a test that does not end");
+            JSON_DECREF(jn_row)
+            check(!has_alert("restore_failed", "test_node/files"), "8. a test that does not end has the alert of a bad copy");
+            write_to_tester(gobj, TR2RESTORE_BIN, 0);
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "files"));
+            next_step(gobj);
+            break;
+
+        case 13:
+            if(!is_restore(gobj, "files", "ok")) {
+                break;
+            }
             {
                 int result = 0;
                 json_t *jn_data = command(priv->keeper, "test-restore",
@@ -927,7 +997,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 11:
+        case 14:
             if(priv->polls < 20) {
                 break;
             }
@@ -939,7 +1009,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 12:
+        case 15:
             {
                 char daily[32];
                 snprintf(daily, sizeof(daily), "%ld", (long)priv->daily_t - 1);
@@ -961,7 +1031,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 13:
+        case 16:
             if(!has_alert("copies_disk_low", "other_node/db") || !has_alert("copy_not_shipped", "db")) {
                 break;
             }
@@ -988,7 +1058,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 14:
+        case 17:
             if(!priv->raw_open[0] || !priv->raw_open[1]) {
                 break;
             }
@@ -1005,7 +1075,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 15:
+        case 18:
             {
                 const char *expected[] = {
                     "1 copy-refused the node is not a plain name",
@@ -1027,7 +1097,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 16:
+        case 19:
             {
                 const char *expected[] = {
                     "2 copy-refused another channel brings a copy of the same source",
@@ -1041,7 +1111,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 17:
+        case 20:
             {
                 const char *expected[] = {
                     "2 copy-want",
@@ -1054,12 +1124,15 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             jn_row = row_of(command(priv->keeper, "list-copies", json_object(), NULL), "name", "db9", "state", "arriving");
             check(jn_row? TRUE: FALSE, "7. the row of the copy that arrives");
             JSON_DECREF(jn_row)
+            jn_row = newest_row(gobj, "db9");
+            check(strcmp(kw_get_str(0, jn_row, "arriving_copy_id", "", KW_REQUIRED), "1798000000") == 0, "7. the copy that arrives, with newest");
+            JSON_DECREF(jn_row)
             command_ok(priv->keeper, "delete-copy", json_pack("{s:s, s:s, s:s}",
                 "copy_node", "test_node", "copy_name", "db9", "copy_id", "1798000000"));
             next_step(gobj);
             break;
 
-        case 18:
+        case 21:
             {
                 const char *expected[] = {
                     "2 copy-refused somebody deleted it in the keeper while it arrived",
@@ -1077,10 +1150,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             gobj_pause(priv->sender_archive);
             gobj_pause(priv->sender);
             gobj_pause(priv->keeper);
+            gobj_stop(priv->keeper);
+            check(in_base(gobj, "sed -i 's/\"restored_t\": *[0-9]*/\"restored_t\": 1/' kept/.sources.json"), "8. an old good test");
+            gobj_start(priv->keeper);
+            jn_row = newest_row(gobj, "db");
+            check(kw_get_bool(0, jn_row, "restore_late", 0, KW_REQUIRED), "8. a source with no good test for days is not late");
+            JSON_DECREF(jn_row)
             next_step(gobj);
             break;
 
-        case 19:
+        case 22:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_archive);
                 gobj_stop(priv->sender_full);

@@ -128,6 +128,7 @@ PRIVATE const char *topic_fields[] = {
     "iterators",        /*  that carried them replaced them, and with lists  */
     "iterators_by_id",  /*  now asked as lists a wrong type is an error      */
     "cache",
+    "cipher_by_store",  /*  see apply_store_cipher()                         */
     "rowid_mark",       /*  treedb's: see last_rowid_id() in tr_treedb.c     */
     "delete_seq",       /*  and the run-time state of deletes and long keys  */
     "delete_seq_max",
@@ -149,6 +150,28 @@ PRIVATE const char *topic_fields[] = {
     "xpermission",
     "rpermission",
 
+    0
+};
+
+/*
+ *  The fields that are taken from topic_desc.json and from
+ *  __timeranger2__.json, see keep_disk_fields().
+ */
+PRIVATE const char *topic_desc_fields[] = {
+    "topic_name",
+    "pkey",
+    "tkey",
+    "system_flag",
+    "filename_mask",
+    "xpermission",
+    "rpermission",
+    0
+};
+
+PRIVATE const char *store_desc_fields[] = {
+    "filename_mask",
+    "xpermission",
+    "rpermission",
     0
 };
 
@@ -408,6 +431,13 @@ PRIVATE BOOL topic_name_is_confined(
     json_t *tranger,
     const char *topic_name,
     const char *caller
+);
+PRIVATE void keep_disk_fields(
+    hgobj gobj,
+    json_t *jn,
+    const char **fields,
+    const char *directory,
+    const char *filename
 );
 PRIVATE void add_iterator_to_topic(hgobj gobj, json_t *topic, json_t *iterator);
 PRIVATE BOOL marker_fits(
@@ -1530,6 +1560,7 @@ PUBLIC json_t *tranger2_startup(
             master = FALSE;
             json_object_set_new(tranger, "master", json_false());
         }
+        keep_disk_fields(gobj, jn_disk_tranger, store_desc_fields, directory, "__timeranger2__.json");
         json_object_update_existing(tranger, jn_disk_tranger);
         json_decref(jn_disk_tranger);
 
@@ -3850,6 +3881,47 @@ PUBLIC const char *tranger2_topic_var_fault(json_t *jn_var)
     return NULL;
 }
 
+/***************************************************************************
+ *  A file that describes a topic or a store gives the fields that are
+ *  written in it, and no other. The rest of the fields of an open topic,
+ *  or tranger, are of this process: its directory, its files, and numbers
+ *  that are pointers (`gobj`, the callbacks and the watchers of `lists`
+ *  and `disks`). They are made with KW_CREATE, "if it is not there", so a
+ *  file that had them gave them. And the file can be of a peer: a copy, or
+ *  a replica, that a node sent.
+ ***************************************************************************/
+PRIVATE void keep_disk_fields(
+    hgobj gobj,
+    json_t *jn,
+    const char **fields,
+    const char *directory,
+    const char *filename
+)
+{
+    const char *key; json_t *jn_value; void *n;
+    json_object_foreach_safe(jn, n, key, jn_value) {
+        BOOL of_disk = FALSE;
+        for(int i = 0; fields[i] && !of_disk; i++) {
+            of_disk = strcmp(key, fields[i])==0? TRUE : FALSE;
+        }
+        if(of_disk) {
+            continue;
+        }
+        if(strcmp(key, "marks_tm_unordered")!=0) {  // of 7.25.5..7.25.22, nobody reads it
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "A field that is not of this file: ignored",
+                "directory",    "%s", directory,
+                "filename",     "%s", filename,
+                "field",        "%.64s", key,
+                NULL
+            );
+        }
+        json_object_del(jn, key);
+    }
+}
+
 PRIVATE BOOL topic_name_is_confined(
     hgobj gobj,
     json_t *tranger,
@@ -4916,6 +4988,9 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
         FALSE, // exclusive
         FALSE // silence
     );
+    if(topic && !json_is_object(topic)) {
+        JSON_DECREF(topic)
+    }
     if(!topic) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -4925,6 +5000,19 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
             NULL
         );
         return NULL;
+    }
+    keep_disk_fields(gobj, topic, topic_desc_fields, directory, "topic_desc.json");
+
+    /*
+     *  Its name in the file can be another one than the one of its
+     *  directory (a topic that was copied by hand), and it is a directory of
+     *  the archives: the same rule
+     */
+    if(json_object_get(topic, "topic_name") &&
+        !topic_name_is_confined(gobj, tranger,
+            json_string_value(json_object_get(topic, "topic_name")), __FUNCTION__)) {
+        JSON_DECREF(topic)
+        return NULL;    // Error already logged
     }
 
     /*
@@ -6128,7 +6216,9 @@ PRIVATE char *get_file_id(
         filename_mask = json_string_value(json_object_get(tranger, "filename_mask"));
     }
 
-    if(empty_string(filename_mask) || strftime(bf, (size_t)bfsize, filename_mask, tm) == 0) {
+    if(empty_string(filename_mask) || strftime(bf, (size_t)bfsize, filename_mask, tm) == 0 ||
+        strchr(bf, '/')     // another directory
+    ) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -12831,7 +12921,9 @@ PRIVATE void note_closed_wr_files(hgobj gobj, json_t *topic, const char *key, js
  *  MASTER: the last files of a key that were written from `since` on, and
  *  that this master does not remember: another one wrote them, before this
  *  one opened the topic, or they were forgotten. The files say their time;
- *  the first one that is older ends the search of the key.
+ *  the first one that is older ends the search of the key: without that, the
+ *  loop of the master waits for one stat() of each file of each key. So a
+ *  record of a past time in an older file is not found (it is documented).
  ***************************************************************************/
 PRIVATE void link_last_files_of_key(
     hgobj gobj,
@@ -14064,19 +14156,25 @@ PRIVATE BOOL say_feed_since(
     }
 
     time_t since = (time_t)cache_can_miss_since(topic);
-    const char *failed = NULL;
-    if(mkdir(path, (mode_t)json_integer_value(json_object_get(tranger, "xpermission"))) < 0) {
-        struct stat st;
-        if(errno != EEXIST) {
-            failed = "mkdir() FAILED";
-        } else if(stat(path, &st) == 0 && st.st_mtime < since) {
-            return TRUE;
-        }
-    }
-    if(!failed) {
+    const char *failed = "utimensat() FAILED";
+    for(int i = 0; i < 2 && failed; i++) {
         struct timespec times[2] = {{.tv_sec = since}, {.tv_sec = since}};
-        if(utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW) < 0) {
-            failed = "utimensat() FAILED";
+        if(mkdir(path, (mode_t)json_integer_value(json_object_get(tranger, "xpermission"))) < 0) {
+            struct stat st;
+            if(errno != EEXIST) {
+                failed = "mkdir() FAILED";
+                break;
+            }
+            if(stat(path, &st) == 0 && st.st_mtime < since) {
+                // Of a feed that closed: its time stays, and the master sees it as made now
+                times[0] = st.st_mtim;
+                times[1] = st.st_mtim;
+            }
+        }
+        if(utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW) == 0) {
+            failed = NULL;
+        } else if(errno != ENOENT) {    // ENOENT: the master removed it now
+            break;
         }
     }
     if(failed) {

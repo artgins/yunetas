@@ -147,6 +147,7 @@ PRIVATE uint64_t priority_counter[MAX_PRIORITY_COUNTER];
 
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_display_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_display_summary_examples(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_send_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_enable_send_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_disable_send_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -157,8 +158,13 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
 
 PRIVATE sdata_desc_t pm_display_summary[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_BOOLEAN,   "details",      0,              0,          "Add 'Details': each warning, error, alert and critical with its yunos, its first and last time and an example"),
+SDATAPM (DTP_BOOLEAN,   "details",      0,              0,          "Add 'Details': each warning, error, alert and critical with its yunos and its first and last time"),
 SDATAPM (DTP_BOOLEAN,   "previous",     0,              0,          "The summary of the previous log file, kept when this one began. A restart of logcenter loses it"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_display_summary_examples[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_BOOLEAN,   "previous",     0,              0,          "The ones of the previous log file"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_reset_counters[] = {
@@ -211,6 +217,7 @@ PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM (DTP_SCHEMA,    "display-summary",  0,                  pm_display_summary, cmd_display_summary, "Display the summary report."),
+SDATACM (DTP_SCHEMA,    "display-summary-examples", 0,          pm_display_summary_examples, cmd_display_summary_examples, "The details of the summary, each with the first record of it, whole: as search and tail, for who can read the logs."),
 SDATACM (DTP_SCHEMA,    "send-summary",     0,                  0,              cmd_send_summary, "Send by email the summary report. The answer is -1 if the emailsender does not take it."),
 SDATACM (DTP_SCHEMA,    "enable-send-summary", 0,               0,          cmd_enable_send_summary, "Enable send by email the summary report."),
 SDATACM (DTP_SCHEMA,    "disable-send-summary", 0,              0,          cmd_disable_send_summary, "Disable send by email the summary report."),
@@ -601,6 +608,24 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 /***************************************************************************
  *
  ***************************************************************************/
+PRIVATE json_t *no_previous_summary(hgobj gobj, json_t *kw)
+{
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: No previous summary: the log file did not change since logcenter started",
+            gobj_yuno_role_plus_name()
+        ),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  No example in its details: a record can hold what its reader must not
+ *  see (a role can have this command and not `search`)
+ ***************************************************************************/
 PRIVATE json_t *cmd_display_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -609,25 +634,24 @@ PRIVATE json_t *cmd_display_summary(hgobj gobj, const char *cmd, json_t *kw, hgo
     json_t *jn_summary;
     if(kw_get_bool(gobj, kw, "previous", 0, 0)) {
         if(!priv->previous_summary) {
-            return msg_iev_build_response(
-                gobj,
-                -1,
-                json_sprintf("%s: No previous summary: the log file did not change since logcenter started",
-                    gobj_yuno_role_plus_name()
-                ),
-                0,
-                0,
-                kw  // owned
-            );
+            return no_previous_summary(gobj, kw);
         }
         jn_summary = json_copy(priv->previous_summary);
-        if(!details) {
-            json_object_del(jn_summary, "Details");
+        json_object_del(jn_summary, "Details");
+        if(details) {
+            json_t *jn_rows = json_array();
+            size_t idx; json_t *jn_row;
+            json_array_foreach(json_object_get(priv->previous_summary, "Details"), idx, jn_row) {
+                jn_row = json_copy(jn_row);
+                json_object_del(jn_row, "example");
+                json_array_append_new(jn_rows, jn_row);
+            }
+            json_object_set_new(jn_summary, "Details", jn_rows);
         }
     } else {
         jn_summary = make_summary(gobj, TRUE);
         if(details) {
-            json_object_set_new(jn_summary, "Details", list_details(gobj, TRUE));
+            json_object_set_new(jn_summary, "Details", list_details(gobj, FALSE));
         }
     }
     return msg_iev_build_response(
@@ -636,6 +660,32 @@ PRIVATE json_t *cmd_display_summary(hgobj gobj, const char *cmd, json_t *kw, hgo
         0,
         0,
         jn_summary,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_display_summary_examples(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_examples;
+    if(kw_get_bool(gobj, kw, "previous", 0, 0)) {
+        if(!priv->previous_summary) {
+            return no_previous_summary(gobj, kw);
+        }
+        jn_examples = json_incref(json_object_get(priv->previous_summary, "Details"));
+    } else {
+        jn_examples = list_details(gobj, TRUE);
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        json_pack("{s:o}", "Details", jn_examples),
         kw  // owned
     );
 }
@@ -1250,7 +1300,7 @@ PRIVATE json_t *list_details(hgobj gobj, BOOL with_example)
 
 /***************************************************************************
  *  The summary with its first details, with no example: a record can hold
- *  what is not for an email. `display-summary details=1` shows it.
+ *  what is not for an email. `display-summary-examples` shows it.
  ***************************************************************************/
 PRIVATE json_t *make_summary_for_email(hgobj gobj)
 {

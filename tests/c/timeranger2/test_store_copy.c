@@ -676,6 +676,19 @@ PRIVATE int test_restore_test(void)
     close_store(tranger);
     result += expect_int("16. an encrypted one", run_restore_test("", "copies/store/[0-9]*", "encrypted"), 0);
     result += expect_int("16. it reads no record", in_root("grep -q '\"records\": 0,' result.json"), 0);
+    in_root("sed -i 's/\"encrypted\": *true/\"encrypted\": false/' copies/store/[0-9]*/manifest.json");
+    result += expect_int("16. an encrypted one that says it is not",
+        run_restore_test("", "copies/store/[0-9]*", "encrypted"), 0);
+    /*  A row of this byte says neither that it is encrypted nor that it is deleted  */
+    in_root("f=$(ls copies/store/[0-9]*/store/tracks/keys/K001/*.md2 | head -1); "
+        "head -c $(stat -c %s $f) /dev/zero | tr '\\0' '\\030' | dd of=$f conv=notrunc 2>/dev/null");
+    result += expect_int("16. an encrypted one with a file that is not good",
+        run_restore_test("", "copies/store/[0-9]*", "bad"), 1);
+    result += expect_int("16. it says which of them", in_root("grep -q '\"error\": .*K001' result.json || { cat result.json; exit 1; }"), 0);
+    in_root("mv tests tests.not; d=\"$(ls -d $PWD/copies/store/[0-9]*)/store/inside\"; mkdir \"$d\"; ln -s \"$d\" tests");
+    result += expect_int("16. a directory inside the copy", run_restore_test("", "copies/store/[0-9]*", "not_done"), 2);
+    result += expect_int("16. nothing is written there", in_root("test ! -e tests/.restore-test.lock"), 0);
+    in_root("rm tests; mv tests.not tests");
     result += test_json(NULL);
     return result;
 }

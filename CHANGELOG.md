@@ -44,7 +44,9 @@
   ```
 - **tests: the real agent and the real control center together** (`test_c_agent_real_controlcenter`). Up to now each test had one real side only.
 - **logcenter: who has each error, when, and an example.** The summary said how many times each error came. Now
-  `display-summary details=1` adds a list with one row for each warning or error: its yunos, its first and last time, and its first record.
+  `display-summary details=1` adds a list with one row for each warning or error: its yunos, and its first and last time. The new command
+  `display-summary-examples` gives the same rows with the first record of each one. It is apart because a record can have data that not
+  everybody can see: a role that has only `display-summary` does not get the examples.
   The email of the summary has the first 100 rows, with no example. `previous=1` answers the summary of the previous log file, so a program
   that looks at the summary each few hours loses nothing when the file changes. The warnings and errors of `logcenter` itself are counted
   too: they were only in the file. See [the details](https://doc.yuneta.io/logcenter#logcenter-summary-details).
@@ -70,7 +72,7 @@
 - **archive_keeper: it restores its copies in a test.** With `restore_test_days` and `restore_test_directory`, off by default, the keeper
   restores the newest copy of each store and directory apart, compares it, opens the store, reads all its records, and removes it. A copy
   that cannot be restored raises the alert `restore_failed`. The new command `test-restore` does one now, and `list-copies` has the result
-  in the fields `restore_*`. A keeper has no keys: an encrypted store has the result `encrypted`, neither good nor bad. The work is of
+  in the fields `restore_*`: `restore_late` says that a source had no good test for too long. A keeper has no keys: an encrypted store has the result `encrypted`, neither good nor bad. The work is of
   `tr2restore --test`, that you can run by hand too:
 
   ```bash
@@ -79,7 +81,8 @@
 
   See [the restore test](https://doc.yuneta.io/archive-keeper#archive-keeper-restore-test).
 - **archive_keeper: `list-copies newest=1`** answers one row for each source, the one of its newest copy, with `copies` and
-  `damaged_copies`. A program that looks at hundreds of nodes does not have to read a row for each copy.
+  `damaged_copies`, and `arriving_copy_id` if another one arrives. A program that looks at hundreds of nodes does not have to read a row
+  for each copy.
 - **archive_keeper: `cause_code` in `list-replicas`**: the cause of a replica in one word (`never_came`, `not_connected`, `base`, `broken`,
   `no_space`, `failed`), for a program that shows its own text.
 
@@ -622,6 +625,28 @@
 - **`archive_keeper` no longer stops while it looks at its copies, or while it compares a batch.** The look at all the copies, each hour and
   at the start, does one node in each turn of the loop. With hundreds of nodes and a cold disk it was more than one minute. A batch that is
   already there is hashed in slices.
+- **timeranger2: a file of a store gives only the fields that are written in it.** `topic_desc.json` and `__timeranger2__.json` also gave
+  fields that are of the process that opens the store. The files of a copy or of a replica are of another node, so this is a fix of
+  security. Now any other field is ignored, with the WARNING *"A field that is not of this file: ignored"*. A topic is refused if the
+  `topic_name` of its file is not a name of a directory. A `filename_mask` that gives a `/` makes no file. Test: `test_fields_of_disk`.
+- **`tr2restore --test` reads only what it restored.** If a topic of the restored store is of another directory, the copy is `bad`.
+- **`tr2restore --test` says `bad` of an encrypted copy that is damaged.** One record that needed a key was enough for the result
+  `encrypted`, also when a file of the store was damaged. A `DIRECTORY` inside the copy is refused with `not_done`.
+- **`archive_keeper`: a restore test has a time limit**, `restore_test_timeout` (one day). A program that waited for a disk with no end kept the
+  source in `testing`, and no other copy was tested, with nothing in the log.
+- **`archive_keeper`: a slow link is not a silent one.** `stale_session_timeout` counted the whole frames, so a link that needs more than that
+  for one frame lost its batch or its copy each time. Now the bytes that arrive count. And a second link of the same source does not take
+  the place of the first one while the keeper writes its copy to the disk.
+- **`archive_keeper`: a restore test that was not done does not hide one that failed.** A source with `failed` keeps it, with its alert, until
+  a test is good. The next day, a disk with no room put `not_done` in its place and ended the alert.
+- **`build-package-status`: `error_line` is of the half that failed.** With `failed_part` `package` it was sometimes a line of the build before it.
+- **The agent forgets the yuno of a link when the link closes, also if somebody deleted the yuno.** The next link in the same channel had the
+  id of the deleted one until it sent its card.
+- **The control center asks for `read-node-errors` at each event.** It asked only when a client subscribed to `EV_NODE_ERRORS`, so a user that
+  lost the role continued to receive the errors until the end of the session.
+- **What the control center publishes to a web client is bounded.** `client_max_tx_queue` and `client_max_tx_bytes` were only for what it
+  relays. A client that did not read the events of `EV_NODE_ERRORS` made its queue grow without a limit. Now it is dropped, with the same
+  WARNING.
 - **The external libraries and nginx have the exploit mitigations of the SDK** (round 1.42). The stack protector and `_FORTIFY_SOURCE` are in
   each library, and nginx is linked with `relro`, `now` and `noexecstack`. The compiler of Ubuntu adds the first two, and the ones of
   Debian and RHEL do not, so the libraries of the packages had none. There was no difference of speed in 66 pairs of runs. `liburing` is

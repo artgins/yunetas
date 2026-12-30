@@ -26014,13 +26014,16 @@ PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     BOOL is_logcenter = yuno && strcmp(kw_get_str(gobj, yuno, "yuno_role", "", 0), "logcenter")==0;
     JSON_DECREF(yuno)
     if(!is_logcenter) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PROTOCOL,
-            "msg",          "%s", "The errors of the node do not come from its logcenter: ignored",
-            "yuno_id",      "%s", yuno_id,
-            NULL
-        );
+        if(!json_is_true(gobj_read_user_data(channel_gobj, "errors_ignored_said"))) {   // one of each session
+            gobj_write_user_data(channel_gobj, "errors_ignored_said", json_true());
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "The errors of the node do not come from its logcenter: ignored",
+                "yuno_id",      "%s", yuno_id,
+                NULL
+            );
+        }
         KW_DECREF(kw)
         return 0;
     }
@@ -26385,7 +26388,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
 
-    const char *yuno_id = kw_get_str(gobj, kw, "identity_card`yuno_id", "", KW_REQUIRED);
+    const char *yuno_id = kw_get_str(gobj, kw, "identity_card`yuno_id", "", 0);
     if(empty_string(yuno_id)) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -26744,6 +26747,14 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
             src
         );
+        gobj_write_user_data( // HACK release yuno info connection, also of a yuno deleted in the session
+            channel_gobj,
+            "__yuno__",
+            json_string("")
+        );
+    }
+    if(gobj_read_user_data(channel_gobj, "errors_ignored_said")) {
+        gobj_write_user_data(channel_gobj, "errors_ignored_said", json_false());
     }
 
     if(!yuno) {
@@ -26751,12 +26762,6 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         KW_DECREF(kw);
         return 0;
     }
-
-    gobj_write_user_data( // HACK release yuno info connection
-        channel_gobj,
-        "__yuno__",
-        json_string("")
-    );
 
     hgobj yuno_channel = (hgobj)(size_t)SDATA_GET_INT(yuno, "_channel_gobj");
     if(yuno_channel && yuno_channel != channel_gobj) {

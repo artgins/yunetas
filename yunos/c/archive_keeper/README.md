@@ -121,7 +121,7 @@ A frame whose header is not a json object drops the channel.
 | `allowed_nodes` | `[]` | The node names whose batches the keeper takes. `["*"]` takes any node. Required: if it is empty, the yuno does not start (ERROR) |
 | `input_service` | `__input_side__` | The `C_IOGATE` whose channels are the senders |
 | `max_files` | 100000 | The most files that a batch can declare. The first archive of an hourly topic holds two files per hour (`.json` and `.md2`): 100000 is more than five years. Each file in flight costs the keeper some hundreds of bytes of memory |
-| `stale_session_timeout` | 60000 | Milliseconds without a frame. After them, the keeper drops a channel with a batch or a copy on its way, and the space that it reserved is free again. The next `begin` of any channel does it, or a timer. If the `begin` is of the same batch, it takes over the batch. `0`: never |
+| `stale_session_timeout` | 60000 | Milliseconds in which no byte arrives. After them, the keeper drops a channel with a batch or a copy on its way, and the space that it reserved is free again. The next `begin` of any channel does it, or a timer. If the `begin` is of the same batch, it takes over the batch. `0`: never |
 | `require_client_certificate` | `true` | The node of a batch must be the `cn` or a DNS name of the verified client certificate of its channel (mutual TLS). `false`: the node is the claim of the sender, said on purpose |
 
 ```json
@@ -321,7 +321,10 @@ never came:
 | `restore_error` | Why the last test failed, or was not done |
 | `restore_tested_t`, `restore_tested_copy_id` | When the last test ended, and its copy |
 | `restored_t`, `restored_copy_id` | The last test with a good result, and its copy. 0 and empty: none |
-| `copies`, `damaged_copies` | Only with `newest=1`: how many whole copies the source has here, and how many of them are damaged |
+| `restore_test_days` | The days between two tests of the source. 0: the keeper does no test alone, or it has no good `restore_test_directory` |
+| `restore_late` | The keeper does tests, and the source had no good result in the last `restore_test_days` and one day more. If the source never had a good result, the time counts from the first time that the keeper was going to test it |
+| `copies`, `damaged_copies` | Only with `newest=1`: how many whole copies the source has here, and how many of them are damaged. 0 with `missing` |
+| `arriving_copy_id` | Only with `newest=1`: the copy of the source that arrives now, or empty |
 
 With `newest=1` there is one row for each source: the one of its newest whole copy. If the source has no whole
 copy, the row is the one of the copy that arrives, or the one with `missing`. The comment of the answer counts all the copies,
@@ -329,8 +332,8 @@ with `newest=1` too. Use it to look at many nodes at one time:
 
 ```text
 [
-    {"node": "node-b", "name": "treedb_myapp", "copy_id": "1798201046", "state": "whole", "copies": 5, "damaged_copies": 0, ...},
-    {"node": "node-b", "name": "tr_readings", "copy_id": "1798201050", "state": "whole", "copies": 5, "damaged_copies": 1, ...}
+    {"node": "node-b", "name": "treedb_myapp", "copy_id": "1798201046", "state": "whole", "copies": 5, "damaged_copies": 0, "arriving_copy_id": "1798287446", ...},
+    {"node": "node-b", "name": "tr_readings", "copy_id": "1798201050", "state": "whole", "copies": 5, "damaged_copies": 1, "arriving_copy_id": "", ...}
 ]
 ```
 
@@ -387,17 +390,32 @@ With this configuration, the keeper tests the newest copy of each source every 3
 ycommand -c 'command-yuno id=<id> service=archive_keeper command=test-restore copy_node=node-b copy_name=treedb_myapp'
 ```
 
-The answer says only that the test will begin. The result is in the fields `restore_*` of `list-copies`.
+The answer says only that the test will begin. `restore_state` is `testing` from that moment, also while the copy waits for the test of another
+source. The result is in the fields `restore_*` of `list-copies`. The keeper publishes no event for it: read the row of the source again.
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-copies copy_node=node-b copy_name=treedb_myapp newest=1'
+```
+
+If the source is in a test already, the command answers 0 and starts no other test. It answers -1 if the keeper has no good
+`restore_test_directory`, if it is not playing, or if there is no whole copy of the source.
 
 - The keeper restores the copy in `restore_test_directory`, with [`tr2restore --test`](#util-tr2restore). It compares each file with the one of the copy. If the copy is
   of a store, it opens the store and reads all its records. Then it removes what it restored.
 - The test runs in another process with a low priority, so the keeper goes on with its work.
 - The disk of `restore_test_directory` needs room for the largest copy, and `min_free_percent` of it must stay free. If there is no room, `restore_state` is `not_done`.
-- `restore_test_directory` must not be inside `copies_directory`. The keeper has an ERROR then, and it tests no copy.
+- `restore_test_directory` must not be inside `copies_directory`, `backup_directory` or `replicas_directory`. The keeper has an ERROR then,
+  and it tests no copy.
+- A test that takes more than `restore_test_timeout` seconds is killed, and `restore_state` is `not_done`. The keeper has the ERROR
+  *"A test of a copy takes too long: it is killed"*. A disk that does not answer can hold a killed program. The keeper then has another ERROR
+  each hour, and it tests no other copy until the program ends.
 - The result is of the source, and all its rows have it. The copy that the test used can go away before the next test.
 - An encrypted store has `encrypted`. Its files are the ones of the copy, but the keeper has no keys to read its records.
 - After a test with `failed` or `not_done`, the keeper tries it again the next day.
-- If a stop of the keeper cuts a test, the next start removes what the test left.
+- A source with `failed` keeps it, with its alert, until a test is good. A later test that was not done does not change it, and the
+  log says why it was not done.
+- If a stop of the keeper, or the time limit, cuts a test, `.restore-test` stays in `restore_test_directory`. The next test removes it, and
+  so does the next start of the keeper. If you change `restore_test_directory` before that, remove it by hand.
 
 With `enable_command_authz` in the yuno, these commands need the permission `__execute_command__`.
 
@@ -440,6 +458,7 @@ it, and put its path in `keys_file`.
 | `check_days` | 30 | The days between two checks of the newest copy of each source. 0: never |
 | `restore_test_days` | 0 | The days between two [restore tests](#archive-keeper-restore-test) of each source. 0: only with `test-restore` |
 | `restore_test_directory` | — | Absolute. Where a test restores a copy. Created if it is not there. Empty: the keeper tests no copy |
+| `restore_test_timeout` | 86400 | The seconds that a test can take. 0: no limit |
 | `tr2restore_path` | `/yuneta/bin/tr2restore` | The program that does the test |
 
 `stale_session_timeout` applies to the copies too. If two channels bring the same source,

@@ -324,12 +324,15 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Alert: somebody has to look at it",     // copy_late
         "msg", "A file of a kept copy is damaged",
         "msg", "Alert: somebody has to look at it",     // copy_damaged
         "msg", "A copy was restored in a test, and it is NOT good",
         "msg", "Alert: somebody has to look at it",     // restore_failed
+        "msg", "A copy could not be tested",            // no directory of the tests
+        "msg", "A test of a copy takes too long: it is killed",
+        "msg", "A copy could not be tested",
         "msg", "restore_test_directory is inside copies_directory: NO copy is tested",
         "msg", "Alert: somebody has to look at it",     // copies_disk_low
         "msg", "Copy refused",

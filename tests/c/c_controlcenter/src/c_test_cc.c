@@ -6284,7 +6284,9 @@ PRIVATE int check_last_told_alerts(hgobj gobj)
  *      none is ignored, and so are the ones over 100, the events over 120
  *      in a minute, what is no list and what a session without the key of
  *      its node tells: one WARNING for each session. A client gets the
- *      event only with the permission read-node-errors.
+ *      event only with the permission read-node-errors, asked when it
+ *      subscribes and at each event, and is dropped when it does not take
+ *      them, as the client of case 50.
  ***************************************************************************/
 #define UUID_ERRORS "uuid-errors"
 #define HOST_ERRORS "host-errors"
@@ -6364,6 +6366,78 @@ PRIVATE BOOL client_may_read_node_errors(hgobj gobj, const char *username)
     return may_read;
 }
 
+/*  How many EV_NODE_ERRORS did the client of `wire` receive?  */
+PRIVATE int errors_received(hgobj wire)
+{
+    int received = 0;
+    json_t *jn_received = take_received(wire);
+    size_t idx; json_t *jn;
+    json_array_foreach(jn_received, idx, jn) {
+        const char *ev = json_string_value(json_object_get(jn, "event"));
+        if(ev && strcmp(ev, "EV_NODE_ERRORS")==0) {
+            received++;
+        }
+    }
+    JSON_DECREF(jn_received)
+    return received;
+}
+
+/*
+ *  A client in session with the errors of `node_channel`: it gets them only
+ *  while its user has the permission, and only while it takes them
+ */
+PRIVATE int test_client_of_the_errors(hgobj gobj, hgobj node_channel)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    hgobj channel = create_peer("errors-client", priv->top_side);
+    hgobj wire = create_peer("errors-client-wire", channel);
+    hgobj srv = gobj_create("errors-client", C_IEVENT_SRV, json_pack("{s:s, s:s, s:s}",
+        "client_yuno_role", "gui",
+        "client_yuno_name", "errors-client",
+        "client_yuno_service", "gui"
+    ), channel);
+    gobj_set_bottom_gobj(srv, wire);
+    gobj_start(srv);
+    gobj_change_state(srv, ST_SESSION);
+    client_opens(gobj, channel);
+    gobj_write_str_attr(srv, "__username__", "operator");
+    gobj_subscribe_event(priv->cc, EV_NODE_ERRORS, 0, srv);
+
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    if(errors_received(wire) != 1) {
+        ret += fail(gobj, "63: a client in session gets the errors", "");
+    }
+
+    gobj_write_str_attr(srv, "__username__", "viewer");     // as if its role was taken: one WARNING
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    if(errors_received(wire) != 0) {
+        ret += fail(gobj, "63: a client that lost the permission gets no errors", "");
+    }
+    gobj_write_str_attr(srv, "__username__", "operator");
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    if(errors_received(wire) != 1) {
+        ret += fail(gobj, "63: a client that has the permission again gets the errors", "");
+    }
+
+    gobj_write_integer_attr(channel, "cur_tx_queue", 8192);
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    if(errors_received(wire) != 0 || count_received(channel, EV_DROP, 0) != 1) {
+        ret += fail(gobj, "63: a client that does not take the errors is dropped once", "");
+    }
+
+    gobj_unsubscribe_event(priv->cc, EV_NODE_ERRORS, 0, srv);
+    client_closes(gobj, channel);
+    gobj_change_state(srv, ST_DISCONNECTED);
+    gobj_stop_tree(channel);
+    gobj_destroy(channel);
+    json_array_clear(priv->node_errors);
+    return ret;
+}
+
 PRIVATE int test_errors_of_a_node(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -6425,6 +6499,7 @@ PRIVATE int test_errors_of_a_node(hgobj gobj)
     close_session(channel);
 
     channel = open_telling_node_of(gobj, "errors-3", UUID_ERRORS, HOST_ERRORS, KEY_ERRORS, FALSE);
+    ret += test_client_of_the_errors(gobj, channel);
     agent_tells_errors(gobj, channel, json_string("none"), 0);
     ret += check_node_errors(gobj, json_array(), "63: not a list");
     agent_channel_closes(gobj, channel);

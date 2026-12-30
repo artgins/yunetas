@@ -586,6 +586,8 @@ PRIVATE const char *expected_msgs[] = {
     "Alert node_lost of a node decided",                                            // 63: off
     "The agent of a node tells errors that are not right, or too many: those are ignored||||WARNING",
     "The agent of a node tells its errors too often: the rest of the minute is ignored||||WARNING",
+    "The user of a subscription has no permission now: event not published to it||||WARNING", // 63: the role was taken
+    "web client that does not take what is relayed to it, dropped||||WARNING",      // 63: of the errors
     "The errors of a node are not a list: ignored||||WARNING",
     "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 63: with no key
     "The errors of a node are ignored: it is not accepted with its key||||WARNING",

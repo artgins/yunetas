@@ -788,7 +788,9 @@ The rows are the ones of [`EV_LOG_ERRORS`](#logcenter-log-errors) of `logcenter`
 
 - **The permission is `read-node-errors`.** The control center asks for it always, also when
   `enable_subscription_authz` is off. A client with no permission gets [`EV_SUBSCRIPTION_REFUSED`](#gclass-c-ievent-cli)
-  with the cause `refused_by_service`. Example, a role that has it:
+  with the cause `refused_by_service`. The control center asks for the permission again at each event. If the user loses the
+  role, the client gets no more events, with one WARNING. If the user gets the role again, the events continue. Example, a
+  role that has it:
 
   ```json
   {"id": "watch-errors", "realm_id": "*", "service": "controlcenter", "permission": "read-node-errors"}
@@ -1185,7 +1187,8 @@ whose transport holds `client_max_tx_queue` messages or more (default `8192`,
 because a console's output is many small messages) or `client_max_tx_bytes` bytes or
 more (default 32 MB, and an answer of an agent is one message of any size, up to
 512 MB, the largest block of memory of this yuno), the client is dropped, with ONE WARNING, and
-nothing more is relayed to that connection. `0` turns either bound off. The
+nothing more is relayed to that connection. `0` turns either bound off. The same bound is for the events that the control
+center publishes to its clients (`EV_NODE_ERRORS`, 7.44.6+). The
 bytes are what the client's `C_TCP` holds to send (`cur_tx_bytes`). With the
 default, a client that does not read holds at most 32 MB plus the answer that
 crossed the bound, a few slow clients fit in the 4 GB of the control center,

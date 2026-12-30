@@ -4441,8 +4441,11 @@ clock of the machine, and a clock that somebody sets back can hide a file.
 Four cases are outside this guarantee:
 
 - The master restarts in between, and the old process wrote records of a past time in
-  a file that is not one of the last of its key. The new process does not look at that
-  file.
+  a file that is not one of the last of its key. The new process begins with the last file
+  of the key, and stops at the first one that is older than the read. For example, the old
+  process wrote only in the file of yesterday, and the file of today is older than the
+  read: the feed does not get those records. They are in the topic when the follower opens
+  it again.
 - The master wrote more than 20000 files since the read. The master links 20000 files,
   and logs the WARNING *"A follower opened its feed long after it read the topic: it
   can miss a key written meanwhile, until the key is written again"*. The remedy is to

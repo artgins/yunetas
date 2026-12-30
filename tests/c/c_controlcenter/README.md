@@ -521,7 +521,9 @@ still reported and fails the test.
     the rows after 100, the events after 120 in one minute, a value that is not
     a list, and what a session without the key tells. Each session causes one
     warning at most. A client without the permission `read-node-errors` is not
-    subscribed.
+    subscribed. A client that loses the permission gets no more of them, with one
+    warning, and gets them again when it has the permission again. A client that
+    does not take them is dropped once, as in case 50.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

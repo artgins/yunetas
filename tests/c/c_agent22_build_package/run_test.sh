@@ -173,6 +173,8 @@ case "$1" in
                 printf 'src/foo.c:12:5: error: \xe2\x80\x98x\xe2\x80\x99 undeclared\n'
                 echo "make: *** [Makefile:20: all] Error 2"
             elif [ "$code" = 4 ]; then
+                echo "tests/bar.c:3: warning: the text \"error: none\" of a build that ends well"
+                echo "Running './make-yuneta-agent-deb.sh' in /yuneta/development/yunetas/packages/deb"
                 echo "ERROR: no staging tree"
             fi
             exit "$code"

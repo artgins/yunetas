@@ -434,6 +434,7 @@ PRIVATE int test_replica_notification(void)
     ), NULL, NULL, 1);
     json_t *master = startup_with_loop(TRUE);
     tranger2_open_topic(master, TOPIC_NAME, FALSE);
+    sleep(2);   // a feed is given, at its open, the files written in the second the replica read
     chmod(key_dir, 0);
     json_t *replica = startup_with_loop(FALSE);
     json_t *topic = tranger2_open_topic(replica, TOPIC_NAME, FALSE);

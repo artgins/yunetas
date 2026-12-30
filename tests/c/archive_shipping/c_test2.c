@@ -42,9 +42,11 @@
  *              free again, the begin is acked. A silent session used to
  *              keep its declared bytes reserved for ever, and every begin
  *              of every node was refused, "does not fit";
- *          15. link 1 goes silent and nobody begins another batch: the
- *              timer of the keeper drops it. Link 2, connected again with
- *              nothing on its way, is silent too, and it is not touched.
+ *          15. link 1 sends a part of a frame, goes silent, and nobody
+ *              begins another batch: the timer of the keeper drops it, with
+ *              the time counted from the bytes that came. Link 2, connected
+ *              again with nothing on its way, is silent too, and it is not
+ *              touched.
  *
  *          A refused batch leaves nothing in the backup, nor its copy aside.
  *          The batches are refused before require_client_certificate counts
@@ -58,6 +60,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <arpa/inet.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include "c_test2.h"
@@ -71,6 +74,7 @@
 #define FILE_MANIFEST   "manifest.json"
 #define TEST_TIMEOUT_MS 150000  // of all the scenarios, for a test that hangs: below the auto kill
 #define STALE_WAIT_MS   1100    // more than the stale_session_timeout of main_test2.c
+#define HEARD_MS        2900    // two of them, and the HEAR_MS of the keeper: the first one ends with bytes that came
 
 /***************************************************************************
  *              Structures
@@ -94,7 +98,8 @@ BOOL __wrap_test_msectimer(uint64_t value);
 BOOL __wrap_test_msectimer(uint64_t value)
 {
     static BOOL over = TRUE;
-    if(short_slices && value > 0 && value <= time_in_milliseconds_monotonic() + SLICE_MS) {
+    uint64_t now = time_in_milliseconds_monotonic();
+    if(short_slices && value + SLICE_MS >= now && value <= now + SLICE_MS) {
         over = !over;
         slices += over? 1: 0;
         return over;
@@ -147,6 +152,7 @@ typedef struct _PRIVATE_DATA {
     BOOL side2_drop_expected;
     BOOL side2_dropped;
     BOOL side1_dropped_by_timer;
+    uint64_t t_key14;           // when it began the batch of 14
     BOOL finished;
 } PRIVATE_DATA;
 
@@ -268,6 +274,22 @@ PRIVATE void send_frame(hgobj gobj, json_t *jn_header, const char *data)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     send_frame_on(gobj, priv->gobj_output_side, jn_header, data);
+}
+
+/***************************************************************************
+ *  The header of a frame of C_PROT_TCP4H, and only a part of what it says
+ ***************************************************************************/
+PRIVATE void send_part_of_frame(hgobj gobj, hgobj side)
+{
+    json_t *jn_tcps = gobj_match_children_tree(side, json_pack("{s:s}", "__gclass_name__", C_TCP));
+    hgobj tcp = (hgobj)(size_t)json_integer_value(json_array_get(jn_tcps, 0));
+    gobj_free_iter(jn_tcps);
+
+    uint32_t len = htonl(4 + 100);
+    gbuffer_t *gbuf = gbuffer_create(64, 64);
+    gbuffer_append(gbuf, &len, sizeof(len));
+    gbuffer_append_string(gbuf, "{\"cmd\": ");
+    gobj_send_event(tcp, EV_TX_DATA, json_pack("{s:I}", "gbuffer", (json_int_t)(size_t)gbuf), gobj);
 }
 
 /***************************************************************************
@@ -702,14 +724,20 @@ PRIVATE void send_scenario(hgobj gobj)
             priv->jn_expected = json_pack("[{s:s, s:i}]",
                 "cmd", "begin-ack", "side", 1
             );
+            priv->t_key14 = time_in_milliseconds_monotonic();
             send_begin_of_size(gobj, priv->gobj_output_side, "key14",
                 free_bytes_of_backup(gobj) / 2
             );
             break;
 
+        case 15:
+            priv->scenario++;
+            send_part_of_frame(gobj, priv->gobj_output_side);
+            break;
+
         default:
             /*
-             *  15, and the end: when the timer dropped link 1
+             *  The end: when the timer dropped link 1
              */
             if(!priv->side2_dropped || !priv->side1_dropped_by_timer) {
                 break;  // at its close, again
@@ -774,6 +802,9 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         priv->side1_dropped = TRUE;
     } else if(src == priv->gobj_output_side && priv->scenario > 14 && !priv->side1_dropped_by_timer) {
         priv->side1_dropped_by_timer = TRUE;
+        if(time_in_milliseconds_monotonic() < priv->t_key14 + HEARD_MS) {
+            fail("The keeper dropped a link while its bytes came", NULL);
+        }
         send_scenario(gobj);    // the end waits for it
     } else if(src == priv->gobj_output_side2 && priv->side2_drop_expected && !priv->side2_dropped) {
         priv->side2_dropped = TRUE;

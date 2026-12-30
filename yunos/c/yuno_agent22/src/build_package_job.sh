@@ -73,8 +73,9 @@
 #   step-failed. With step-failed, error_line is the first line of the log of
 #   that step that says an error (or what the job says of it), and in step 5
 #   failed_part tells the build of the SDK (compile) from the builder of the
-#   package (package). It is the exit code of `yunetas package`, 3 or 4: it is
-#   empty with a CLI up to 1.8.2, which answers 1 for both.
+#   package (package), and with package the line is of the log of the builder.
+#   It is the exit code of `yunetas package`, 3 or 4: it is empty with a CLI
+#   up to 1.8.2, which answers 1 for both.
 #
 #   The job holds `lock` while it runs: agent22 takes it for an instant to
 #   tell a job that runs from one that died.
@@ -200,7 +201,12 @@ printable() {      # one line of printable ASCII, 300 bytes at most, as agent22 
 }
 
 error_of_step() {  # the first line of its log that says an error: a compiler, make, git, a script
-    tail -c "+$((STEP_LOG + 1))" "$DIR/job.log" |
+    local from=0
+    if [ "$FAILED_PART" = package ]; then   # after the last command that the CLI says that it runs: the builder
+        from=$(tail -c "+$((STEP_LOG + 1))" "$DIR/job.log" |
+            LC_ALL=C grep -a -b "^Running '\./" | tail -n 1 | cut -d: -f1)
+    fi
+    tail -c "+$((STEP_LOG + ${from:-0} + 1))" "$DIR/job.log" |
         LC_ALL=C grep -a -i -m 1 -E '(^|[^[:alnum:]_])(error|fatal):|CMake Error|undefined reference to|: \*\*\* ' |
         printable
 }

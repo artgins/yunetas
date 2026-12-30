@@ -32,7 +32,9 @@
  *          system ends later, or never when its machine still answers), its
  *          batch is taken over by the new begin and the channel dropped.
  *          With no other begin, a timer drops it a little later. A channel
- *          with nothing on its way is silent too, and it is not touched.
+ *          with nothing on its way is silent too, and it is not touched. What
+ *          counts is the bytes that arrive, not the whole frames: a slow link
+ *          can take longer than that for one frame.
  *
  *          A begin must fit in the free space with the bytes that the
  *          batches in flight still have to write: those are reserved. So
@@ -243,6 +245,7 @@ SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "The cop
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of each store or directory is read again and compared with what arrived. A damaged file raises the alert copy_damaged. The bytes of each replica are compared with the ones of its store too, with the alert replica_differs. 0: never"),
 SDATA (DTP_INTEGER, "restore_test_days", SDF_RD,            "0",        "Days after which the newest copy of each store or directory is restored in restore_test_directory, in a test that leaves nothing. A copy that is not good raises the alert restore_failed. 0: only with test-restore"),
 SDATA (DTP_STRING,  "restore_test_directory", SDF_RD,       "",         "Absolute directory where a test restores a copy, one at a time, out of copies_directory. Its disk needs room for the biggest copy, and min_free_percent is asked for too. Empty: no copy is tested"),
+SDATA (DTP_INTEGER, "restore_test_timeout", SDF_RD,         "86400",    "Seconds that a test can take: then it is killed, and restore_state is not_done. 0: no limit"),
 SDATA (DTP_STRING,  "tr2restore_path",  SDF_RD,             "/yuneta/bin/tr2restore", "The program that restores the copies of the tests"),
 SDATA (DTP_STRING,  "replicas_directory", SDF_RD,           "",         "Absolute directory where the live replicas of the stores are kept: <replicas_directory>/<node>/<name>/, another one than the two before. Empty: no replica is taken"),
 SDATA (DTP_DICT,    "expected_replicas", SDF_RD,            "{}",       "The replicas that must come, {\"<node>\": {\"<name>\": <seconds>}}: when what the store wrote in more than those last seconds can be missing in its replica, the alert replica_late"),
@@ -305,7 +308,8 @@ typedef struct _PRIVATE_DATA {
     /*
      *  channel name -> {node, batch, aside, final, files: [{name, size, written, sha256}],
      *  file, fd, hash, channel_gobj, idle, remaining}: `file` the one being written,
-     *  `hash` its sha256_ctx_t (gbmem), `idle` the msectimer of its last frame,
+     *  `hash` its sha256_ctx_t (gbmem), `idle` the msectimer of its last bytes,
+     *  `rx_bytes` the ones of its link then,
      *  `remaining` the bytes not written yet. `silent`: its time is over, and it
      *  goes if nothing is heard in HEAR_MS. After its end, with a batch of its name
      *  here: `compare` [{path, sha256}], and `compare_at` the one that is hashed
@@ -374,8 +378,11 @@ PRIVATE void mt_create(hgobj gobj)
         priv->gobj_copy_keeper = gobj_create_pure_child(
             gobj_name(gobj),
             C_COPY_KEEPER,
-            json_pack("{s:s, s:I, s:I, s:I, s:I, s:O, s:I, s:I, s:s, s:s, s:I}",
+            json_pack("{s:s, s:[s, s], s:I, s:I, s:I, s:I, s:O, s:I, s:I, s:s, s:I, s:s, s:I}",
                 "copies_directory", copies_directory,
+                "other_directories",
+                    gobj_read_str_attr(gobj, "backup_directory"),
+                    gobj_read_str_attr(gobj, "replicas_directory"),
                 "copies_kept", gobj_read_integer_attr(gobj, "copies_kept"),
                 "min_kept_days", gobj_read_integer_attr(gobj, "min_kept_days"),
                 "min_free_percent", gobj_read_integer_attr(gobj, "min_free_percent"),
@@ -384,6 +391,7 @@ PRIVATE void mt_create(hgobj gobj)
                 "check_days", gobj_read_integer_attr(gobj, "check_days"),
                 "restore_test_days", gobj_read_integer_attr(gobj, "restore_test_days"),
                 "restore_test_directory", gobj_read_str_attr(gobj, "restore_test_directory"),
+                "restore_test_timeout", gobj_read_integer_attr(gobj, "restore_test_timeout"),
                 "tr2restore_path", gobj_read_str_attr(gobj, "tr2restore_path"),
                 "stale_session_timeout", priv->stale_session_timeout
             ),
@@ -1057,6 +1065,43 @@ PRIVATE uint64_t idle_timer(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The bytes that the transport of a channel received, of whole frames or not
+ ***************************************************************************/
+PRIVATE json_int_t bytes_of_link(hgobj channel_gobj)
+{
+    return gobj_has_bottom_attr(channel_gobj, "rxBytes")? gobj_read_integer_attr(channel_gobj, "rxBytes"): 0;
+}
+
+/***************************************************************************
+ *  Something of a session was heard
+ ***************************************************************************/
+PRIVATE void not_silent(hgobj gobj, json_t *jn_session)
+{
+    hgobj channel_gobj = (hgobj)(size_t)json_integer_value(json_object_get(jn_session, "channel_gobj"));
+
+    json_object_set_new(jn_session, "idle", json_integer((json_int_t)idle_timer(gobj)));
+    json_object_set_new(jn_session, "rx_bytes", json_integer(bytes_of_link(channel_gobj)));
+    json_object_del(jn_session, "silent");
+}
+
+/***************************************************************************
+ *  Is the time of a session over? A slow link can take longer than that for
+ *  one frame, and its bytes come
+ ***************************************************************************/
+PRIVATE BOOL is_silent(hgobj gobj, json_t *jn_session)
+{
+    if(!test_msectimer((uint64_t)json_integer_value(json_object_get(jn_session, "idle")))) {
+        return FALSE;
+    }
+    hgobj channel_gobj = (hgobj)(size_t)json_integer_value(json_object_get(jn_session, "channel_gobj"));
+    if(json_integer_value(json_object_get(jn_session, "rx_bytes")) != bytes_of_link(channel_gobj)) {
+        not_silent(gobj, jn_session);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  Drop a channel that says nothing. `channel`: the one that brings the batch
  *  `same`, or another one. "": none, its time is over
  ***************************************************************************/
@@ -1100,13 +1145,14 @@ PRIVATE void look_at_silent_channels(hgobj gobj)
     json_t *jn_silent = json_array();
     const char *channel; json_t *jn_session;
     json_object_foreach(priv->jn_sessions, channel, jn_session) {
+        BOOL silent = is_silent(gobj, jn_session);
         uint64_t idle = (uint64_t)json_integer_value(json_object_get(jn_session, "idle"));
         uint64_t left = 0;
-        if(idle > now) {
-            left = idle - now;
-        } else if(idle > 0 && json_is_true(json_object_get(jn_session, "silent"))) {
+        if(idle > 0 && !silent) {
+            left = idle > now? idle - now: 1;
+        } else if(silent && json_is_true(json_object_get(jn_session, "silent"))) {
             json_array_append_new(jn_silent, json_string(channel));
-        } else if(idle > 0) {
+        } else if(silent) {
             json_object_set_new(jn_session, "silent", json_true());
             left = HEAR_MS;
         }
@@ -1287,7 +1333,7 @@ PRIVATE int on_begin(
     const char *other_channel; json_t *other_session;
     json_object_foreach(priv->jn_sessions, other_channel, other_session) {
         BOOL same = strcmp(json_string_value(json_object_get(other_session, "final")), final) == 0;
-        if(test_msectimer((uint64_t)json_integer_value(json_object_get(other_session, "idle")))) {
+        if(is_silent(gobj, other_session)) {
             json_object_set_new(jn_stale, other_channel, json_boolean(same));
         } else if(same) {
             in_flight_here = TRUE;
@@ -1384,9 +1430,10 @@ PRIVATE int on_begin(
         "fd", -1,
         "hash", (json_int_t)(size_t)hash,
         "channel_gobj", (json_int_t)(size_t)channel_gobj,
-        "idle", (json_int_t)idle_timer(gobj),
+        "idle", (json_int_t)0,
         "remaining", total
     ));
+    not_silent(gobj, json_object_get(priv->jn_sessions, channel));
     look_at_silent_channels(gobj);
     if(gobj_trace_level(gobj) & TRACE_BATCHES) {
         gobj_log_debug(gobj, 0,
@@ -1523,8 +1570,7 @@ PRIVATE int on_data(
     json_object_set_new(jn_session, "remaining", json_integer(
         json_integer_value(json_object_get(jn_session, "remaining")) - (json_int_t)len
     ));
-    json_object_set_new(jn_session, "idle", json_integer((json_int_t)idle_timer(gobj)));
-    json_object_del(jn_session, "silent");
+    not_silent(gobj, jn_session);
 
     return send_answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:I, s:I}",
         "cmd", "data-ack",
