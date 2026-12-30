@@ -1540,7 +1540,10 @@ PUBLIC int tranger2_delete_key(
       - a topic whose file name mask gives ids that do not sort as time
         (tranger2_mask_sorts_as_time(): a tr_queue topic, %d-%m-%Y, %Y-%b);
       - a topic of a treedb or a msg2db open on the tranger: its keys are
-        their nodes, written through them;
+        their nodes, written through them. But a topic of a treedb with the
+        mark `history` in its schema is taken, all but the last file of a
+        key: its last record is the node. The snaps are not looked at here:
+        cut where treedb_history_cut() says;
       - a key flagged unlisted, or with an unreadable file in the period:
         its rows are in no cell, and the base would miss them.
 
@@ -1836,6 +1839,29 @@ PUBLIC void tranger2_file_replaced(const char *path);
 */
 PUBLIC BOOL tranger2_mask_sorts_as_time(
     const char *filename_mask
+);
+
+/*
+    The time, in seconds, where a period of a mask begins: the period of `t`
+    with `periods_ago` 0, and the one that many periods before with another
+    number. The period is the last field of the mask: a year with "%Y", a
+    month with "%Y-%m", a day with "%Y-%m-%d" (or %F, %j, %u), a week that
+    begins on Monday with "%G-W%V", and so on. In UTC, as the file ids.
+
+    It is where to cut (`before_t` of tranger2_delete_key_files()) to keep
+    the files of the last periods and the one of now. To keep 5 years and the
+    current one, with the mask "%Y":
+
+        json_int_t before = tranger2_period_start("%Y", time_in_seconds(), 5);
+        // on 2026-12-30: 1609459200, 2021-01-01T00:00:00Z
+
+    The start before 1970 is 0. -1 with a mask that does not sort as time
+    (tranger2_mask_sorts_as_time()), or a negative argument.
+*/
+PUBLIC json_int_t tranger2_period_start(
+    const char *filename_mask,
+    json_int_t t,           // in seconds
+    int periods_ago
 );
 
 /*

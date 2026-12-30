@@ -348,7 +348,7 @@ ycommand -c 'command-yuno id=<yuno> service=<treedb> command=treedb-info'
 {
     "treedb_name": "treedb_authzs",
     "master": false,
-    "schema_version": 19,
+    "schema_version": 20,
     "topics": ["__snaps__", "__graphs__", "__assets__", "__icons__", "roles", "users", "users_accesses"]
 }
 ```
@@ -643,8 +643,8 @@ Six things to notice:
 6. **`hook` field on the parent** points at *(child topic, child fkey
    name)*. Rebuilt in-memory at load time.
 
-Two optional topic keys are not in the example, because `yunos` needs
-neither:
+Three optional topic keys are not in the example, because `yunos` needs
+none of them:
 
 - **`system_topic: true`** — the topic cannot be deleted, not even with
   `force`. See §3.10.
@@ -655,6 +655,12 @@ neither:
   mark that breaks a rule and ignores it. Like any change to a topic, the
   mark is published by raising the `topic_version` of that topic, and the
   `schema_version` of the treedb when the runtime must use it. See §3.11.
+- **`history: true`** — the old records of the topic are a history, and its
+  old files can be deleted (7.45.0+). `keep_periods` of `C_TRANGER` refuses
+  any other topic of a treedb. No node is lost: the last file of a key
+  always stays, and so does a file with a record that a snapshot holds. A
+  topic with `pkey2s` cannot carry the mark. The logins are the example, in
+  `treedb_schema_authzs.c`: `'id': 'users_accesses', ..., 'history': true`.
 
 An example of the mark, as a C schema literal. Places hold places, and each
 place holds devices:
@@ -1676,7 +1682,7 @@ schema is stored **as ordinary treedb data**:
 treedbs   ── id, schema_version, c_schema_version,
              system_schema_version ──hook topics──▶
 topics    ── id (<treedb>.<topic>), value, order, pkey, pkey2s, system_flag,
-             tkey, topic_version, system_topic, main_topic ──hook cols──▶
+             tkey, topic_version, system_topic, main_topic, history ──hook cols──▶
 cols      ── id (<topic id>.<column>), value, order, header, fillspace, type,
              placeholder,
              flag, enum, template, hook, pkey2s, default,
@@ -2121,7 +2127,8 @@ it unfinished in the same way.
   `leftover_nodes` keeps what the projection left at each of these ids:
   only the attributes that a projection writes, or `null` where it left
   nothing. For a topic these are `value`, `order`, `pkey`, `pkey2s`,
-  `system_flag`, `tkey`, `topic_version`, `system_topic` and `main_topic`.
+  `system_flag`, `tkey`, `topic_version`, `system_topic`, `main_topic` and
+  `history`.
   For a column, `value`, `order` and every attribute of the column
   descriptor (`header`, `type`, `flag`, `enum`, `default`, ...). The links
   (`topics`, `cols`, `treedbs`), the editor geometry and the metadata are not

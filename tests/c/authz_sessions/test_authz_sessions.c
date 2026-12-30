@@ -47,6 +47,8 @@
  *               channel publishes no EV_ON_CLOSE of a client whose open it
  *               did not publish, and the EV_DROP of that session reached
  *               the next client of the channel)
+ *           10. `keep_periods` of C_AUTHZ is the one of its store, and the
+ *               store takes the logins (users_accesses) as a history
  *          and no error is logged, and no memory is left.
  *
  *          A real C_AUTHZ service over a temp tranger store, its roles and
@@ -152,6 +154,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'tranger_path': '" STORE "',                        \n\
                 'master': true,                                     \n\
+                'keep_periods': {'users_accesses': 5},              \n\
                 'jwks': [                                           \n\
                     {                                               \n\
                         'kid': '" TEST_ISS "',                      \n\
@@ -610,6 +613,16 @@ PRIVATE void run_checks(hgobj gobj)
     check_int("8. C_AUTHZ waits for no close of it", (int)json_array_size(dl_subs), 0);
     JSON_DECREF(dl_subs)
     close_peer(peer_a);
+
+    /*
+     *  10. The retention of the logins
+     */
+    hgobj tranger_authz = gobj_find_service("tranger_authz", TRUE);
+    check_int("10. keep_periods reaches the store of C_AUTHZ",
+        (int)kw_get_int(gobj, gobj_read_json_attr(tranger_authz, "keep_periods"), "users_accesses", 0, 0), 5);
+    json_t *jn_desc = tranger2_topic_desc(gobj_read_pointer_attr(tranger_authz, "tranger"), "users_accesses");
+    check_int("10. the logins are a history", json_is_true(json_object_get(jn_desc, "history")), 1);
+    JSON_DECREF(jn_desc)
 
     /*
      *  9. The connection of a C_IEVENT_SRV ends inside its ACK

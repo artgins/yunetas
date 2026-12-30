@@ -654,25 +654,6 @@ out of this file with the release that has it.
 - **`EVF_AUTHZ_INJECT` is declared but not enforced**: no gate exists for
   `gobj_send_event` (`gobj.h` ~333).
 
-- **Retention of a topic of a treedb, in periods of its files** (user, 2026-12-27). A store is cut in files by its
-  `filename_mask` so that its old part can leave: the period of the mask is the minimum that a topic keeps. An
-  authority can ask for 5 years of a topic whose mask is `%Y`: the file of this year and the 5 before it stay, and the older ones go
-  to another node or are deleted, as the configuration says.
-    - **What is there** (7.40.0): `keep_days` of `C_TRANGER` deletes the old files of a topic, or puts them in
-      `archive_directory`, and `archive_sender` takes them to the `archive_keeper` of another node
-      (`kernel/c/timeranger2/DESIGN-retention.md` §12 to §14). `{"tracks": 1827}` keeps 5 years and the current one.
-    - **What is missing: the topics of a treedb.** `keep_days` refuses them with an ERROR, because their keys are nodes. But
-      a treedb also has topics that are a history. The first is `users_accesses` (the logins, in the store of `C_AUTHZ`, mask `%Y`): in a
-      control center with many agents it has more than 1 GB, and nothing can bound it today.
-      Proposed: the topic says in its schema that it is a history, and only such a topic is taken.
-    - **The unit.** Days do not say "5 files and the current one": 1825 days leave 4 on 31 December. Proposed: a number of
-      periods of the mask, `"keep_periods": {"users_accesses": 5}`, next to `keep_days`. They are periods of time and not a count of files, because
-      a key that was silent for a year has no file of it.
-    - **To decide.** (1) The last file of a key always stays today, so the last logins of a user that left stay for ever: an
-      authority can also ask for a maximum. (2) A snap marks records, and one of them can be in an old
-      file: a topic of history must be out of the snaps, or its marked files stay. (3) How many periods `users_accesses` keeps by default, or
-      none: today it keeps everything.
-
 ### gui_agent
 
 - **gui_agent stays as it is** (user, 2026-12-15). The GUI of the scenarios

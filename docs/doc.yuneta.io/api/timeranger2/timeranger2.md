@@ -1802,7 +1802,10 @@ tranger2_delete_key_files(K, before_t = 2000-01-02T00:00:00)   -> 3
   ([`tranger2_mask_sorts_as_time()`](#tranger2_mask_sorts_as_time): the
   `"queue"` of a tr_queue topic, `%d-%m-%Y`, `%Y-%b`, but `"tracks-%Y-%m-%d"` is
   fine). A topic of a treedb or a msg2db
-  open on the tranger (its keys are their nodes). A key flagged `unlisted`, or
+  open on the tranger (its keys are their nodes), but not a topic of a treedb with the
+  mark of a [history](#treedb-history-topic) (7.45.0+). Of a history, a cut that takes
+  every file of the key (*"Cannot delete all the files of a key of a topic of a treedb:
+  its last record is the node"*). A key flagged `unlisted`, or
   with a file flagged unreadable in the period cut (its rows are in no cell,
   and otherwise the base misses them). A key not in the cache. A replica.
 - **An append into a purged period is refused** afterwards (*"Cannot append
@@ -2688,6 +2691,53 @@ tranger2_mask_sorts_as_time("%Y-%d-%m");          // FALSE: the day before the m
 tranger2_mask_sorts_as_time("%Y-%b");             // FALSE: "Aug" sorts before "Jun"
 tranger2_mask_sorts_as_time("%Y-%e");             // FALSE: " 1" is not "01"
 ```
+
+---
+
+(tranger2_period_start)=
+## `tranger2_period_start()`
+
+The `tranger2_period_start()` function gives the time where a period of a `filename_mask`
+begins. The period is the last field of the mask: a year with `%Y`, a month with `%Y-%m`,
+a week that begins on Monday with `%G-W%V`, a day with `%Y-%m-%d`, and so on. It is the
+`before_t` of [`tranger2_delete_key_files()`](#tranger2_delete_key_files) that keeps the
+files of the last periods and the one of now.
+
+```C
+json_int_t tranger2_period_start(
+    const char  *filename_mask,
+    json_int_t  t,
+    int         periods_ago
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `filename_mask` | `const char *` | The mask, as in the `filename_mask` of a topic. |
+| `t` | `json_int_t` | A time in the period to start from, in seconds. |
+| `periods_ago` | `int` | `0` for the period of `t`, `1` for the one before, and so on. |
+
+**Returns**
+
+The time in seconds, in UTC, as the ids of the files. A period that begins before 1970 is
+`0`. `-1`, with no log, when the mask does not sort as time
+([`tranger2_mask_sorts_as_time()`](#tranger2_mask_sorts_as_time)) or a number is negative.
+
+**Example**
+
+```C
+json_int_t t = 1772504625;                       // 2026-03-03T02:23:45Z
+tranger2_period_start("%Y", t, 0);               // 1767225600, 2026-01-01T00:00:00Z
+tranger2_period_start("%Y", t, 5);               // 1609459200, 2021-01-01T00:00:00Z
+tranger2_period_start("%Y-%m", t, 14);           // 1735689600, 2025-01-01T00:00:00Z
+tranger2_period_start("%Y-%m-%d", t, 3);         // 1772236800, 2026-02-28T00:00:00Z
+tranger2_period_start("%G-W%V", t, 0);           // 1772409600, 2026-03-02T00:00:00Z, Monday
+tranger2_period_start("queue", t, 0);            // -1
+```
+
+In a topic with `sf_t_ms`, multiply the result by 1000.
 
 ---
 
@@ -6328,6 +6378,7 @@ The description is a projection of the topic, not the topic itself:
 | `topic_version` | The version of the topic schema. |
 | `system_topic` | `true` when the topic cannot be deleted. |
 | `main_topic` | `true` on the topic the tree of a treedb hangs from, as the schema marks it (a topic hooked to itself, one per treedb, stamped by `treedb_open_db()`). |
+| `history` | `true` on a topic whose old files can be deleted, as the schema marks it ([a history](#treedb-history-topic), stamped by `treedb_open_db()`). |
 | `cols` | The column descriptors, as a list. |
 
 A key the topic does not carry is omitted rather than returned empty, so a

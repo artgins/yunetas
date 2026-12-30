@@ -2299,6 +2299,57 @@ The function provides insight into the schema of a topic by identifying its fore
 
 ---
 
+(treedb_history_cut)=
+## `treedb_history_cut()`
+
+The `treedb_history_cut()` function says where the old files of a key can be cut, in a
+topic that is a [history](#treedb-history-topic). A file with a record that a snapshot
+holds must stay. [`tranger2_delete_key_files()`](#tranger2_delete_key_files) does not look
+at the snapshots, so ask this function first.
+
+```C
+json_int_t treedb_history_cut(
+    json_t      *tranger,
+    const char  *topic_name,
+    const char  *key,
+    json_int_t  cut
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | A pointer to the TimeRanger database instance. |
+| `topic_name` | `const char *` | The topic, with `'history': true` in its schema. |
+| `key` | `const char *` | The key, which is the `id` of the node. |
+| `cut` | `json_int_t` | Where you want to cut, in the unit of `t` of the topic. |
+
+**Returns**
+
+- The same `cut`, when no snapshot holds a record before it.
+- The time of the first record before `cut` that a snapshot holds. The files go from the
+  oldest one, in order, so the ones after a file that stays wait with it.
+- `-1` (logged), when the snapshots or the records cannot be read. Then delete nothing.
+
+**Example**
+
+```C
+json_int_t before = tranger2_period_start("%Y", time_in_seconds(), 5);
+json_int_t cut = treedb_history_cut(tranger, "users_accesses", "ana@example.com", before);
+if(cut > 0) {
+    tranger2_delete_key_files(tranger, "users_accesses", "ana@example.com", (uint64_t)cut);
+}
+```
+
+**Notes**
+
+It reads the metadata of the records of the key before `cut`, and not their content. With
+no snapshot in the treedb it reads nothing. `C_TRANGER` calls it for each key in
+[`keep_periods`](#c-tranger-keep-periods). Test: `tests/c/c_tranger/test_c_tranger_history.c`.
+
+---
+
 (treedb_import_files)=
 ## [`treedb_import_files()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22015)
 
@@ -2986,6 +3037,34 @@ and ignores that mark. With two marks, the first one stays. The mark is not
 kept in the topic files of the store: the function sets it in memory on each
 open. [`tranger2_topic_desc()`](<#tranger2_topic_desc>) sends the mark to
 clients, together with `system_topic`.
+
+(treedb-history-topic)=
+**A history.** A schema topic can carry `'history': true` (7.45.0+). The mark says
+that the old records of the topic are a history, and that its old files can be deleted.
+[`keep_periods`](#c-tranger-keep-periods) and [`keep_days`](#c-tranger-keep-days) of
+`C_TRANGER`, and [`tranger2_delete_key_files()`](#tranger2_delete_key_files), take such a
+topic. They refuse any other topic of a treedb, because its keys are its nodes.
+
+This topic keeps one node for each user, and each login writes a record of it:
+
+```C
+        {                                                           \n\
+            'id': 'logins',                                         \n\
+            'pkey': 'id',                                           \n\
+            'tkey': 'tm',                                           \n\
+            'system_flag': 'sf_string_key',                         \n\
+            'topic_version': '1',                                   \n\
+            'history': true,                                        \n\
+            'cols': {                                               \n\
+```
+
+- **No node is lost.** The last record of a key is its node, and the last file of a key is
+  never deleted.
+- **A topic with `pkey2s` cannot carry the mark.** Each instance is a node, and its last
+  record can be in an old file. `treedb_open_db()` logs an ERROR and ignores the mark.
+- **The mark is of the schema**, as `main_topic`. It is not in the topic files of the
+  store. To add it to a schema in use, raise the `topic_version` of the topic or the
+  `schema_version` of the treedb.
 
 **Names.** A schema has TWO name rules (since SDK 7.26.9):
 

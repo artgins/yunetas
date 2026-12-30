@@ -186,6 +186,37 @@ on validating tokens until the yuno restarted. `tests/c/authz_login` (case
 ycommand -c 'command-yuno id=<id> service=authz command=remove-jwk kid=https://auth.example.com/realms/example'
 ```
 
+(authz-keep-periods)=
+### Bound the login history (`keep_periods`)
+
+A master `C_AUTHZ` writes a record of each login with a token and of each logout in
+`users_accesses`, in files of one year. By default it keeps them for ever. In a yuno with
+many clients, that topic is the biggest one of its store. `keep_periods` (7.45.0+) keeps the
+last years and the current one:
+
+```json
+"global": {
+    "Authz.master": true,
+    "Authz.keep_periods": {"users_accesses": 5}
+}
+```
+
+On 2026-12-30 the logins of 2021 to 2026 stay, and the older ones are deleted. With
+`"Authz.archive_directory": "/yuneta/store/archive"` they are archived there and not deleted.
+
+- The last year with logins of each user always stays, also for a user that left.
+- The logins that a snapshot of the treedb holds stay, until you remove the snapshot.
+- No other topic of the store can be named: the others are not a history.
+- Only the configuration can set the two attributes, and only the master of the store
+  works. A replica hears it.
+
+They are the attributes of the same name of its
+[`C_TRANGER`](#c-tranger-keep-periods). To see the work:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=tranger_authz command=retention-info'
+```
+
 (authz-store-full)=
 ### A store that refuses the login history (`on_critical_error`)
 

@@ -3,7 +3,7 @@
     This file holds this comment and the literal, nothing else: replace
     it whole with an export of the schema editor.
 
-    treedb_authzs  (schema_version 19)
+    treedb_authzs  (schema_version 20)
 
     {}  dict hook   (N unique children)
     []  list hook   (n not-unique children)
@@ -48,7 +48,7 @@
             │  _geometry                │
             └───────────────────────────┘
 
-                   users_accesses
+              users_accesses  (history)
             ┌───────────────────────────┐
             │* id                       │
             │* ev                       │
@@ -62,7 +62,7 @@
 static char treedb_schema_authzs[]= "\
 {                                                                   \n\
     'id': 'treedb_authzs',                                          \n\
-    'schema_version': '19',                                         \n\
+    'schema_version': '20',                                         \n\
     'topics': [                                                     \n\
         {                                                           \n\
             'id': 'roles',                                          \n\
@@ -286,6 +286,7 @@ static char treedb_schema_authzs[]= "\
             'tkey': 'tm',                                           \n\
             'system_flag': 'sf_string_key',                         \n\
             'topic_version': '5',                                   \n\
+            'history': true,                                        \n\
             'cols': {                                               \n\
                 'id': {                                             \n\
                     'header': 'User',                               \n\

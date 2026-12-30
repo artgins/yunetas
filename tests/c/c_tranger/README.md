@@ -286,6 +286,19 @@ made with the journal is the store has its own test,
   bytes is followed by another one. `journal_max_bytes` is 1 MB at least.
 - A replica writes no journal. A store given by its `path` alone has one.
 
+`test_c_tranger_history` is a `C_TRANGER` with `keep_periods`, on a treedb with a topic
+that is a history (`'history': true` in its schema), in files of a year:
+
+- `tranger2_period_start()` with each mask: year, month, ISO week, day, hour, minute.
+- The mark goes in the description of the topic. A topic with `pkey2s` does not take it.
+- A pass with 2 periods leaves the last 2 years and the current one. The last file of a
+  key stays. A topic with no mark, one in `keep_days` too, and one with a number that is
+  not good keep their files.
+- A file with a record of a snapshot stays, with the ones after it, until the snapshot is
+  removed. If the snapshots did not load whole, nothing is deleted.
+- A cut that takes every file of a node is refused.
+- A replica of the store has each node, and so does the next open.
+
 `test_c_tranger_retention` is a `C_TRANGER` with `keep_days`, and one without it. What a
 purge is has its own test, `tests/c/timeranger2/test_delete_key_files.c`:
 

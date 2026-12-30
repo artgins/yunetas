@@ -6099,10 +6099,11 @@ PUBLIC json_t *tranger2_topic_desc( // Return MUST be decref
      *  but print the rowid. Absent keys are skipped, so a topic without
      *  secondary keys is unaffected.
      *
-     *  So do the two marks a topic can carry beyond its columns:
-     *  `system_topic` (it cannot be deleted) and `main_topic` (the tree
-     *  of the treedb hangs from it, stamped by treedb_open_db from the
-     *  schema). A viewer draws both, and neither is readable from `cols`.
+     *  So do the marks a topic can carry beyond its columns:
+     *  `system_topic` (it cannot be deleted), `main_topic` (the tree
+     *  of the treedb hangs from it) and `history` (its old files can be
+     *  deleted), the last two stamped by treedb_open_db from the
+     *  schema. None is readable from `cols`.
      */
     const char *fields[] = {
         "topic_name",
@@ -6113,6 +6114,7 @@ PUBLIC json_t *tranger2_topic_desc( // Return MUST be decref
         "topic_version",
         "system_topic",
         "main_topic",
+        "history",
         0
     };
 
@@ -10681,6 +10683,79 @@ PUBLIC BOOL tranger2_mask_sorts_as_time(const char *filename_mask)
 }
 
 /***************************************************************************
+ *  The time where a period of a mask begins (see timeranger2.h). The last
+ *  conversion of the mask is its period, and the file ids are in UTC.
+ ***************************************************************************/
+PUBLIC json_int_t tranger2_period_start(
+    const char *filename_mask,
+    json_int_t t,
+    int periods_ago
+)
+{
+    if(!tranger2_mask_sorts_as_time(filename_mask) || t < 0 || periods_ago < 0) {
+        return -1;
+    }
+    char field = 0;
+    for(const char *p = filename_mask; *p; p++) {
+        if(*p == '%') {
+            p++;
+            if(*p != '%') {
+                field = *p;
+            }
+        }
+    }
+
+    time_t secs = (time_t)t;
+    struct tm tm;
+    if(!gmtime_r(&secs, &tm)) {
+        return -1;
+    }
+
+    /*
+     *  timegm() takes a field out of its range: the day -3 of a month is of
+     *  the month before
+     */
+    switch(field) {
+    case 'Y':
+        tm.tm_year -= periods_ago;
+        tm.tm_mon = 0;
+        tm.tm_mday = 1;
+        tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+        break;
+    case 'm':
+        tm.tm_mon -= periods_ago;
+        tm.tm_mday = 1;
+        tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+        break;
+    case 'V':   // a week begins on Monday
+        tm.tm_mday -= (tm.tm_wday + 6) % 7 + 7*periods_ago;
+        tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+        break;
+    case 'F':
+    case 'd':
+    case 'j':
+    case 'u':
+        tm.tm_mday -= periods_ago;
+        tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+        break;
+    case 'H':
+        tm.tm_hour -= periods_ago;
+        tm.tm_min = tm.tm_sec = 0;
+        break;
+    case 'M':
+    case 'R':
+        tm.tm_min -= periods_ago;
+        tm.tm_sec = 0;
+        break;
+    default:    // %S, %T
+        tm.tm_sec -= periods_ago;
+        break;
+    }
+    time_t start = timegm(&tm);
+    return start > 0? (json_int_t)start: 0;
+}
+
+/***************************************************************************
  *  Is the topic a topic of a treedb or a msg2db open on the tranger? They
  *  are written through them: their nodes live in their keys.
  ***************************************************************************/
@@ -10815,7 +10890,9 @@ PRIVATE json_int_t purge_key_files(
      *  The guards
      *-----------------------------------*/
     const char *owner = schema_owner_of_topic(tranger, topic_name);
-    if(owner) {
+    BOOL history = owner && strcmp(owner, "treedb")==0 &&
+        json_is_true(json_object_get(topic, "history"));    // the mark of its schema
+    if(owner && !history) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -10928,6 +11005,19 @@ PRIVATE json_int_t purge_key_files(
     if(n_files == 0) {
         JSON_DECREF(file_ids)
         return 0;
+    }
+    if(history && n_files == json_array_size(cache_files)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot delete all the files of a key of a topic of a treedb: its last record is the node",
+            "topic",        "%s", topic_name,
+            "key",          "%s", key,
+            "cut_file",     "%s", cut_id,
+            NULL
+        );
+        JSON_DECREF(file_ids)
+        return -1;
     }
 
     json_t *cache_total = json_object_get(key_cache, "total");

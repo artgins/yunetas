@@ -5696,7 +5696,9 @@ PRIVATE json_t *snap_rows_schema(BOOL with_file)
 
 /***************************************************************************
  *  Walk the records of `topic_name` that the snap tags, newest first per
- *  key, a filter by user_flag=snap_id. -1 if it cannot be read.
+ *  key, a filter by user_flag=snap_id. -1 (logged) if they cannot be read,
+ *  all of them: who asks takes a record that is not answered for one that is
+ *  not in the snap (delete-yuno out_of_snap= of the agent deletes it).
  ***************************************************************************/
 PRIVATE int walk_snap_of_topic(
     hgobj gobj,
@@ -5736,9 +5738,10 @@ PRIVATE int walk_snap_of_topic(
         // Error already logged
         return -1;
     }
+    BOOL load_failed = json_is_true(json_object_get(rt, "load_failed"));
     tranger2_close_list(priv->tranger, rt);
 
-    return 0;
+    return load_failed? -1 : 0;     // Error already logged
 }
 
 PRIVATE json_t *cmd_snap_content(hgobj gobj, const char *cmd, json_t *kw, hgobj src)

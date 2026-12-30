@@ -5531,15 +5531,17 @@ PRIVATE json_t *build_topic_projection(
     json_t *topic_pkey2s_ = kw_get_dict_value(gobj, jn_topic, "pkey2s", 0, 0);
     BOOL system_topic = kw_get_bool(gobj, jn_topic, "system_topic", 0, 0);
     BOOL main_topic = kw_get_bool(gobj, jn_topic, "main_topic", 0, 0);
+    BOOL history = kw_get_bool(gobj, jn_topic, "history", 0, 0);
 
-    json_t *kw_topic = json_pack("{s:s, s:s, s:s, s:s, s:I, s:b, s:b}",
+    json_t *kw_topic = json_pack("{s:s, s:s, s:s, s:s, s:I, s:b, s:b, s:b}",
         "value", topic_name,
         "pkey", pkey,
         "system_flag", system_flag,
         "tkey", tkey,
         "topic_version", (json_int_t )topic_version,
         "system_topic", system_topic,
-        "main_topic", main_topic
+        "main_topic", main_topic,
+        "history", history
     );
     if(!kw_topic) {
         gobj_log_error(gobj, 0,
@@ -12502,7 +12504,8 @@ PRIVATE BOOL peer_version_is_valid(json_t *jn_version)
  *    the topic is refused;
  *  - the types of what the treedb reads of a topic:
  *    `topic_version` and the schema's `schema_version` a version
- *    (peer_version_is_valid()), `system_topic` and `main_topic` booleans,
+ *    (peer_version_is_valid()), `system_topic`, `main_topic` and `history`
+ *    booleans,
  *    `tkey` a string. Of another type each one was an ERROR of a kw_get_*()
  *    at the open, and a schema_version read at every `treedbs`;
  *  - one `main_topic`, on a topic hooked to itself (main_topic_fault()).
@@ -12618,12 +12621,17 @@ PRIVATE const char *refuse_peer_schema_topics(
             json_t *jn_topic_version = json_object_get(jn_topic, "topic_version");
             json_t *jn_system_topic = json_object_get(jn_topic, "system_topic");
             json_t *jn_main_topic = json_object_get(jn_topic, "main_topic");
+            json_t *jn_history = json_object_get(jn_topic, "history");
             if(!peer_version_is_valid(jn_topic_version)) {
                 why = "a topic whose topic_version is not an integer from 0 to 2147483647";
             } else if(!json_absent(jn_system_topic) && !json_is_boolean(jn_system_topic)) {
                 why = "a topic whose system_topic is not a boolean";
             } else if(!json_absent(jn_main_topic) && !json_is_boolean(jn_main_topic)) {
                 why = "a topic whose main_topic is not a boolean";
+            } else if(!json_absent(jn_history) && !json_is_boolean(jn_history)) {
+                why = "a topic whose history is not a boolean";
+            } else if(json_is_true(jn_history) && json_size(json_object_get(jn_topic, "pkey2s")) > 0) {
+                why = "a history with pkey2s: its instances can be in old files";
             }
         }
         if(why) {

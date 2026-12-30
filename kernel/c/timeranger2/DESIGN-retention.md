@@ -723,3 +723,42 @@ that nobody purged. `C_TRANGER` now has that loop, with the rules of the applica
    files after it for ever. The purge of a command has no such rule.
 5. **There is no command that starts a pass.** `delete-key-files` and `archive-key-files`
    do it by hand, with a date. `retention-info` shows the work and its last reports.
+
+## 15. Periods of the files, and the histories of a treedb: `keep_periods` (7.45.0)
+
+A rule such as "keep five years" is not a number of days. With files of a year, 1825 days
+leave four whole years and part of another one on 31 December. `keep_periods` counts the
+periods of the `filename_mask`: `{"invoices": 5}` keeps the last five and the current one.
+
+1. **Periods of time and not a count of files.** A key that was silent for a year has no
+   file of that year. A count of files keeps such a key for longer than the rule asks.
+2. **The cut is `tranger2_period_start()`.** The last field of the mask is the period, and it
+   begins in UTC, as the ids of the files. The rest of the work is the one of §14.
+3. **One of the two for each topic.** A topic in `keep_days` and in `keep_periods` keeps its
+   files, with an ERROR at the start. The yuno does not choose between two rules of deletion.
+
+A treedb had no retention: the purge refuses its topics, because their keys are nodes. Some of
+them are a history. The first one is `users_accesses`: one node for each user, and one record for each
+login. In a control center with many agents it had more than 1 GB. So the schema can say it,
+with `'history': true` on the topic:
+
+4. **Only a topic with the mark is taken**, by `keep_periods`, by `keep_days` and by
+   `tranger2_delete_key_files()`. The commands `delete-key-files` and `archive-key-files`
+   refuse it as before: an operator who deletes by hand does it in the configuration.
+5. **The last file of a key stays, and here the purge itself refuses to take it.** The last
+   record is the node. In a plain topic that rule is only of `C_TRANGER`.
+6. **A topic with `pkey2s` cannot have the mark.** Each instance is a node, and its last record can
+   be in a file of any age. The open logs an ERROR and ignores the mark.
+7. **A snapshot holds its records.** Its tag is in the metadata of the record, so
+   `treedb_history_cut()` reads the metadata before the cut, and stops at the first record with
+   the tag of a snapshot that exists. The files go from the oldest one, in order, so the
+   ones after it wait too. When it cannot read the snapshots or the records, it says so and
+   nothing is deleted.
+8. **The mark is in memory**, stamped at each open from the schema, as `main_topic`. So a
+   schema that loses the mark ends the retention at the next open.
+9. **Off by default**, also for the logins. Nothing in the SDK deletes a history if the
+   configuration does not ask for it. The last year of a user that left stays: a maximum is
+   not in this design.
+
+Tests: `tests/c/c_tranger/test_c_tranger_history.c`, and `tests/c/authz_sessions` for the
+attribute of `C_AUTHZ`.

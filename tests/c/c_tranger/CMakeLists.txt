@@ -62,6 +62,7 @@ set(SRCS
     test_c_tranger_copy
     test_c_tranger_journal
     test_c_tranger_retention
+    test_c_tranger_history
 )
 
 ##############################################
@@ -103,6 +104,12 @@ foreach(test ${SRCS})
         # The test makes each pass begin, counts the purges, and makes the slices short
         target_link_options(${binary} PRIVATE
             "-Wl,--wrap=set_timeout0" "-Wl,--wrap=tranger2_delete_key_files" "-Wl,--wrap=start_msectimer"
+        )
+    endif()
+    if(test STREQUAL "test_c_tranger_history")
+        # The test makes each pass begin, and sets the year of the clock
+        target_link_options(${binary} PRIVATE
+            "-Wl,--wrap=set_timeout0" "-Wl,--wrap=time_in_seconds"
         )
     endif()
     if(test STREQUAL "test_c_tranger_journal")

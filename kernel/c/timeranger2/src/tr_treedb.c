@@ -2112,6 +2112,28 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                     main_topic_marked = topic_name;
                 }
             }
+
+            /*
+             *  A topic that is a history: its old files can be deleted
+             *  (keep_periods of C_TRANGER). The mark is of the schema, as
+             *  main_topic. The last record of a key is its node, but with
+             *  pkey2s each instance is a node, in a file of any age.
+             */
+            json_object_del(topic, "history");
+            if(kw_get_bool(gobj, schema_topic, "history", 0, 0)) {
+                if(json_size(pkey2s) > 0) {
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_TREEDB,
+                        "msg",          "%s", "history marks a topic with pkey2s, ignored: its instances can be in old files",
+                        "treedb_name",  "%s", treedb_name,
+                        "topic_name",   "%s", topic_name,
+                        NULL
+                    );
+                } else {
+                    json_object_set_new(topic, "history", json_true());
+                }
+            }
         } else {
             /*
              *  A topic of the schema that could not be created is a treedb
@@ -21196,6 +21218,102 @@ PRIVATE int node_held_by_a_snap(
         return -1;
     }
     return held? 1 : 0;
+}
+
+/***************************************************************************
+ *  One record of the key, metadata only: the time of the first one whose
+ *  tag names a snap that exists.
+ ***************************************************************************/
+PRIVATE int history_scan_callback(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,
+    json_int_t rowid,
+    md2_record_ex_t *md_record,
+    json_t *jn_record  // must be owned
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    JSON_DECREF(jn_record)
+
+    if(md_record->user_flag == 0) {
+        return 0;
+    }
+    json_t *snaps = (json_t *)(uintptr_t)kw_get_int(gobj, list, "snaps", 0, KW_REQUIRED);
+    json_int_t *held_t = (json_int_t *)(uintptr_t)kw_get_int(gobj, list, "held_t", 0, KW_REQUIRED);
+    if(!snaps || !held_t) {
+        return -1;  // Error already logged
+    }
+    char tag[32];
+    snprintf(tag, sizeof(tag), "%u", (unsigned)md_record->user_flag);
+    if(json_object_get(snaps, tag)) {
+        *held_t = (json_int_t)md_record->__t__;
+        return -1;  // Found: the files go in order, so the ones after it stay too
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Where the old files of a key of a history can be cut (see tr_treedb.h)
+ ***************************************************************************/
+PUBLIC json_int_t treedb_history_cut(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    json_int_t cut
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    json_t *snaps = existing_snap_tags(gobj, tranger);
+    if(!snaps) {
+        return -1;  // Error already logged: who cannot tell deletes nothing
+    }
+    if(json_object_size(snaps)==0) {
+        JSON_DECREF(snaps)
+        return cut;
+    }
+
+    json_int_t held_t = -1;
+    json_t *match_cond = json_pack("{s:b, s:b, s:I, s:I}",
+        "backward", 0,
+        "only_md", 1,
+        "to_t", cut,
+        "to_rowid", (json_int_t)0x7fffffffffffLL  // one-shot load, no realtime
+    );
+    json_t *extra = json_pack("{s:I, s:I}",
+        "snaps", (json_int_t)(uintptr_t)snaps,
+        "held_t", (json_int_t)(uintptr_t)&held_t
+    );
+    json_t *it = tranger2_open_iterator(
+        tranger,
+        topic_name,
+        key,
+        match_cond,     // owned
+        history_scan_callback,
+        "treedb-history-walk",
+        "",             // creator
+        NULL,           // data
+        extra           // owned
+    );
+    BOOL read_all = (it && !json_is_true(json_object_get(it, "load_failed")))? TRUE: FALSE;
+    if(it) {
+        tranger2_close_iterator(tranger, it);
+    }
+    JSON_DECREF(snaps)
+    if(!read_all && held_t < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "cannot read the records of a key: its old files stay",
+            "topic_name",   "%s", topic_name,
+            "key",          "%s", key,
+            NULL
+        );
+        return -1;
+    }
+    return held_t < 0? cut: MIN(cut, held_t);
 }
 
 /***************************************************************************

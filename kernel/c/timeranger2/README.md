@@ -335,6 +335,10 @@ the files that are older, or archives them if it has an `archive_directory`:
 }
 ```
 
+`keep_periods` counts the periods of the `filename_mask`, and not days. With files of a
+year, `"keep_periods": {"invoices": 5}` keeps the last five years and the current one. It
+also takes a topic of a treedb whose schema says `'history': true`.
+
 ### Path-traversal hardening (since 7.6.0)
 
 A string primary key or treedb node `id` becomes a filesystem path component

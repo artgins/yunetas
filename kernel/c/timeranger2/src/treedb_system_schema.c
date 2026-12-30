@@ -86,6 +86,7 @@
             │* topic_version            │   │
             │  system_topic             │   │
             │  main_topic               │   │
+            │  history                  │   │
             │                           │   │
             │  _geometry                │   │
             └───────────────────────────┘   │
@@ -119,7 +120,7 @@
 char treedb_system_schema[]= "\
 {                                                       \n\
     'id': 'treedb_system_schema',                       \n\
-    'schema_version': '20',                             \n\
+    'schema_version': '21',                             \n\
     'topics': [                                         \n\
         {                                               \n\
             'id': 'treedbs',                            \n\
@@ -190,7 +191,7 @@ char treedb_system_schema[]= "\
             'id': 'topics',                             \n\
             'pkey': 'id',                               \n\
             'system_flag': 'sf_string_key',             \n\
-            'topic_version': '8',                       \n\
+            'topic_version': '9',                       \n\
             'system_topic': true,                       \n\
             'pkey2s': 'value',                          \n\
             'cols': {                                   \n\
@@ -303,6 +304,15 @@ char treedb_system_schema[]= "\
                 },                                      \n\
                 'main_topic': {                         \n\
                     'header': 'Main Topic',             \n\
+                    'fillspace': 6,                     \n\
+                    'type': 'boolean',                  \n\
+                    'flag': [                           \n\
+                        'writable',                     \n\
+                        'persistent'                    \n\
+                    ]                                   \n\
+                },                                      \n\
+                'history': {                            \n\
+                    'header': 'History',                \n\
                     'fillspace': 6,                     \n\
                     'type': 'boolean',                  \n\
                     'flag': [                           \n\

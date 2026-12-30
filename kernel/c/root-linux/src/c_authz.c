@@ -472,6 +472,9 @@ SDATA (DTP_STRING,  "authz_tenant",     SDF_RD,     "",         "Used for multi-
 SDATA (DTP_BOOLEAN, "master",           SDF_RD,     "0",        "The master is the only one that can write the authzs store, and the only one that creates its directory. Not set internally: configure it (Authz.master)"),
 SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "on_critical_error of the authzs store (its C_TRANGER): 2 (LOG_OPT_EXIT_ZERO) a write it refuses (a full disk) exits the yuno with code 0, and a second master of the store stays down. 0: the yuno goes on; its users and keys are in memory, so logins go on, and the login history is best-effort: ONE ERROR when the store refuses it, one INFO when it saves again. A store that does not open at start: 2 exits with code 0, 0 goes on with local access only. Set 0 where the store is secondary for the yuno (the agent). Set in the config only"),
 
+SDATA (DTP_DICT,    "keep_periods",     SDF_RD,     "{}",       "Retention of the authzs store, keep_periods of its C_TRANGER. Its one history is the logins, users_accesses, in files of a year: {\"users_accesses\": 5} keeps the logins of this year (UTC) and of the 5 years before it. The last file of each user stays always, and so do the files with a record that a snap holds. Empty (the default): every login stays. Set in the config only"),
+SDATA (DTP_STRING,  "archive_directory",SDF_RD,     "",         "With keep_periods: where the old files go, archive_directory of the C_TRANGER of the authzs store (an absolute path that exists, on the filesystem of the store). Empty (the default): they are deleted. Set in the config only"),
+
 SDATA (DTP_BOOLEAN, "allow_anonymous_in_localhost",SDF_RD,"0",  "Allow no user in local connections"),
 /*
  *  A peer with no token and no password logs in by its ADDRESS alone: one
@@ -769,11 +772,13 @@ PRIVATE void mt_create(hgobj gobj)
      *  Open treedb
      *------------------------------------*/
     log_opt_t on_critical_error = (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error");
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i}",
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:O, s:s}",
         "path", path,
         "filename_mask", "%Y",
         "master", master,
-        "on_critical_error", (int)on_critical_error
+        "on_critical_error", (int)on_critical_error,
+        "keep_periods", gobj_read_json_attr(gobj, "keep_periods"),
+        "archive_directory", gobj_read_str_attr(gobj, "archive_directory")
     );
     priv->gobj_tranger = gobj_create_service(
         "tranger_authz",

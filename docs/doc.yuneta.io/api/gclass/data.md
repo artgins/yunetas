@@ -496,13 +496,15 @@ files. One purge takes at most 500 files of a key, and the next slice takes the 
 A topic that is not open is looked for again each minute, four times. If it is still not
 open, a WARNING says it one time, and each hourly pass looks for it. A queue is refused
 with an ERROR, because the ids of its files do not sort as time. So is a topic of a
-treedb or a msg2db, because its keys are its nodes. To see the work:
+treedb or a msg2db, because its keys are its nodes. The one exception is a topic of
+a treedb whose schema says that it is a
+[history](#treedb-history-topic) (7.45.0+). To see the work:
 
 ```bash
 command-yuno id=<id> service=<tranger> command=retention-info
-# -> {"keep_days": {"tracks": 90}, "archive_directory": "", "not_open": {}, "refused": {},
-#     "working": null, "waiting": 0,
-#     "last": {"tracks": {"topic_name": "tracks", "days": 90, "before": 1790426800,
+# -> {"keep_days": {"tracks": 90}, "keep_periods": {}, "archive_directory": "",
+#     "not_open": {}, "refused": {}, "working": null, "waiting": 0,
+#     "last": {"tracks": {"topic_name": "tracks", "days": 90, "periods": 0, "before": 1790426800,
 #              "keys": 312, "keys_seen": 312, "keys_purged": 298, "rows": 214002,
 #              "keys_failed": 0, "stopped": "", "t": 1798202800}}}
 ```
@@ -512,6 +514,48 @@ next key. After three keys that fail with none purged in between, the work on th
 stops. An archive directory that does not exist makes every key fail, for example. The
 next pass starts at the key that follows. A pass that fails raises the
 [alert](#c_yuno_alerts) `store_retention_failed`, and a pass that does not fail ends it.
+
+(c-tranger-keep-periods)=
+**`keep_periods`** (`dict`, `SDF_RD`, default `{}`, 7.45.0+) is the same retention, counted
+in periods of the files: `{"<topic>": <periods>}`. The period is the last field of the
+`filename_mask` of the topic: a year with `%Y`, a month with `%Y-%m`, a day with
+`%Y-%m-%d`. The files of the last `<periods>` periods stay, and the file of the current one.
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "master": true,
+    "filename_mask": "%Y",
+    "keep_periods": {"invoices": 5}
+}
+```
+
+On 2026-12-30 the files of 2021 to 2026 stay, and the ones of 2020 and before are
+deleted. This is what a rule such as "keep five years" asks. Days do not say it: 1825
+days leave four whole years and part of another one on the last day of a year.
+
+- **Periods of time, not a number of files.** A key that was silent for two years has no
+  files of them, and those two years count.
+- **The periods are in UTC**, as the names of the files.
+- `0` keeps everything. A number that is not an integer from 0 to 1000000 is an ERROR at the
+  start, and the files of that topic stay.
+- **A topic goes in one of the two**, `keep_days` or `keep_periods`. A topic in both is an
+  ERROR at the start, and its files stay.
+- All the rest is as in [`keep_days`](#c-tranger-keep-days): the last file of a key always
+  stays, the pass is each hour, `archive_directory` archives, and `retention-info` shows
+  the work.
+
+**A history of a treedb.** The two attributes take a topic of a treedb if its schema
+says `'history': true` ([how to write it](#treedb-history-topic)). Two things are
+different there:
+
+- **A file with a record that a snapshot holds stays**, and so do the files after it.
+  When you remove the snapshot (`remove-snap`), the next pass takes them.
+- **The last record of a key is the node**, and the last file of a key always stays. So
+  every node is there after a pass, also after a restart.
+
+The first history of the SDK is the logins, `users_accesses`, in the store of `C_AUTHZ`. See
+[how to bound them](#authz-keep-periods).
 
 (c-tranger-copy-directory)=
 **`copy_directory`** (`string`, `SDF_RD`, default `""`), **`copies_kept`**
@@ -704,7 +748,7 @@ ls -l /proc/<pid>/fd | grep -c inotify
 | `compress-key-files` | Compress the content of the old files of a key, or of every key without `key`. No record is lost, and the records are read as always. `before` is as in `delete-key-files`, and without it every file but the one of now is taken. The answer does not wait: the work goes on in the background. Permission `write`, master-only. See [`compress_after_days`](#c-tranger-compress-after-days). Example: `command-yuno id=<id> service=<tranger> command=compress-key-files topic_name=tracks before=2026-12-01` |
 | `expand-key-files` | The way back of `compress-key-files`, with the same parameters. Use it before a program of SDK 7.35 or before reads the store. Example: `command-yuno id=<id> service=<tranger> command=expand-key-files topic_name=tracks` |
 | `compress-info` | The compression of the store: `{compress_after_days, not_open, working, waiting, last}`. `not_open` has the topics of the configuration that are not open, with the number of passes that did not find them. `working` is the report of the work that is on, `null` with none. `waiting` counts the works that did not start. `last` has the last report of each topic. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=compress-info` |
-| `retention-info` | The retention of the store ([`keep_days`](#c-tranger-keep-days)): `{keep_days, archive_directory, not_open, refused, working, waiting, last}`. `refused` has the topics whose files cannot be taken, with the cause. `working` is the report of the work that is on, `null` with none. `last` has the last report of each topic. In it, `stopped` says why the work did not see all the keys, and it is empty when it did. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=retention-info` |
+| `retention-info` | The retention of the store ([`keep_days`](#c-tranger-keep-days), [`keep_periods`](#c-tranger-keep-periods)): `{keep_days, keep_periods, archive_directory, not_open, refused, working, waiting, last}`. `refused` has the topics whose files cannot be taken, with the cause. `working` is the report of the work that is on, `null` with none. `last` has the last report of each topic. In it, `stopped` says why the work did not see all the keys, and it is empty when it did. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=retention-info` |
 | `journal-info` | The journal of the store ([`journal_directory`](#c-tranger-journal-directory)): `{journal_directory, journal_period, journal_max_bytes, journal, last_failure}`. `journal` is the report of [`tranger2_journal_report()`](#tranger2_journal_report), `null` with none. `last_failure` is the report of the last journal that failed, and it is not there with none. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=journal-info` |
 | `copy-store` | Start a coherent copy of the whole store in the [`copy_directory`](#c-tranger-copy-directory) attribute. The answer does not wait: the work goes on in the background. A second one while a copy is on is refused, and so is one with no `copy_directory`. Permission `write`, master-only. Example: `command-yuno id=<id> service=<tranger> command=copy-store` |
 | `list-copies` | The copies of the store, the oldest first, and how they go: `{copies, working, last, copy_directory, copies_kept, copy_at, next_t}`. `working` is the report of the copy that is on, `null` with none. `last` is the report of the last one that this yuno made. `next_t` is the next time of `copy_at`, `0` with none. The copies of another store in the same directory are not in the list, and the comment of the answer says how many they are (7.45.0+). Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=list-copies` |

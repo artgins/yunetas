@@ -89,6 +89,16 @@
   lists the yunos created after the snap, which `activate-snap` stops and does not delete. `delete-yuno
   out_of_snap=<snap>` deletes them, each one whole. It is refused with another selector, when one of them runs, and while a
   snap is active. The role `agent-read` can list them.
+- **The old logins can go: `keep_periods` of `C_TRANGER` and of `C_AUTHZ`.** It is the retention of `keep_days`, counted in periods of the
+  files: with files of a year, `5` keeps the last five years and the current one. It also takes a topic of a treedb whose schema says
+  `'history': true`, a new mark. Up to now the old files of a topic of a treedb stayed for ever, and the logins (`users_accesses`) grew with no limit.
+  The last file of each node stays, and so does a file that a snapshot holds. It is off by default. The new functions of C are
+  `tranger2_period_start()` and `treedb_history_cut()`. See [`keep_periods`](https://doc.yuneta.io/data#c-tranger-keep-periods) and
+  [the logins](https://doc.yuneta.io/auth#authz-keep-periods).
+
+  ```json
+  "Authz.keep_periods": {"users_accesses": 5}
+  ```
 
 ### Fixed
 
