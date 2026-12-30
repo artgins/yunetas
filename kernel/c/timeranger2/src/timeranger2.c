@@ -1202,7 +1202,8 @@ PRIVATE int wipe_compressed_payload(
     const char *key,
     const char *file_id,
     uint64_t offset,
-    uint64_t size
+    uint64_t size,
+    int md2_fd
 );
 PRIVATE void remove_unfinished_file(hgobj gobj, const char *directory, const char *filename);
 PRIVATE void take_file_from_zip_jobs(
@@ -1238,6 +1239,7 @@ PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see fee
  */
 #define KEYRING_TRANGERS    4       // the slots it starts with, and grows by
 #define CIPHER_MARKER       "__timeranger2__.encrypted"
+#define KNOWN_KEYS_MARKER   "__timeranger2__.known_keys"    // of a store whose keys only read, with no CIPHER_MARKER
 #define SDK_OF_ENCRYPTION   "7.36.0"    // the first SDK that reads an encrypted record
 #define SDK_OF_COMPRESSION  "7.36.0"    // and a compressed file
 #define KNOWN_GROUPS_DIR    ".timeranger2.groups"   // hidden: a directory of a store with another name is a topic
@@ -2137,8 +2139,11 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
         cipher_ops->destroy(keyring);
         return NULL;
     }
-    if(json_is_true(json_object_get(tranger, "master")) &&
-            json_is_true(json_object_get(tranger, "cipher_records"))) {
+    if(json_is_true(json_object_get(tranger, "master"))) {
+        /*
+         *  Also when the keys of the store only read ("encrypt": false): a
+         *  topic created with sf_cipher_record encrypts all the same
+         */
         BOOL first_time = (json_object_size(jn_known) == 0)? TRUE: FALSE;
         json_object_update_missing(jn_given, jn_known);
         if(!json_equal(jn_given, jn_known) &&
@@ -2551,7 +2556,8 @@ PUBLIC int tranger2_forget_group(json_t *tranger, const char *group)
  *  The marker of a store that encrypts (CIPHER_MARKER) says which keys it
  *  was written with, {"fingerprints": {"1": "<32 hex digits>"}}: a
  *  fingerprint of each key version, never a key. What the store knows of
- *  the keys of a group is a file with the same format.
+ *  the keys of a group is a file with the same format, and so is what it
+ *  knows of its keys when they only read (KNOWN_KEYS_MARKER).
  *  Return the fingerprints, yours: an empty dict when there is no marker,
  *  or it is empty. NULL (logged): there is one and it cannot be read.
  ***************************************************************************/
@@ -2981,6 +2987,36 @@ PRIVATE int check_known_keys(
 }
 
 /***************************************************************************
+ *  What the store knows of its keys: the fingerprints of CIPHER_MARKER and
+ *  the ones of KNOWN_KEYS_MARKER. A store whose keys say "encrypt": false
+ *  has no CIPHER_MARKER, and it has encrypted records: the ones of before,
+ *  and the ones of a topic created with sf_cipher_record.
+ *  Return the fingerprints, yours. NULL (logged): a file cannot be read, or
+ *  a version of `jn_given` is another key.
+ ***************************************************************************/
+PRIVATE json_t *check_keys_of_store(
+    hgobj gobj,
+    const char *directory,
+    json_t *jn_given            // NOT owned
+)
+{
+    static const char *const files[] = {CIPHER_MARKER, KNOWN_KEYS_MARKER, NULL};
+    json_t *jn_known = json_object();
+    for(int i = 0; files[i]; i++) {
+        json_t *jn_file = load_marker(gobj, directory, files[i]);
+        if(!jn_file || check_known_keys(gobj, directory, NULL, files[i], jn_given, jn_file) < 0) {
+            // Error already logged
+            JSON_DECREF(jn_file)
+            JSON_DECREF(jn_known)
+            return NULL;
+        }
+        json_object_update_missing(jn_known, jn_file);
+        JSON_DECREF(jn_file)
+    }
+    return jn_known;
+}
+
+/***************************************************************************
  *  The keys of a store are never inside its directory: each copy of the
  *  store would carry them. `path` is the one of a file of keys or of the
  *  directory of the groups, which can be still to be made: then its
@@ -3053,14 +3089,13 @@ int tranger2_install_keyring(
      *  the load of each key stops at the first of those records.
      */
     json_t *jn_given = NULL;    // {"<version>": "<fingerprint>"} of `keyring`
-    json_t *jn_known = NULL;    // the same, of the marker of the store
+    json_t *jn_known = NULL;    // the same, of what the store knows
     if(keyring && directory) {
         jn_given = ops->fingerprints(gobj, keyring);
-        jn_known = jn_given? load_marker(gobj, directory, CIPHER_MARKER): NULL;
-        if(!jn_known || check_known_keys(gobj, directory, NULL, CIPHER_MARKER, jn_given, jn_known) < 0) {
+        jn_known = jn_given? check_keys_of_store(gobj, directory, jn_given): NULL;
+        if(!jn_known) {
             // Error already logged
             JSON_DECREF(jn_given)
-            JSON_DECREF(jn_known)
             ops->destroy(keyring);
             return -1;
         }
@@ -3172,8 +3207,9 @@ int tranger2_install_keyring(
      *  The marker of a store that encrypts: a master writes it before its
      *  first keys that encrypt (above), and here it adds the fingerprints
      *  of the new versions. It takes it away only when it is given keys
-     *  that say "encrypt": false. Keys taken away (NULL) or refused leave
-     *  it: the store then refuses its appends.
+     *  that say "encrypt": false, and then the fingerprints go to a file
+     *  that is not a marker (KNOWN_KEYS_MARKER). Keys taken away (NULL) or
+     *  refused leave it: the store then refuses its appends.
      */
     if(directory && json_is_true(json_object_get(tranger, "master"))) {
         char marker_path[PATH_MAX];
@@ -3192,8 +3228,20 @@ int tranger2_install_keyring(
                     );  // Error already logged
                 }
                 json_object_set_new(tranger, "cipher_required", json_true());
-            } else if(keyring && json_is_true(json_object_get(tranger, "cipher_required"))) {
-                if(unlink(marker_path) < 0 && errno != ENOENT) {
+            } else if(keyring) {
+                BOOL marked = json_is_true(json_object_get(tranger, "cipher_required"));
+                BOOL known = TRUE;
+                json_object_update_missing(jn_given, jn_known);
+                if(marked || !json_equal(jn_given, jn_known)) {
+                    known = save_marker(gobj, tranger, directory, KNOWN_KEYS_MARKER, marked?
+                        "Cannot write the fingerprints of the keys of the store: its marker stays, and it goes on encrypting":
+                        "Cannot write the fingerprints of the keys of the store: other keys of the same version would not be refused",
+                        json_pack("{s:O}", "fingerprints", jn_given)
+                    ) == 0;
+                }
+                if(!marked || !known) {
+                    // nothing to remove, or Error already logged
+                } else if(unlink(marker_path) < 0 && errno != ENOENT) {
                     gobj_log_error(gobj, 0,
                         "function",     "%s", __FUNCTION__,
                         "msgset",       "%s", MSGSET_SYSTEM,
@@ -11255,7 +11303,7 @@ PUBLIC int tranger2_delete_instance(
             return -1;
         }
         int wiped = wipe_compressed_payload(
-            gobj, tranger, topic, key, file_id, payload_offset, payload_size
+            gobj, tranger, topic, key, file_id, payload_offset, payload_size, md_fd
         );
         if(wiped != 0) {
             return wiped < 0? -1: 0;    // Error already logged
@@ -25586,7 +25634,8 @@ PRIVATE BOOL nothing_in_content(const char *path, uint64_t offset, uint64_t size
 /***************************************************************************
  *  MASTER: zero the content of a record that is compressed: its file is
  *  written again, with every other block copied as it is. The time is the
- *  one of the copy of the file.
+ *  one of the copy of the file. `md2_fd`: the file of its row, that says it
+ *  is deleted.
  *
  *  Return 1 when it is done, and there is no other copy of the content; 0
  *  when the content has to be wiped in the .json (it is not compressed, or a
@@ -25599,7 +25648,8 @@ PRIVATE int wipe_compressed_payload(
     const char *key,
     const char *file_id,
     uint64_t offset,
-    uint64_t size
+    uint64_t size,
+    int md2_fd
 )
 {
     const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
@@ -25715,6 +25765,16 @@ PRIVATE int wipe_compressed_payload(
         int64_t written = tr2_zwriter_finish(zwriter, content_size, &crypt, &why);
         zwriter = NULL;
         if(written < 0) {
+            break;
+        }
+        /*
+         *  The mark of the row reaches the disk before the content without
+         *  the record: after a power cut, a row with no mark would be a
+         *  live record with nothing in it
+         */
+        if(fdatasync(md2_fd) < 0) {
+            why = "the md2 file cannot be synced";
+            unlink(new_path);
             break;
         }
         if(rename(new_path, zjson_path) < 0) {

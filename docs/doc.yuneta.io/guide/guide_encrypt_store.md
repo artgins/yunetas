@@ -245,7 +245,8 @@ without it. Add `"encrypt": false` to the file of keys instead:
 
 Then send `reload-keys` to the yuno. The new records are plain, and the old ones
 are still read with the keys. Keep the file while the store has encrypted
-records.
+records. The store still knows its keys: another key under the version 1 is
+refused.
 
 ## Compress the old files
 

@@ -47,6 +47,9 @@
  *     10. the way back to a plain store ("encrypt" false) with groups:
  *         the directory of the groups stays, the old records of a group
  *         are read, and the new ones are plain. At a restart too.
+ *         10b. A topic created with sf_cipher_record encrypts in a store
+ *         whose keys say "encrypt" false: the store knows the keys of
+ *         its groups all the same, and does not make them again.
  *     11. the names of the groups: tranger2_group_name_ok(), and a key
  *         that is a MAC or an email as the group of itself ("{key}").
  *     12. a refused append of a locked group makes no file and no key: a
@@ -1133,6 +1136,54 @@ PRIVATE int test_way_back_with_groups(void)
 }
 
 /***************************************************************************
+ *  10b. A topic that encrypts by itself in a store whose keys only read.
+ *  Up to 7.44.5 the keys of its groups were not noted: with their file
+ *  lost, others were made in its place.
+ ***************************************************************************/
+PRIVATE int test_groups_known_in_plain_store(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+
+    set_expected_results("10b. setup", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    rmrdir(path_groups);
+    mkrdir(path_groups, 0700);
+    json_t *tranger = startup(FALSE, FALSE, FALSE);
+    result += tranger2_set_keys(tranger, json_pack("{s:b, s:{s:s}}",
+        "encrypt", 0, "keys", "1", KEY_STORE));
+    result += tranger2_set_groups_dir(tranger, path_groups, TRUE);
+    if(!tranger2_create_topic(
+            tranger, TOPIC_NAME, "id", "tm", NULL, sf_string_key|sf_cipher_record,
+            json_pack("{s:s, s:I, s:I, s:s}",
+                "id", "", "tm", (json_int_t)0, "v", (json_int_t)0, "text", ""),
+            0)) {
+        printf("%sERROR%s --> 10b: cannot create the store\n", On_Red BWhite, Color_Off);
+        tranger2_shutdown(tranger);
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("10b. the keys of a group are not made again",
+        json_pack("[{s:s, s:s}, {s:s, s:s}]",
+            "msg", "Keys of a group created at its first record", "group", "dev1",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_GROUP_LOST
+        ), NULL, NULL, 1
+    );
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += expect_int("10b. append", append(tranger, "dev1", 1), 0);
+    result += expect_int("10b. a group frame", first_byte("dev1"), 2);
+    result += unlink(group_path(path, sizeof(path), "dev1"));
+    result += tranger2_forget_group(tranger, "dev1");
+    result += expect_int("10b. append with the file lost", append(tranger, "dev1", 2), -1);
+    result += expect_int("10b. and no new keys", access(path, F_OK), -1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  11. The names of the groups
  ***************************************************************************/
 PRIVATE int test_group_names(void)
@@ -1530,6 +1581,7 @@ PRIVATE int do_test(void)
 #endif
     result += test_group_without_directory();
     result += test_way_back_with_groups();
+    result += test_groups_known_in_plain_store();
     result += test_group_names();
     result += test_no_ghost_key();
     result += test_unlistable_groups();

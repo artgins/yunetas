@@ -23,6 +23,12 @@
  *
  *              {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
  *
+ *      __timeranger2__.encrypted  The marker of a store that encrypts, with
+ *          the fingerprints of its keys: see tranger2_set_keys().
+ *
+ *      __timeranger2__.known_keys  The same fingerprints, of a store whose
+ *          keys say "encrypt": false. It is not a marker.
+ *
  *
  *      /{topic}            Topic directory
  *
@@ -337,13 +343,15 @@ PUBLIC int tranger2_shutdown(json_t *tranger);
    with the marker and gets no keys refuses every append (the same ERROR):
    a key file that was lost, or a config that forgot it, never makes the
    store write plain records. Only keys with `"encrypt": false` take the
-   marker away.
+   marker away. What the marker knew goes to `__timeranger2__.known_keys`: the
+   store still has encrypted records, and a topic created with
+   sf_cipher_record goes on encrypting.
 
    The marker has the fingerprint of each key version the store was given,
    {"fingerprints": {"1": "<32 hex digits>"}}, and never a key. Keys with
    another key under one of those versions (the file of another store, a
    lost file made again) are refused, in a replica too: what they write is
-   lost with the good ones. When the keys are lost for good, the marker is
+   lost with the good ones. When the keys are lost for good, the two files are
    taken away by hand to go on with new ones: the old records do not load.
 
    Every reader of the files needs the keys: the master, each replica, and
@@ -1881,6 +1889,11 @@ PUBLIC BOOL tranger2_record_in_purged_period(
     needs room for that copy: with a full disk it answers -1 (a CRITICAL that
     does not end the process, whatever on_critical_error says), nothing
     changed but the mark of the row, and it can be called again.
+    A follower that has the old file open holds the content until it closes
+    it: its iterators skip the record, tranger2_read_record_content() with a
+    row taken before does not.
+    In a file that is not compressed the call does not wait for the disk:
+    tranger2_sync() does it.
     The wipe is of the store. What was taken out of it before stays with its
     content: the copies of the store (tranger2_open_copy()) and the archives
     (tranger2_archive_key_files()).

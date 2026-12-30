@@ -30,6 +30,11 @@
  *         record, as a plain one does.
  *      8. keys with "encrypt" false: the old records are read and the
  *         new ones are plain again, and the marker is gone.
+ *         8b. The store knows those keys all the same: other keys under
+ *         the same version are refused, also for a topic created with
+ *         sf_cipher_record, which encrypts in that store. When what it
+ *         knows cannot be written, the marker stays and the store goes
+ *         on encrypting.
  *      9. a bad keyring, and a key file that others can read, are
  *         refused. So is a version that is not written as its decimal
  *         digits ("01", " 2", "+3" would be other names of the versions
@@ -97,6 +102,8 @@
 #define MSG_UNREADABLE_CACHE "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
 #define MSG_NO_MARKER "Cannot write the marker of a store that encrypts: its keys are not taken, its appends are refused"
 #define MSG_NO_MARKER_KEPT "Cannot write the marker of a store that encrypts: its new keys are not taken, it goes on with those it had"
+#define MSG_NOT_KNOWN "Cannot write the fingerprints of the keys of the store: its marker stays, and it goes on encrypting"
+#define MSG_LACKING "The keys of this store lack versions it was written with: the records of those versions are not read"
 #define MSG_INSIDE "The keys of a store cannot be inside the directory of the store, its copies would carry them: refused"
 #define MSG_MIN_SDK "An SDK older than this cannot open the store from now on"
 #define CAUSE_NO_KEY_ROW "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked"
@@ -808,6 +815,126 @@ PRIVATE int test_way_back(void)
     result += check_list(tranger, "8. the list", "A@1 A@2 A@3");
     result += expect_int("8. marks: the new record is plain", count_mark(), 1);
     result += expect_int("8. the marker is gone", access(marker, F_OK), -1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  8b. A store with keys that only read knows them. Up to 7.44.5 it did not:
+ *      a lost file made again was taken, and what was written with it was
+ *      lost with the good keys.
+ ***************************************************************************/
+PRIVATE int test_way_back_keys_known(void)
+{
+    int result = 0;
+    char marker[PATH_MAX];
+    char known[PATH_MAX];
+    char in_the_way[PATH_MAX];
+    char inside[PATH_MAX];
+    build_path(marker, sizeof(marker), path_database, "__timeranger2__.encrypted", NULL);
+    build_path(known, sizeof(known), path_database, "__timeranger2__.known_keys", NULL);
+    build_path(in_the_way, sizeof(in_the_way), path_database, "__timeranger2__.known_keys.tmp", NULL);
+    build_path(inside, sizeof(inside), in_the_way, "x", NULL);
+
+    set_expected_results("8b. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(keys(KEY_1, NULL, 0, 1), 1);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+    result += expect_int("8b. a store that encrypts has its marker only", access(known, F_OK), -1);
+
+    /*
+     *  The way back with a disk that does not take what the store knows
+     */
+    set_expected_results("8b. what it knows cannot be written: the marker stays",
+        json_pack("[{s:s}]", "msg", MSG_NOT_KNOWN), NULL, NULL, 1);
+    mkrdir(inside, 0770);
+    result += expect_int("8b. keys that only read", tranger2_set_keys(tranger, keys(KEY_1, NULL, 0, 0)), 0);
+    result += expect_int("8b. the marker", access(marker, F_OK), 0);
+    result += expect_int("8b. append", append(tranger, 2), 0);
+    result += expect_int("8b. it goes on encrypting", count_mark(), 0);
+    rmrdir(in_the_way);
+    result += expect_int("8b. again", tranger2_set_keys(tranger, keys(KEY_1, NULL, 0, 0)), 0);
+    result += expect_int("8b. no marker", access(marker, F_OK), -1);
+    result += expect_int("8b. what it knows", access(known, F_OK), 0);
+    result += expect_int("8b. append plain", append(tranger, 3), 0);
+    result += expect_int("8b. a plain record", count_mark(), 1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results("8b. other keys under the same version are refused",
+        json_pack("[{s:s, s:s, s:s}, {s:s, s:s, s:s}]",
+            "msg", MSG_OTHER_KEYS, "version", "1", "known_by", "__timeranger2__.known_keys",
+            "msg", MSG_OTHER_KEYS, "version", "1", "known_by", "__timeranger2__.known_keys"
+        ), NULL, NULL, 1
+    );
+    tranger = startup(NULL);
+    result += expect_int("8b. to read only", tranger2_set_keys(tranger, keys(KEY_1_BAD, NULL, 0, 0)), -1);
+    result += expect_int("8b. to encrypt", tranger2_set_keys(tranger, keys(KEY_1_BAD, NULL, 0, 1)), -1);
+    result += expect_int("8b. and no marker is left", access(marker, F_OK), -1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  It encrypts again, with a new version alone: the one that is not
+     *  given is said, and it is still known after that
+     */
+    set_expected_results("8b. it encrypts again",
+        json_pack("[{s:s}, {s:s, s:s}]",
+            "msg", MSG_LACKING,
+            "msg", MSG_OTHER_KEYS, "version", "1"
+        ), NULL, NULL, 1
+    );
+    tranger = startup(keys(NULL, KEY_2, 2, 1));
+    result += expect_int("8b. the marker again", access(marker, F_OK), 0);
+    result += expect_int("8b. another key 1",
+        tranger2_set_keys(tranger, keys(KEY_1_BAD, KEY_2, 2, 1)), -1);
+    result += expect_int("8b. the good ones",
+        tranger2_set_keys(tranger, keys(KEY_1, KEY_2, 2, 1)), 0);
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    result += expect_int("8b. append", append(tranger, 4), 0);
+    result += expect_int("8b. encrypted", count_mark(), 1);
+    result += check_list(tranger, "8b. the list", "A@1 A@2 A@3 A@4");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  A topic that encrypts by itself, in a store that never encrypted
+     */
+    set_expected_results("8b. a topic with sf_cipher_record: setup", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    tranger = startup(keys(KEY_1, NULL, 0, 0));
+    if(!tranger || !tranger2_create_topic(
+            tranger, TOPIC_NAME, "id", "tm", NULL, sf_string_key|sf_cipher_record,
+            json_pack("{s:s, s:I, s:I, s:s}",
+                "id", "", "tm", (json_int_t)0, "v", (json_int_t)0, "text", ""),
+            0)) {
+        printf("%sERROR%s --> 8b: cannot create the store\n", On_Red BWhite, Color_Off);
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("8b. a topic with sf_cipher_record: other keys are refused",
+        json_pack("[{s:s, s:s}, {s:s}]",
+            "msg", MSG_OTHER_KEYS, "version", "1",
+            "msg", MSG_NOT_APPENDED
+        ), NULL, NULL, 1
+    );
+    result += expect_int("8b. append in the topic", append(tranger, 1), 0);
+    result += expect_int("8b. the topic encrypts", count_mark(), 0);
+    result += expect_int("8b. the store has no marker", access(marker, F_OK), -1);
+    tranger2_shutdown(tranger);
+    tranger = reopen(NULL);
+    result += expect_int("8b. a file made again",
+        tranger2_set_keys(tranger, keys(KEY_1_BAD, NULL, 0, 0)), -1);
+    result += expect_int("8b. nothing is written with it", append(tranger, 2), -1);
+    tranger2_shutdown(tranger);
+    tranger = reopen(keys(KEY_1, NULL, 0, 0));
+    result += expect_int("8b. append with the good keys", append(tranger, 2), 0);
+    result += check_list(tranger, "8b. the list of the topic", "A@1 A@2");
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
@@ -1543,6 +1670,7 @@ PRIVATE int do_test(void)
     result += test_torn_md2();
     result += test_deleted_instance();
     result += test_way_back();
+    result += test_way_back_keys_known();
     result += test_refused_keys();
     result += test_flagged_plain_records();
     result += test_keys_files();

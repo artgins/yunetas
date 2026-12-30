@@ -2826,7 +2826,13 @@ Side effects to be aware of:
   the disk: 1 to 2 ms for each MB of the compressed file. It needs room for
   that copy. With a full disk it answers `-1` with a CRITICAL that does not end
   the process, and you can call it again. The old bytes stay in free blocks of
-  the disk until the disk uses them again.
+  the disk until the disk uses them again. A follower that has the old file open
+  keeps it on the disk until it closes the file. Its iterators skip the record,
+  but a program that kept its row can still read the content there. Restart the
+  followers of the store to close it.
+- In a file that is not compressed, the call does not wait for the disk. After a
+  power cut the record can be there again. Call
+  [`tranger2_sync()`](#tranger2_sync) after the wipe if you must be sure.
 - The wipe is of the store. The [copies of the store](#tranger2_open_copy) and the
   [archives](#tranger2_archive_key_files) that were made before it can have the content.
   Remove them too: `delete-copy` of [`C_TRANGER`](#c-tranger-copy-directory).
@@ -4997,14 +5003,18 @@ store, or for no memory. On `-1` the tranger keeps the keys it had. A process ha
   refused with an ERROR, and nothing is written.
 - A master that encrypts leaves the marker `__timeranger2__.encrypted` in the
   store. A master that opens the store with no keys refuses every append.
-  Only keys with `"encrypt": false` remove the marker.
+  Only keys with `"encrypt": false` remove the marker. Then the fingerprints go
+  to the file `__timeranger2__.known_keys`, because the store still has encrypted
+  records. If that file cannot be written, the marker stays and the store goes on
+  encrypting.
 - The marker holds the fingerprint of each key version, for example
   `{"fingerprints": {"1": "0f6c2b1d9a7e4c35b8d2f1a06e7c9b44"}}`. Keys with
   another key under one of those versions are refused with the ERROR *"These
   are not the keys of this store: a version of them is another key than the
   one it was written with. Refused"*. A master adds the fingerprint of a new
-  version. If the keys are lost for good, delete the marker by hand to go on
-  with new ones: the old records do not load any more.
+  version. If the keys are lost for good, delete the marker by hand, and
+  `__timeranger2__.known_keys` if it is there, to go on with new ones: the old
+  records do not load any more.
 - A frame is bound to its topic, key, file and offset. The topic is the
   `topic_name` of its `topic_desc.json`, not the name of its directory: a
   topic whose directory was renamed

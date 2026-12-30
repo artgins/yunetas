@@ -142,9 +142,9 @@ disk and renamed. Nothing changes it after that. The format is in
 | What | What the store does |
 |---|---|
 | A late record (its time is of an old day) | A new `<file_id>.json` holds it. The file starts with a hole of the size of the compressed content, so the offsets go on, and the hole takes no disk. When its records pass 64 KB, the next pass joins the two files. |
-| `tranger2_delete_instance()` with `zero_payload` | The record is wiped: the file is written again without it, and the other blocks are copied as they are. The call returns when the new file is on the disk. That is 1 to 2 ms for each MB of the compressed file, 85 ms for one of 57 MB. It needs room for that copy. When it fails (a full disk), it answers -1 with a CRITICAL, the content stays, and the same call can be done again. |
+| `tranger2_delete_instance()` with `zero_payload` | The record is wiped: the file is written again without it, and the other blocks are copied as they are. The mark of its row reaches the disk first, so a power cut leaves no live record with nothing in it. The call returns when the new file is on the disk. That is 1 to 2 ms for each MB of the compressed file, 85 ms for one of 57 MB. It needs room for that copy. When it fails (a full disk), it answers -1 with a CRITICAL, the content stays, and the same call can be done again. |
 | `tranger2_delete_key_files()`, `tranger2_archive_key_files()` | They take the `.zjson` file as the others. A batch of the archive holds it compressed. |
-| A follower (another process) with the old file open | It reads the records it knows from the old file. When a row is not there, it opens the path again. |
+| A follower (another process) with the old file open | It reads the records it knows from the old file. When a row is not there, it opens the path again. The old file stays on the disk until the follower closes it, with the content of a record that was wiped after that (below). |
 | `tranger2_expand_key_files()` | The `.json` has the same bytes as before the compression. In a store with keys each record is encrypted again. |
 
 A crash loses nothing. At each step the store has the content whole in one
@@ -188,6 +188,23 @@ reads the raw disk can find them until the disk uses them again. The wipe of a
 record in a plain file writes zeros in its place. If you must erase a person's
 data also from the raw disk, use a group of keys for that person and delete its
 keys, or an encrypted disk.
+
+**A follower can hold a content that was wiped.** Its iterators and its pages
+skip the record at once, because the row says that it is deleted. But the old
+file is open there, so its bytes are on the disk. And
+`tranger2_read_record_content()`, which does not look at the mark, gives the
+content to a program that kept the row of before. The follower closes the file
+when it closes the topic, or when it stops. After you wipe the data of a person
+in a compressed file, restart the yunos that follow the store:
+
+```bash
+ycommand -c 'kill-yuno id=<id of the follower>'
+ycommand -c 'run-yuno id=<id of the follower>'
+```
+
+It is so also for a file that the follower opened before the compression. In a
+plain file that nobody compressed, the zeros are in the same file, and each
+reader sees them.
 
 **A damaged block loses its records, and only them.** Each record of the block
 that is read gives a CRITICAL in the log. The records of the other blocks are

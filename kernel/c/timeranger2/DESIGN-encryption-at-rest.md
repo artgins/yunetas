@@ -479,6 +479,8 @@ To go back to a plain store, give the keys with `"encrypt": false`. The old
 records are read, the new ones are plain, and the marker (below) is removed.
 In a store with groups (§15) the directory of the groups stays: their old
 records are read with it, and the new records of their keys are plain too.
+A topic created with `sf_cipher_record` encrypts by itself, so its new
+records are still encrypted.
 
 A version is written as its decimal digits. `"02"`, `"+2"` or `" 2"` would be
 other names of the version 2, so a keyring with one of them is refused, and
@@ -542,6 +544,17 @@ so is a file with a version written twice:
   rm /yuneta/store/myapp/mydb/__timeranger2__.encrypted
   ```
 
+  If the store has the file `__timeranger2__.known_keys` (below), delete it
+  too.
+
+- **A store whose keys say `"encrypt": false` still knows its keys.** It has no
+  marker, and it has encrypted records: the ones of before, and the ones of a
+  topic created with `sf_cipher_record`. Its fingerprints are in the file
+  `__timeranger2__.known_keys`, with the format of the marker. The file is
+  written before the marker is removed. If it cannot be written, the marker
+  stays and the store goes on encrypting. This file does not make a store
+  refuse its appends. It is only for the check of the keys, which looks at the
+  two files. It stays when the store encrypts again.
 - **Keys that lack a version are taken, and said.** An old copy of the file
   opens the store, and the records of the version that it lacks are not read.
   The log has the WARNING *"The keys of this store lack versions it was

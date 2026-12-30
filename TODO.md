@@ -99,14 +99,6 @@ application's gate (one application).
     - `archive_shipping/test1` gets one WARNING that it does not expect: the
       mbedTLS server logs a client with no certificate (*"Certificate was
       missing"*), and the OpenSSL one does not.
-- **`test_c_node_link_events` fails now and then** — twice on 2026-09-15,
-  both inside runs of several suites, never alone; not once in the 75 runs
-  logged in `build/` from 2026-09-28 to 2026-10-20. Its message was not
-  kept. On 2026-10-03 one test of a serial run of the 25
-  c_node/tr_treedb/c_treedb tests failed and its log was overwritten by the
-  rerun (three reruns green): it may have been this one. Next time it fails,
-  its output is in the run's `build/<date>.j<N>.txt` (`yunetas test` runs
-  ctest with `--output-on-failure` since CLI 0.21.2).
 - **Each test binary has a fixed port and a fixed directory under
   `~/tests_yuneta`**: two whole suites run at once on one machine collide
   (`ctest -j` within one run is safe since `scripts/check_test_ports.py`,

@@ -159,6 +159,11 @@ foreach(test ${SRCS})
         # __wrap_write() and __wrap_ftruncate()
         target_link_options(${binary} PRIVATE "-Wl,--wrap=write,--wrap=ftruncate")
     endif()
+    if(test STREQUAL "test_compress")
+        # The test sees the order in which a wipe reaches the disk, and fails
+        # one of its steps
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=fdatasync,--wrap=rename")
+    endif()
     if(test STREQUAL "test_cmp_file_ids")
         # A unit test: it #includes timeranger2.c to reach a PRIVATE function
         target_include_directories(${binary} PRIVATE

@@ -144,6 +144,16 @@
   again with no keys. When it could not be written (a full disk), there was only an ERROR, and the store encrypted with no marker. Now the keys
   are not taken and the appends are refused until it can be written. A store that had keys that only read (`"encrypt": false`) goes on with them,
   and with its plain records. What a store knows of the keys of a new group works in the same way: the first record of the group waits for it.
+- **A store whose keys say `"encrypt": false` still knows its keys.** Such a store has encrypted records: the ones of before, and the ones of a
+  topic created with `sf_cipher_record`, which encrypts by itself. But the store forgot the fingerprints of its keys, and it did not note the
+  keys of a new group. So another file of keys with the same version was taken, and what it wrote was lost with the good keys. Now the
+  fingerprints stay in the file `__timeranger2__.known_keys` of the store, and other keys are refused. If the keys are lost for good, delete
+  that file and the marker. See
+  [tranger2_set_keys](https://doc.yuneta.io/timeranger2#tranger2-set-keys).
+- **A power cut does not bring back an empty record after a wipe in a compressed file.** `tranger2_delete_instance()` with `zero_payload` marks the
+  row, and then writes the compressed file again. The new file reached the disk, but nothing waited for the mark. After a power cut in the next
+  seconds, the record was alive again, with nothing in it. Now the mark reaches the disk first. See
+  [tranger2_delete_instance](https://doc.yuneta.io/timeranger2#tranger2-delete-instance).
 - **An encrypted store does not show in the log the record that it refuses.** A refused append (a full disk, a record with no key) put the
   whole record in the log, in clear. Now the log says that it was refused, with its topic and its key. It is so in each store with keys, for a
   topic created with `sf_cipher_record`, which encrypts by itself, and for a topic that is not open.

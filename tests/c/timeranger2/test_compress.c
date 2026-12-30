@@ -20,7 +20,8 @@
  *         end. The open of a master and the next pass clean it.
  *      5. Expand: the bytes of the store are the ones it had.
  *      6. A follower that had the files open before they were compressed, and
- *         a late record after it.
+ *         a late record after it. And a record that the master wipes: the
+ *         follower skips it.
  *      7. The purge and the archive take a compressed file.
  *      8. A damaged block: its records are not read (logged), the others are.
  *      9. The job in slices, with a file that is written meanwhile: it is left
@@ -41,7 +42,8 @@
  *     17. A store with keys only to read ("encrypt": false): what is plain is
  *         compressed plain, what has encrypted records is encrypted.
  *     18. A wipe that failed (a full disk) is done by the next one, and so is
- *         the one of a record that was deleted with no wipe.
+ *         the one of a record that was deleted with no wipe. The mark of
+ *         its row reaches the disk before the new file has its name.
  *     19. A row with no content, and the files that the report says are left.
  *     20. The keys of a compressed file are the ones of its records, whatever
  *         the group of the key is now: they go away with the group that they
@@ -60,6 +62,7 @@
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <errno.h>
 #include <string.h>
 #include <signal.h>
 #include <limits.h>
@@ -447,6 +450,29 @@ PRIVATE int test_follower(void)
     md2_record_ex_t md;
     md_of_row(tranger, 401, &md);
     result += expect_int("6. a late record", read_v(follower, &md), 5000);
+
+    /*
+     *  A record that the master wipes: the follower has the old file open,
+     *  and its iterators skip the record
+     */
+    result += expect_int("6. a record is wiped",
+        tranger2_delete_instance(tranger, TOPIC_NAME, "A", DAY1 + 77, 78, TRUE), 0);
+    const char *pages[] = {"A", "A back", NULL};
+    for(int i = 0; pages[i]; i++) {
+        json_t *jn_rows = json_object_get(before, pages[i]);
+        size_t idx; json_t *jn_row;
+        json_array_foreach(jn_rows, idx, jn_row) {
+            if(kw_get_int(0, jn_row, "v", -1, 0) == 77) {
+                json_array_remove(jn_rows, idx);
+                break;
+            }
+        }
+    }
+    now = picture(follower);
+    if(json_array_size(json_object_get(now, "A")) != 1200 || !json_equal(now, before)) {
+        result += fail("6. a record is wiped", "the follower does not skip it, and only it");
+    }
+    JSON_DECREF(now)
 
     JSON_DECREF(before)
     tranger2_shutdown(follower);
@@ -929,6 +955,46 @@ PRIVATE int test_keys_to_read(void)
 }
 
 /***************************************************************************
+ *  The steps of a wipe: the name of each file synced with fdatasync(), and
+ *  the one that each rename() gives. An fdatasync() fails when asked to.
+ ***************************************************************************/
+PRIVATE char steps[256];
+PRIVATE BOOL sync_fails = FALSE;
+
+PRIVATE void note_step(const char *what, const char *path)
+{
+    const char *name = strrchr(path, '/');
+    size_t len = strlen(steps);
+    snprintf(steps + len, sizeof(steps) - len, "%s%s %s", len? ", ": "", what, name? name + 1: path);
+}
+
+int __real_fdatasync(int fd);
+int __wrap_fdatasync(int fd);
+int __wrap_fdatasync(int fd)
+{
+    char link_path[64];
+    char path[PATH_MAX] = "";
+    snprintf(link_path, sizeof(link_path), "/proc/self/fd/%d", fd);
+    if(readlink(link_path, path, sizeof(path) - 1) < 0) {
+        path[0] = 0;
+    }
+    note_step("sync", path);
+    if(sync_fails) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fdatasync(fd);
+}
+
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to)
+{
+    note_step("rename", to);
+    return __real_rename(from, to);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int test_wipe_again(void)
@@ -960,9 +1026,26 @@ PRIVATE int test_wipe_again(void)
         result += expect_int("18. a full disk", ret, -1);
         result += test_json(NULL);
 
+        set_expected_results("18. the mark cannot be synced", json_pack("[{s:s, s:s}]",
+            "msg", "Cannot wipe the content of a record, it is compressed and its file cannot be written again",
+            "cause", "the md2 file cannot be synced"
+        ), NULL, NULL, 1);
+        in_keys("cp -a C/2000-01-01.zjson ../../one.zjson");
+        sync_fails = TRUE;
+        result += expect_int("18. the mark cannot be synced",
+            tranger2_delete_instance(tranger, TOPIC_NAME, "C", DAY1, 1, TRUE), -1);
+        sync_fails = FALSE;
+        result += expect_int("18. the file is as it was",
+            in_keys("cmp -s C/2000-01-01.zjson ../../one.zjson && [ ! -e C/2000-01-01.zjson.new ]"), 0);
+        result += test_json(NULL);
+
         set_expected_results("18. again", NULL, NULL, NULL, 1);
+        steps[0] = 0;
         result += expect_int("18. again",
             tranger2_delete_instance(tranger, TOPIC_NAME, "C", DAY1, 1, TRUE), 0);
+        if(strcmp(steps, "sync 2000-01-01.md2, rename 2000-01-01.zjson") != 0) {
+            result += fail("18. the mark reaches the disk before the new content", steps);
+        }
         in_keys("cp -a C/2000-01-01.zjson ../../one.zjson");
         result += expect_int("18. a third time",
             tranger2_delete_instance(tranger, TOPIC_NAME, "C", DAY1, 1, TRUE), 0);
