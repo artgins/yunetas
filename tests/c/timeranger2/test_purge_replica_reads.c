@@ -11,6 +11,11 @@
  *        so the key stayed flagged, every load of it empty;
  *      - a cause that stays (EACCES, the same file) is NOT read again at
  *        every load: that is still the rule;
+ *      - the master purges again a key that is flagged so, and a feed of the
+ *        replica says it: nothing of the key is counted, so no numbering
+ *        moves. Up to 7.44.5 the base of the first purge was taken as rows
+ *        not counted: a WARNING that was not true, and the bounds of an open
+ *        iterator moved, that lost these rows;
  *      - the master purges the key between the listing of its directory and
  *        the open of a md2 file: the base, read again, covers the file, and
  *        the key is numbered as the master numbers it. Up to 7.27.6 the file
@@ -207,6 +212,20 @@ PRIVATE BOOL served(json_t *tranger, const char *key, char *bf, size_t bfsize)
     return load_failed;
 }
 
+PRIVATE int on_feed_record(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,
+    json_int_t rowid,
+    md2_record_ex_t *md_record,
+    json_t *jn_record   // owned
+)
+{
+    JSON_DECREF(jn_record)
+    return 0;
+}
+
 PRIVATE void key_path(char *bf, size_t bfsize, const char *key, const char *filename)
 {
     char path_database[PATH_MAX];
@@ -337,6 +356,8 @@ PRIVATE int do_test(void)
     );
     tranger2_shutdown(tr);
     drain(10);
+    append_one(tm, 2, DAY3, "C1");
+    append_one(tm, 2, DAY3 + 1, "C2");
     key_path(fail_purged_of, sizeof(fail_purged_of), KEY2, ".purged");
     fail_errno = EACCES;
     tr = startup_tranger(FALSE);
@@ -364,6 +385,32 @@ PRIVATE int do_test(void)
     result += expect_int("load_failed", load_failed, 1);
     result += expect_int("the base was not read again", purged_reads, 0);
     count_purged_of[0] = 0;
+    result += test_json(NULL);
+
+    set_expected_results(
+        "purge replica reads: a purge of a key flagged unlisted",
+        json_pack("[{s:s},{s:s}]",
+            "msg", "The history of the key is not whole: its directory could not be listed when its cache was built",
+            "msg", "key directory listed again: its files are counted, and the key is not flagged"
+        ),
+        NULL, NULL, 1
+    );
+    json_t *feed = tranger2_open_rt_disk(tr, TOPIC_NAME, KEY2, NULL, on_feed_record, "feed", "", NULL);
+    json_t *it = tranger2_open_iterator(
+        tr, TOPIC_NAME, KEY2, json_pack("{s:i}", "from_rowid", 3), NULL, "from3", "", NULL, NULL
+    );
+    // Before the master sees the feed, and links the files of KEY2: a link lists the key again
+    result += expect_int("KEY2 purged again", tranger2_delete_key_files(tm, TOPIC_NAME, KEY2, DAY3), 2);
+    drain(20);
+    result += expect_int("a bound of the iterator does not move",
+        kw_get_int(0, it, "match_cond`from_rowid", -1, 0), 3);
+    if(it) {
+        tranger2_close_iterator(tr, it);
+    }
+    if(feed) {
+        tranger2_close_rt_disk(tr, feed);
+    }
+    drain(10);
     result += test_json(NULL);
     tranger2_shutdown(tr);
     drain(10);

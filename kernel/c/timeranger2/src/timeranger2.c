@@ -9668,6 +9668,9 @@ PRIVATE void apply_purge_of_master(
     if(!key_cache) {
         return;     // nothing of the key held here: its open reads the base
     }
+    if(json_object_get(key_cache, "unlisted")) {
+        return;     // no cell counted yet, so no base to move: its relist reads the base
+    }
     const char *topic_directory = json_string_value(json_object_get(topic, "directory"));
     char key_directory[PATH_MAX];
     if(!build_path(key_directory, sizeof(key_directory), topic_directory, "keys", key, NULL)) {

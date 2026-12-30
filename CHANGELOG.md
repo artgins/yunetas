@@ -741,6 +741,8 @@
   [`tranger2_topic_key_unreadable()`](https://doc.yuneta.io/timeranger2#tranger2-topic-key-unreadable) says it.
 - **MQTT broker: a session whose queue cannot be opened does not stop the broker when the trace of messages is on.** With `messages2` of
   `C_PROT_MQTT2` on, the CONNECT of that client stopped the process. The queue does not open, for example, with a full disk.
+- **timeranger2: in a replica, a key whose directory was not readable does not lose records at the next purge of its master.** The purge moved the
+  bounds of an open iterator with rows that the replica did not count yet, so the iterator lost records that were not purged.
 
 ### JavaScript
 
