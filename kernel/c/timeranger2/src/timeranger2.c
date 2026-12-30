@@ -157,22 +157,28 @@ PRIVATE const char *topic_fields[] = {
  *  The fields that are taken from topic_desc.json and from
  *  __timeranger2__.json, see keep_disk_fields().
  */
-PRIVATE const char *topic_desc_fields[] = {
-    "topic_name",
-    "pkey",
-    "tkey",
-    "system_flag",
-    "filename_mask",
-    "xpermission",
-    "rpermission",
-    0
+typedef struct {
+    const char  *name;
+    json_type   type;
+    BOOL        required;
+} disk_field_t;
+
+PRIVATE const disk_field_t topic_desc_fields[] = {
+    {"topic_name",      JSON_STRING,    TRUE},
+    {"pkey",            JSON_STRING,    TRUE},
+    {"tkey",            JSON_STRING,    TRUE},
+    {"system_flag",     JSON_INTEGER,   TRUE},
+    {"filename_mask",   JSON_STRING,    FALSE},
+    {"xpermission",     JSON_INTEGER,   FALSE},
+    {"rpermission",     JSON_INTEGER,   FALSE},
+    {0}
 };
 
-PRIVATE const char *store_desc_fields[] = {
-    "filename_mask",
-    "xpermission",
-    "rpermission",
-    0
+PRIVATE const disk_field_t store_desc_fields[] = {
+    {"filename_mask",   JSON_STRING,    FALSE},
+    {"xpermission",     JSON_INTEGER,   FALSE},
+    {"rpermission",     JSON_INTEGER,   FALSE},
+    {0}
 };
 
 PRIVATE const char *sf_names[16+1] = {
@@ -432,10 +438,10 @@ PRIVATE BOOL topic_name_is_confined(
     const char *topic_name,
     const char *caller
 );
-PRIVATE void keep_disk_fields(
+PRIVATE int keep_disk_fields(
     hgobj gobj,
     json_t *jn,
-    const char **fields,
+    const disk_field_t *fields,
     const char *directory,
     const char *filename
 );
@@ -3889,37 +3895,62 @@ PUBLIC const char *tranger2_topic_var_fault(json_t *jn_var)
  *  and `disks`). They are made with KW_CREATE, "if it is not there", so a
  *  file that had them gave them. And the file can be of a peer: a copy, or
  *  a replica, that a node sent.
+ *  A field with a value of another type is as one that is not there. Return
+ *  -1 when one that must be there is not.
  ***************************************************************************/
-PRIVATE void keep_disk_fields(
+PRIVATE int keep_disk_fields(
     hgobj gobj,
     json_t *jn,
-    const char **fields,
+    const disk_field_t *fields,
     const char *directory,
     const char *filename
 )
 {
+    char ignored[256] = "";     // the first ones
+    int count = 0;
     const char *key; json_t *jn_value; void *n;
     json_object_foreach_safe(jn, n, key, jn_value) {
-        BOOL of_disk = FALSE;
-        for(int i = 0; fields[i] && !of_disk; i++) {
-            of_disk = strcmp(key, fields[i])==0? TRUE : FALSE;
+        const disk_field_t *field = fields;
+        while(field->name && strcmp(key, field->name)!=0) {
+            field++;
         }
-        if(of_disk) {
+        if(field->name && json_typeof(jn_value) == field->type) {
             continue;
         }
         if(strcmp(key, "marks_tm_unordered")!=0) {  // of 7.25.5..7.25.22, nobody reads it
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_TRANGER,
-                "msg",          "%s", "A field that is not of this file: ignored",
-                "directory",    "%s", directory,
-                "filename",     "%s", filename,
-                "field",        "%.64s", key,
-                NULL
-            );
+            size_t len = strlen(ignored);
+            snprintf(ignored + len, sizeof(ignored) - len, "%s%.64s", count? ", " : "", key);
+            count++;
         }
         json_object_del(jn, key);
     }
+    if(count > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Fields that are not of this file, or are of another type: ignored",
+            "directory",    "%s", directory,
+            "filename",     "%s", filename,
+            "count",        "%d", count,
+            "fields",       "%s", ignored,
+            NULL
+        );
+    }
+    for(const disk_field_t *field = fields; field->name; field++) {
+        if(field->required && !json_object_get(jn, field->name)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "A field that must be in this file is not there, or is of another type",
+                "directory",    "%s", directory,
+                "filename",     "%s", filename,
+                "field",        "%s", field->name,
+                NULL
+            );
+            return -1;
+        }
+    }
+    return 0;
 }
 
 PRIVATE BOOL topic_name_is_confined(
@@ -5001,15 +5032,17 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
         );
         return NULL;
     }
-    keep_disk_fields(gobj, topic, topic_desc_fields, directory, "topic_desc.json");
+    if(keep_disk_fields(gobj, topic, topic_desc_fields, directory, "topic_desc.json") < 0) {
+        JSON_DECREF(topic)
+        return NULL;    // Error already logged
+    }
 
     /*
      *  Its name in the file can be another one than the one of its
      *  directory (a topic that was copied by hand), and it is a directory of
      *  the archives: the same rule
      */
-    if(json_object_get(topic, "topic_name") &&
-        !topic_name_is_confined(gobj, tranger,
+    if(!topic_name_is_confined(gobj, tranger,
             json_string_value(json_object_get(topic, "topic_name")), __FUNCTION__)) {
         JSON_DECREF(topic)
         return NULL;    // Error already logged

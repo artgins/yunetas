@@ -11,6 +11,9 @@
  *        ones of the file stayed: the topic read, and removed, in another
  *        directory, and the numbers of `lists` are pointers to functions.
  *      - topic_var.json does not give them either.
+ *      - A field of another type is as one that is not there. With no
+ *        `topic_name`, `pkey`, `tkey` or `system_flag` the topic does not
+ *        open; with no permissions it takes the ones of the store.
  *      - The `topic_name` of topic_desc.json is a directory of the archives.
  *        One that leaves its directory: the topic does not open.
  *      - A `filename_mask` that gives a '/' gives no file: the append fails.
@@ -37,7 +40,8 @@
 #define APP             "test_fields_of_disk"
 #define DATABASE        "tr_fields_of_disk"
 #define TOPIC_NAME      "readings"
-#define IGNORED_MSG     "A field that is not of this file: ignored"
+#define IGNORED_MSG     "Fields that are not of this file, or are of another type: ignored"
+#define MISSING_MSG     "A field that must be in this file is not there, or is of another type"
 
 /***************************************************************
  *              Data
@@ -96,12 +100,9 @@ PRIVATE json_t *read_file(const char *directory, const char *filename)
     return json_load_file(path, 0, 0);
 }
 
-PRIVATE json_t *ignored(int n, const char *then)
+PRIVATE json_t *ignored(int count, const char *fields, const char *then)
 {
-    json_t *list = json_array();
-    for(int i = 0; i < n; i++) {
-        json_array_append_new(list, json_pack("{s:s}", "msg", IGNORED_MSG));
-    }
+    json_t *list = json_pack("[{s:s, s:i, s:s}]", "msg", IGNORED_MSG, "count", count, "fields", fields);
     if(then) {
         json_array_append_new(list, json_pack("{s:s}", "msg", then));
     }
@@ -153,7 +154,8 @@ PRIVATE int do_test(void)
      *  The fields of the process
      *-------------------------------------*/
     set_expected_results(
-        "topic_desc.json and topic_var.json give no field of the process", ignored(7, NULL), NULL, NULL, 1
+        "topic_desc.json and topic_var.json give no field of the process",
+        ignored(7, "directory, lists, disks, wr_fd_files, cache, cipher_by_store, iterators_by_id", NULL), NULL, NULL, 1
     );
     json_t *bad = json_deep_copy(good);
     json_object_update_new(bad, json_pack(
@@ -195,6 +197,43 @@ PRIVATE int do_test(void)
         strcmp(json_string_value(json_array_get(jn_keys, 0)), "a") == 0, "its keys are the ones of its disk");
     JSON_DECREF(jn_keys)
     result += check(append(tranger, "b") == 0, "it takes a record");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*-------------------------------------*
+     *  A field of another type, or none
+     *-------------------------------------*/
+    const char *required[] = {"topic_name", "pkey", "tkey", "system_flag", NULL};
+    for(int i = 0; required[i]; i++) {
+        for(int wrong_type = 0; wrong_type < 2; wrong_type++) {
+            set_expected_results(
+                "a field that must be there",
+                wrong_type? ignored(1, required[i], MISSING_MSG): json_pack("[{s:s}]", "msg", MISSING_MSG),
+                NULL, NULL, 1
+            );
+            bad = json_deep_copy(good);
+            json_object_del(bad, required[i]);
+            if(wrong_type) {
+                json_object_set_new(bad, required[i], json_pack("[i]", 5));
+            }
+            write_file(topic_dir, "topic_desc.json", bad);
+            tranger = startup_tranger(path_root);
+            result += check(!tranger2_open_topic(tranger, TOPIC_NAME, TRUE), "the topic does not open");
+            tranger2_shutdown(tranger);
+            result += test_json(NULL);
+        }
+    }
+
+    set_expected_results(
+        "permissions that are no numbers", ignored(2, "xpermission, rpermission", NULL), NULL, NULL, 1
+    );
+    bad = json_deep_copy(good);
+    json_object_set_new(bad, "xpermission", json_string("0777"));
+    json_object_set_new(bad, "rpermission", json_string("0777"));
+    write_file(topic_dir, "topic_desc.json", bad);
+    tranger = startup_tranger(path_root);
+    result += check(tranger2_open_topic(tranger, TOPIC_NAME, TRUE) != NULL, "the topic opens");
+    result += check(append(tranger, "new_key") == 0, "it takes a record of a new key");
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
@@ -252,7 +291,8 @@ PRIVATE int do_test(void)
      *  The file of the store
      *-------------------------------------*/
     set_expected_results(
-        "__timeranger2__.json gives no field of the process", ignored(4, NULL), NULL, NULL, 1
+        "__timeranger2__.json gives no field of the process",
+        ignored(4, "gobj, master, path, database", NULL), NULL, NULL, 1
     );
     write_file(topic_dir, "topic_desc.json", json_incref(good));
     write_file(store, "__timeranger2__.json", json_pack("{s:s, s:i, s:i, s:i, s:b, s:s, s:s}",
