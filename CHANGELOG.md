@@ -447,6 +447,14 @@
   ```
 
   See [The alerts of a node](https://doc.yuneta.io/yuneta-agent#yuneta-agent-alerts).
+- **MQTT broker: a PUBLISH to `$share/a/b` reached the subscribers of `b`.** A
+  share group is for a subscription, never for a PUBLISH, but the broker took
+  `$share/a/` off the topic and gave the message to the subscribers of `b`. A
+  retained one was stored too, and each new subscriber of `b` got it. Now it is
+  a message with no subscribers, as `$share/a` is: it is not retained, the
+  connection goes on, and the log has one WARNING every 10 seconds at most. A
+  retained message with that topic from a broker of before is not sent. Test:
+  `c_mqtt/broker_answers`.
 
 ### JavaScript
 

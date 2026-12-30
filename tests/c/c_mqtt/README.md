@@ -387,9 +387,10 @@ QoS 1 in ONE write (no in-flight window, as mqtt.js by default): it gets the
 3000 PUBACKs, its reading paused and resumed, not dropped. QoS 2 cannot be
 sent that way: past `max_inflight_messages` the broker disconnects. 4. K
 sends 30000 PINGREQ in ONE write, reading: the 30000 PINGRESPs, not dropped.
-5. T publishes 3 QoS 1 to `$share/a`, a share group with no topic: it gets the
-3 PUBACKs, and the PINGRESP of the PINGREQ that comes after them, with ONE
-WARNING.
+5. T subscribes to `/b`, publishes 3 QoS 1 to `$share/a`, a share group with no
+topic, and 3 retained to `$share/a/b`, and subscribes to `b`: it gets the
+6 PUBACKs, no message, and the PINGRESP of the PINGREQ that comes after them,
+with ONE WARNING.
 Red on the bound in packets: S dropped after 23 messages. Red on the bound in
 bytes that dropped instead of pausing: P dropped after 2 PUBACKs.
 

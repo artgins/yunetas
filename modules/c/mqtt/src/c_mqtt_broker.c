@@ -3282,7 +3282,10 @@ PRIVATE int retain__queue(
         char *local_retain = NULL;
         char **retain_levels = NULL;
         const char *retain_sharename = NULL;
-        if(topic_tokenize(retain_topic, &local_retain, &retain_levels, &retain_sharename) < 0) {
+        if(topic_tokenize(retain_topic, &local_retain, &retain_levels, &retain_sharename) < 0 ||
+                retain_sharename) {     // stored by a broker of before: no topic has it now
+            GBMEM_FREE(local_retain)
+            GBMEM_FREE(retain_levels)
             GBMEM_FREE(retain_topic)
             continue;
         }
@@ -4695,7 +4698,7 @@ PRIVATE int subs__send(
 }
 
 /***************************************************************************
- *  A PUBLISH to a share group with no topic: one WARNING every
+ *  A PUBLISH to a share group ($share/...): one WARNING every
  *  SHARE_PUBLISH_LOG_INTERVAL_MS, with the count of the ones not said. The
  *  client chooses how many it sends, and its connection goes on
  ***************************************************************************/
@@ -4711,7 +4714,7 @@ PRIVATE void say_share_publish(hgobj gobj, const char *client_id, const char *to
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_MQTT,
-        "msg",          "%s", "Mqtt: PUBLISH to a share group with no topic, it has no subscribers",
+        "msg",          "%s", "Mqtt: PUBLISH to a share group, it has no subscribers",
         "client_id",    "%.64s", client_id,
         "topic",        "%.64s", topic,
         "suppressed",   "%u", (unsigned)priv->share_publish_suppressed,
@@ -4771,8 +4774,14 @@ PRIVATE size_t sub__messages_queue(
     char *local_topic = NULL;
     char **levels = NULL;
     const char *sharename = NULL;
-    if(topic_tokenize(topic, &local_topic, &levels, &sharename) < 0) {
+    if(topic_tokenize(topic, &local_topic, &levels, &sharename) < 0 || sharename) {
+        /*
+         *  $share/<group>/ is of a filter, never of a topic: with it off, the
+         *  message reached the subscribers of another topic
+         */
         say_share_publish(gobj, kw_get_str(gobj, kw_mqtt_msg, "client_id", "", 0), topic);
+        GBMEM_FREE(local_topic)
+        GBMEM_FREE(levels)
         return 0;
     }
 

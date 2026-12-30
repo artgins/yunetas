@@ -753,7 +753,8 @@ return ret < 0? -1 : 1;     // -1: not in the queue, the client keeps it
 Do not return a negative for a message that is not good. The client sends
 the same message again at each connection. Take it, log it, and return `0`.
 The broker never returns a negative for a topic that nobody can subscribe to
-(`$share/a`, a share group with no topic): it has no subscribers. The log has
+(`$share/a/b`: a share group is for a subscription, not for a PUBLISH): it has
+no subscribers, and it is not retained. The log has
 one WARNING every 10 seconds at most, and `suppressed` counts the others.
 
 With QoS 0 there is nothing to acknowledge and the client keeps no copy. The

@@ -28,9 +28,10 @@
  *              4. K sends 30000 PINGREQ in ONE write, reading: it gets the
  *                 30000 PINGRESP, slowed, and is not dropped.
  *              5. T publishes 3 QoS 1 messages to "$share/a", a share
- *                 group with no topic, and a PINGREQ: nobody can subscribe
- *                 to it, so it gets its 3 PUBACK (the messages have no
- *                 subscribers) and its PINGRESP, with ONE WARNING: the
+ *                 group with no topic, 3 retained ones to "$share/a/b", and
+ *                 a PINGREQ: nobody can subscribe to them, so it gets its 6
+ *                 PUBACK (the messages have no subscribers, not even T, of
+ *                 "/b" and "b") and its PINGRESP, with ONE WARNING: the
  *                 client chooses how many it sends. If it was closed with
  *                 no PUBACK, a client with a persistent session would send
  *                 the first one again at each connection, for ever.
@@ -59,7 +60,7 @@
 #define WINDOW              20
 #define LIB_MESSAGES        2000        // of each QoS
 #define PIPELINED_QOS1      3000
-#define SHARE_PUBLISHES     3
+#define SHARE_PUBLISHES     6
 #define PIPELINED_PINGREQ   30000
 #define LAST_PHASE          5
 
@@ -241,22 +242,25 @@ PRIVATE void client_connect(hgobj gobj)
 }
 
 /***************************************************************************
- *  SUBSCRIBE of one filter, QoS 0
+ *  A SUBSCRIBE to one filter, QoS 0
  ***************************************************************************/
+PRIVATE void append_subscribe(gbuffer_t *gbuf, int mid, const char *filter)
+{
+    size_t len = strlen(filter);
+    gbuffer_append_char(gbuf, (char)0x82);
+    gbuffer_append_char(gbuf, (char)(2 + 2 + len + 1));
+    gbuffer_append_char(gbuf, 0x00);
+    gbuffer_append_char(gbuf, (char)mid);
+    gbuffer_append_char(gbuf, 0x00);
+    gbuffer_append_char(gbuf, (char)len);
+    gbuffer_append(gbuf, (void *)filter, len);
+    gbuffer_append_char(gbuf, 0x00);
+}
+
 PRIVATE void client_subscribe(hgobj gobj, const char *filter)
 {
-    size_t flen = strlen(filter);
-    size_t remaining = 2 + 2 + flen + 1;
-    gbuffer_t *gbuf = gbuffer_create(remaining + 2, remaining + 2);
-
-    gbuffer_append_char(gbuf, (char)0x82);
-    gbuffer_append_char(gbuf, (char)remaining);
-    gbuffer_append_char(gbuf, 0x00);
-    gbuffer_append_char(gbuf, 0x01);            // packet id 1
-    gbuffer_append_char(gbuf, 0x00);
-    gbuffer_append_char(gbuf, (char)flen);
-    gbuffer_append(gbuf, (void *)filter, flen);
-    gbuffer_append_char(gbuf, 0x00);            // QoS 0
+    gbuffer_t *gbuf = gbuffer_create(64, 64);
+    append_subscribe(gbuf, 1, filter);
     client_sends_gbuf(gobj, gbuf);
 }
 
@@ -314,16 +318,20 @@ PRIVATE void client_sends_pingreqs(hgobj gobj, int count)
 }
 
 /***************************************************************************
- *  QoS 1 PUBLISHes to $share/a, a share group with no topic, and a PINGREQ
+ *  QoS 1 PUBLISHes to $share/a, a share group with no topic, and retained
+ *  ones to $share/a/b, between a subscription to /b (it got them alive, up
+ *  to 7.44.5) and another to b (it got the retained one). And a PINGREQ
  ***************************************************************************/
 PRIVATE void client_sends_share_publish(hgobj gobj)
 {
-    const char *topic = "$share/a";
-    size_t tlen = strlen(topic);
-    gbuffer_t *gbuf = gbuffer_create(64, 64);
+    gbuffer_t *gbuf = gbuffer_create(256, 256);
 
+    append_subscribe(gbuf, 100, "/b");
     for(int mid = 1; mid <= SHARE_PUBLISHES; mid++) {
-        gbuffer_append_char(gbuf, 0x32);        // PUBLISH QoS 1
+        BOOL retained = mid > SHARE_PUBLISHES / 2;
+        const char *topic = retained? "$share/a/b" : "$share/a";
+        size_t tlen = strlen(topic);
+        gbuffer_append_char(gbuf, retained? 0x33 : 0x32);   // PUBLISH QoS 1
         gbuffer_append_char(gbuf, (char)(2 + tlen + 2 + 1));
         gbuffer_append_char(gbuf, 0x00);
         gbuffer_append_char(gbuf, (char)tlen);
@@ -332,6 +340,7 @@ PRIVATE void client_sends_share_publish(hgobj gobj)
         gbuffer_append_char(gbuf, (char)mid);
         gbuffer_append_char(gbuf, 'w');
     }
+    append_subscribe(gbuf, 101, "b");
     gbuffer_append_char(gbuf, (char)0xC0);      // PINGREQ
     gbuffer_append_char(gbuf, 0x00);
     client_sends_gbuf(gobj, gbuf);
@@ -448,6 +457,9 @@ PRIVATE void parse_rx(hgobj gobj)
                 break;
 
             case 9:     // SUBACK
+                if(priv->phase == 5) {
+                    break;
+                }
                 if(priv->phase == 1) {
                     client_sends_qos0_burst(gobj, BURST_QOS0);
                 } else {
@@ -460,6 +472,10 @@ PRIVATE void parse_rx(hgobj gobj)
 
             case 3:     // PUBLISH forwarded
                 priv->forwarded++;
+                if(priv->phase == 5) {
+                    unexpected_packet(gobj, type);
+                    break;
+                }
                 if(priv->phase == 1 && priv->forwarded == BURST_QOS0) {
                     end_case(gobj);
                 }
