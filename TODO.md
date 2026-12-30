@@ -79,11 +79,6 @@ application's gate (one application).
 
 ## 2. Missing tests
 
-- **`test_c_ycli_request_answers` failed once in some 30 runs of the suite**
-  (2026-12-24, `yunetas test` with 8 jobs): *"the wait for the command 'help
-  cmd=read-file' ended in time"*. That command got no answer in 10 seconds,
-  and every other check passed. Another run, of 2026-12-22, passed but took the
-  same 15 seconds more. Alone it passes. The cause is not known.
 - **No test cuts the power.** What a power cut leaves is made by hand in the
   files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
   from the kernel's word.
@@ -163,10 +158,6 @@ application's gate (one application).
     - The release workflow with the hardening flags of `project.cmake`
       (Debian 13, Rocky 9), and the ssh tunnel of `yunetas` 1.1.2
       (`ssh -N -L 127.0.0.1:... -- <target>`) against a real OpenSSH.
-- **`c_tcp/test10` failed once in 27 runs** with the `c_tcp.c` that reacts to
-  a read that does not start, under the load of four other jobs. Its output
-  was not kept, and 26 more runs (20 under load) passed, as 26 of the
-  original. Not tied to the change, not ruled out.
 - **The legitimate duplicate ack of a queue message** (a rowid the gate no
   longer holds, with its right time) is pinned by `test_tr_queue1` only:
   `test_c_qiogate_alert` cannot know the time of a message.
@@ -187,7 +178,8 @@ application's gate (one application).
 
 - **A yuno does not start when the memory of the machine is fragmented.** `io_uring_setup()` answers `ENOMEM`, and after five tries in 3 s
   the yuno aborts (*"io_uring_queue_init_params() FAILED"*). Seen in two agents of the suite (2026-12-05, 2026-12-30), with 20 GB
-  available and `memlock` unlimited. The cause is in the kernel (read in 7.0, `io_uring/memmap.c` and `mm/page_alloc.c`): the rings of
+  available and `memlock` unlimited. Seen also in 1 of 150 runs of `c_tcp/test10` while four jobs wrote files of 1.5 GB (2026-12-30), and it
+  is probably why that test failed once before. The cause is in the kernel (read in 7.0, `io_uring/memmap.c` and `mm/page_alloc.c`): the rings of
   2400 entries need two blocks of 256 KB in contiguous memory. When there is none, the kernel asks for the pages one by one with
   `alloc_pages_bulk()`. That function gives one page only when the memory is accounted to a cgroup, which is always so with systemd. A
   daemon starts again with its watcher, so it is seen as a yuno that aborts some times. Proposal: after the five tries, try with half the

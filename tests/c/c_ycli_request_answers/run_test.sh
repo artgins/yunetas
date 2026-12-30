@@ -34,7 +34,14 @@ unshare -rmn true 2>/dev/null || skip "unprivileged namespaces not allowed here"
 #
 #   Sandbox
 #
-WORK=$(mktemp -d)
+#   In memory when it can: ycli writes its history at each line, and a disk
+#   that other tests keep busy stopped it for seconds
+#
+TMP=/dev/shm
+if [ ! -w "$TMP" ]; then
+    TMP=${TMPDIR:-/tmp}
+fi
+WORK=$(mktemp -d -p "$TMP")
 trap 'rm -rf "$WORK"' EXIT
 cp "$HERE/fake_agent.py" "$WORK/"
 printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"

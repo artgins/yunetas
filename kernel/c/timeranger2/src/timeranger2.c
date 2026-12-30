@@ -6958,7 +6958,8 @@ PRIVATE const char *why_topic_not_shown(json_t *topic)
  *  record that is refused, or older than the flag, can have it in clear.
  *
  *  With no topic (a node that lost its metadata does not say it) the record
- *  can be of any: it is shown when no open topic hides its records.
+ *  can be of any: it is shown when no open topic hides its records. A node
+ *  is in memory only while its topic is open.
  ***************************************************************************/
 PRIVATE const char *why_not_shown(
     json_t *tranger,        // NOT owned

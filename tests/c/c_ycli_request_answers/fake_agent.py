@@ -274,7 +274,7 @@ def written(name):
         return f.read()
 
 
-async def wait_for(what, cond, timeout=10):
+async def wait_for(what, cond, timeout=30):
     for _ in range(int(timeout * 20)):
         if cond():
             return True
@@ -332,8 +332,14 @@ async def main():
             await wait_for("the command '%s'" % line, lambda: len(seen["commands"]) > n)
         await asyncio.sleep(0.5)    # its answers handled
 
+    def takes_keys():
+        return not termios.tcgetattr(master)[3] & termios.ICANON
+
     try:
-        await asyncio.sleep(1)
+        #   What is typed before ycli takes the terminal is lost: it sets the
+        #   raw mode with TCSAFLUSH
+        await wait_for("ycli to take the terminal", takes_keys)
+        await asyncio.sleep(0.5)
         await type_line("!connect url=ws://%s:%d" % (HOST, PORT), sent=False)
         await wait_for("the connection", lambda: seen["connections"] == 1)
         await asyncio.sleep(1)
@@ -371,7 +377,7 @@ async def main():
 
         scenario["name"] = "after-close"
         await type_line("read-file filename=/x/hold")
-        await wait_for("the connection again", lambda: seen["connections"] == 2, 15)
+        await wait_for("the connection again", lambda: seen["connections"] == 2)
         await asyncio.sleep(1)
         await type_line("help")
         check("closed: a request whose connection ended leaves nothing pending: %r" %

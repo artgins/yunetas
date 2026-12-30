@@ -743,7 +743,7 @@ async def interactive_warmup():
 
     loop.add_reader(master, on_read)
 
-    async def wait_for(what, cond, timeout=10):
+    async def wait_for(what, cond, timeout=30):
         for _ in range(int(timeout * 20)):
             if cond():
                 return True
