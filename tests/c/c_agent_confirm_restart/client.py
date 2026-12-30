@@ -24,7 +24,12 @@
 #      before is said. The node does not go back.
 #   6. A restart waits (to the release 4), and the agent is stopped.
 #   Then the agent is started again (--after-restart):
-#   7. The wait goes on, with time to confirm. Nobody does: it goes back.
+#   7. The wait goes on, with time to confirm. Nobody does: it goes back. And
+#      a restart to the release 4 waits again when the agent is stopped.
+#   Then the agent is started and stopped twice (--starts-again 1, 2), as one
+#   that falls again and again: each start gives some time, and says it.
+#   Then the agent is started again (--third-start):
+#   7b. No more time: the node goes back at once, and not in 10 s.
 #   8. In a wait the yuno says that its stores need an SDK that s1 has not:
 #      at its time the node does not go back, and it is said. The same pid.
 #   9. That snap is refused at once then.
@@ -266,6 +271,41 @@ async def after_restart():
         said.get("state") == "waiting" and 6 < left <= 10)
     pid = await running(ws, "7. the yuno that lived", 4, 0)
     pid = await goes_back(ws, "7. not confirmed", pid, 12)
+    await restart_to_confirm(ws, "7. to the release 4 again", 10)
+    await running(ws, "7. to the release 4 again", 4, pid)
+    await ws.close()
+
+
+async def starts_again(times):
+    await find_yuno("start %d" % times)
+    ws, ack = await sandbox.session()
+    said, row = await confirm_state(ws)
+    left = said.get("confirm_by", 0) - time.time()
+    check("7b. start %d: it waits yet, with more time: %.1f s, %s" % (times, left, said),
+        said.get("state") == "waiting" and said.get("extended") == times and 6 < left <= 10)
+    await asyncio.sleep(2)      # the next start has less than the 10 s left
+    await ws.close()
+
+
+async def find_yuno(what):
+    global YID
+    ws, ack = await sandbox.session()
+    check("%s: a session" % what, ack.get("result") == 0)
+    r = await ask(ws, "list-yunos", {"yuno_role": "status_teller"})
+    YID = r["data"][0]["id"]
+    await ws.close()
+
+
+async def third_start():
+    #   7b. no more time
+    await find_yuno("7b. the third start")
+    ws, ack = await sandbox.session()
+    said = await state_when(ws, "7b. it goes back at once", "went back", 8)
+    check("7b. before the time of one more wait, and why: %s" % said, said.get("extended") == 2
+        and said.get("why") == "not confirmed in time" and said["ended_at"] - said["confirm_by"] < 10)
+    pid = await running(ws, "7b.", 1, 0)
+    check("7b. s1 is active", (await snaps(ws)).get("s1") is True)
+    await alert(ws, "7b.", "the node went back to the snap 's1'")
 
     #   8. it cannot go back
     await restart_to_confirm(ws, "8.", 6)
@@ -305,6 +345,10 @@ async def after_another_restart():
 
 if sys.argv[1:2] == ["--after-another-restart"]:
     asyncio.run(after_another_restart())
+elif sys.argv[1:2] == ["--starts-again"]:
+    asyncio.run(starts_again(int(sys.argv[2])))
+elif sys.argv[1:2] == ["--third-start"]:
+    asyncio.run(third_start())
 else:
     asyncio.run(after_restart() if sandbox.AFTER_RESTART else main())
 if sandbox.failures:

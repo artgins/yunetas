@@ -4,11 +4,14 @@
 #   yuno with a restart to confirm (back_to of deactivate-snap). See client.py.
 #
 #   The agent is stopped in order while a restart waits, and started again: the
-#   client runs with --after-restart. And once more, with the alert of a node
-#   that cannot go back (--after-another-restart). The three ends are with 0 and with no "system
-#   memory not free". The log has two WARNINGs of a node that went back
-#   (cases 3 and 7), one ERROR of one that cannot (case 8), and no other ERROR
-#   but the ones of a sandbox with no certificate for its 1993.
+#   client runs with --after-restart. Then it is stopped and started three
+#   times while another one waits (--starts-again 1 and 2, --third-start). And
+#   once more, with the alert of a node that cannot go back
+#   (--after-another-restart). Every end is with 0 and with no "system memory
+#   not free". The log has three WARNINGs of a node that went back (cases 3, 7
+#   and 7b), one of an agent that started again and again, one ERROR of one
+#   that cannot (case 8), and no other ERROR but the ones of a sandbox with no
+#   certificate for its 1993.
 #
 #   Usage: run_test.sh <yuneta_agent binary> <status_teller binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -77,7 +80,10 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     }
     run_agent '$WORK/agent.log' first '$WORK/status_teller'
     run_agent '$WORK/agent2.log' second --after-restart
-    run_agent '$WORK/agent3.log' third --after-another-restart
+    run_agent '$WORK/agent3.log' third '--starts-again 1'
+    run_agent '$WORK/agent4.log' fourth '--starts-again 2'
+    run_agent '$WORK/agent5.log' fifth --third-start
+    run_agent '$WORK/agent6.log' sixth --after-another-restart
 "
 
 #
@@ -90,14 +96,18 @@ fail() {
     echo "TEST FAILED: $1"
     failed=1
 }
-for run in first second third; do
+for run in first second third fourth fifth sixth; do
     grep -q "^$run client exit code 0$" "$WORK/client.rc" || fail "a check of the $run client"
     grep -q "^$run agent exit code 0$" "$WORK/client.rc" || fail "the $run agent did not end in order"
 done
-cat "$WORK/agent2.log" "$WORK/agent3.log" >> "$WORK/agent.log"
+for n in 2 3 4 5 6; do
+    cat "$WORK/agent$n.log" >> "$WORK/agent.log"
+done
 grep -aq "system memory not free" "$WORK/agent.log" && fail "memory not free at the end of the agent"
 n=$(grep -ac '"msg": "Restart of the node not confirmed in time: back to the snap"' "$WORK/agent.log")
-[ "$n" = "2" ] || fail "$n WARNINGs of a node that went back, expected 2"
+[ "$n" = "3" ] || fail "$n WARNINGs of a node that went back, expected 3"
+n=$(grep -ac "the agent started again and again with nobody to confirm it" "$WORK/agent.log")
+[ "$n" = "1" ] || fail "$n WARNINGs of an agent that started again and again, expected 1"
 CANNOT="Restart of the node not confirmed in time, and it cannot go back to the snap"
 n=$(grep -ac "\"msg\": \"$CANNOT\"" "$WORK/agent.log")
 [ "$n" = "1" ] || fail "$n ERRORs of a node that cannot go back, expected 1"

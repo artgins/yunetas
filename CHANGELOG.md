@@ -422,6 +422,10 @@
   `before` that is a real or a boolean was read as "no `before`", so `compress-key-files` compressed every old file: now it is refused. A peer that asks a
   replica to open a treedb with no store gets a refusal and a WARNING, not an ERROR and a CRITICAL. And *"Cannot delete node: has down links"* and
   *"has up links"* are WARNINGs with no stack.
+- **The agent: a restart to confirm goes back at the third start of the agent.** `deactivate-snap back_to=... confirm_within=...` goes back to the
+  snap when nobody confirms it. Each start of the agent gave at least 60 seconds more. So an agent or a machine that fell again and again kept
+  the bad release. Now two starts can give more time, and the next one goes back at once, with a WARNING. `restart_confirm` counts them in
+  `extended`. See [A restart that goes back by itself](https://doc.yuneta.io/yuneta-agent#yuneta-agent-confirm-restart).
 
 ### JavaScript
 

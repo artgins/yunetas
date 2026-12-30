@@ -3012,6 +3012,7 @@ So the one who confirms decides what to look at.
     "asked_by": "deployer@example.com",
     "asked_at": 1798571611,
     "confirm_by": 1798571911,
+    "extended": 0,
     "ended_at": 0,
     "why": ""
 }
@@ -3041,8 +3042,11 @@ So the one who confirms decides what to look at.
 - **When the node goes back by itself, it is said.** The log has a WARNING, or an ERROR when the node cannot go back. The
   [alert](#yuneta-agent-alerts) `restart_not_confirmed` starts, and it is over at the next restart of the node
   that somebody asks for. A restart of the agent does not end it (7.45.0+).
-- **Each start of the agent gives the time again.** If the agent restarts again and again, for example because the machine
-  does, the node does not go back by itself. Send `activate-snap` with the name of the snap.
+- **Two starts of the agent can give more time, and the third one goes back.** Only a start with less than those 60 seconds
+  left gives more time, and `extended` counts them. At the third one the node goes back at once. The yunos are not
+  connected to the agent yet at that time, so all of them restart. In this way, an agent or a machine that falls again
+  and again does not keep a bad release. Up to 7.44.5 each start gave the time again, and the node did not go back by
+  itself.
 - **After the way back the snap is active.** To leave it, see [Recipe E](#dy-recipe-rollback).
 
 `confirm-restart` answers `-1` when no restart waits, and its data has the last one. If the answer to a

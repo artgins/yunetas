@@ -85,6 +85,7 @@
 #define STATS_HISTORY_SLACK         1000            // ms that a reading can come before its period: the C_TIMERs tick each second
 #define RESTART_CONFIRM_MAX         86400           // s: confirm_within of deactivate-snap
 #define RESTART_CONFIRM_LEAST       60              // s: left for the confirmation when the agent starts again
+#define RESTART_CONFIRM_EXTENSIONS  2               // times that a start of the agent gives that time: the next start goes back
 #define WHY_NOT_CONFIRMED           "not confirmed in time"
 
 /*
@@ -238,7 +239,7 @@ PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said);
 PRIVATE json_t *refuse_snap_of_older_sdk(hgobj gobj, const char *cmd, json_t *kw);
 PRIVATE json_t *snap_too_old_for_stores(hgobj gobj, const char *name, json_t **pjn_old);
 PRIVATE BOOL restart_waits_confirm(hgobj gobj);
-PRIVATE void rearm_restart_confirm(hgobj gobj);
+PRIVATE void rearm_restart_confirm(hgobj gobj, BOOL agent_starts);
 PRIVATE void restart_not_confirmed(hgobj gobj);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
 PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
@@ -1631,7 +1632,7 @@ SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
-SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
+SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_run_yuno", SDF_RD,             "30000",        "Milliseconds that the start of a yuno has to end: the binary goes to the background and exits, in milliseconds. Over it it is killed, with an ERROR, and the yuno is not launched (check-yunos says it). The agent waits for it and does nothing else meanwhile. 0: no limit"),
@@ -2409,7 +2410,7 @@ PRIVATE int mt_play(hgobj gobj)
 
     set_timeout(priv->timer, 3000); // for util_yunos_running
 
-    rearm_restart_confirm(gobj);
+    rearm_restart_confirm(gobj, TRUE);
     start_stats_history(gobj);
 
     return 0;
@@ -11323,13 +11324,14 @@ PRIVATE json_t *restart_confirm_of_command(
     }
 
     json_int_t now = (json_int_t)time(NULL);
-    *pjn_confirm = json_pack("{s:s, s:o, s:I, s:s, s:I, s:I, s:I, s:s}",
+    *pjn_confirm = json_pack("{s:s, s:o, s:I, s:s, s:I, s:I, s:i, s:I, s:s}",
         "state", "waiting",
         "back_to", jn_back_to,  // owned
         "confirm_within", confirm_within,
         "asked_by", username,
         "asked_at", now,
         "confirm_by", now + confirm_within,
+        "extended", 0,
         "ended_at", (json_int_t)0,
         "why", ""
     );
@@ -11446,10 +11448,18 @@ PRIVATE json_t *restart_not_confirmed_detail(hgobj gobj)
  *  The agent starts, or a confirmation was not written: the wait goes on.
  *  While the agent was down nobody could confirm, so there is some time in
  *  any case; and never more than the time asked, whatever the clock did.
+ *  That time beyond the deadline is given RESTART_CONFIRM_EXTENSIONS times,
+ *  and the next start goes back at once: with an agent (or a machine) that
+ *  falls again and again the deadline would never come. No yuno is connected
+ *  so early, and restart_nodes() restarts them all: better than waiting for
+ *  them with an agent that may fall meanwhile.
  *  With no wait, the alert of a restart that nobody confirmed is said again:
  *  only a restart that somebody asks for ends it.
  ***************************************************************************/
-PRIVATE void rearm_restart_confirm(hgobj gobj)
+PRIVATE void rearm_restart_confirm(
+    hgobj gobj,
+    BOOL agent_starts   // FALSE: somebody confirmed it, and it was not written: that is no start more
+)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -11465,7 +11475,28 @@ PRIVATE void rearm_restart_confirm(hgobj gobj)
     json_int_t confirm_within = kw_get_int(gobj, jn_confirm, "confirm_within", 0, 0);
     json_int_t now = (json_int_t)time(NULL);
     json_int_t left = kw_get_int(gobj, jn_confirm, "confirm_by", 0, 0) - now;
-    left = MIN(MAX(left, RESTART_CONFIRM_LEAST), MAX(confirm_within, 1));
+    json_int_t least = MIN(RESTART_CONFIRM_LEAST, MAX(confirm_within, 1));
+    json_int_t extended = kw_get_int(gobj, jn_confirm, "extended", 0, 0);
+    if(left < least) {
+        if(agent_starts && extended >= RESTART_CONFIRM_EXTENSIONS) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "Restart of the node: the agent started again and again with nobody to confirm it, no more time",
+                "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
+                "extended",     "%d", (int)extended,
+                NULL
+            );
+            JSON_DECREF(jn_confirm)
+            set_timeout(priv->restart_confirm_timer, 1);    // the deadline is now
+            return;
+        }
+        if(agent_starts) {
+            extended++;
+        }
+        left = least;
+    }
+    left = MIN(left, MAX(confirm_within, 1));
     set_timeout(priv->restart_confirm_timer, left * 1000);
 
     gobj_log_info(gobj, 0,
@@ -11474,9 +11505,11 @@ PRIVATE void rearm_restart_confirm(hgobj gobj)
         "msg",          "%s", "Restart of the node: it goes on waiting for its confirmation",
         "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
         "left",         "%d", (int)left,
+        "extended",     "%d", (int)extended,
         NULL
     );
     json_object_set_new(jn_confirm, "confirm_by", json_integer(now + left));
+    json_object_set_new(jn_confirm, "extended", json_integer(extended));
     write_restart_confirm(gobj, jn_confirm);    // Error already logged
 }
 
@@ -11688,7 +11721,7 @@ PRIVATE json_t *cmd_confirm_restart(hgobj gobj, const char *cmd, json_t *kw, hgo
          *  and go back. It goes on waiting, and the one who asks knows it.
          */
         gobj_write_new_json_attr(gobj, "restart_confirm", jn_before);
-        rearm_restart_confirm(gobj);
+        rearm_restart_confirm(gobj, FALSE);
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: cannot save the confirmation (see the log): the restart waits for it yet",
                 gobj_yuno_role_plus_name()),
