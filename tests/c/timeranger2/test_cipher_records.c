@@ -35,6 +35,10 @@
  *         sf_cipher_record, which encrypts in that store. When what it
  *         knows cannot be written, the marker stays and the store goes
  *         on encrypting.
+ *         8c. The same file in the cases of every day: left beside the
+ *         marker by a crash, not written in a store that never encrypted
+ *         (its keys are taken), not a json (they are refused), and read
+ *         by a replica, which writes nothing.
  *      9. a bad keyring, and a key file that others can read, are
  *         refused. So is a version that is not written as its decimal
  *         digits ("01", " 2", "+3" would be other names of the versions
@@ -103,6 +107,7 @@
 #define MSG_NO_MARKER "Cannot write the marker of a store that encrypts: its keys are not taken, its appends are refused"
 #define MSG_NO_MARKER_KEPT "Cannot write the marker of a store that encrypts: its new keys are not taken, it goes on with those it had"
 #define MSG_NOT_KNOWN "Cannot write the fingerprints of the keys of the store: its marker stays, and it goes on encrypting"
+#define MSG_NOT_NOTED "Cannot write the fingerprints of the keys of the store: other keys of the same version would not be refused"
 #define MSG_LACKING "The keys of this store lack versions it was written with: the records of those versions are not read"
 #define MSG_INSIDE "The keys of a store cannot be inside the directory of the store, its copies would carry them: refused"
 #define MSG_MIN_SDK "An SDK older than this cannot open the store from now on"
@@ -942,6 +947,124 @@ PRIVATE int test_way_back_keys_known(void)
 }
 
 /***************************************************************************
+ *  8c. What the store knows of its keys, in the cases of every day
+ ***************************************************************************/
+PRIVATE int write_text(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0660);
+    int ret = (fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text))? 0: -1;
+    if(fd >= 0) {
+        close(fd);
+    }
+    return expect_int("8c. a file is written", ret, 0);
+}
+
+PRIVATE int test_known_keys_file(void)
+{
+    int result = 0;
+    char marker[PATH_MAX];
+    char known[PATH_MAX];
+    char inside[PATH_MAX];
+    char in_the_way[PATH_MAX];
+    char command[2*PATH_MAX + 128];
+    build_path(marker, sizeof(marker), path_database, "__timeranger2__.encrypted", NULL);
+    build_path(known, sizeof(known), path_database, "__timeranger2__.known_keys", NULL);
+    build_path(in_the_way, sizeof(in_the_way), path_database, "__timeranger2__.known_keys.tmp", NULL);
+    build_path(inside, sizeof(inside), in_the_way, "x", NULL);
+
+    /*
+     *  A crash after the file was written and before the marker went away
+     */
+    set_expected_results("8c. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(keys(KEY_1, NULL, 0, 1), 1);
+    if(!tranger) {
+        return -1;
+    }
+    tranger2_shutdown(tranger);
+    discard_expected_results();
+    set_expected_results("8c. a crash left the two files",
+        json_pack("[{s:s, s:s}, {s:s}]",
+            "msg", MSG_OTHER_KEYS, "known_by", "__timeranger2__.encrypted",
+            "msg", MSG_NOT_APPENDED
+        ), NULL, NULL, 1);
+    snprintf(command, sizeof(command), "cp '%s' '%s'", marker, known);
+    result += expect_int("8c. the two files", system(command), 0);
+    tranger = reopen(NULL);
+    result += expect_int("8c. other keys", tranger2_set_keys(tranger, keys(KEY_1_BAD, NULL, 0, 0)), -1);
+    result += expect_int("8c. with no keys it writes nothing", append(tranger, 2), -1);
+    result += expect_int("8c. the good keys", tranger2_set_keys(tranger, keys(KEY_1, NULL, 0, 0)), 0);
+    result += expect_int("8c. the marker went away", access(marker, F_OK), -1);
+    result += expect_int("8c. the other one is there", access(known, F_OK), 0);
+    result += expect_int("8c. append plain", append(tranger, 2), 0);
+    result += expect_int("8c. a plain record", count_mark(), 1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  A replica compares its keys with the file, and writes nothing
+     */
+    set_expected_results("8c. a replica",
+        json_pack("[{s:s, s:s}]",
+            "msg", MSG_OTHER_KEYS, "known_by", "__timeranger2__.known_keys"
+        ), NULL, NULL, 1);
+    snprintf(command, sizeof(command), "ls -laR --time-style=full-iso '%s' | cksum > '%s/../8c.before'",
+        path_database, path_database);
+    result += expect_int("8c. the files of before", system(command), 0);
+    json_t *replica = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root, "database", DATABASE, "master", 0,
+        "on_critical_error", LOG_OPT_TRACE_STACK), 0);
+    result += expect_int("8c. a replica with other keys",
+        tranger2_set_keys(replica, keys(KEY_1_BAD, NULL, 0, 0)), -1);
+    result += expect_int("8c. a replica with a new version",
+        tranger2_set_keys(replica, keys(KEY_1, KEY_2, 0, 0)), 0);
+    tranger2_open_topic(replica, TOPIC_NAME, FALSE);
+    result += check_list(replica, "8c. the list of the replica", "A@1 A@2");
+    tranger2_shutdown(replica);
+    snprintf(command, sizeof(command), "ls -laR --time-style=full-iso '%s' | cksum | cmp -s - '%s/../8c.before'",
+        path_database, path_database);
+    result += expect_int("8c. it wrote nothing", system(command), 0);
+    snprintf(command, sizeof(command), "%s/../8c.before", path_database);
+    unlink(command);
+    result += test_json(NULL);
+
+    /*
+     *  It cannot be read: the keys cannot be checked
+     */
+    set_expected_results("8c. it is not a json",
+        json_pack("[{s:s, s:s}]", "msg", MSG_BAD_MARKER, "path", known), NULL, NULL, 1);
+    result += write_text(known, "{\"fingerprints\"");
+    tranger = startup(NULL);
+    result += expect_int("8c. the keys are refused", tranger2_set_keys(tranger, keys(KEY_1, NULL, 0, 0)), -1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  It cannot be written in a store that never encrypted: its keys are
+     *  taken, they are needed to read
+     */
+    set_expected_results("8c. a store that never encrypted: setup", NULL, NULL, NULL, 0);
+    tranger = build_store(NULL, 1);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+    set_expected_results("8c. a store that never encrypted",
+        json_pack("[{s:s}, {s:s}]", "msg", MSG_NOT_NOTED, "msg", MSG_MIN_SDK), NULL, NULL, 1);
+    mkrdir(inside, 0770);
+    result += expect_int("8c. its keys are taken", tranger2_set_keys(tranger, keys(KEY_1, NULL, 0, 0)), 0);
+    result += expect_int("8c. no marker", access(marker, F_OK), -1);
+    result += expect_int("8c. append", append(tranger, 2), 0);
+    result += expect_int("8c. plain", count_mark(), 2);
+    rmrdir(in_the_way);
+    result += expect_int("8c. the same keys again", tranger2_set_keys(tranger, keys(KEY_1, NULL, 0, 0)), 0);
+    result += expect_int("8c. now it is noted", access(known, F_OK), 0);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  9. Keys that are refused
  ***************************************************************************/
 PRIVATE int test_refused_keys(void)
@@ -1671,6 +1794,7 @@ PRIVATE int do_test(void)
     result += test_deleted_instance();
     result += test_way_back();
     result += test_way_back_keys_known();
+    result += test_known_keys_file();
     result += test_refused_keys();
     result += test_flagged_plain_records();
     result += test_keys_files();

@@ -49,7 +49,9 @@
  *         are read, and the new ones are plain. At a restart too.
  *         10b. A topic created with sf_cipher_record encrypts in a store
  *         whose keys say "encrypt" false: the store knows the keys of
- *         its groups all the same, and does not make them again.
+ *         its groups all the same, and does not make them again. When
+ *         what it knows of a new group cannot be written, the first
+ *         record of the group is refused.
  *     11. the names of the groups: tranger2_group_name_ok(), and a key
  *         that is a MAC or an email as the group of itself ("{key}").
  *     12. a refused append of a locked group makes no file and no key: a
@@ -1177,6 +1179,27 @@ PRIVATE int test_groups_known_in_plain_store(void)
     result += tranger2_forget_group(tranger, "dev1");
     result += expect_int("10b. append with the file lost", append(tranger, "dev1", 2), -1);
     result += expect_int("10b. and no new keys", access(path, F_OK), -1);
+    result += test_json(NULL);
+
+    char known[PATH_MAX];
+    build_path(known, sizeof(known), path_database, ".timeranger2.groups", NULL);
+    result += chmod(known, 0500);
+    if(access(known, W_OK) == 0) {
+        printf("10b. SKIPPED: this user writes a directory of mode 0500\n");
+        tranger2_shutdown(tranger);
+        return result;
+    }
+    set_expected_results("10b. what it knows of a new group cannot be written",
+        json_pack("[{s:s, s:s}, {s:s}, {s:s, s:s}]",
+            "msg", "Keys of a group created at its first record", "group", "dev2",
+            "msg", MSG_GROUP_NOT_NOTED,
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_KEY
+        ), NULL, NULL, 1
+    );
+    result += expect_int("10b. the first record of a group", append(tranger, "dev2", 1), -1);
+    result += expect_int("10b. nothing written", content_size("dev2"), 0);
+    result += chmod(known, 0700);
+    result += expect_int("10b. the next append", append(tranger, "dev2", 1), 0);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
