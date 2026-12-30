@@ -47,8 +47,9 @@ yuno at the open: `test_exit_on_error`, in `tests/c/c_tcp_s_addr_in_use`):
   opened: the gate refuses messages, trying again"*, and `queue_ready` false.
 - 2 messages are refused (`-1`) and counted in `dropped_msgs`, with no log.
 - The file is removed, and the next try of the gate (1 s later) opens the
-  queue (one INFO, *"Queue opened: the gate accepts messages"*, after the
-  stop of the store that never started, two ERROR pairs of timeranger2).
+  queue (one INFO, *"Queue opened: the gate accepts messages"*). The store that
+  never started is stopped first, with no error (two ERROR pairs of
+  timeranger2 up to 7.44.5).
   `queue_ready` is true, and the next message goes in.
 
 Up to 7.30.17 the first message aborted the yuno (CRITICAL *"trq_msgs

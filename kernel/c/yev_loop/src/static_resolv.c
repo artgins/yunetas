@@ -180,10 +180,23 @@ static int append_addrs(
 #define YUNETA_MAX_NS      3
 #define YUNETA_NS_ADDRLEN  46   /* INET6_ADDRSTRLEN */
 
-/* Per-query wait. Paid twice (A + AAAA) for every nameserver that does not
- * answer, and paid inside the event loop, so it is the whole cost of a dead
- * entry in /etc/resolv.conf. */
+/* The next three can be set before this file is included: the tests do it */
+
+/* Per-query wait, paid inside the event loop: the cost of asking a nameserver
+ * that does not answer. It is paid once for each YUNETA_DNS_SILENT_PERIOD, not
+ * in each lookup (see dns_silent). */
+#ifndef YUNETA_DNS_QUERY_TIMEOUT
 #define YUNETA_DNS_QUERY_TIMEOUT   3000    /* milliseconds */
+#endif
+
+/* How long a nameserver that did not answer is asked after the others */
+#ifndef YUNETA_DNS_SILENT_PERIOD
+#define YUNETA_DNS_SILENT_PERIOD   300     /* seconds */
+#endif
+
+#ifndef YUNETA_RESOLV_CONF
+#define YUNETA_RESOLV_CONF  "/etc/resolv.conf"
+#endif
 
 /* DNS server port. Overridable at compile time so tests can drive dns_query()
  * against an unprivileged localhost nameserver; production is always 53. */
@@ -195,7 +208,7 @@ static void parse_resolv_conf(
     char nameservers[][YUNETA_NS_ADDRLEN], int *count, int maxns)
 {
     *count = 0;
-    FILE *f = fopen("/etc/resolv.conf", "r");
+    FILE *f = fopen(YUNETA_RESOLV_CONF, "r");
     if(!f) return;
 
     char line[256];
@@ -523,57 +536,84 @@ static uint64_t monotonic_msec(void)
 }
 
 /*
- *  A nameserver that never answers is the expensive failure here, and it is
- *  silent by nature: resolution still succeeds via the next one in
- *  /etc/resolv.conf, just seconds later, every single time. Nothing in the
- *  yuno's own log can show that — this file is below all of it — so say it
- *  where it can be said, once in a while per nameserver.
+ *  The nameservers that did not answer. Such a nameserver is the expensive
+ *  failure here: the resolution succeeds with the next one of
+ *  /etc/resolv.conf, but the loop waited for the first one before. So it is
+ *  asked AFTER the others for YUNETA_DNS_SILENT_PERIOD, and then in its place
+ *  again: the order of /etc/resolv.conf is what the administrator wants, and
+ *  the first one can know names that the others do not. It is never left out:
+ *  when the others give nothing, it is asked too.
  *
- *  Rate limited because this runs inside the event loop on every connect:
- *  a broken nameserver must leave a trail, not a flood.
+ *  Its mark is also what limits its warning to one for each period. Nothing in
+ *  the log of the yuno can say it (this file is below all of it).
  */
-#define YUNETA_DNS_WARN_SLOTS       YUNETA_MAX_NS
-#define YUNETA_DNS_WARN_PERIOD      300     /* seconds between repeats */
-
 typedef struct {
     char    ns[YUNETA_NS_ADDRLEN];
-    time_t  next_warn;      /* 0 = never warned */
-} dns_warn_slot_t;
+    time_t  until;          /* 0 = free slot */
+} dns_silent_slot_t;
 
-static dns_warn_slot_t dns_warn_slots[YUNETA_DNS_WARN_SLOTS];
+static dns_silent_slot_t dns_silent[YUNETA_MAX_NS];
 
-/*
- *  TRUE when this nameserver is due a warning (and arms the next one).
- */
-static int dns_warn_due(const char *ns)
+static dns_silent_slot_t *dns_silent_slot(const char *ns)
 {
-    dns_warn_slot_t *free_slot = NULL;
-    for(int i = 0; i < YUNETA_DNS_WARN_SLOTS; i++) {
-        dns_warn_slot_t *w = &dns_warn_slots[i];
-        if(!w->next_warn) {
-            if(!free_slot) {
-                free_slot = w;
-            }
-            continue;
+    for(int i = 0; i < YUNETA_MAX_NS; i++) {
+        dns_silent_slot_t *s = &dns_silent[i];
+        if(s->until && cache_expired(s->until)) {
+            s->until = 0;
         }
-        if(strcmp(w->ns, ns) == 0) {
-            if(!cache_expired(w->next_warn)) {
-                return 0;
-            }
-            w->next_warn = cache_deadline(YUNETA_DNS_WARN_PERIOD);
-            return 1;
+        if(s->until && strcmp(s->ns, ns) == 0) {
+            return s;
         }
     }
-    if(!free_slot) {
-        free_slot = &dns_warn_slots[0];
+    return NULL;
+}
+
+/*
+ *  Mark a nameserver that did not answer. Return 1 if the mark is new.
+ */
+static int dns_mark_silent(const char *ns)
+{
+    if(dns_silent_slot(ns)) {
+        return 0;
+    }
+    dns_silent_slot_t *s = &dns_silent[0];
+    for(int i = 0; i < YUNETA_MAX_NS; i++) {
+        if(!dns_silent[i].until) {
+            s = &dns_silent[i];
+            break;
+        }
     }
     /* Precision-cap the copy: ns is a const char* GCC cannot prove is
      * NUL-terminated within its 46-byte array, so %s alone worst-cases a
      * read past the field. The source is always an address string < 46. */
-    snprintf(free_slot->ns, sizeof(free_slot->ns), "%.*s",
-        (int)(sizeof(free_slot->ns) - 1), ns);
-    free_slot->next_warn = cache_deadline(YUNETA_DNS_WARN_PERIOD);
+    snprintf(s->ns, sizeof(s->ns), "%.*s", (int)(sizeof(s->ns) - 1), ns);
+    s->until = cache_deadline(YUNETA_DNS_SILENT_PERIOD);
     return 1;
+}
+
+static void dns_unmark_silent(const char *ns)
+{
+    dns_silent_slot_t *s = dns_silent_slot(ns);
+    if(s) {
+        s->until = 0;
+    }
+}
+
+/*
+ *  The indexes of the nameservers in the order to ask them: the marked ones
+ *  after the others
+ */
+static void dns_order_to_ask(
+    char nameservers[][YUNETA_NS_ADDRLEN], int count, int *order)
+{
+    int n = 0;
+    for(int silent = 0; silent < 2; silent++) {
+        for(int i = 0; i < count; i++) {
+            if((dns_silent_slot(nameservers[i]) != NULL) == silent) {
+                order[n++] = i;
+            }
+        }
+    }
 }
 
 typedef struct {
@@ -922,7 +962,9 @@ int yuneta_getaddrinfo(
     {
         char nameservers[YUNETA_MAX_NS][YUNETA_NS_ADDRLEN];
         int ns_count = 0;
+        int order[YUNETA_MAX_NS] = {0};
         parse_resolv_conf(nameservers, &ns_count, YUNETA_MAX_NS);
+        dns_order_to_ask(nameservers, ns_count, order);
 
         if(ns_count == 0) {
             resolv_warn(LOG_ERR,
@@ -939,6 +981,10 @@ int yuneta_getaddrinfo(
         for(int nsi = 0; nsi < ns_count && !naddrs4 && !naddrs6; nsi++) {
             uint8_t qbuf[512];
             uint8_t rbuf[4096];
+            const char *ns = nameservers[order[nsi]];
+            int last = (nsi + 1 == ns_count);
+            int answered = 0;
+            uint64_t t_ns = monotonic_msec();
 
             /* A record query */
             if(ai_family == AF_INET || ai_family == AF_UNSPEC) {
@@ -946,10 +992,11 @@ int yuneta_getaddrinfo(
                 int qlen = dns_build_query(
                     qbuf, sizeof(qbuf), qid4, node, 1 /* A */);
                 if(qlen > 0) {
-                    int rlen = dns_query(nameservers[nsi],
+                    int rlen = dns_query(ns,
                                          qbuf, (size_t)qlen,
                                          rbuf, sizeof(rbuf), YUNETA_DNS_QUERY_TIMEOUT);
                     if(rlen > 0) {
+                        answered = 1;
                         int naddrs6_dummy = 0;
                         dns_parse_response(rbuf, (size_t)rlen, qid4,
                                            addrs4, &naddrs4,
@@ -958,16 +1005,18 @@ int yuneta_getaddrinfo(
                 }
             }
 
-            /* AAAA record query */
-            if(ai_family == AF_INET6 || ai_family == AF_UNSPEC) {
+            /* AAAA record query. Not to a nameserver that has just not
+             * answered, when there is another one to ask */
+            if(ai_family == AF_INET6 || (ai_family == AF_UNSPEC && (answered || last))) {
                 uint16_t qid6 = dns_random_id();
                 int qlen = dns_build_query(
                     qbuf, sizeof(qbuf), qid6, node, 28 /* AAAA */);
                 if(qlen > 0) {
-                    int rlen = dns_query(nameservers[nsi],
+                    int rlen = dns_query(ns,
                                          qbuf, (size_t)qlen,
                                          rbuf, sizeof(rbuf), YUNETA_DNS_QUERY_TIMEOUT);
                     if(rlen > 0) {
+                        answered = 1;
                         int naddrs4_dummy = 0;
                         dns_parse_response(rbuf, (size_t)rlen, qid6,
                                            NULL, &naddrs4_dummy,
@@ -976,18 +1025,15 @@ int yuneta_getaddrinfo(
                 }
             }
 
-            /*
-             *  This nameserver gave nothing. Harmless when it is the last
-             *  one and the name simply does not exist; expensive when it is
-             *  the first of several, because then every resolution in the
-             *  process pays its timeouts before reaching one that answers.
-             */
-            if(!naddrs4 && !naddrs6 && nsi + 1 < ns_count && dns_warn_due(nameservers[nsi])) {
+            if(answered) {
+                dns_unmark_silent(ns);
+            } else if(dns_mark_silent(ns) && !last) {
                 resolv_warn(LOG_WARNING,
-                    "nameserver %s did not answer for '%s' after %d ms, "
-                    "falling back to %s. Every lookup pays this: check the "
-                    "'nameserver' order in /etc/resolv.conf",
-                    nameservers[nsi], node, YUNETA_DNS_QUERY_TIMEOUT * 2, nameservers[nsi + 1]);
+                    "nameserver %s did not answer for '%s' in %llu ms, "
+                    "falling back to %s. It is asked after the others for %d s: "
+                    "check the 'nameserver' lines of /etc/resolv.conf",
+                    ns, node, (unsigned long long)(monotonic_msec() - t_ns),
+                    nameservers[order[nsi + 1]], YUNETA_DNS_SILENT_PERIOD);
             }
         }
 

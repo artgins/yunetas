@@ -158,8 +158,7 @@ PRIVATE const op_t script[] = {
 
     {OP_PUB, ".h/1",    "1",        1, 0x10, {0}},          // 9. topics that the store cannot name
     {OP_PUB, "l/" LONG_LEVEL, "1",  1, 0x10, {0}},          // 0x10: nobody is subscribed
-    {OP_SUB, ".h/#",    NULL,       0, 0, {0}},
-    {OP_SUB, "l/#",     NULL,       0, 0, {0}},
+    {OP_SUB, "t/#",     NULL,       0, 0, {"t/2=new q0 r1", "t/3=3 q0 r1", "t/9=9 q0 r1", "t/10=10 q0 r1"}},
 
     {OP_END, NULL,      NULL,       0, 0, {0}}
 };
@@ -468,7 +467,7 @@ PRIVATE void client_publish_retained(
     const char *payload,
     int qos
 ) {
-    uint8_t body[256];
+    uint8_t body[512];
     size_t n = 0;
     n += put_string(body + n, topic);
     if(qos > 0) {

@@ -738,14 +738,6 @@ out of this file with the release that has it.
   figures whether the default of 5000 stands and whether the count should be
   kept instead of searched.
 
-### Resolver
-
-- **Nameservers are tried strictly in order, 3 s × 2 each**
-  (`YUNETA_DNS_QUERY_TIMEOUT`, A then AAAA): a dead first entry always costs
-  6 s. Cheapest first: drop the per-query timeout, remember which nameserver
-  last answered and start there, or query them concurrently and take the
-  first reply.
-
 ### Auth
 
 - **ROPC → device / client-credentials** — deferred until a non-Keycloak IdP

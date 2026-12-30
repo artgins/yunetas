@@ -497,6 +497,11 @@
   `<treedb>-<topic>.treedb_schema.json` in the store. It was read as the
   schema of a closed treedb with no topics, and each gc was refused
   ([`treedb_gc_files()`](https://doc.yuneta.io/treedb#treedb_gc_files)).
+- **A dead nameserver costs 3 s every 5 minutes, not 6 s in each lookup**
+  (static resolver). A nameserver of `/etc/resolv.conf` that does not answer
+  is asked after the others for 5 minutes, and then in its place again. The
+  loop of the yuno waited for it in each lookup of a name out of the cache
+  ([`getaddrinfo() BLOCKED the event loop`](https://doc.yuneta.io/debugging)).
 
 ### JavaScript
 

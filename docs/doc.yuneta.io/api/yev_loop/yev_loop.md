@@ -406,6 +406,12 @@ and `/etc/hosts` directly, bypassing glibc's NSS layer. When
 sites are redirected to these via macros, since glibc's resolver is not
 available in a fully static build.
 
+A nameserver that does not answer in 3 seconds is asked after the others for the
+next 5 minutes, so it costs the wait once and not in each lookup. A lookup blocks the
+event loop (see [Debugging](https://doc.yuneta.io/debugging)). Up to 7.44.5, each
+lookup waited for a nameserver that was down, two times when it asked for IPv4 and
+IPv6 addresses.
+
 Like glibc, it sends no numeric host to DNS. An address of the family asked
 for is answered directly. An address of the other family is answered at
 once, as glibc answers it: an IPv4 address in `AF_INET6` with `AI_V4MAPPED`

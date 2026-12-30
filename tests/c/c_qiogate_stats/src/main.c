@@ -209,12 +209,11 @@ static int register_yuno_and_more(void)
      *  each C_QIOGATE (-5 and 0), and for the 0 written once started; then
      *  the gate that refuses messages (its INFO when it accepts them again
      *  is not a warning nor an error: not in the list); then the queue that
-     *  cannot be opened: the causes of timeranger2, the ONE error of the
-     *  gate, and at its try the stop of the store that never started (its
-     *  INFO when it opens is not in the list either)
+     *  cannot be opened: the causes of timeranger2 and the ONE error of the
+     *  gate (its INFO when it opens is not in the list either). At its try
+     *  the store that never started is stopped, with no error
      */
     json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, "
-        "{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, "
         "{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, "
         "{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "timeout_poll 0 or less never polls, the floor is used",
@@ -230,10 +229,6 @@ static int register_yuno_and_more(void)
         "msg", "path NOT FOUND, default value returned",
         "msg", "Cannot open TimeRanger topic. Not found and no master",
         "msg", "Queue cannot be opened: the gate refuses messages, trying again",
-        "msg", "kw must be list or dict",
-        "msg", "path NOT FOUND, default value returned",
-        "msg", "kw must be list or dict",
-        "msg", "path NOT FOUND, default value returned",
         "msg", "Queue refuses new messages",   // output-q3 stopped while it refuses, its queue blocked
         "msg", "Not a directory: the path exists and is not a directory",
         "msg", "Not a directory: the path exists and is not a directory",
@@ -243,11 +238,7 @@ static int register_yuno_and_more(void)
         "msg", "kw must be list or dict",
         "msg", "path NOT FOUND, default value returned",
         "msg", "Cannot open TimeRanger topic. Not found and no master",
-        "msg", "Queue cannot be opened: the gate refuses messages, trying again",
-        "msg", "kw must be list or dict",
-        "msg", "path NOT FOUND, default value returned",
-        "msg", "kw must be list or dict",
-        "msg", "path NOT FOUND, default value returned"
+        "msg", "Queue cannot be opened: the gate refuses messages, trying again"
     );
 
     set_expected_results( // Check that no logs happen

@@ -381,10 +381,18 @@ themselves:
   nameserver per 5 min), a resolution of more than 1 s, or a failed
   allocation.
 
-A dead first `nameserver` costs ~6 s (A + AAAA timeouts) on **every** lookup,
-so a yuno that opens many channels can spend minutes in start up. The resolver
-caches answers since 7.8.2, which limits the cost to the first lookup. But the
-correction belongs in the node's `/etc/resolv.conf`.
+A `nameserver` that does not answer costs 3 s, once every 5 minutes for each
+yuno. The resolver asks it after the others for those 5 minutes, and then in
+its place again. Up to 7.44.5 it cost ~6 s (the A and the AAAA query) on
+**every** lookup of a name out of the cache, so a yuno that opens many channels
+took minutes to start. The correction still belongs in the node's
+`/etc/resolv.conf`. Find the nameserver with this command:
+
+```bash
+journalctl --since today | grep static_resolv
+# YUNETAS static_resolv: nameserver 10.0.0.1 did not answer for 'auth.example.com'
+#   in 3001 ms, falling back to 1.1.1.1. It is asked after the others for 300 s: ...
+```
 
 ---
 

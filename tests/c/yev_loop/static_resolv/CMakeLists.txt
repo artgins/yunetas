@@ -67,4 +67,14 @@ if(CONFIG_FULLY_STATIC)
     # stall of the machine under the load of the tests running at once breaks it
     set_tests_properties("${current_directory_name}/test_static_resolv_numeric"
         PROPERTIES RUN_SERIAL TRUE)
+
+    add_executable(test_static_resolv_silent test_static_resolv_silent.c)
+
+    target_include_directories(test_static_resolv_silent PRIVATE
+        ${YUNETAS_BASE}/outputs/include
+        ${YUNETAS_BASE}/kernel/c/yev_loop/src
+    )
+    target_compile_definitions(test_static_resolv_silent PRIVATE YUNETA_DNS_PORT=15355)
+
+    add_test("${current_directory_name}/test_static_resolv_silent" test_static_resolv_silent)
 endif()
