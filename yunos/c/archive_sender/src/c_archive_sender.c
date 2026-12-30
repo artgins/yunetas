@@ -41,7 +41,9 @@
  *          tried for `retry_period` seconds. The batch itself waits twice as
  *          long after each failure, up to an hour, and the others go on: one
  *          that the backup always refuses does not go whole each minute. The
- *          waits end when the link opens, and with the command `rescan`.
+ *          waits end when the link opens, and with the command `rescan`. And
+ *          each wait ends ONCE with a batch that is shipped: the backup that
+ *          was down is back (rsync has no link that says it).
  *          A link that closes while shipping is not a failure of the batch:
  *          it is shipped again when the link opens.
  *
@@ -216,7 +218,14 @@ typedef struct _PRIVATE_DATA {
     json_int_t max_archive_bytes;
     json_int_t retry_period;
 
-    json_t *jn_pending;     // relpath -> {t, bytes, failures, retry (msectimer)}
+    BOOL only_copies;       // no archive_directory: this yuno sends no batches
+    BOOL ready;             // mt_start took the configuration: only then something is shipped
+
+    /*
+     *  relpath -> {t, bytes, failures, retry (msectimer), went_again: its
+     *  wait ended already with a batch that was shipped}
+     */
+    json_t *jn_pending;
     json_int_t bytes_pending;
 
     /*
@@ -328,6 +337,8 @@ PRIVATE int mt_start(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    priv->ready = FALSE;
+    priv->only_copies = FALSE;
     const char *archive_directory = gobj_read_str_attr(gobj, "archive_directory");
     if(empty_string(archive_directory) && (
             gobj_find_child(gobj_yuno(), json_pack("{s:s}", "__gclass_name__", C_COPY_SENDER)) ||
@@ -338,6 +349,7 @@ PRIVATE int mt_start(hgobj gobj)
             "msg",          "%s", "No archive_directory: this yuno sends no batches, only copies or replicas",
             NULL
         );
+        priv->only_copies = TRUE;
         return 0;
     }
     if(empty_string(archive_directory) || archive_directory[0] != '/') {
@@ -370,6 +382,18 @@ PRIVATE int mt_start(hgobj gobj)
                 NULL
             );
             return -1;
+        }
+        size_t idx; json_t *jn_option;
+        json_array_foreach(gobj_read_json_attr(gobj, "rsync_options"), idx, jn_option) {
+            if(!json_is_string(jn_option)) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PARAMETER,
+                    "msg",          "%s", "An option of rsync_options is not a string: rsync runs without it",
+                    "option",       "%j", jn_option,
+                    NULL
+                );
+            }
         }
     } else {
         gobj_log_error(gobj, 0,
@@ -418,6 +442,7 @@ PRIVATE int mt_start(hgobj gobj)
         gobj_subscribe_event(priv->gobj_output_side, 0, 0, gobj);
     }
 
+    priv->ready = TRUE;
     return 0;
 }
 
@@ -428,6 +453,7 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    priv->ready = FALSE;
     clear_timeout(priv->timer);
     kill_rsync(gobj);
     if(priv->gobj_fs && gobj_is_running(priv->gobj_fs)) {
@@ -447,8 +473,11 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(!priv->archive_directory[0]) {
-        return 0;   // only copies
+    if(priv->only_copies) {
+        return 0;
+    }
+    if(!priv->ready) {
+        return -1;  // Error already logged, in mt_start
     }
     if(!gobj_is_running(priv->gobj_fs)) {
         gobj_start(priv->gobj_fs);
@@ -541,10 +570,8 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 /***************************************************************************
  *  The pending batches, the oldest first
  ***************************************************************************/
-PRIVATE int cmp_pending(const void *a, const void *b)
+PRIVATE int cmp_batches(json_t *ja, const char *relpath_a, json_t *jb, const char *relpath_b)
 {
-    json_t *ja = *(json_t **)a;
-    json_t *jb = *(json_t **)b;
     json_int_t fa = json_integer_value(json_object_get(ja, "failures"));
     json_int_t fb = json_integer_value(json_object_get(jb, "failures"));
     if(fa != fb) {
@@ -555,9 +582,16 @@ PRIVATE int cmp_pending(const void *a, const void *b)
     if(ta != tb) {
         return (ta < tb)? -1 : 1;
     }
-    return strcmp(
-        json_string_value(json_object_get(ja, "batch")),
-        json_string_value(json_object_get(jb, "batch"))
+    return strcmp(relpath_a, relpath_b);
+}
+
+PRIVATE int cmp_pending(const void *a, const void *b)
+{
+    json_t *ja = *(json_t **)a;
+    json_t *jb = *(json_t **)b;
+    return cmp_batches(
+        ja, json_string_value(json_object_get(ja, "batch")),
+        jb, json_string_value(json_object_get(jb, "batch"))
     );
 }
 
@@ -611,6 +645,7 @@ PRIVATE json_t *cmd_list_pending(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     json_array_foreach(list, idx, row) {
         json_int_t wait_ms = json_integer_value(json_object_get(row, "retry")) - now_ms;
         json_object_del(row, "retry");
+        json_object_del(row, "went_again");
         json_object_set_new(row, "next_try_s", json_integer(wait_ms > 0? (wait_ms + 999)/1000: 0));
     }
 
@@ -645,7 +680,7 @@ PRIVATE json_t *cmd_rescan(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
-    if(!priv->archive_directory[0]) {
+    if(priv->only_copies) {
         return msg_iev_build_response(
             gobj,
             -1,
@@ -1148,7 +1183,8 @@ PRIVATE void update_pending_stats(hgobj gobj)
 }
 
 /***************************************************************************
- *  Every batch that failed can go now
+ *  Every batch that failed can go now, and so can the queue, that waits
+ *  after a failure
  ***************************************************************************/
 PRIVATE void end_waits(hgobj gobj)
 {
@@ -1157,6 +1193,30 @@ PRIVATE void end_waits(hgobj gobj)
     const char *relpath; json_t *jn_item;
     json_object_foreach(priv->jn_pending, relpath, jn_item) {
         json_object_set_new(jn_item, "retry", json_integer(0));
+        json_object_del(jn_item, "went_again");
+    }
+    if(gobj_current_state(gobj) == ST_RETRY_WAIT) {
+        clear_timeout(priv->timer);
+        gobj_change_state(gobj, ST_IDLE);
+    }
+}
+
+/***************************************************************************
+ *  A batch was shipped: the backup takes batches. The ones that wait can go
+ *  now, but one that fails again after it waits its whole time: it is that
+ *  batch what the backup refuses.
+ ***************************************************************************/
+PRIVATE void end_waits_once(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *relpath; json_t *jn_item;
+    json_object_foreach(priv->jn_pending, relpath, jn_item) {
+        if(json_integer_value(json_object_get(jn_item, "retry")) > 0 &&
+                !json_is_true(json_object_get(jn_item, "went_again"))) {
+            json_object_set_new(jn_item, "retry", json_integer(0));
+            json_object_set_new(jn_item, "went_again", json_true());
+        }
     }
 }
 
@@ -1174,21 +1234,34 @@ PRIVATE void ship_next(hgobj gobj)
     if(priv->native && !priv->link_open) {
         return;     // when the link opens
     }
+    if(priv->yev_rsync) {
+        return;     // the rsync killed by a pause is not gone yet: with EV_RSYNC_GONE
+    }
 
-    json_t *list = sorted_pending(gobj);
     char relpath[PATH_MAX] = {0};
     json_int_t bytes = 0;
     BOOL gone = FALSE;
     json_int_t first_retry = 0;
-    size_t idx; json_t *jn_item;
-    json_array_foreach(list, idx, jn_item) {
-        json_int_t retry = json_integer_value(json_object_get(jn_item, "retry"));
-        if(retry > 0 && !test_msectimer((uint64_t)retry)) {
-            first_retry = first_retry? MIN(first_retry, retry): retry;
-            continue;
+    while(json_object_size(priv->jn_pending) > 0) {
+        const char *next = NULL; json_t *jn_next = NULL;
+        const char *key; json_t *jn_item;
+        first_retry = 0;
+        json_object_foreach(priv->jn_pending, key, jn_item) {
+            json_int_t retry = json_integer_value(json_object_get(jn_item, "retry"));
+            if(retry > 0 && !test_msectimer((uint64_t)retry)) {
+                first_retry = first_retry? MIN(first_retry, retry): retry;
+                continue;
+            }
+            if(!next || cmp_batches(jn_item, key, jn_next, next) < 0) {
+                next = key;
+                jn_next = jn_item;
+            }
         }
-        snprintf(relpath, sizeof(relpath), "%s", json_string_value(json_object_get(jn_item, "batch")));
-        bytes = json_integer_value(json_object_get(jn_item, "bytes"));
+        if(!next) {
+            break;
+        }
+        snprintf(relpath, sizeof(relpath), "%s", next);
+        bytes = json_integer_value(json_object_get(jn_next, "bytes"));
         char path[PATH_MAX];
         if(batch_directory(gobj, relpath, path, sizeof(path)) && is_directory(path)) {
             break;
@@ -1202,7 +1275,6 @@ PRIVATE void ship_next(hgobj gobj)
         relpath[0] = 0;
         gone = TRUE;
     }
-    JSON_DECREF(list)
     if(gone) {
         update_pending_stats(gobj);
     }
@@ -1258,6 +1330,7 @@ PRIVATE void finish_batch(hgobj gobj, BOOL shipped, const char *reason)
 
     if(shipped) {
         remove_batch(gobj, relpath, TRUE);
+        end_waits_once(gobj);
         gobj_change_state(gobj, ST_IDLE);
         ship_next(gobj);
         return;
@@ -1649,7 +1722,11 @@ PRIVATE int yev_rsync_callback(yev_event_h yev_event)
         priv->rsync_pidfd = -1;
     }
     if(!exited || priv->rsync_pid <= 0) {
-        return 0;   // stopped by this yuno, the process already reaped (kill_rsync)
+        // stopped by this yuno, the process already reaped (kill_rsync)
+        if(gobj_is_playing(gobj)) {
+            gobj_send_event(gobj, EV_RSYNC_GONE, 0, gobj);
+        }
+        return 0;
     }
 
     int status = 0;
@@ -2052,6 +2129,18 @@ PRIVATE int ac_rsync_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
+ *  A pause killed the rsync, and the play came before the loop was done
+ *  with it: now the next batch can go
+ ***************************************************************************/
+PRIVATE int ac_rsync_gone(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    ship_next(gobj);
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
  *  The wait after a failure is over, the one of the queue or of a batch
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -2094,6 +2183,7 @@ GOBJ_DEFINE_STATE(ST_RETRY_WAIT);
  *      Events
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_RSYNC_EXITED);
+GOBJ_DEFINE_EVENT(EV_RSYNC_GONE);
 
 /***************************************************************************
  *          Create the GClass
@@ -2120,6 +2210,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                ac_on_open,             0},
         {EV_ON_CLOSE,               ac_on_close,            0},
         {EV_ON_MESSAGE,             ac_on_message,          0},
+        {EV_RSYNC_GONE,             ac_rsync_gone,          0},
         {EV_TIMEOUT,                ac_timeout,             0},
         {0,0,0}
     };
@@ -2156,6 +2247,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,               0},
         {EV_ON_MESSAGE,             0},
         {EV_RSYNC_EXITED,           0},
+        {EV_RSYNC_GONE,             0},
         {EV_TIMEOUT,                0},
         {NULL, 0}
     };

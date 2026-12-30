@@ -41,7 +41,16 @@ with two stores. Each store is archived into its own archive under
   the check, this case fails.
 - **a batch that is always refused**: `rsync_path` is a script that fails with
   one batch. The batch waits 1, 2 and 4 seconds after its failures
-  (`retry_period` 1). Another batch goes meanwhile, and `rescan` ends the wait.
+  (`retry_period` 1). Another batch goes meanwhile, and `rescan` ends the wait. A batch that is
+  shipped ends the wait too, but one time only.
+- **the queue waits**: `retry_period` is 600 and `rsync_path` is `/bin/false`. With a good `rsync_path`
+  again, `rescan` ships the batch at once.
+- **a pause with an rsync that runs**: the service pauses and plays while its rsync runs. The batch
+  goes again after the loop is done with the killed rsync, and its descriptor is not lost.
+- **a configuration that is refused**: a sender with `rsync` and no `rsync_destination` starts with an ERROR,
+  and its play is refused. It removes no batch.
+- **an option that is not a string**: a number in `rsync_options` gives an ERROR, and rsync runs
+  without it.
 
 At the end:
 

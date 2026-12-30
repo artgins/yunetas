@@ -29,8 +29,14 @@
  *            differ), keeps the planted one untouched, and the sender keeps
  *            its batch (failed, tried again later).
  *          - a batch that is always refused: it waits twice as long after
- *            each failure, another one goes meanwhile, and `rescan` ends the
- *            wait.
+ *            each failure, another one goes meanwhile. A batch that is
+ *            shipped ends its wait ONCE: it goes again, is refused again, and
+ *            the next one that is shipped does not end it. `rescan` does.
+ *          - a pause with an rsync running, and a play at once: the batch
+ *            goes when the loop is done with the killed rsync, and no fd is
+ *            lost.
+ *          - a sender whose configuration is refused does not play.
+ *          - `rescan` ends also the wait of the queue after a failure.
  *
  *          The steps are watched with a timer on the stats of the three
  *          services: a test driver, not a yuno.
@@ -45,6 +51,7 @@
 #include <sys/stat.h>
 #include "c_test1.h"
 #include "test_pki.h"
+#include "c_archive_sender.h"
 
 /***************************************************************************
  *              Constants
@@ -62,6 +69,9 @@
 #define NOT_BOUND       DATABASE "/" TOPIC_NAME "/key8/2000-01-01@1"
 #define REFUSED         DATABASE2 "/" TOPIC_NAME "/refused/2000-01-01@1"
 #define GOOD            DATABASE2 "/" TOPIC_NAME "/good/2000-01-02@1"
+#define GOOD2           DATABASE2 "/" TOPIC_NAME "/good/2000-01-03@1"
+#define SLOW            DATABASE2 "/" TOPIC_NAME "/slow/2000-01-01@1"
+#define RESCANNED       DATABASE2 "/" TOPIC_NAME "/rescanned/2000-01-01@1"
 
 /***************************************************************************
  *              Structures
@@ -121,6 +131,8 @@ typedef struct _PRIVATE_DATA {
     char rsync[PATH_MAX];
     char batch_key1[PATH_MAX];  // the path of the first batch of key1, under the archive
     uint64_t refused_at;        // when the batch that is always refused was put
+    uint64_t refused_again_at;  // when it failed after its wait ended with another one
+    int fds;                    // open before the pause with an rsync running
 } PRIVATE_DATA;
 
 
@@ -711,6 +723,56 @@ PRIVATE void plant_refused(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The row of a batch in list-pending: yours, NULL if it is not pending
+ ***************************************************************************/
+PRIVATE json_t *pending_row(hgobj gobj, hgobj sender, const char *batch)
+{
+    json_t *jn_resp = gobj_command(sender, "list-pending", json_object(), gobj);
+    json_t *found = NULL;
+    int idx; json_t *row;
+    json_array_foreach(json_object_get(jn_resp, "data"), idx, row) {
+        if(strcmp(kw_get_str(gobj, row, "batch", "", KW_REQUIRED), batch) == 0) {
+            found = json_incref(row);
+        }
+        if(json_object_get(row, "retry") || json_object_get(row, "went_again")) {
+            fail("list-pending shows what is private", NULL);
+        }
+    }
+    JSON_DECREF(jn_resp)
+    return found;
+}
+
+/***************************************************************************
+ *  A sender with a configuration that its start refuses: nothing is shipped
+ ***************************************************************************/
+PRIVATE void check_refused_configuration(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char archive5[PATH_MAX];
+    build_path(archive5, sizeof(archive5), priv->base, "archive5", NULL);
+    plant_batch(archive5, GOOD, "rows of a sender with a bad configuration");
+    hgobj sender = gobj_create_service("archive_sender_bad", C_ARCHIVE_SENDER,
+        json_pack("{s:s, s:s, s:s, s:s}",
+            "archive_directory", archive5,
+            "transport", "Native",
+            "node_name", NODE_NAME,
+            "rsync_destination", priv->rsync
+        ),
+        gobj
+    );
+    gobj_start(sender);
+    if(gobj_play(sender) == 0 || gobj_is_playing(sender) || gobj_current_state(sender) != ST_IDLE) {
+        fail("A sender plays with a configuration that its start refused", NULL);
+    }
+    if(gobj_is_playing(sender)) {
+        gobj_pause(sender);
+    }
+    gobj_stop(sender);
+    gobj_destroy(sender);
+}
+
+/***************************************************************************
  *  Each tick: is the step done?
  ***************************************************************************/
 PRIVATE void next_step(hgobj gobj)
@@ -847,38 +909,121 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 if(time_in_milliseconds_monotonic() - priv->refused_at < 3000) {
                     fail("A batch that is always refused does not wait more each time", NULL);
                 }
-                gobj_write_str_attr(priv->sender_rsync, "rsync_path", "/usr/bin/rsync");    // no more failures, in a slow machine
                 plant_batch(priv->archive2, GOOD, "rows of the other one");
                 next_step(gobj);
             }
             break;
 
         case 8:
+            /*
+             *  Another one is shipped: the refused one can go now (0), or
+             *  it went already and failed for the fourth time
+             */
             {
                 char good[PATH_MAX];
                 build_path(good, sizeof(good), priv->rsync, NODE_NAME, GOOD, "manifest.json", NULL);
                 if(access(good, F_OK) != 0 || stat_of(priv->sender_rsync, "batches_shipped") < 2) {
                     break;
                 }
-                json_t *jn_resp = gobj_command(priv->sender_rsync, "list-pending", json_object(), gobj);
-                json_t *row = json_array_get(json_object_get(jn_resp, "data"), 0);
-                if(row && (kw_get_int(gobj, row, "failures", 0, KW_REQUIRED) != 3 ||
-                        kw_get_int(gobj, row, "next_try_s", -1, KW_REQUIRED) < 0 ||
-                        strcmp(kw_get_str(gobj, row, "batch", "", KW_REQUIRED), REFUSED) != 0)) {
-                    fail("list-pending of a batch that waits", NULL);
+                json_t *row = pending_row(gobj, priv->sender_rsync, REFUSED);
+                if(!row || (kw_get_int(gobj, row, "failures", 0, KW_REQUIRED) == 3 &&
+                        kw_get_int(gobj, row, "next_try_s", -1, KW_REQUIRED) != 0)) {
+                    fail("A batch that is shipped does not end the wait of the others", NULL);
                 }
-                JSON_DECREF(jn_resp)
-                jn_resp = gobj_command(priv->sender_rsync, "rescan", json_object(), gobj);
-                JSON_DECREF(jn_resp)
+                JSON_DECREF(row)
                 next_step(gobj);
             }
             break;
 
         case 9:
+            if(stat_of(priv->sender_rsync, "batches_failed") == 4) {
+                priv->refused_again_at = time_in_milliseconds_monotonic();
+                gobj_write_str_attr(priv->sender_rsync, "rsync_path", "/usr/bin/rsync");    // no more failures, in a slow machine
+                plant_batch(priv->archive2, GOOD2, "rows of one more");
+                next_step(gobj);
+            }
+            break;
+
+        case 10:
+            /*
+             *  Its wait ended once: now it waits its 8 s
+             */
+            if(stat_of(priv->sender_rsync, "batches_shipped") >= 3) {
+                json_t *row = pending_row(gobj, priv->sender_rsync, REFUSED);
+                if((!row || kw_get_int(gobj, row, "next_try_s", 0, KW_REQUIRED) == 0) &&
+                        time_in_milliseconds_monotonic() - priv->refused_again_at < 6000) {
+                    fail("Each batch that is shipped ends the wait of one that is always refused", NULL);
+                }
+                JSON_DECREF(row)
+                json_t *jn_resp = gobj_command(priv->sender_rsync, "rescan", json_object(), gobj);
+                JSON_DECREF(jn_resp)
+                next_step(gobj);
+            }
+            break;
+
+        case 11:
             /*
              *  rescan ends the wait, and nobody refuses it now
              */
-            if(stat_of(priv->sender_rsync, "batches_shipped") == 3) {
+            if(stat_of(priv->sender_rsync, "batches_shipped") == 4) {
+                check_refused_configuration(gobj);
+                char path[PATH_MAX];
+                build_path(path, sizeof(path), priv->base, "rsync.sh", NULL);
+                write_file(priv->base, "rsync.sh", "#!/bin/sh\nsleep 1\nexec /usr/bin/rsync \"$@\"\n");
+                gobj_write_str_attr(priv->sender_rsync, "rsync_path", path);
+                next_step(gobj);
+            }
+            break;
+
+        case 12:
+            priv->fds = count_entries("/proc/self/fd");
+            plant_batch(priv->archive2, SLOW, "rows that go slowly");
+            next_step(gobj);
+            break;
+
+        case 13:
+            if(gobj_current_state(priv->sender_rsync) == ST_SHIPPING) {
+                gobj_pause(priv->sender_rsync);
+                gobj_play(priv->sender_rsync);
+                next_step(gobj);
+            }
+            break;
+
+        case 14:
+            if(stat_of(priv->sender_rsync, "batches_shipped") == 5) {
+                next_step(gobj);
+            }
+            break;
+
+        case 15:
+            {
+                int fds = count_entries("/proc/self/fd");
+                if(fds != priv->fds) {
+                    char detail[80];
+                    snprintf(detail, sizeof(detail), "%d fds before, %d after", priv->fds, fds);
+                    fail("A pause and a play with an rsync running lose a fd", detail);
+                }
+                gobj_write_integer_attr(priv->sender_rsync, "retry_period", 600);
+                gobj_write_str_attr(priv->sender_rsync, "rsync_path", "/bin/false");
+                plant_batch(priv->archive2, RESCANNED, "rows of a queue that waits");
+                next_step(gobj);
+            }
+            break;
+
+        case 16:
+            /*
+             *  The queue waits 600 s, and rescan ends that wait
+             */
+            if(gobj_current_state(priv->sender_rsync) == ST_RETRY_WAIT) {
+                gobj_write_str_attr(priv->sender_rsync, "rsync_path", "/usr/bin/rsync");
+                json_t *jn_resp = gobj_command(priv->sender_rsync, "rescan", json_object(), gobj);
+                JSON_DECREF(jn_resp)
+                next_step(gobj);
+            }
+            break;
+
+        case 17:
+            if(stat_of(priv->sender_rsync, "batches_shipped") == 6) {
                 gobj_pause(priv->sender_rsync);
                 rmrdir(PKI_DIR);
                 EXEC_AND_RESET(tranger2_shutdown, priv->tranger)

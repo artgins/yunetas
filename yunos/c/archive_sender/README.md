@@ -60,6 +60,11 @@ a sealed node can also ship.
   failed goes to the back of the queue. It waits `retry_period` seconds, and two times longer
   after each failure, up to one hour (after 7.44.5). Thus a batch that the keeper always refuses does
   not go whole each minute. The wait ends when the link opens, and with `rescan`.
+  It also ends when another batch is shipped, because then the backup takes batches. This
+  occurs once for each batch: if the batch fails again, it waits its whole time.
+- A configuration that is refused at the start (for example, `rsync` with no
+  `rsync_destination`) gives an ERROR, and the yuno does not play. It ships nothing, and it
+  does not remove a batch that is over `max_archive_bytes` (after 7.44.5).
 
 ## The two transports
 
@@ -131,6 +136,11 @@ rsync -a --mkpath --protect-args --timeout=<rsync_timeout> <rsync_options...> <b
   `rsync://host/module/dir` (an rsync daemon), or a local directory.
 - `--mkpath` needs rsync 3.2.3 or later at both ends (Debian 12 has 3.2.7,
   Rocky 9 has 3.2.3).
+- rsync does not flush the files to the disk of the backup. If the backup loses its power some
+  seconds after the second run, the batch can have damaged files there, and it is not here any
+  more. With rsync 3.2.4 or later at both ends, put `"--fsync"` in `rsync_options`. It is not
+  the default because an older rsync refuses it, and then nothing is shipped. The native
+  transport always flushes: the keeper answers `stored` after its `fsync()`.
 - The event loop polls a pidfd to watch the process. Nothing blocks, and the
   yuno continues its other work while rsync runs. A pause or a stop kills the
   rsync that is running. The yuno ships the batch again later.
@@ -162,7 +172,7 @@ it before it happens.
 | `window` | 4 | native: data frames not yet acknowledged |
 | `rsync_path` | `/usr/bin/rsync` | rsync: the program |
 | `rsync_destination` | — | rsync: where the batches go |
-| `rsync_options` | `[]` | rsync: more arguments, before the paths |
+| `rsync_options` | `[]` | rsync: more arguments, before the paths, each one a string. For example `["--fsync"]`. One that is not a string is left out, with an ERROR at the start |
 | `rsync_timeout` | 300 | rsync: `--timeout`, seconds with no I/O |
 | `max_archive_bytes` | 0 | Pending bytes above which the yuno drops the oldest batches. 0: no limit. Writable |
 | `retry_period` | 60 | Seconds with no new try after a batch failed. The batch that failed waits two times longer after each failure, up to one hour, and the others go. Writable |
@@ -256,7 +266,7 @@ for example `raw_events_archive_directory` in the configuration of an applicatio
 | Command | Does |
 |---|---|
 | `list-pending limit=100` | The batches waiting, the oldest first, with `t`, `bytes`, `failures`, and `next_try_s`: the seconds until its next try, 0 if it can go now |
-| `rescan` | Scan the archive tree again, and ship what it finds. A batch that waits after a failure can go now |
+| `rescan` | Scan the archive tree again, and ship what it finds. A batch that waits after a failure can go now, and the queue does not wait `retry_period` |
 
 ## Stats
 

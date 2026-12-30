@@ -34,6 +34,7 @@ GOBJ_DECLARE_STATE(ST_RETRY_WAIT);
  *      Events
  *------------------------*/
 GOBJ_DECLARE_EVENT(EV_RSYNC_EXITED);
+GOBJ_DECLARE_EVENT(EV_RSYNC_GONE);
 
 /***************************************************************
  *              Prototypes

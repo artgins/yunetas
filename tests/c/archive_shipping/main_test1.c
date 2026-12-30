@@ -15,6 +15,9 @@
  *          - Mutual TLS (tcps): a sender with the client certificate of
  *            another node, and one without a certificate, naming
  *            test_node: refused, the node is bound to the certificate
+ *          - A batch that is always refused, an option of rsync that is not
+ *            a string, a pause with an rsync running, a configuration that
+ *            is refused
  *          - Everything shipped is whole at the other end, and gone here
  *
  *          Copyright (c) 2026, ArtGins.
@@ -192,6 +195,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'transport': 'rsync',                               \n\
                 'node_name': 'test_node',                           \n\
+                'rsync_options': ['--stats', 5],                    \n\
                 'rsync_timeout': 30                                 \n\
             }                                                       \n\
         },                                                          \n\
@@ -327,13 +331,14 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
+        "msg", "An option of rsync_options is not a string: rsync runs without it",
         "msg", "Batch removed WITHOUT being shipped: the archive is over max_archive_bytes",
         "msg", "A batch of this name is here with other content: kept as it is, nothing overwritten",
         "msg", "Batch refused",
@@ -349,6 +354,11 @@ static int register_yuno_and_more(void)
         "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 2,
         "msg", "rsync of a batch FAILED",
         "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 4,
+        "msg", "rsync of a batch FAILED",
+        "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 8,
+        "msg", "transport unknown, it is 'native' or 'rsync': NOTHING shipped",
+        "msg", "rsync of a batch FAILED",
+        "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 600,
         "msg", "Exit to die",
         "msg", "Pausing yuno",
         "msg", "Yuno stopped, gobj end"

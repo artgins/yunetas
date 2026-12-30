@@ -143,7 +143,7 @@
   and each inner command, so now its size has a limit. With more names it answers *"too many names"*.
 - **The check of a live replica found less than it had to.** A file that no side was able to read, with the same error, was *"the same
   bytes"*. A path of the replica that no copy can have, for example with more than 30 directories, was not said. Now each one is a
-  difference. And the sender refuses to answer more than 640 MB to one question, and the last file can take it a little over. It says
+  difference. And the sender starts no other file after 640 MB in one question. It says
   nothing of what no replica has (`disks/`, a `.new`).
   Changes `archive_sender` and `archive_keeper`.
 - **A sender of a live replica used a whole CPU when a file of the store was missing and its keeper was slow.** With the window full it
@@ -739,6 +739,9 @@
   [`tranger2_topic_key_unreadable()`](https://doc.yuneta.io/timeranger2#tranger2-topic-key-unreadable) says it.
 - **MQTT broker: a session whose queue cannot be opened does not stop the broker when the trace of messages is on.** With `messages2` of
   `C_PROT_MQTT2` on, the CONNECT of that client stopped the process. The queue does not open, for example, with a full disk.
+- **archive_sender: a configuration that its start refuses does not play.** The yuno said the ERROR and played: it shipped nothing, and
+  `max_archive_bytes` removed the oldest batches. An option of `rsync_options` that is not a string is an ERROR at the start. And a pause and a play
+  with an rsync that runs do not lose a descriptor.
 - **treedb: a schema file that cannot be read is not written over.** Its version was read as `0`, so a master put the schema of the code in its place, and
   a schema that `apply-schema` had put in use was lost, with the saved draft of the operator. Now the treedb opens with the schema of the code, says an ERROR
   with the path of the file, and leaves the file and the draft. With `impose_c_schema`, the schema of the code takes its place, as before. See

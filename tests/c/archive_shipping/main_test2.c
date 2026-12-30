@@ -118,6 +118,9 @@ PRIVATE char variable_config[]= "\
                         {                                           \n\
                             'name': 'input-(^^__range__^^)',        \n\
                             'gclass': 'C_PROT_TCP4H',               \n\
+                            'kw': {                                 \n\
+                                'timeout_payload': 60000            \n\
+                            },                                      \n\
                             'children': [                           \n\
                                 {                                   \n\
                                     'name': 'input-(^^__range__^^)',\n\
