@@ -89,6 +89,13 @@ async def ask(ws, line, dst_service="agent", **kw_cmd):
     return got[-1]["kw"] if got and got[-1].get("event") == "EV_MT_COMMAND_ANSWER" else {}
 
 
+async def ask_tty(ws, line, event):
+    """A command of a console: what comes until that event of the console"""
+    await ws.send(command(line, "agent", {}))
+    got = await answers(ws, 10, lambda g: g[-1].get("event") == event)
+    return got[-1]["kw"] if got and got[-1].get("event") == event else {}
+
+
 async def ask_stats(ws, line):
     """stats-yuno: the yuno answers with EV_MT_STATS_ANSWER, a refusal of
     the agent is the answer of a command"""
@@ -188,13 +195,15 @@ async def main():
     r = await ask(root, "install-binary id=x content64=aGk=")
     check("root: install-binary passes the gate (a bad binary): %s" % r.get("comment"),
         runs(r) and r.get("result") == -1)
-    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped", "cleaner", "counter", "nobody"):
+    for user in ("reader", "deployer", "center", "operator", "promoter", "configs", "console", "guarded", "scoped",
+                 "cleaner", "counter", "nobody"):
         r = await ask(root, "command-agent service=authz command=set-user-pwd"
             " username=%s password=%s-secret" % (user, user))
         check("root: set-user-pwd of %s: %s" % (user, r.get("comment")), r.get("result") == 0)
 
     sessions = {}
-    for user in ("reader", "deployer", "center", "operator", "promoter", "guarded", "scoped", "cleaner", "counter"):
+    for user in ("reader", "deployer", "center", "operator", "promoter", "configs", "console", "guarded", "scoped",
+                 "cleaner", "counter"):
         ws, ack = await session(user, user + "-secret")
         check("a session of %s with its password" % user, ack.get("result") == 0)
         sessions[user] = ws
@@ -289,6 +298,44 @@ async def main():
     r = await ask(ws, "deactivate-snap back_to=gate-promote confirm_within=5")
     check("promoter: deactivate-snap with back_to refused: %s" % r.get("comment"),
         r.get("result") == -403 and "no permission to 'activate-snap'" in (r.get("comment") or ""))
+
+    #   3b2. configs (agent-deploy-configs, 7.44.6+): realms, configurations
+    #        and the records of yunos, promoted with its snaps, and no binary
+    ws = sessions["configs"]
+    config64 = base64.b64encode(json.dumps({"__version__": "1", "__description__": "sandbox"}).encode()).decode()
+    for line in ("create-realm id=c.prod.test realm_owner=t realm_role=prod realm_name=c realm_env=test"
+                 " bind_ip=127.0.0.1",
+                 "create-config id=nosuch.c content64=" + config64,
+                 "shoot-snap name=gate-configs",
+                 "deactivate-snap"):
+        r = await ask(ws, line)
+        check("configs: %s runs: %s" % (line.split(" content64")[0], r.get("comment")), r.get("result") == 0)
+    r = await ask(ws, "create-yuno realm_id=c.prod.test yuno_role=nosuch yuno_name=c")
+    check("configs: create-yuno passes the gate (no binary of that role): %s" % r.get("comment"), runs(r))
+    for line in ("install-binary id=x content64=aGk=", "run-yuno id=nosuch", "delete-config id=nosuch.c",
+                 "activate-snap name=gate-configs", "open-console name=c process=cat cwd=/yuneta", "list-yunos"):
+        r = await ask(ws, line)
+        check("configs: %s refused: %s" % (line, r.get("comment")), refused(r))
+
+    #   3b3. console (agent-console, 7.44.6+): it opens a console, types in
+    #        it, lists and closes it. A console is a shell, so no other role
+    #        gives it: not the ones of a deploy center either
+    ws = sessions["console"]
+    r = await ask(ws, "open-console name=c1 process=cat cwd=/yuneta")
+    check("console: open-console runs: %s" % r.get("data"), r.get("result") == 0)
+    r = await ask_tty(ws, "write-tty name=c1 content64=Ygo=", "EV_TTY_DATA")
+    check("console: its keys reach the console, which answers", bool(r))
+    r = await ask(ws, "list-consoles")
+    check("console: list-consoles shows it: %s" % r.get("comment"),
+        r.get("result") == 0 and "c1" in json.dumps(r.get("data")))
+    for line in ("list-yunos", "install-binary id=x content64=aGk=", "run-yuno id=nosuch",
+                 "command-yuno id=nosuch service=__yuno__ command=view-config"):
+        r = await ask(ws, line)
+        check("console: %s refused: %s" % (line, r.get("comment")), refused(r))
+    r = await ask(sessions["center"], "open-console name=c2 process=cat cwd=/yuneta")
+    check("center: open-console refused: %s" % r.get("comment"), refused(r))
+    r = await ask(ws, "close-console name=c1")
+    check("console: close-console runs: %s" % r.get("data"), r.get("result") == 0)
 
     #   3c. can-execute (7.42.3+): what the gate would say of each command,
     #       for the user that asks. Each answer is compared with the command

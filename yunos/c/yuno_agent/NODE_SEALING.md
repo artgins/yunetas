@@ -611,7 +611,9 @@ The price is that **`open-console` is effectively root on the box** — under a
 seal it is the only door, and that door is total. Two consequences:
 
 - The `open-console` permission is the entire security boundary of a sealed
-  node. It must never be granted as a convenience.
+  node. It must never be granted as a convenience. Since 7.44.6 the role
+  `agent-console` gives it alone, for the person who repairs the node: that
+  person needs no `root` in the agent, and nobody has the role by default.
 - Promoting Tier 2 items to Tier 1 is worth real effort — a structured
   `write-file`, a package-upgrade command — because each promotion is one
   fewer reason to hand out root.

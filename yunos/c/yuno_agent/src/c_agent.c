@@ -19005,7 +19005,10 @@ PRIVATE int remove_temp_config_files_of_yunos(hgobj gobj)
 PRIVATE int refresh_leaf_roles(hgobj gobj)
 {
     static const char *leaf_roles[] = {     // seeded in main.c
+        "agent-console",
+        "agent-console-agent22",
         "agent-deploy",
+        "agent-deploy-configs",
         "agent-operate",
         "agent-read",
         "agent-read-copies",

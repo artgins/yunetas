@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- **The agent: the role `agent-console`, for who can open a console on a closed leaf.** A console is a shell of the node, so no other role of a
+  leaf gives it, and up to now only `root` had it. The new role gives the four commands of the consoles, in the agent and in `agent22`, and
+  nothing else. Who has it can do everything in the node. The agent links nobody to it, and `set-leaf` refuses it. The link in the json file:
+
+  ```json
+  {"id": "repair@example.com", "roles": ["roles^agent-console^users"]}
+  ```
+
+  See [Who can open a console](https://doc.yuneta.io/yuneta-agent#agent-console).
+- **The agent: the role `agent-deploy-configs`, for a node that takes only its configurations from a deploy center.** It creates realms,
+  configurations and the records of the yunos, and promotes them with its snaps. It installs no binary and deletes nothing.
+  Up to now such a node wrote the role in its json file. A role with that name and the same content goes on, and from now on what it grants follows
+  the binary. `set-leaf` can link it. See
+  [A node that takes only configurations](https://doc.yuneta.io/yuneta-agent#agent-deploy-configs).
+
 ### Fixed
 
 - **A yuno that called `system()` many times became deaf to its signals.** `system()` blocks SIGCHLD, so each child wakes up the read of

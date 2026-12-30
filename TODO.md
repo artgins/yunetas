@@ -902,14 +902,9 @@ with the session Yuneta Deploy and approved by the user, shipped in 7.34.39
 binary*, *Checking that a deploy went well*) and the agent22 page (*Closing a
 leaf*). What remains:
 
-- **Open points for the user** (agreed with Yuneta Deploy, 2026-12-19):
-  - The consoles are shells, and a shell installs anything. Who can open a
-    console on a closed leaf (`open-console` of agent22 and of the main
-    agent)? Maybe only the break-glass administrators. Today no role of a
-    leaf grants them: only root.
-  - The local user `yuneta` (a peer of `127.0.0.*`) keeps root. The seal of
-    the node (`NODE_SEALING.md`) closes that door, not the gate. Until the
-    seal, the gate stops the remote operators only.
+- The local user `yuneta` (a peer of `127.0.0.*`) keeps root. The seal of
+  the node (`NODE_SEALING.md`) closes that door, not the gate. Until the
+  seal, the gate stops the remote operators only.
 
 ### gui_treedb
 

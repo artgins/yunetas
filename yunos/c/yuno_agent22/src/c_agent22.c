@@ -1743,7 +1743,8 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
 
 /***************************************************************************
  *  What set-leaf can seed, and nothing more: a user is linked only to the
- *  roles of a leaf (agent-deploy, agent-operate, agent-read, agent-test) or
+ *  roles of a leaf (agent-deploy, agent-deploy-configs, agent-operate,
+ *  agent-read, agent-test; not agent-console, which is a shell of the node) or
  *  to a role given in the same call, and a role given has an id that starts
  *  with "leaf-" (no seeded role does: a role given named "root" would link
  *  its users to the root of the store, which a seed never rewrites) and
@@ -1756,7 +1757,7 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
 {
     static const char *leaf_roles[] = {
-        "agent-deploy", "agent-operate", "agent-read", "agent-test", NULL
+        "agent-deploy", "agent-deploy-configs", "agent-operate", "agent-read", "agent-test", NULL
     };
     if(!json_absent(jn_roles)) {
         if(!json_is_array(jn_roles)) {
@@ -1821,8 +1822,8 @@ PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
                     }
                 }
                 if(!allowed) {
-                    return "a user given can only be linked to agent-deploy, agent-operate, "
-                        "agent-read, agent-test or a role given in the same call";
+                    return "a user given can only be linked to agent-deploy, agent-deploy-configs, "
+                        "agent-operate, agent-read, agent-test or a role given in the same call";
                 }
             }
         }

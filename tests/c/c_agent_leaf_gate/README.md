@@ -5,7 +5,7 @@ of `c_agent_sandbox` (namespaces of its own: a tmpfs on `/yuneta`, a
 `/etc/passwd` where uid 0 is `yuneta`, a loopback nobody else sees), with
 the gate of the commands on: a closed leaf of a deploy center (7.34.40+). Its
 `agent.json` turns the gate on (`"yuno": {"enable_command_authz": true}`) and
-seeds ten users in `Authz.initial_load`, with a capital `A`, so that its
+seeds twelve users in `Authz.initial_load`, with a capital `A`, so that its
 lists are added to the roles that the agent seeds:
 
 | User | Roles |
@@ -14,6 +14,8 @@ lists are added to the roles that the agent seeds:
 | `deployer` | `agent-deploy` |
 | `center` | `agent-deploy` and `agent-read`, as the user of a deploy center |
 | `promoter` | `test-promote`, with its child role `test-promote-store` |
+| `configs` | `agent-deploy-configs`, with its child role `agent-deploy-configs-store` |
+| `console` | `agent-console` |
 | `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
 | `guarded` | `agent-operate`, `agent-read`, and `test-not-those-services` (`command-yuno`, with a deny by `service`: `__yuno__`, `logcenter`, `Emailer`) |
 | `scoped` | `agent-operate`, `agent-read`, and `test-one-service` (`command-yuno` by `service`: `logcenter`) |
@@ -47,6 +49,15 @@ loopback, root) and as each user with a password.
    `find-new-yunos create=1`, `deactivate-snap`), and gets -403 for
    `install-binary`, `activate-snap`, `remove-snap` and `list-yunos`. It
    gets -403 for `deactivate-snap` with `back_to` too, because that activates a snap.
+   `configs` (7.44.6+) creates a realm and a configuration, shoots a snap
+   and runs `deactivate-snap`, and passes the gate with `create-yuno`. It gets
+   -403 for `install-binary`, `run-yuno`, `delete-config`, `activate-snap`,
+   `open-console` and `list-yunos`.
+   `console` (7.44.6+) opens a console, types in it and gets the answer of
+   the console, lists it and closes it. It gets -403 for `list-yunos`,
+   `install-binary`, `run-yuno` and `command-yuno`. `center` gets -403 for
+   `open-console`: a console is a shell, and only the role `agent-console`
+   gives it.
    `can-execute` (7.42.3+) says what `reader` and `center` can run of five
    commands, and then each one runs its command: the gate does what
    `can-execute` said. It says `known: false` for a command that the agent
@@ -88,7 +99,7 @@ loopback, root) and as each user with a password.
     `run-yuno`, when its process is gone.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
-*"BAD gbuf_decref()"*, no *"system memory not free"*, 23 ERRORs *"No
+*"BAD gbuf_decref()"*, no *"system memory not free"*, 34 ERRORs *"No
 permission to execute command"* (the refusals of the gate: `can-execute` adds
 none), 24 *"No
 permission to command-yuno of the command"*, 10 *"No permission to reset the

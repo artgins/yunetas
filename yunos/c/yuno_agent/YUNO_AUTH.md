@@ -1242,8 +1242,9 @@ roles.
 
 **The agent of a leaf (7.34.40+).** Every command of the agent carries
 `SDF_AUTHZ_X`, and the agent seeds the roles of a closed leaf of a deploy
-center (`agent-deploy`, `agent-operate`, `agent-read`, `agent-test`, and
-`agent-reset-log-counters` since 7.44.4). A leaf turns the gate on in the json
+center (`agent-deploy`, `agent-operate`, `agent-read`, `agent-test`,
+`agent-reset-log-counters` since 7.44.4, and `agent-deploy-configs` and
+`agent-console` since 7.44.6). A leaf turns the gate on in the json
 file of its agent. With the gate off, the flags change nothing. `can-execute`
 (7.42.3+) says which commands the gate lets the user run, and executes
 nothing. `stats-yuno stats=__reset__` asks a permission of its own,
@@ -1447,8 +1448,8 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 | `Authz.authz_service`     | preferred             | Service name under which to build/look up the authz tree. Empty → defaults to `yuno_role`. |
 | `Authz.authz_yuno_role`   | **`SDF_DEPRECATED`**  | Legacy alias for `Authz.authz_service`. Fallback at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_authz.c) — only read if `authz_service` is empty. New configs must use `Authz.authz_service`. |
 | `Authz.tranger_path`      | optional              | External tranger storage path (when sharing the authz treedb across instances).          |
-| `Authz.max_token_age`     | int, default `0`      | The maximum age, in seconds (`now - iat`), of a login token that opens a session. `0`: no limit (7.30.14+). |
 | `Authz.accepted_clients`  | list, default `[]`    | Clients of the identity provider (the token's `azp`) whose login tokens open a session. Empty: any. New after 7.44.5. See §3.4. |
+| `Authz.max_token_age`     | int, default `0`      | The maximum age, in seconds (`now - iat`), of a login token that opens a session. `0`: no limit (7.30.14+). |
 | `Authz.token_age_exempt_users` | list, default `[]` | Users (the token's `email`) whose token `max_token_age` does not check (7.30.14+). |
 | `Authz.trust_peer_ip`     | bool, default `true`  | A peer with no token and no password logs in by its address (`127.0.0.*` as `yuneta`, or `allowed_ips`). `false` in a yuno behind a proxy on the same host (7.30.15+). See [§4.2](#yuno-auth-login-by-address). |
 | `Authz.allow_anonymous_in_localhost` | bool, default `false` | With it `true`, a peer logged in by its address can name ANY user, with no password. Leave it `false`. See [§4.2](#yuno-auth-login-by-address). |
@@ -1734,9 +1735,10 @@ Points found so far (verified this session unless noted):
    roles to the same matrix.
 
 8. **`open-console` is currently the whole per-node boundary** and it is a
-   single flat permission: a root shell, or nothing. The matrix can split
-   console access from full node management, since agent22's *entire* surface is
-   the console — a "console-only / break-glass" role is the natural unit.
+   single flat permission: a root shell, or nothing. Since 7.44.6 a role gives
+   it alone, `agent-console` ([Who can open a console](#agent-console)), with
+   no other command of the agent. Nobody has it until an administrator links
+   it.
 
 9. **A yuno with NO `C_AUTHZ` service is fail-closed for everyone** — the
    inverse failure of point 1, and it hides in plain sight. `authz_checker()`

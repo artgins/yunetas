@@ -1450,12 +1450,14 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | Role | The commands |
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap`, `confirm-restart` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
+| `agent-deploy-configs` | (7.44.6+) `create-realm`, `create-config`, `create-yuno`, `shoot-snap` and `deactivate-snap`: a node that takes its configurations from a deploy center, and never a binary ([below](#agent-deploy-configs)). Its child role `agent-deploy-configs-store` gives what the snaps ask in the treedb of the agent. |
+| `agent-console` | (7.44.6+) `open-console`, `write-tty`, `list-consoles` and `close-console`, and nothing else. A console is a shell: who has this role can do everything in the node ([below](#agent-console)). Its child role `agent-console-agent22` gives the same in agent22. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
 | `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
 | `agent-reset-log-counters` | (7.44.4+) `command-yuno` for `reset-counters` of the yuno `logcenter`, and nothing else ([below](#agent-read-log-summary)). |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
-What these roles, `agent-read-copies` and `agent-read-log-summary` grant follows the binary (7.34.46+). The seeds of
+What these roles, `agent-read-copies`, `agent-read-log-summary` and `agent-console-agent22` grant follows the binary (7.34.46+). The seeds of
 `Authz.initial_load` create a role that is missing and never rewrite a role
 that the store has. So at each start the agent compares the fields of the
 grant of each of these roles (`permission`, `permissions` and
@@ -1476,6 +1478,53 @@ INFO: {..., "function": "refresh_leaf_roles", "msg": "The grant of a role of a l
 ```bash
 ycommand -c "command-agent service=treedb_authzs command=get-node topic_name=roles node_id=agent-read"
 ```
+
+(agent-console)=
+### Who can open a console: `agent-console`
+
+A console is a shell of the user that runs the agents. In that shell a person
+can do everything in the node, and the gate of the commands does not see it.
+So no other role of a leaf gives a console, and the user of a deploy center
+does not have it. The agent asks the permission of a console with the gate
+off too. Up to 7.44.5 only `root` was able to open one on a closed
+leaf.
+
+Link the role `agent-console` (7.44.6+) only to a person who repairs the node
+when nothing else can. Such a person then needs no `root` in the agent. The
+agent links nobody to this role, and `set-leaf` refuses it. Write the link in
+the json file of the agent:
+
+```json
+{"id": "repair@example.com", "roles": ["roles^agent-console^users"]}
+```
+
+Or give it while the agent runs, and take it away after the work:
+
+```bash
+ycommand -c 'command-agent service=treedb_authzs command=link-nodes parent_ref=roles^agent-console^users child_ref=users^repair@example.com'
+ycommand -c 'command-agent service=treedb_authzs command=unlink-nodes parent_ref=roles^agent-console^users child_ref=users^repair@example.com'
+```
+
+A console that is open when you take the role away stays open, but the agent
+refuses each key of that user from then on.
+
+(agent-deploy-configs)=
+### A node that takes only configurations: `agent-deploy-configs`
+
+Some nodes build their own binaries, a development machine for example, and
+take only their configurations from a deploy center. Link the user of the
+deploy center to `agent-deploy-configs` (7.44.6+) and to `agent-read`, not to
+`agent-deploy`:
+
+```json
+{"id": "deployer@example.com", "roles": ["roles^agent-deploy-configs^users", "roles^agent-read^users"]}
+```
+
+That user creates realms, configurations and the records of the yunos, and
+promotes them with `shoot-snap` and `deactivate-snap`. It gets -403 for
+`install-binary`, `run-yuno`, `kill-yuno` and all the deletes. A new record
+of a yuno uses a binary that the node has already. `set-leaf` can link this
+role.
 
 `command-yuno` passes the gate with `agent-operate`. On a leaf the agent then
 asks the permission `command-yuno`, with two keys that it builds itself: the

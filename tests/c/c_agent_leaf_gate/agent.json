@@ -84,6 +84,8 @@
                 {"id": "guarded", "roles": ["roles^agent-operate^users", "roles^agent-read^users", "roles^test-not-those-services^users"]},
                 {"id": "scoped", "roles": ["roles^agent-operate^users", "roles^agent-read^users", "roles^test-one-service^users"]},
                 {"id": "promoter", "roles": ["roles^test-promote^users"]},
+                {"id": "configs", "roles": ["roles^agent-deploy-configs^users"]},
+                {"id": "console", "roles": ["roles^agent-console^users"]},
                 {"id": "cleaner", "roles": ["roles^agent-reset-log-counters^users"]},
                 {"id": "counter", "roles": ["roles^agent-read^users", "roles^test-reset-one-service^users"]},
                 {"id": "nobody", "roles": []}

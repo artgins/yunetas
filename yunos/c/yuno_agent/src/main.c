@@ -179,13 +179,20 @@ PRIVATE char fixed_config[]= "\
  *  it for the summary of the errors of the node (display-summary of the
  *  yuno logcenter). `agent-reset-log-counters` (7.44.4+) sets that summary
  *  to zero, and with it the log of the day: no other role has it, nor is it
- *  a child of one. With the gate
- *  off they grant what they name and change nothing else. What all of these
- *  but the two of the treedb grant (`permission`, `permissions`, `parameters`)
- *  follows this binary (7.34.46+): the seeds never rewrite a role that the store has, so the
- *  agent writes these fields over the stored ones at each start when they
- *  differ (refresh_leaf_roles() of c_agent.c). A command added to one of
- *  them reaches every node with its next agent.
+ *  a child of one. `agent-deploy-configs` (7.44.6+), with its child
+ *  `agent-deploy-configs-store`, creates realms, configurations and the
+ *  records of yunos, and promotes them with its snaps; it installs no
+ *  binary: for a node that takes only its configurations from a deploy
+ *  center. `agent-console` (7.44.6+), with its child
+ *  `agent-console-agent22`, opens a console, which is a shell: who has it
+ *  can do everything in the node, so no other role gives it and set-leaf
+ *  does not link it. Nobody has these two until an administrator links them.
+ *  With the gate off they grant what they name and change nothing else. What
+ *  all of these but the ones of a treedb grant (`permission`, `permissions`,
+ *  `parameters`) follows this binary (7.34.46+): the seeds never rewrite a
+ *  role that the store has, so the agent writes these fields over the stored
+ *  ones at each start when they differ (refresh_leaf_roles() of c_agent.c).
+ *  A command added to one of them reaches every node with its next agent.
  *
  *  The file must write the key as here, `Authz.initial_load`. A service
  *  name matches a key in any case, so `authz.initial_load` reaches the same
@@ -594,6 +601,79 @@ PRIVATE char variable_config[]= "\
                         {'permission': 'crash-yuno'},               \n\
                         {'permission': 'check-store'},              \n\
                         {'permission': 'delete-store'}              \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-deploy-configs',                   \n\
+                    'disabled': false,                              \n\
+                    'description': 'Deploy realms and configurations, never a binary', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent',                             \n\
+                    'permission': '__execute_command__',            \n\
+                    'parameters': {                                 \n\
+                        'command': [                                \n\
+                            'shoot-snap',                           \n\
+                            'create-config',                        \n\
+                            'create-realm',                         \n\
+                            'create-yuno',                          \n\
+                            'deactivate-snap'                       \n\
+                        ]                                           \n\
+                    }                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-deploy-configs-store',             \n\
+                    'disabled': false,                              \n\
+                    'description': 'What its snaps ask in the treedb of the agent', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': 'roles^agent-deploy-configs^roles', \n\
+                    'service': 'treedb_yuneta_agent',               \n\
+                    'permissions': [                                \n\
+                        {'permission': 'create'},                   \n\
+                        {'permission': 'update'},                   \n\
+                        {                                           \n\
+                            'permission': '__execute_command__',    \n\
+                            'parameters': {                         \n\
+                                'command': ['shoot-snap', 'deactivate-snap'] \n\
+                            }                                       \n\
+                        }                                           \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-console',                          \n\
+                    'disabled': false,                              \n\
+                    'description': 'open a console of the agent, type in it, list and close them. A console is a shell of the user of the agents: who has this role can do everything in the node', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent',                             \n\
+                    'permissions': [                                \n\
+                        {                                           \n\
+                            'permission': '__execute_command__',    \n\
+                            'parameters': {                         \n\
+                                'command': [                        \n\
+                                    'list-consoles',                \n\
+                                    'open-console',                 \n\
+                                    'close-console',                \n\
+                                    'write-tty'                     \n\
+                                ]                                   \n\
+                            }                                       \n\
+                        },                                          \n\
+                        {'permission': 'list-consoles'},            \n\
+                        {'permission': 'open-console'},             \n\
+                        {'permission': 'close-console'}             \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-console-agent22',                  \n\
+                    'disabled': false,                              \n\
+                    'description': 'child of agent-console: the same in agent22', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': 'roles^agent-console^roles',  \n\
+                    'service': 'agent22',                           \n\
+                    'permissions': [                                \n\
+                        {'permission': 'list-consoles'},            \n\
+                        {'permission': 'open-console'},             \n\
+                        {'permission': 'close-console'}             \n\
                     ]                                               \n\
                 },                                                  \n\
                 {                                                   \n\

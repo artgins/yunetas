@@ -469,7 +469,7 @@ deploy writes the old json over it, and the gate opens again with no error.
 A role that the store of the agent has already is not written again at a
 restart: the seeds create what is missing and never rewrite a record. To
 change the scope of a role, give it a new id, and link the users to the new
-one. The exception is what the four roles of a leaf grant (7.34.46+): the
+one. The exception is what the roles of a leaf grant (7.34.46+): the
 main agent writes it from its binary at each start (see
 [A closed leaf](#yuneta-agent-closed-leaf)).
 
@@ -480,8 +480,9 @@ anybody root. It refuses, and changes nothing, when:
 - A user given has a key other than `id` and `roles` (7.34.41+), so
   `set-leaf` writes no credentials (`bad-seeds`).
 - A user given is linked to another role than `agent-deploy`,
-  `agent-operate`, `agent-read`, `agent-test` or a role given in the same
-  call, or a role given grants more than `command-yuno` of the service
+  `agent-deploy-configs` (7.44.6+), `agent-operate`, `agent-read`,
+  `agent-test` or a role given in the same call (`agent-console` is refused:
+  a console is a shell, so it can do what root can), or a role given grants more than `command-yuno` of the service
   `agent`, with a scope and no parent, or its id does not start with
   `leaf-` (`bad-seeds`). No seeded role starts with `leaf-`. A seed never
   rewrites a role of the store, so a role given with the id of a seeded
@@ -1716,7 +1717,16 @@ start. After a change in the main agent, a restart of `agent22` was necessary.
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
-The `main.c` of the main agent seeds seven roles. Each role grants one
+The three permissions of a console are in the role `agent-console-agent22`
+(7.44.6+), a child of `agent-console` of the main agent. A user linked to
+`agent-console` has them in both agents (see
+[Who can open a console](#agent-console)):
+
+```json
+{"id": "repair@example.com", "roles": ["roles^agent-console^users"]}
+```
+
+The `main.c` of the main agent seeds seven more roles. Each role grants one
 permission of `agent22` and nothing else. They are for the account that
 deploys the nodes:
 

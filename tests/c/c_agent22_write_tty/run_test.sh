@@ -41,6 +41,10 @@
 #   install-package-status does not. Up to 7.32.4 write-tty asked no
 #   permission, and the keys of such an operator reached the console.
 #
+#   And an operator whose only role is agent-console-agent22 (7.44.6+) opens
+#   a console, types in it and closes it; upgrade-agent answers "No
+#   permission".
+#
 #   And the identity card does not say where the runtime of the node comes
 #   from, nor whether it is a development machine (7.34.39+): the kind of a
 #   node is the mark of the deploy center. From 7.32.6 to 7.34.38 the card
@@ -146,6 +150,19 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
                     "parent_role_id": "",
                     "service": "agent22",
                     "permission": "install-package"
+                },
+                {
+                    "id": "agent-console-agent22",
+                    "disabled": false,
+                    "description": "as the main agent seeds it, with no parent here",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent22",
+                    "permissions": [
+                        {"permission": "list-consoles"},
+                        {"permission": "open-console"},
+                        {"permission": "close-console"}
+                    ]
                 }
             ],
             "users": [
@@ -159,6 +176,12 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
                     "id": "deployer@sandbox.test",
                     "roles": [
                         "roles^agent22-install-package^users"
+                    ]
+                },
+                {
+                    "id": "console@sandbox.test",
+                    "roles": [
+                        "roles^agent-console-agent22^users"
                     ]
                 }
             ]
@@ -199,6 +222,10 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
         'AS deployer@sandbox.test open-console name=c2 process=cat cwd=/yuneta' \
         'AS deployer@sandbox.test upgrade-agent content64=YQ==' \
         'AS deployer@sandbox.test install-package-status' \
+        'AS console@sandbox.test open-console name=c3 process=cat cwd=/yuneta' \
+        'AS console@sandbox.test write-tty name=c3 content64=Ygo=' \
+        'AS console@sandbox.test upgrade-agent content64=YQ==' \
+        'AS console@sandbox.test close-console name=c3' \
         'close-console name=c1' \
         'FLOOD' \
         'FLOODPAD md' \
@@ -275,6 +302,19 @@ done
 if ! grep -q "^COMMENT 'AS $D install-package-status': " "$WORK/cc.out" ||
         grep -q "^COMMENT 'AS $D install-package-status': .*No permission" "$WORK/cc.out"; then
     echo "TEST FAILED: install-package-status of $D did not run (its role grants it)"
+    failed=1
+fi
+#   An operator whose only role is agent-console-agent22 (7.44.6+) opens a
+#   console, types in it and closes it, and nothing else
+O="console@sandbox.test"
+if ! grep -q "^LINE 'AS $O open-console name=c3 process=cat cwd=/yuneta': .*\"EV_MT_COMMAND_ANSWER\", 0," "$WORK/cc.out" ||
+        ! grep "^LINE 'AS $O write-tty name=c3 content64=Ygo=': " "$WORK/cc.out" | grep -q '"EV_TTY_DATA"' ||
+        ! grep -q "^LINE 'AS $O close-console name=c3': .*\"EV_MT_COMMAND_ANSWER\", 0," "$WORK/cc.out"; then
+    echo "TEST FAILED: $O could not open its console, type in it and close it (its role grants it)"
+    failed=1
+fi
+if ! grep -q "^COMMENT 'AS $O upgrade-agent content64=YQ==': .*No permission to 'upgrade-agent'" "$WORK/cc.out"; then
+    echo "TEST FAILED: upgrade-agent of $O was not refused for its permission"
     failed=1
 fi
 #   A console that floods while the control center does not read its link:
