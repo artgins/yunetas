@@ -520,8 +520,9 @@ PUBLIC int set_volatil_values(
     events of ITS unlink are told, because that unlink stays.
 
     A node of `__assets__` is refused while a snapshot links it, and also
-    when that cannot be told (a tagged record of an existing snap cannot be
-    read): "cannot delete asset, cannot tell whether a snapshot links it".
+    when what links it is not known: with a snap active, a topic with files
+    that is not open, a tagged record that cannot be read (the causes of
+    treedb_gc_files()): "cannot delete asset, a snap is active, ...".
 **rst**/
 PUBLIC int treedb_delete_node(
     json_t *tranger,
@@ -945,16 +946,16 @@ PUBLIC json_t *treedb_import_files(
  *  down before the index node). On demand, never automatic.
  *  Return the list of ids taken (dry_run: that would be taken). YOURS.
  *  NULL (logged, NOTHING taken, not even the blobs no row names) when:
- *      - __assets__ is not open;
+ *      - __assets__ is not open, or the tranger is not master;
  *      - a snap is active in any treedb of the tranger: the nodes in memory
  *        are its photo, not the live links ("gc refused: a snap is active,
  *        ...  (deactivate it first)");
  *      - what the snapshots hold cannot be read whole: a tagged record that
  *        cannot be read may name any blob;
  *      - a topic that links assets did not load whole;
- *      - a treedb of the tranger with `file` columns is closed: what its
- *        nodes link is not in memory. Known by its schema file, that a
- *        "persistent" open leaves.
+ *      - a topic of the store with a `file` column is open in no treedb
+ *        (its treedb is closed, the schema does not name it any more): what
+ *        its records link is not in memory. Open it, or delete it.
  */
 PUBLIC json_t *treedb_gc_files(
     json_t *tranger,

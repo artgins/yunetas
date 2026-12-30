@@ -36,7 +36,8 @@
  *           20. a replica writes no file and moves no link
  *           21-24. the guards of the gc fail closed on what did not load
  *           25, 26. the same after a restart, with the store damaged while down
- *           27. the gc refuses while a snap is active
+ *           27. the gc, and the delete of an asset, refuse while a snap is active
+ *           28. and while a topic with files is not open
  *           28. treedb_gc_files2() reports what a refused gc still swept
  *           29. a failed autolink still tells the asset write it caused
  *           30. a manifest whose keys have another type is refused: a
@@ -1398,27 +1399,29 @@ PRIVATE int test_two_treedbs_one_tranger(json_t *tranger)
  *
  *  What its nodes link is not in memory. The gc of the other treedb read
  *  "nothing links it", and took the bytes: the closed one opened again with
- *  a link to nothing. Its schema file says that it exists, and that it has
- *  a `file` column. Without that file it is a treedb that is gone.
+ *  a link to nothing. Its topics are in the store, and their columns say
+ *  that they have files. A treedb is gone when its topics are.
  ***************************************************************************/
+#define NOT_OPEN "a topic of this store with files is not open, its links are unknown: " \
+                 "open its treedb, or delete the topic if it is gone (see the log)"
+
 PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
 {
     int result = 0;
     const char *test = "12b. a treedb of the tranger is closed";
     set_expected_results(
         test,
-        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
-            "msg", "Creating TreeDB schema file",
-            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
-                   "(open it first, or take away its schema file if it is gone)",
-            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
-                   "(open it first, or take away its schema file if it is gone)",
-            "msg", "cannot delete asset, a treedb of this tranger with files is closed: its links are unknown",
-            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
-                   "(open it first, or take away its schema file if it is gone)",
-            "msg", "The schema file of a closed treedb has no topics, or a topic with no columns",
-            "msg", "gc refused: a treedb of this tranger with files is closed, its links are unknown "
-                   "(open it first, or take away its schema file if it is gone)"
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "a topic with files is open in no treedb: the assets that its records link are unknown",
+            "msg", "gc refused: " NOT_OPEN,
+            "msg", "a topic with files is open in no treedb: the assets that its records link are unknown",
+            "msg", "gc refused: " NOT_OPEN,
+            "msg", "a topic with files is open in no treedb: the assets that its records link are unknown",
+            "msg", "cannot delete asset, " NOT_OPEN,
+            "msg", "a topic with files is open in no treedb: the assets that its records link are unknown",
+            "msg", "gc refused: " NOT_OPEN,
+            "msg", "Cannot load json file, bad json",
+            "msg", "gc refused: " NOT_OPEN
         ),
         NULL, NULL, 1
     );
@@ -1426,7 +1429,7 @@ PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
     char id_m[SHA256_HEX_LEN + 1];
     snprintf(id_m, sizeof(id_m), "%s", sha(PNG_M, sizeof(PNG_M)-1));
 
-    if(!treedb_open_db(tranger, "treedb_files3", legalstring2json(schema_sample2, TRUE), "persistent")) {
+    if(!treedb_open_db(tranger, "treedb_files3", legalstring2json(schema_sample2, TRUE), 0)) {
         printf("%s  FAIL: cannot open the treedb%s\n", On_Red BWhite, Color_Off);
         return -1;
     }
@@ -1480,57 +1483,47 @@ PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
         result += -1;
     }
 
-    const char *directory = kw_get_str(0, tranger, "directory", "", KW_REQUIRED);
-    const char *schema_file = "treedb_files3.treedb_schema.json";
-
-    /*  A schema can be a dict of topics (treedb_open_db() takes it), and
-     *  one that cannot be read is not a treedb with no files  */
-    json_t *by_list = load_json_from_file(0, directory, schema_file, 0);
-    json_t *by_dict = json_object();
-    int idx; json_t *topic;
-    json_array_foreach(json_object_get(by_list, "topics"), idx, topic) {
-        json_object_set(by_dict, kw_get_str(0, topic, "topic_name", "", 0), topic);
+    /*  The columns of a topic can be a list, and a file of them that
+     *  cannot be read is not a topic with no files  */
+    char topic_dir[PATH_MAX];
+    build_path(topic_dir, sizeof(topic_dir),
+        kw_get_str(0, tranger, "directory", "", KW_REQUIRED), "tickets", NULL
+    );
+    json_t *by_dict = load_json_from_file(0, topic_dir, "topic_cols.json", 0);
+    json_t *by_list = json_array();
+    const char *col_name; json_t *col;
+    json_object_foreach(by_dict, col_name, col) {
+        json_array_append(by_list, col);
     }
-    json_t *others[] = {
-        json_pack("{s:o}", "topics", by_dict),
-        json_pack("{s:s}", "id", "no topics here"),
-        NULL
-    };
-    for(int i = 0; others[i]; i++) {
-        save_json_to_file(0, directory, schema_file, 02770, 0660, 0, TRUE, FALSE, others[i]);
-        taken = treedb_gc_files(tranger, TREEDB_NAME, FALSE);
-        if(taken || !blob_exists(tranger, id_m, "image/png")) {
-            printf("%s  FAIL: the gc was not refused with the schema %d%s\n", On_Red BWhite, i, Color_Off);
+    JSON_DECREF(by_dict)
+    save_json_to_file(0, topic_dir, "topic_cols.json", 02770, 0660, 0, TRUE, FALSE, by_list);
+    for(int i = 0; i < 2; i++) {
+        if(i == 1) {
+            char cols_file[PATH_MAX];
+            build_path(cols_file, sizeof(cols_file), topic_dir, "topic_cols.json", NULL);
+            if(truncate(cols_file, 0) < 0) {
+                printf("%s  FAIL: cannot cut the file of the columns%s\n", On_Red BWhite, Color_Off);
+                result += -1;
+            }
+        }
+        json_t *taken2 = treedb_gc_files(tranger, TREEDB_NAME, FALSE);
+        if(taken2 || !blob_exists(tranger, id_m, "image/png")) {
+            printf("%s  FAIL: the gc was not refused with the columns %d%s\n", On_Red BWhite, i, Color_Off);
             result += -1;
         }
-        JSON_DECREF(taken)
+        JSON_DECREF(taken2)
     }
-    JSON_DECREF(by_list)
 
-    /*  The treedb is gone for good: its schema file is taken away  */
-    char path[PATH_MAX];
-    build_path(path, sizeof(path), directory, schema_file, NULL);
-    if(unlink(path) < 0) {
-        printf("%s  FAIL: no schema file%s\n", On_Red BWhite, Color_Off);
+    /*  The treedb is gone for good: its topic is deleted. The backup of a
+     *  topic is not a topic of anybody  */
+    char backup_dir[PATH_MAX];
+    snprintf(backup_dir, sizeof(backup_dir), "%.*s.bak", (int)(sizeof(backup_dir) - 5), topic_dir);
+    if(rename(topic_dir, backup_dir) < 0) {
+        printf("%s  FAIL: cannot take away the topic%s\n", On_Red BWhite, Color_Off);
         result += -1;
     }
-
-    /*  The schema file of ONE topic (treedb_create_topic() with
-     *  create_schema) is not a closed treedb: up to 7.44.5 it refused
-     *  every gc  */
-    const char *topic_file = TREEDB_NAME "-photos.treedb_schema.json";
-    save_json_to_file(0, directory, topic_file, 02770, 0660, 0, TRUE, FALSE,
-        json_pack("{s:s, s:s, s:{s:{s:s, s:[s,s]}}}",
-            "topic_name", "photos", "pkey", "id",
-            "cols", "photo", "type", "string", "flag", "fkey", "file"
-        )
-    );
     taken = treedb_gc_files(tranger, TREEDB_NAME, FALSE);
-    build_path(path, sizeof(path), directory, topic_file, NULL);
-    if(unlink(path) < 0) {
-        printf("%s  FAIL: no schema file of the topic%s\n", On_Red BWhite, Color_Off);
-        result += -1;
-    }
+    rmrdir(backup_dir);
     if(!json_str_in_list(0, taken, id_m, 0) || blob_exists(tranger, id_m, "image/png")) {
         printf("%s  FAIL: the gc did not take the asset of a treedb that is gone%s\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -2580,7 +2573,7 @@ PRIVATE int test_gc_guard_that_cannot_read_refuses(const char *path_root)
                    "were handed, the list goes on with the next key",
             "msg", "cannot read every instance of a topic: the assets a snapshot holds are unknown",
             "msg", "gc refused: cannot tell which assets a snapshot links (see the log)",
-            "msg", "cannot delete asset, cannot tell whether a snapshot links it (see the log)"
+            "msg", "cannot delete asset, cannot tell which assets a snapshot links (see the log)"
         ),
         NULL, NULL, 1
     );
@@ -2696,7 +2689,7 @@ PRIVATE int test_gc_guard_reads_a_partial_walk(const char *path_root)
                    "were handed, the list goes on with the next key",
             "msg", "cannot read every instance of a topic: the assets a snapshot holds are unknown",
             "msg", "gc refused: cannot tell which assets a snapshot links (see the log)",
-            "msg", "cannot delete asset, cannot tell whether a snapshot links it (see the log)",
+            "msg", "cannot delete asset, cannot tell which assets a snapshot links (see the log)",
             "msg", "gc: the asset rows were refused; blobs no row names would be taken",
             "msg", "gc: the asset rows were refused; blobs no row names were taken"
         ),
@@ -3116,7 +3109,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
  *  With a snap active the nodes in memory are the snap's photo: a node
  *  written after the snap is not there, and the asset it links read as
  *  linked by nobody. The gc took it -- the row and the bytes of a live
- *  node on disk (7.18.1 to 7.25.4).
+ *  node on disk (7.18.1 to 7.25.4). So did the delete of the asset.
  ***************************************************************************/
 PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
 {
@@ -3151,8 +3144,10 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
     discard_expected_results();    // the setup logs are the other cases'
 
     set_expected_results_unordered(test,
-        json_pack("[{s:s}]",
+        json_pack("[{s:s},{s:s}]",
             "msg", "gc refused: a snap is active, the nodes in memory are its photo and not the live links "
+                   "(deactivate it first)",
+            "msg", "cannot delete asset, a snap is active, the nodes in memory are its photo and not the live links "
                    "(deactivate it first)"
         ),
         NULL, NULL, 1
@@ -3180,6 +3175,14 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
         result += -1;
     }
     JSON_DECREF(report)
+    /*  and so does the delete of ONE asset: item-27b, that links B, is not
+     *  in memory (up to 7.44.5 it went, row and bytes)  */
+    json_t *asset_b = treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id_b);
+    if(!asset_b || treedb_delete_node(tranger, asset_b, json_pack("{s:b, s:b}",
+            "force", 1, "ignore_snaps", 1))==0) {
+        printf("%s  FAIL: the asset B was deleted with a snap active%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
     if(!treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id_b) ||
             !blob_exists(tranger, id_b, "image/png")) {
         printf("%s  FAIL: the asset B of the live item-27b is gone%s\n", On_Red BWhite, Color_Off);
@@ -3199,6 +3202,92 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
             !treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id_b)) {
         printf("%s  FAIL: after the deactivation item-27b does not link its asset B%s\n",
             On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    set_expected_results(test, NULL, NULL, NULL, 0);
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);    // a close and a shutdown log nothing
+    return result;
+}
+
+/***************************************************************************
+ *  28. A topic with files that is not open
+ *
+ *  A topic made at run time (treedb_create_topic()) is in no schema: after
+ *  a restart nobody opens it. Its record is in the store and links its
+ *  asset, but not in memory. The gc took the bytes, and so did a delete.
+ ***************************************************************************/
+PRIVATE int test_topic_with_files_not_open(const char *path_root)
+{
+    int result = 0;
+    const char *test = "28. a topic with files that is not open";
+    const char *DB = "tr_files_topic_not_open";
+    char path_db[PATH_MAX];
+    build_path(path_db, sizeof(path_db), path_root, DB, NULL);
+    rmrdir(path_db);
+
+    set_expected_results(test, NULL, NULL, NULL, 0);
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root, "database", DB, "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK), 0);
+    helper_quote2doublequote(schema_sample);
+    treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0);
+
+    char id_b[SHA256_HEX_LEN + 1];
+    snprintf(id_b, sizeof(id_b), "%s", sha(PNG_B, sizeof(PNG_B)-1));
+
+    json_t *cols = json_pack("{s:{s:s, s:s, s:s, s:[s,s]}, s:{s:s, s:s, s:s, s:[s,s,s]}}",
+        "id", "id", "id", "header", "Id", "type", "string", "flag", "persistent", "required",
+        "scan", "id", "scan", "header", "Scan", "type", "string", "flag", "fkey", "file", "writable"
+    );
+    const char *col_name; json_t *col;
+    json_object_foreach(cols, col_name, col) {
+        json_object_set_new(col, "fillspace", json_integer(10));
+    }
+    int ret = treedb_create_topic(tranger, TREEDB_NAME, "scans", 1, "", 0, cols, 0, FALSE, FALSE)? 0: -1;
+    json_t *scan = ret<0? 0: treedb_create_node(tranger, TREEDB_NAME, "scans",
+        json_pack("{s:s, s:s, s:{s:{s:o, s:s, s:s}}}",
+            "id", "scan-28",
+            "scan", "",
+            "__files__", "scan",
+                "content64", b64(PNG_B, sizeof(PNG_B)-1),
+                "original_name", "scan-28.png",
+                "content_type", "image/png"
+        )
+    );
+    if(!scan) {
+        printf("%s  FAIL: cannot make the topic at run time%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    treedb_close_db(tranger, TREEDB_NAME);
+    treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0);
+    discard_expected_results();    // the setup logs are the other cases'
+
+    set_expected_results(test,
+        json_pack("[{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "a topic with files is open in no treedb: the assets that its records link are unknown",
+            "msg", "gc refused: " NOT_OPEN,
+            "msg", "a topic with files is open in no treedb: the assets that its records link are unknown",
+            "msg", "cannot delete asset, " NOT_OPEN
+        ),
+        NULL, NULL, 1
+    );
+    json_t *taken = treedb_gc_files(tranger, TREEDB_NAME, FALSE);
+    if(taken) {
+        printf("%s  FAIL: the gc went on with a topic of files not open%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(taken)
+    json_t *asset_b = treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id_b);
+    if(!asset_b || treedb_delete_node(tranger, asset_b, 0)==0) {
+        printf("%s  FAIL: the asset of a topic that is not open was deleted%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(!blob_exists(tranger, id_b, "image/png")) {
+        printf("%s  FAIL: the bytes that scan-28 links are gone%s\n", On_Red BWhite, Color_Off);
         result += -1;
     }
     result += test_json(NULL);
@@ -3318,6 +3407,7 @@ PRIVATE int do_test(void)
     result += test_sweep_with_a_row_that_did_not_load(path_root);
     result += test_gc_after_a_restart(path_root);
     result += test_gc_refuses_with_a_snap_active(path_root);
+    result += test_topic_with_files_not_open(path_root);
 
     return result;
 }

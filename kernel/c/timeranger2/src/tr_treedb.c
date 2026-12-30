@@ -394,9 +394,10 @@ PRIVATE int node_held_by_a_snap(hgobj gobj, json_t *tranger, const char *treedb_
 PRIVATE int instance_held_by_a_snap(
     hgobj gobj, json_t *tranger, const char *treedb_name, json_t *node, const char *pkey2_name
 );
-PRIVATE json_t *assets_held_by_snaps(hgobj gobj, json_t *tranger, const char *treedb_name);
+PRIVATE json_t *assets_held_if_links_known(
+    hgobj gobj, json_t *tranger, const char *treedb_name, const char **cause
+);
 PRIVATE const char *asset_linked_by_other_treedb(hgobj gobj, json_t *tranger, const char *treedb_name, const char *id);
-PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size_t bfsize);
 PRIVATE json_t *create_assets_topic(hgobj gobj, json_t *tranger, const char *treedb_name);
 PRIVATE int create_icons_topic(hgobj gobj, json_t *tranger, const char *treedb_name);
 PRIVATE int derive_file_hooks(hgobj gobj, json_t *tranger, const char *treedb_name);
@@ -12853,42 +12854,31 @@ PRIVATE int delete_node(
      *  linking them would then find nothing -- so this is the tag guard in
      *  its place, and like it, `force` does NOT override: force means
      *  "unlink the children", never "ignore what a snapshot needs".
+     *  And a link that is not in memory (a snap active, a topic not open)
+     *  is seen by no guard below: refused as the gc is.
      *-------------------------------------------------*/
     if(strcmp(topic_name, TREEDB_ASSETS_TOPIC)==0 && !snaps_walked) {
-        char closed[NAME_MAX + 1];
-        if(closed_treedb_with_files(gobj, tranger, closed, sizeof(closed)) != 0) {
-            gobj_log_error(gobj, 0,
+        const char *cause = NULL;
+        json_t *held = assets_held_if_links_known(gobj, tranger, treedb_name, &cause);
+        if(!held || json_object_get(held, id)) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "cannot delete asset, %s",
+                held? "a snapshot still links it": cause
+            );
+            gobj_log_error(gobj, held? LOG_OPT_TRACE_STACK: 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TREEDB,
-                "msg",          "%s", "cannot delete asset, a treedb of this tranger with files is closed: its links are unknown",
+                "msg",          "%s", msg,
                 "treedb_name",  "%s", treedb_name,
-                "closed_treedb","%s", closed,
                 "topic_name",   "%s", topic_name,
                 "id",           "%s", id,
                 NULL
             );
+            JSON_DECREF(held)
             JSON_DECREF(jn_options)
             return -1;
         }
-        json_t *held = assets_held_by_snaps(gobj, tranger, treedb_name);
-        BOOL in_a_snap = (!held || json_object_get(held, id))? TRUE: FALSE;
-        BOOL unknown = held? FALSE: TRUE;
         JSON_DECREF(held)
-        if(in_a_snap) {
-            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_TREEDB,
-                "msg",          "%s", unknown?
-                    "cannot delete asset, cannot tell whether a snapshot links it (see the log)" :
-                    "cannot delete asset, a snapshot still links it",
-                "treedb_name",  "%s", treedb_name,
-                "topic_name",   "%s", topic_name,
-                "id",           "%s", id,
-                NULL
-            );
-            JSON_DECREF(jn_options)
-            return -1;
-        }
     }
 
     /*-------------------------------------------------*
@@ -21652,95 +21642,76 @@ PRIVATE const char *asset_linked_by_other_treedb(
 }
 
 /***************************************************************************
- *  Has a schema a column flagged 'file'? Its topics, and the columns of
- *  each one, are a list or a dict: treedb_open_db() takes the two.
- *  Return 1 if it has, 0 if not, -1 if it cannot be told (no log).
+ *  Has a column flagged 'file'? The columns are a list or a dict.
  ***************************************************************************/
-PRIVATE int schema_has_file_columns(hgobj gobj, json_t *jn_schema)
+PRIVATE BOOL cols_have_files(hgobj gobj, json_t *cols)
 {
-    json_t *jn_topics = json_object_get(jn_schema, "topics");
-    if(!json_is_array(jn_topics) && !json_is_object(jn_topics)) {
-        return -1;
-    }
-
-    int ret = 0;
-    json_t *topics = kwid_new_list(gobj, jn_schema, 0, "topics");
-    int idx; json_t *topic;
-    json_array_foreach(topics, idx, topic) {
-        json_t *jn_cols = json_object_get(topic, "cols");
-        if(!json_is_array(jn_cols) && !json_is_object(jn_cols)) {
-            ret = -1;
-            continue;
-        }
-        json_t *cols = kwid_new_list(gobj, topic, 0, "cols");
-        int idx2; json_t *col;
-        json_array_foreach(cols, idx2, col) {
-            if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
-                ret = 1;
-                break;
-            }
-        }
-        JSON_DECREF(cols)
-        if(ret == 1) {
+    BOOL found = FALSE;
+    json_t *list = kwid_new_list(gobj, cols, 0, "%s", "");
+    int idx; json_t *col;
+    json_array_foreach(list, idx, col) {
+        if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
+            found = TRUE;
             break;
         }
     }
-    JSON_DECREF(topics)
-    return ret;
+    JSON_DECREF(list)
+    return found;
 }
 
 /***************************************************************************
- *  A treedb of this tranger that is CLOSED, and has `file` columns: what its
- *  nodes link is not in memory, so nothing here can say that an asset is
- *  free. It is known by its schema file, that a treedb opened "persistent"
- *  leaves in the directory of the tranger; one whose file was taken away is
- *  gone for good. The file of ONE topic, `<treedb>-<topic>.treedb_schema.json`
- *  (treedb_create_topic() with create_schema), is not of a treedb. In `bf`
- *  its name.
+ *  A topic of the store of this tranger with a `file` column that NO treedb
+ *  has open: of a closed treedb, of a topic the schema does not name any
+ *  more, or made by `create-topic` and not opened after a restart. What its
+ *  records link is not in memory, so nothing here can say that an asset is
+ *  free. A topic that is gone for good is deleted from the store. The
+ *  backup of a topic is not looked at. In `bf` its name.
  *  Return 1 if there is one, 0 if none, -1 if it cannot be told (logged).
  ***************************************************************************/
-PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size_t bfsize)
+PRIVATE int topic_with_files_not_open(hgobj gobj, json_t *tranger, char *bf, size_t bfsize)
 {
-    const char *suffix = ".treedb_schema.json";
     const char *directory = kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED);
     json_t *treedbs = json_object_get(tranger, "treedbs");
     *bf = 0;
 
     dir_array_t da;
-    if(find_files_with_suffix_array(gobj, directory, suffix, &da) < 0) {
+    if(get_ordered_filename_array(
+            gobj, directory, NULL, WD_MATCH_DIRECTORY|WD_ONLY_NAMES, &da) < 0) {
         return -1;  // Error already logged
     }
     int ret = 0;
     for(json_int_t i = 0; i < da.count && ret == 0; i++) {
-        const char *filename = da.items[i];
-        char name[NAME_MAX + 1];
-        snprintf(name, sizeof(name), "%.*s", (int)(strlen(filename) - strlen(suffix)), filename);
-        if(json_object_get(treedbs, name)) {
+        const char *topic_name = da.items[i];
+        if(tranger2_reserved_name_fault(topic_name) || !topic_is_on_disk(gobj, tranger, topic_name)) {
             continue;
         }
-        json_t *jn_schema = load_json_from_file(gobj, directory, filename, 0);
-        if(!jn_schema) {
-            ret = -1;   // Error already logged
-        } else if(!json_object_get(jn_schema, "topics") &&
-                json_object_get(jn_schema, "topic_name") && json_object_get(jn_schema, "cols")) {
-            // of one topic: its treedb has a file of its own
-        } else {
-            ret = schema_has_file_columns(gobj, jn_schema);
-            if(ret < 0) {
-                gobj_log_error(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_TREEDB,
-                    "msg",          "%s", "The schema file of a closed treedb has no topics, or a topic with no columns",
-                    "directory",    "%s", directory,
-                    "filename",     "%s", filename,
-                    NULL
-                );
+        BOOL open = FALSE;
+        const char *any_name; json_t *any_treedb;
+        json_object_foreach(treedbs, any_name, any_treedb) {
+            if(json_object_get(any_treedb, topic_name)) {
+                open = TRUE;
+                break;
             }
         }
-        if(ret != 0) {
-            snprintf(bf, bfsize, "%s", name);
+        if(open) {
+            continue;
         }
-        JSON_DECREF(jn_schema)
+
+        char topic_dir[PATH_MAX];
+        if(!build_path(topic_dir, sizeof(topic_dir), directory, topic_name, NULL)) {
+            ret = -1;   // Error already logged
+        } else if(file_exists(topic_dir, "topic_cols.json")) {
+            json_t *cols = load_json_from_file(gobj, topic_dir, "topic_cols.json", 0);
+            if(!cols) {
+                ret = -1;   // Error already logged
+            } else {
+                ret = cols_have_files(gobj, cols)? 1: 0;
+            }
+            JSON_DECREF(cols)
+        }
+        if(ret != 0) {
+            snprintf(bf, bfsize, "%s", topic_name);
+        }
     }
     dir_array_free(&da);
     return ret;
@@ -22010,6 +21981,57 @@ PRIVATE const char *treedb_with_a_snap_active(json_t *tranger)
 }
 
 /***************************************************************************
+ *  What must be known before an asset goes, for the gc and for the delete
+ *  of one asset: the live links are in memory (no snap active, every topic
+ *  with files open and loaded whole), and what the snapshots hold.
+ *  Return the assets that the snapshots hold, {id: true}, YOURS. NULL when
+ *  it is not known: no asset can go, `*cause` says why (the detail logged).
+ ***************************************************************************/
+PRIVATE json_t *assets_held_if_links_known(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char **cause
+)
+{
+    const char *snap_treedb = treedb_with_a_snap_active(tranger);
+    if(snap_treedb) {
+        *cause = "a snap is active, the nodes in memory are its photo and not the live links "
+                 "(deactivate it first)";
+        return NULL;    // The caller logs the cause
+    }
+    json_t *held = assets_held_by_snaps(gobj, tranger, treedb_name);
+    if(!held) {
+        *cause = "cannot tell which assets a snapshot links (see the log)";
+        return NULL;    // Error already logged
+    }
+    if(!file_topics_loaded_whole(gobj, tranger)) {
+        *cause = "a topic that links assets did not load whole, the live links are unknown (see the log)";
+        JSON_DECREF(held)
+        return NULL;    // Error already logged
+    }
+    char not_open[NAME_MAX + 1];
+    int ret = topic_with_files_not_open(gobj, tranger, not_open, sizeof(not_open));
+    if(ret != 0) {
+        if(ret > 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TREEDB,
+                "msg",          "%s", "a topic with files is open in no treedb: the assets that its records link are unknown",
+                "treedb_name",  "%s", treedb_name,
+                "topic_name",   "%s", not_open,
+                NULL
+            );
+        }
+        *cause = "a topic of this store with files is not open, its links are unknown: "
+                 "open its treedb, or delete the topic if it is gone (see the log)";
+        JSON_DECREF(held)
+        return NULL;
+    }
+    return held;
+}
+
+/***************************************************************************
  *  The assets the OTHER instances of a node name, in memory: every node
  *  the secondary indexes hold, of every treedb of the tranger, in each
  *  topic with a `file` column and pkey2s. An asset is what an instance
@@ -22086,18 +22108,19 @@ PRIVATE json_t *assets_named_by_instances(hgobj gobj, json_t *tranger)
 /***************************************************************************
  *  The asset ROWS no live node and no snapshot links: taken (row and
  *  bytes, see treedb_delete_node), or listed with `dry_run`. Return the
- *  ids, YOURS; NULL when the gc is refused (`*prefused` says why, logged)
- *  or on an error (logged, `*prefused` NULL). A refusal takes nothing.
+ *  ids, YOURS; NULL when the gc is refused (`refused` says why, logged)
+ *  or on an error (logged, `refused` empty). A refusal takes nothing.
  ***************************************************************************/
 PRIVATE json_t *gc_asset_rows(
     hgobj gobj,
     json_t *tranger,
     const char *treedb_name,
     BOOL dry_run,
-    const char **prefused
+    char *refused,
+    size_t refused_size
 )
 {
-    *prefused = NULL;
+    *refused = 0;
 
     json_t *indexx = treedb_get_id_index(tranger, treedb_name, TREEDB_ASSETS_TOPIC);
     if(!indexx) {
@@ -22112,47 +22135,21 @@ PRIVATE json_t *gc_asset_rows(
     }
 
     /*--------------------------------------------*
-     *  Are the live links in memory at all?
-     *  (a snap active: they are its photo)
-     *--------------------------------------------*/
-    const char *refused = NULL;
-    json_t *held = NULL;
-    const char *snap_treedb = treedb_with_a_snap_active(tranger);
-    if(snap_treedb) {
-        refused = "gc refused: a snap is active, the nodes in memory are its photo and not the live links "
-                  "(deactivate it first)";
-    }
-    char closed_treedb[NAME_MAX + 1] = {0};
-    if(!refused && closed_treedb_with_files(gobj, tranger, closed_treedb, sizeof(closed_treedb)) != 0) {
-        refused = "gc refused: a treedb of this tranger with files is closed, its links are unknown "
-                  "(open it first, or take away its schema file if it is gone)";
-    }
-
-    /*--------------------------------------------*
      *  What the snapshots still point at, and
      *  whether the live links are all in memory
      *--------------------------------------------*/
-    if(!refused) {
-        held = assets_held_by_snaps(gobj, tranger, treedb_name);
-        if(!held) {
-            refused = "gc refused: cannot tell which assets a snapshot links (see the log)";
-        } else if(!file_topics_loaded_whole(gobj, tranger)) {
-            refused = "gc refused: a topic that links assets did not load whole, the live links are unknown (see the log)";
-        }
-    }
-    if(refused) {
+    const char *cause = NULL;
+    json_t *held = assets_held_if_links_known(gobj, tranger, treedb_name, &cause);
+    if(!held) {
+        snprintf(refused, refused_size, "gc refused: %s", cause);
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", refused,
             "treedb_name",  "%s", treedb_name,
-            "snap_active_in", "%s", snap_treedb? snap_treedb: "",
-            "closed_treedb","%s", closed_treedb,
             NULL
         );
-        JSON_DECREF(held)
         gobj_log_set_last_message("%s", refused);
-        *prefused = refused;
         return NULL;
     }
 
@@ -22231,6 +22228,24 @@ PRIVATE json_t *gc_asset_rows(
 }
 
 /***************************************************************************
+ *  A replica deletes nothing: the sweep would unlink the files of its master
+ ***************************************************************************/
+PRIVATE BOOL only_master_collects(hgobj gobj, json_t *tranger, const char *treedb_name)
+{
+    if(!json_boolean_value(json_object_get(tranger, "master"))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Only master can collect the files",
+            "treedb_name",  "%s", treedb_name,
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  The garbage collector of the bytes: an asset that no live node links
  *  AND no snapshotted version of a node links is garbage.
  *
@@ -22261,8 +22276,12 @@ PUBLIC json_t *treedb_gc_files(
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
 
-    const char *refused = NULL;
-    json_t *taken = gc_asset_rows(gobj, tranger, treedb_name, dry_run, &refused);
+    if(!only_master_collects(gobj, tranger, treedb_name)) {
+        return NULL;    // Error already logged
+    }
+
+    char refused[256];
+    json_t *taken = gc_asset_rows(gobj, tranger, treedb_name, dry_run, refused, sizeof(refused));
     if(!taken) {
         return NULL;    // Error already logged, nothing taken
     }
@@ -22286,15 +22305,19 @@ PUBLIC json_t *treedb_gc_files2(
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
 
-    const char *refused = NULL;
-    json_t *assets = gc_asset_rows(gobj, tranger, treedb_name, dry_run, &refused);
-    if(!assets && !refused) {
+    if(!only_master_collects(gobj, tranger, treedb_name)) {
+        return NULL;    // Error already logged
+    }
+
+    char refused[256];
+    json_t *assets = gc_asset_rows(gobj, tranger, treedb_name, dry_run, refused, sizeof(refused));
+    if(!assets && empty_string(refused)) {
         return NULL;    // Error already logged, nothing taken
     }
 
     json_t *report = json_object();
     json_object_set_new(report, "dry_run", json_boolean(dry_run));
-    if(refused) {
+    if(!empty_string(refused)) {
         json_object_set_new(report, "refused", json_string(refused));
         assets = json_array();
     }
@@ -22324,7 +22347,7 @@ PUBLIC json_t *treedb_gc_files2(
     JSON_DECREF(blobs)
     json_object_set_new(report, "blobs", blobs_only);
 
-    if(refused && json_array_size(blobs_only) > 0) {
+    if(!empty_string(refused) && json_array_size(blobs_only) > 0) {
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,

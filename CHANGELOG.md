@@ -493,11 +493,14 @@
   said. Now it stays only if it agrees with the bytes and the column accepts it. If not, it is corrected, and a WARNING says it.
 - **`C_PROT_HTTP_CL` does not send a request with a line break in its method, its resource or a header.** They went to the server as they came, so
   a value from outside with a CR and a LF added headers, or a second request. Now the request is not sent, with an ERROR, and the action answers `-1`.
-- **The gc of the attached files refuses while a treedb of the same store is closed.** A `C_TRANGER` can hold several treedbs, and they share
-  `__assets__` and its files. `gc-assets` reads what is in memory, so it took the files of a treedb that was closed. Now `gc-assets`, and the
-  `delete-node` of an asset, refuse while a treedb of that store with `file` columns is closed, and say its name. A gc that is refused removes
-  only the files that no row of `__assets__` names. It read the rows of the open treedbs, so it took the files of a row that a treedb wrote
-  before it was closed. Now it reads every row of the topic.
+- **The gc of the attached files refuses while a topic with files is open in no treedb.** `gc-assets` reads what is in memory, so it took the
+  files of a treedb of the same store that was closed. It also took the files of a topic that the schema does not name any more, or that
+  `create-topic` made before a restart. Now `gc-assets`, and the `delete-node` of an asset, refuse, and the log gives the name of the topic. Open its treedb, or
+  delete the topic if it is gone. A gc that is refused removes only the files that no row of `__assets__` names. It read the rows of the open
+  treedbs, so it took the files of a row that a treedb wrote before it was closed. Now it reads every row of the topic. And only a master collects. See
+  [`treedb_gc_files()`](https://doc.yuneta.io/treedb#treedb_gc_files).
+- **`delete-node` of an asset refuses while a snap is active.** The nodes in memory are the ones of the snap, so an asset that a node
+  written after the snap links was deleted with its bytes. It refuses for each cause that stops `gc-assets`, with `force` too.
 - **`C_TRANGER`, `C_NODE`, `C_TREEDB`: the largest values of a peer.** A page with a very large `limit` answered no rows (`get-page`, `list-keys`). A
   `before` that is a real or a boolean was read as "no `before`", so `compress-key-files` compressed every old file: now it is refused. A peer that asks a
   replica to open a treedb with no store gets a refusal and a WARNING, not an ERROR and a CRITICAL. And *"Cannot delete node: has down links"* and
@@ -560,11 +563,6 @@
   WARNING for the command). Each one was an ERROR with a stack.
 - **`EV_TREEDB_NODE_CREATED` comes when the node is in every index of its
   topic.** It came before the indexes of its `pkey2s`.
-- **The schema file of one topic does not stop the gc of files.**
-  `treedb_create_topic()` with `create_schema` leaves
-  `<treedb>-<topic>.treedb_schema.json` in the store. It was read as the
-  schema of a closed treedb with no topics, and each gc was refused
-  ([`treedb_gc_files()`](https://doc.yuneta.io/treedb#treedb_gc_files)).
 - **A dead nameserver costs 3 s every 5 minutes, not 6 s in each lookup**
   (static resolver). A nameserver of `/etc/resolv.conf` that does not answer
   is asked after the others for 5 minutes, and then in its place again. The

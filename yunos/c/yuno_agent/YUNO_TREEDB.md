@@ -1389,22 +1389,25 @@ bytes of an asset a shot record names.
   column. A tagged record of an existing snap that cannot be read, or a topic
   whose walk does not load, refuses: the gc answers `NULL` (*"gc refused:
   cannot tell which assets a snapshot links"*, and `gc-assets` answers -1), the
-  delete answers -1 (*"cannot delete asset, cannot tell whether a snapshot
-  links it"*). Until 7.25.4 the gc took the blob a snapshot needed.
+  delete answers -1 (*"cannot delete asset, cannot tell which assets a
+  snapshot links"*). Until 7.25.4 the gc took the blob a snapshot needed.
 - The gc holds what a LIVE instance names, not only what the hooks show. After
   a reopen only the primaries are linked, so it also reads the `file` columns
   of every node the secondary indexes hold. Up to 7.25.4 it took the asset of
   an instance that is not the primary, and the reload said *"Node not found"*
   once that instance was the newest record of its key.
-- The gc also refuses while another treedb of the tranger with `file` columns is
-  closed (7.44.6+): what its nodes link is not in memory. Open it first, or take away
-  its `<treedb_name>.treedb_schema.json` if it is gone.
-- The gc also refuses while a snap is ACTIVE in any treedb of the tranger:
+- The two also refuse while a topic of the store with a `file` column is open in
+  no treedb (after 7.44.5): what its records link is not in memory. The log gives its
+  name. Open its treedb, or delete the topic from the store if it is gone.
+- The two also refuse while a snap is ACTIVE in any treedb of the tranger (the
+  delete of an asset, after 7.44.5):
   the nodes in memory are the snap's photo, and the asset of a node written
   after the snap read as linked by nobody (*"gc refused: a snap is active,
   ... (deactivate it first)"*). A refused `treedb_gc_files()` takes nothing
   at all. `treedb_gc_files2()` answers a report that says the refusal AND
   the blobs no row names it swept all the same.
+- Only a master collects: in a replica the gc answers `NULL` (*"Only master can
+  collect the files"*).
 
 ```C
 json_t *taken = treedb_gc_files(tranger, "treedb_files", FALSE);
