@@ -236,6 +236,9 @@ PUBLIC void tr2q_close(tr2_queue_t *trq)
  ***************************************************************************/
 PUBLIC void tr2q_set_verbose(tr2_queue_t *trq, BOOL verbose)
 {
+    if(!trq) {
+        return; // Error already logged: tr2q_open() did not open the queue
+    }
     trq->verbose = verbose;
 }
 

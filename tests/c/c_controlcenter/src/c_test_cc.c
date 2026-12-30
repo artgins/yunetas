@@ -206,6 +206,7 @@ typedef struct _PRIVATE_DATA {
     json_t *node_errors;    // case 63: the EV_NODE_ERRORS published by the control center
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
+    BOOL rates_relayed;     // phase 5: the messages of its rate tick were relayed
     int result;
     hgobj client1;
     hgobj client3;
@@ -5221,10 +5222,25 @@ PRIVATE int test_rates_read(hgobj gobj)
  *      the shutdown, where a stop of a gobj that is not running is
  *      quiet): its timers, already stopped by clear_timeout(), are not
  *      stopped again ("GObj NOT RUNNING", an ERROR with a stack, before).
- *      The expected logs say it. A tick has measured the 3 messages of
- *      test 13, so the rates are not 0; paused, they read 0: up to 7.25.21
- *      they kept the value of the last tick.
+ *      The expected logs say it. A tick has measured the messages of
+ *      relay_messages(), so the rates are not 0; paused, they read 0: up to
+ *      7.25.21 they kept the value of the last tick.
  ***************************************************************************/
+PRIVATE void relay_messages(hgobj gobj, int messages)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    for(int i=0; i<messages; i++) {
+        json_t *kw = client_kw(gobj_name(priv->client1));
+        json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
+        json_object_set_new(kw, "name", json_string("console-a"));
+        json_object_set_new(kw, "content64", json_string("bHM="));
+        gobj_send_event(priv->cc, EV_WRITE_TTY, kw, priv->client1);
+    }
+    json_t *written = agent_request(gobj, "the messages of the rate tick reach the agent");
+    JSON_DECREF(written)
+}
+
 PRIVATE int test_stop_outside_shutdown(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -6572,9 +6588,10 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  fired (drops_timer_armed back to false), checked at each 100 ms
      *  tick, at most DROPS_WAIT_MS: a stall of the loop delays them, it
      *  does not reorder them; a timer that never fires fails, loudly.
-     *  Phase 5 waits for the rate tick that measures the 3 messages of
-     *  phase 4, at most two ticks: a fixed window of one tick held two of
-     *  them on a slow machine, and the second read 0.
+     *  Phase 5 relays 3 messages and waits for the rate tick that measures
+     *  them, at most two ticks, looking at each 100 ms: a tick later the
+     *  rate is 0 again. The messages are its own: those of phase 4 are two
+     *  ticks old when the alerts of the phase end.
      */
     if(priv->phase == 2 || priv->phase == 3) {
         if(gobj_read_bool_attr(priv->cc, "drops_timer_armed")) {
@@ -6597,6 +6614,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     if(priv->phase == 5) {
+        if(!priv->rates_relayed) {
+            priv->rates_relayed = TRUE;
+            relay_messages(gobj, 3);
+            priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);
+        }
         if(gobj_read_integer_attr(priv->cc, "txMsgsec") == 0 ||
                 gobj_read_integer_attr(priv->cc, "rxMsgsec") == 0) {
             if(!test_msectimer(priv->t_wait)) {
@@ -6640,8 +6662,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             priv->result += test_nodes_lost(gobj);
             priv->result += test_alerts_of_a_node(gobj);
             priv->result += test_errors_of_a_node(gobj);
-            priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);  // a tick with the 3 messages
-            set_timeout(priv->timer, 1100);     // and the time of the alerts that wait (62)
+            set_timeout(priv->timer, 1100);     // the time of the alerts that wait (62)
             KW_DECREF(kw)
             return 0;
         case 5:

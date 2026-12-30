@@ -736,6 +736,8 @@
 - **archive_sender: a batch that the backup always refuses does not go again each minute.** It went whole each time. Now it waits two times longer
   after each failure, up to one hour, and the other batches go. `list-pending` says when it goes again (`next_try_s`), and `rescan` or a
   new link ends the wait.
+- **MQTT broker: a session whose queue cannot be opened does not stop the broker when the trace of messages is on.** With `messages2` of
+  `C_PROT_MQTT2` on, the CONNECT of that client stopped the process. The queue does not open, for example, with a full disk.
 
 ### JavaScript
 
