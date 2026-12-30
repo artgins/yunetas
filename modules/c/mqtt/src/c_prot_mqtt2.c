@@ -5420,7 +5420,7 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
     clean_start = (connect_flags & 0x02) >> 1;
 
     /* session_expiry_interval will be overriden if the properties are read later */
-    if(clean_start == FALSE && version_byte != PROTOCOL_VERSION_v5) {
+    if(clean_start == FALSE && protocol_version != mqtt_p_mqtt5) {
         /* v3* has clean_start == FALSE mean the session never expires */
         session_expiry_interval = UINT32_MAX;
     } else {
@@ -5453,7 +5453,7 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
             "peername",     "%s", peer_of(gobj),
             NULL
         );
-        if(version_byte == mqtt_p_mqtt5) {
+        if(protocol_version == mqtt_p_mqtt5) {
             send__connack(gobj, 0, MQTT_RC_RETAIN_NOT_SUPPORTED, NULL);
         }
         return MQTT_ERR_CONN_REFUSED;    // refused by policy, not malformed

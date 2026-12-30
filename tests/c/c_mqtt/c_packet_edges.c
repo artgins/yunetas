@@ -23,7 +23,8 @@
  *                 two copies waited, and the next PUBREL delivered the other.
  *              3. A CONNECT with the version byte 0x85: MQTT 5, and its
  *                 properties are read. Up to 7.44.5 they were read as the
- *                 client id.
+ *                 client id. With no Session Expiry its session ends with
+ *                 the connection, as with the byte 0x05.
  *              4. A PUBLISH whose header announces 256 MB: refused with one
  *                 WARNING, with no max_packet_size configured. Up to 7.44.5
  *                 the buffer was asked for: three ERRORs, two with a stack.
@@ -492,6 +493,34 @@ PRIVATE void run_server(hgobj gobj)
     close_connection(gobj);
     expect(gobj, "4. a header that announces 256 MB", (const char *[]){
         "DISCONNECT 149", "CLOSE", NULL
+    });
+
+    /*
+     *  3. The version byte 0x85, no clean start and no Session Expiry
+     */
+    static const uint8_t no_expiry[] = {
+        0x10, 14,                               // CONNECT, remaining length
+        0x00, 0x04, 'M', 'Q', 'T', 'T', 0x85,
+        0x00,                                   // flags: no clean start
+        0x00, 0x3C,                             // keep alive 60 s
+        0x00,                                   // properties length
+        0x00, 0x01, 'e'                         // client id
+    };
+    gobj_send_event(priv->prot, EV_CONNECTED, 0, priv->fake);
+    peer_sends(gobj, no_expiry, sizeof(no_expiry));
+    json_int_t expiry = gobj_read_integer_attr(priv->prot, "session_expiry_interval");
+    if(expiry != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: a session with no Session Expiry outlives its connection",
+            "expiry",       "%lld", (long long)expiry,
+            NULL
+        );
+    }
+    close_connection(gobj);
+    expect(gobj, "3. the version byte 0x85, with no Session Expiry", (const char *[]){
+        "OPEN", "CONNACK 0", "CLOSE", NULL
     });
 
     /*

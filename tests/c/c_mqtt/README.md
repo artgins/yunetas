@@ -576,7 +576,8 @@ four messages with no final ack, and the next CONNACK says Receive Maximum 1:
 each one comes again when the ack of the one before frees the window. 2. A
 QoS 2 PUBLISH whose packet id waits for its PUBREL, without DUP: delivered
 once, with a WARNING. 3. A CONNECT with the version byte 0x85: its properties
-are read, and the client id is the one of the packet. 4. A PUBLISH whose
+are read, and the client id is the one of the packet. With no Session
+Expiry Interval, the session ends with its connection, as in MQTT 5. 4. A PUBLISH whose
 header announces 256 MB, with no `max_packet_size`: one WARNING and
 DISCONNECT 0x95. 5. A property longer than the length of the properties: the
 WARNING *"MQTT property length underflow"* and DISCONNECT 0x81. 6. With the
