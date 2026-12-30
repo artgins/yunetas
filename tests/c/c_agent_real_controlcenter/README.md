@@ -23,8 +23,10 @@ so the test needs no python package.
    subscribed gets one with the node, the yuno, the message and the count.
 5. The agent stops: its alert stays. The agent starts again: it tells its alerts and its errors again, because the
    attributes are persistent.
-6. With `alerts_to_controlcenter` off again, the control center says no `node_alert`.
-7. The agent and the control center end in order with exit code 0, with no ERROR, no *"system memory not free"* and no WARNING of the link in their
+6. The logcenter has an alert, and `disable-yuno` ends it: the control center does not say it any more. In the agent it waits
+   for its email, and the agent does not look at its alerts again each second while it waits.
+7. With `alerts_to_controlcenter` off again, the control center says no `node_alert`.
+8. The agent and the control center end in order with exit code 0, with no ERROR, no *"system memory not free"* and no WARNING of the link in their
    logs.
 
 Skipped (exit 77) without the three binaries, `openssl`, `ip` or unprivileged namespaces.

@@ -225,7 +225,7 @@ PRIVATE int run_yuno(
     hgobj src
 );
 PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id);
-PRIVATE BOOL launched_and_alive(hgobj gobj, json_t *yuno);
+PRIVATE BOOL has_process_not_connected(hgobj gobj, json_t *yuno);
 PRIVATE void note_yuno_open(
     hgobj gobj,
     const char *yuno_id,
@@ -248,11 +248,13 @@ PRIVATE json_t *status_text(json_t *kw, const char *key);
 PRIVATE json_t *status_alerts(json_t *kw);
 PRIVATE void alerts_from_status(hgobj gobj, const char *yuno_id, const char *yuno, json_t *jn_status);
 PRIVATE void yuno_is_stopped(hgobj gobj, const char *yuno_id);
+PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id);
+PRIVATE void forget_yuno(hgobj gobj, const char *yuno_id);
 PRIVATE void yuno_is_down(hgobj gobj, json_t *yuno, BOOL down);
 PRIVATE void wait_connection(hgobj gobj, const char *yuno_id);
 PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno);
 PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno);
-PRIVATE void end_alerts_of_gone_yunos(hgobj gobj);
+PRIVATE BOOL end_alerts_of_gone_yunos(hgobj gobj);
 PRIVATE void arm_alerts_email(hgobj gobj);
 PRIVATE void write_controlcenter_card(hgobj gobj);
 PRIVATE void arm_cc_alerts(hgobj gobj);
@@ -1813,6 +1815,7 @@ typedef struct _PRIVATE_DATA {
      */
     json_t *node_alerts;
     json_t *stopped_yunos;          // {yuno_id: true}: signalled by the agent, until its next card
+    json_t *launched_yunos;         // {yuno_id: true}: launched by the agent, until its card or its stop
     hgobj gobj_cc_link;             // the link with the control center, from mt_start() to mt_stop(). NULL: a node with no owner
     hgobj cc_alerts_timer;          // the alerts for the control center (alerts_to_controlcenter)
     BOOL cc_alerts_armed;
@@ -2125,6 +2128,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->yunos_status = json_object();
     priv->node_alerts = json_object();
     priv->stopped_yunos = json_object();
+    priv->launched_yunos = json_object();
     priv->cc_alerts_timer = gobj_create_pure_child("cc_alerts", C_TIMER, 0, gobj);
     priv->launched_waiting = json_object();
     priv->launched_timer = gobj_create_pure_child("launched_look", C_TIMER, 0, gobj);
@@ -2208,6 +2212,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->node_alerts);
     JSON_DECREF(priv->alerts_in_email);
     JSON_DECREF(priv->stopped_yunos);
+    JSON_DECREF(priv->launched_yunos);
     JSON_DECREF(priv->cc_alerts_told);
     JSON_DECREF(priv->launched_waiting);
     if(priv->check_binaries_fd >= 0) {
@@ -7207,7 +7212,9 @@ PRIVATE json_t *cmd_list_alerts(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    end_alerts_of_gone_yunos(gobj);
+    if(end_alerts_of_gone_yunos(gobj)) {
+        arm_alerts_email(gobj);
+    }
 
     json_t *jn_data = json_array();
     const char *key; json_t *row;
@@ -7995,9 +8002,9 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
                 kw  // owned
             );
         }
-        if(its_release_runs && launched_and_alive(gobj, node)) {
+        if(its_release_runs && has_process_not_connected(gobj, node)) {
             json_t *comment = json_sprintf(
-                "%s: Cannot delete yuno '%s', it was launched and it is not connected yet. "
+                "%s: Cannot delete yuno '%s', it has a process that is not connected with the agent. "
                 "Wait for it, or stop it with kill-yuno",
                 gobj_yuno_role_plus_name(),
                 SDATA_GET_ID(node)
@@ -8054,6 +8061,7 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             ) : 0;
             if(!left) {
                 remove_saved_attrs_of_yuno(gobj, node);  // a failure is logged, the yuno is deleted
+                forget_yuno(gobj, SDATA_GET_ID(node));
                 delete_public_services_of_yuno(
                     gobj, SDATA_GET_ID(node), force, &services_deleted, &services_kept, src
                 );
@@ -9188,6 +9196,7 @@ PRIVATE json_t* cmd_disable_yuno(hgobj gobj, const char* cmd, json_t* kw, hgobj 
             if(running) {
                 kill_yuno(gobj, node);
             }
+            end_alerts_of_yuno(gobj, SDATA_GET_ID(node));
 
             json_object_set_new(node, "yuno_disabled", json_true());
 
@@ -20543,16 +20552,16 @@ PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id)
 }
 
 /***************************************************************************
- *  TRUE if the yuno was launched, did not connect yet, and has a process:
- *  without its record nothing would stop it. Not asked of a yuno that
- *  nobody waits for: one just stopped can take a moment to end.
+ *  TRUE if the yuno, that is not connected, has a process: without its
+ *  record nothing would stop it. Not asked of one that the agent stopped and
+ *  did not launch again: it can take a moment to end.
  ***************************************************************************/
-PRIVATE BOOL launched_and_alive(hgobj gobj, json_t *yuno)
+PRIVATE BOOL has_process_not_connected(hgobj gobj, json_t *yuno)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *yuno_id = SDATA_GET_ID(yuno);
-    if(!is_launching(gobj, yuno_id) && !json_object_get(priv->launched_waiting, yuno_id)) {
+    if(json_object_get(priv->stopped_yunos, yuno_id) && !json_object_get(priv->launched_yunos, yuno_id)) {
         return FALSE;
     }
     json_t *jn_pids = find_living_yuno_pids(gobj, yuno);
@@ -20866,6 +20875,17 @@ PRIVATE void yuno_is_stopped(hgobj gobj, const char *yuno_id)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_object_set_new(priv->stopped_yunos, yuno_id, json_true());
+    json_object_del(priv->launched_yunos, yuno_id);
+    end_alerts_of_yuno(gobj, yuno_id);
+}
+
+/***************************************************************************
+ *  Nobody waits for the yuno to connect, and there is nothing of it to look at
+ ***************************************************************************/
+PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     json_object_del(priv->launched_waiting, yuno_id);
 
     const char *key; json_t *row;
@@ -20875,6 +20895,33 @@ PRIVATE void yuno_is_stopped(hgobj gobj, const char *yuno_id)
         }
     }
     arm_alerts_email(gobj);
+}
+
+/***************************************************************************
+ *  A yuno deleted whole: what the agent keeps of it by its id goes too, or
+ *  a yuno created again with the same id would take it up
+ ***************************************************************************/
+PRIVATE void forget_yuno(hgobj gobj, const char *yuno_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    end_alerts_of_yuno(gobj, yuno_id);
+    json_object_del(priv->stopped_yunos, yuno_id);
+    json_object_del(priv->launched_yunos, yuno_id);
+    json_object_del(priv->launching_yunos, yuno_id);
+    json_object_del(priv->yunos_status, yuno_id);
+    json_object_del(priv->yuno_opens, yuno_id);
+
+    const char *saved[] = {"yunos_min_sdk", "yunos_stores", 0};
+    for(int i=0; saved[i]; i++) {
+        json_t *jn_saved = gobj_read_json_attr(gobj, saved[i]);     // not owned
+        if(json_object_get(jn_saved, yuno_id)) {
+            json_t *jn_kept = json_copy(jn_saved);
+            json_object_del(jn_kept, yuno_id);
+            gobj_write_new_json_attr(gobj, saved[i], jn_kept);
+            gobj_save_persistent_attrs(gobj, json_string(saved[i]));
+        }
+    }
 }
 
 /***************************************************************************
@@ -21095,17 +21142,20 @@ PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno)
 }
 
 /***************************************************************************
- *  A yuno deleted or disabled has nothing to look at
+ *  A yuno deleted or disabled has nothing to look at: the ones that did not
+ *  go by a command of the agent (an import, a node of its treedb deleted).
+ *  Return TRUE if one ended: who asks arms what says it
  ***************************************************************************/
-PRIVATE void end_alerts_of_gone_yunos(hgobj gobj)
+PRIVATE BOOL end_alerts_of_gone_yunos(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    BOOL ended = FALSE;
 
     const char *key; json_t *row;
     json_object_foreach(priv->node_alerts, key, row) {
         const char *yuno_id = kw_get_str(gobj, row, "yuno_id", "", 0);
-        if(empty_string(yuno_id)) {
-            continue;   // the agent's own
+        if(empty_string(yuno_id) || json_integer_value(json_object_get(row, "until")) > 0) {
+            continue;   // the agent's own, or over: it waits for its email
         }
         json_t *iter = gobj_list_nodes(
             priv->resource,
@@ -21116,9 +21166,11 @@ PRIVATE void end_alerts_of_gone_yunos(hgobj gobj)
         );
         if(json_array_size(iter)==0) {
             node_alert_off(priv->node_alerts, key);
+            ended = TRUE;
         }
         JSON_DECREF(iter)
     }
+    return ended;
 }
 
 /***************************************************************************
@@ -21251,6 +21303,9 @@ PRIVATE void tell_alerts_to_controlcenter(hgobj gobj)
         }
         return;
     }
+    if(end_alerts_of_gone_yunos(gobj)) {
+        arm_alerts_email(gobj);
+    }
     json_t *jn_tell = alerts_for_controlcenter(gobj);
     if(priv->cc_alerts_told && json_equal(priv->cc_alerts_told, jn_tell)) {
         JSON_DECREF(jn_tell)
@@ -21311,7 +21366,9 @@ PRIVATE void send_alerts_email(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->alerts_email_armed = FALSE;
-    end_alerts_of_gone_yunos(gobj);
+    if(end_alerts_of_gone_yunos(gobj)) {
+        arm_cc_alerts(gobj);    // this email says it
+    }
 
     const char *to = gobj_read_str_attr(gobj, "alert_to");
     if(empty_string(to) || !node_alerts_to_mail(priv->node_alerts)) {
@@ -21904,15 +21961,21 @@ PRIVATE json_t *refuse_snap_of_older_sdk(
     json_t *kw      // owned only when refused
 )
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     json_t *jn_old = NULL;
     json_t *jn_why = snap_too_old_for_stores(gobj, kw_get_str(gobj, kw, "name", "", 0), &jn_old);
     if(!jn_why) {
         return NULL;
     }
+    // a snap that is there and cannot be read whole: nobody can say, and who asks can go on too
+    json_t *jn_snaps = gobj_list_snaps(priv->resource,
+        json_pack("{s:s}", "name", kw_get_str(gobj, kw, "name", "", 0)), gobj);
     json_t *jn_comment = json_sprintf("%s: %s refused, nothing done: %s%s",
         gobj_yuno_role_plus_name(), cmd, json_string_value(jn_why),
-        jn_old? ": ignore_min_sdk=1 to go on" : ""
+        json_array_size(jn_snaps) > 0? ": ignore_min_sdk=1 to go on" : ""
     );
+    JSON_DECREF(jn_snaps)
     JSON_DECREF(jn_why)
     return msg_iev_build_response(gobj, -1, jn_comment, 0, jn_old, kw);
 }
@@ -22443,6 +22506,7 @@ PRIVATE int run_yuno(
             yuno_id,
             json_integer((json_int_t)start_msectimer(priv->timeout_expiration))
         );
+        json_object_set_new(priv->launched_yunos, yuno_id, json_true());
         note_yuno_launch(gobj, priv->resource, yuno_id, yuno_bin_path, role_plus_name);
         wait_connection(gobj, yuno_id);
     }
@@ -22694,7 +22758,7 @@ PRIVATE int play_yuno(hgobj gobj, json_t *yuno, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *
+ *  `kw`, owned, is what the yuno gives back in its ack. NULL: nothing
  ***************************************************************************/
 PRIVATE int pause_yuno(hgobj gobj, json_t *yuno, json_t *kw, hgobj src)
 {
@@ -22718,7 +22782,7 @@ PRIVATE int pause_yuno(hgobj gobj, json_t *yuno, json_t *kw, hgobj src)
     json_t *iev = iev_create(
         gobj,
         EV_PAUSE_YUNO,
-        kw    // owned
+        kw? kw : json_object()    // owned
     );
 
     return gobj_send_event(
@@ -23610,6 +23674,7 @@ PRIVATE int register_public_services(
             json_t *jn_connector = kw_get_dict_value(gobj, jn_descriptor, "connector", 0, 0);
 
             unsigned port = 0;
+            const char *ip = SDATA_GET_BOOL(yuno, "global")? SDATA_GET_STR(hs_realm, "bind_ip") : "127.0.0.1";
 
             /*
              *  Check if already exists the service
@@ -23620,10 +23685,14 @@ PRIVATE int register_public_services(
                 service
             );
             if(hs_service) {
+                port = SDATA_GET_INT(hs_service, "port");
                 SDATA_SET_STR(hs_service, "description", description);
                 SDATA_SET_STR(hs_service, "schema", schema);
                 SDATA_SET_JSON(hs_service, "connector", jn_connector);
-                port = SDATA_GET_INT(hs_service, "port");
+                SDATA_SET_STR(hs_service, "ip", ip);
+                json_object_set_new(hs_service, "url", json_sprintf("%s://%s:%u", schema, ip, port));
+                json_object_set_new(hs_service, "yuno_id", json_string(yuno_id));   // it can be another one now
+                hs_service = gobj_update_node(priv->resource, resource, hs_service, 0, gobj);
 
             } else {
                 /*
@@ -23637,13 +23706,17 @@ PRIVATE int register_public_services(
                     continue;
                 }
 
-                json_t *kw_write_service = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s}",
+                json_t *kw_write_service = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:I, s:o, s:s}",
                     "realm_id", realm_id,
                     "service", service,
                     "description", description,
                     "schema", schema,
                     "yuno_role", yuno_role,
-                    "yuno_name", yuno_name
+                    "yuno_name", yuno_name,
+                    "ip", ip,
+                    "port", (json_int_t)port,
+                    "url", json_sprintf("%s://%s:%u", schema, ip, port),
+                    "yuno_id", yuno_id
                 );
                 if(jn_connector) {
                     json_object_set(kw_write_service, "connector", jn_connector);
@@ -23658,43 +23731,20 @@ PRIVATE int register_public_services(
                     json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
                     gobj
                 );
-                if(!hs_service) {
-                    gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-                        "function",     "%s", __FUNCTION__,
-                        "msgset",       "%s", MSGSET_SERVICE,
-                        "msg",          "%s", "Cannot create service",
-                        "yuno_role",    "%s", yuno_role,
-                        "yuno_name",    "%s", yuno_name,
-                        "service",      "%s", service,
-                        NULL
-                    );
-                    ret += -1;
-                    continue;
-                }
             }
-
-            /*
-             *  Write calculated fields: ip, port (__service_ip__, __service_port__)
-             */
-            const char *ip;
-            BOOL public_ = SDATA_GET_BOOL(yuno, "global");
-            if(public_) {
-                ip = SDATA_GET_STR(hs_realm, "bind_ip");
-            } else {
-                ip = "127.0.0.1";
+            if(!hs_service) {
+                gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_SERVICE,
+                    "msg",          "%s", "Cannot write the public service of a yuno",
+                    "yuno_role",    "%s", yuno_role,
+                    "yuno_name",    "%s", yuno_name,
+                    "service",      "%s", service,
+                    NULL
+                );
+                ret += -1;
             }
-
-            SDATA_SET_STR(hs_service, "ip", ip);
-            SDATA_SET_INT(hs_service, "port", port);
-            char url[128];
-            snprintf(url, sizeof(url), "%s://%s:%d", schema, ip, port);
-            SDATA_SET_STR(hs_service, "url", url);
-
-            /*
-             *  yuno_id will change with each new yuno release
-             */
-            json_object_set_new(hs_service, "yuno_id", json_string(yuno_id));
-            json_decref(gobj_update_node(priv->resource, resource, hs_service, 0, gobj));
+            JSON_DECREF(hs_service)
         }
     }
     return ret;
@@ -26877,6 +26927,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      */
     json_object_del(priv->yunos_status, yuno_id);   // it says its own after this open
     json_object_del(priv->stopped_yunos, yuno_id);
+    json_object_del(priv->launched_yunos, yuno_id);
     json_object_del(priv->launched_waiting, yuno_id);
     yuno_is_down(gobj, yuno, FALSE);
     BOOL launched_by_agent = json_object_get(priv->launching_yunos, yuno_id)? TRUE : FALSE;

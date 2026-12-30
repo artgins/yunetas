@@ -259,6 +259,37 @@ CERT = "certificate_expires"    # the throwaway certificate of the sandbox: it l
 DISK = "disk_low"
 
 
+async def alert_over_waits_for_its_email(agent, cc):
+    """The alert of a yuno that is disabled is over at once for the control
+    center, and it waits in the agent for its email. The agent does not look
+    at it again and again meanwhile. The yuno plays: disable-yuno sends it its
+    pause, and that is no ERROR in the log of the agent (run_test.sh)."""
+    await write_attr(agent, "agent", "alert_delay", 120000)
+    await write_attr(agent, "agent", "alert_to", "nobody@example.com")
+    r = await agent.ask("command-yuno yuno_role=logcenter service=__yuno__ command=write-attr "
+        "gobj_name=__yuno__ attribute=disk_alert_percent value=101")
+    check("disk_alert_percent=101 of logcenter: %s" % r.get("comment"), r.get("result") == 0)
+    got = await until(lambda: node_alerts(cc), lambda a: says(a, CERT, DISK, DISK), 20)
+    check("the alert of a yuno: %s" % got, says(got, CERT, DISK, DISK))
+    r = await agent.ask("disable-yuno yuno_role=logcenter", secs=30)
+    check("disable-yuno: %s" % r.get("comment"), r.get("result") == 0)
+    got = await until(lambda: node_alerts(cc), lambda a: says(a, CERT, DISK), 10)
+    check("it is over with disable-yuno: %s" % got, says(got, CERT, DISK))
+    await asyncio.sleep(2)
+
+    log = os.path.join(WORK, "agent.log")
+    begin = os.path.getsize(log)
+    r = await agent.ask("set-global-trace level=timer set=1", "__yuno__")
+    check("set-global-trace: %s" % r.get("comment"), r.get("result") == 0)
+    await asyncio.sleep(4)
+    r = await agent.ask("set-global-trace level=timer set=0", "__yuno__")
+    check("set-global-trace, off: %s" % r.get("comment"), r.get("result") == 0)
+    with open(log, "rb") as f:
+        f.seek(begin)
+        ticks = [line for line in f if b'"cc_alerts"' in line]
+    check("nothing to tell, and the agent does not look: %d times" % len(ticks), len(ticks) == 0)
+
+
 def says(alerts, *whys):
     return len(alerts) == len(whys) and all(
         any("(%s)" % why in a for a in alerts) for why in whys)
@@ -337,6 +368,7 @@ async def main():
         log_error("it failed again")
         kw = await told_error(cc, "it failed again", 10)
         check("and its errors are told: %s" % kw, kw is not None)
+        await alert_over_waits_for_its_email(agent, cc)
         await write_attr(agent, "agent", "alerts_to_controlcenter", 0)
         got = await until(lambda: node_alerts(cc), lambda a: not a, 10)
         check("off: the control center says none: %s" % got, got == [])

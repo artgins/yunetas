@@ -3055,6 +3055,9 @@ then the old binary writes plain records in an encrypted store.
   `yuno_disabled` says it. If no other yuno is in the list, use `ignore_min_sdk=1`.
 - A binary that does not say its SDK counts as an old one. Then `yuneta_version`
   is empty.
+- If the snap cannot be read whole, nobody can say it, and the command is refused with
+  the cause. `ignore_min_sdk=1` goes on there too. The way back does not go on: the alert
+  `restart_not_confirmed` has the cause.
 - Only `activate-snap` and the [way back](#yuneta-agent-confirm-restart) of `deactivate-snap` look at
   it. `update-binary` and `install-binary` do not.
 

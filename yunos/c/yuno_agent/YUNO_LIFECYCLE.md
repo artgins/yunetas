@@ -827,8 +827,15 @@ delete-yuno id=7601 whole=1
 ```
 
 A yuno created again with the same id gets a new row, with the first free
-port of the range. Up to 7.44.5 the rows stayed, and each one kept its port.
-To free those ports, delete the rows whose yuno is gone:
+port of the range. A freed port can go at once to another service. The yunos
+that run with the url of the deleted service keep it until their next launch,
+so launch them again.
+
+What the agent knew of the yuno goes too: its alerts, its stores, the SDK
+that they need and its last openings.
+
+Up to 7.44.5 the rows stayed, and each one kept its port. To free those ports,
+delete the rows whose yuno is gone:
 
 ```bash
 ycommand -c 'list-public-services'            # the column yuno_id; compare it with list-yunos
@@ -1514,8 +1521,8 @@ all of its releases. No other selector can go with it: with `id=`,
 these cases:
 
 - One of the yunos runs (*"Cannot delete yuno 'gate_7', it's running"*), or
-  it was launched and it is not connected yet. Every `delete-yuno` refuses
-  these two.
+  it has a process that is not connected with the agent. Every `delete-yuno`
+  refuses these two.
 - A snap is active. The agent then has only the yunos of that snap, and it
   lists the others but cannot delete them. Do `deactivate-snap` first.
 - The snap has no yuno. Then every yuno of the node is out of it.

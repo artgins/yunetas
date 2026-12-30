@@ -1387,8 +1387,16 @@ async def services_of_a_deleted_yuno(ws, config64):
 async def delete_of_a_launched_yuno(ws, yid, snap):
     """A yuno launched whose process lives and does not connect (the
     oddservice of 22): delete-yuno refuses it, by its id and as one of the
-    yunos out of a snap, until kill-yuno stops it. Up to 7.44.5 it was
-    deleted, and nothing could stop its process any more"""
+    yunos out of a snap, until kill-yuno stops it, also when nobody waits for
+    it any more. Up to 7.44.5 it was deleted, and nothing could stop its
+    process"""
+    async def write_agent(attribute, value):
+        r = await ask(ws, "command-agent service=__yuno__ command=write-attr gobj_name=agent "
+            "attribute=%s value=%d" % (attribute, value), {})
+        check("25. %s=%d: %s" % (attribute, value, r.get("comment")), r.get("result") == 0)
+
+    await write_agent("timeout_expiration", 1000)
+    await write_agent("alert_not_connected", 0)
     r = await ask(ws, "enable-yuno", {"id": yid})
     check("25. enable-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
     a, ack = await session()    # the answer of a run waits for the connection
@@ -1400,10 +1408,11 @@ async def delete_of_a_launched_yuno(ws, yid, snap):
             break
         await asyncio.sleep(0.1)
     check("25. %s lives: %s" % (yid, pids), len(pids) == 1)
+    await asyncio.sleep(1.5)    # its launch is forgotten: timeout_expiration
     for kw in ({"id": yid, "whole": True}, {"out_of_snap": snap}):
         r = await ask(ws, "delete-yuno", kw)
         check("25. delete-yuno %s of a yuno launched and not connected is refused: %s" % (kw, r.get("comment")),
-            r.get("result") == -1 and "'%s', it was launched and it is not connected yet" % yid in
+            r.get("result") == -1 and "'%s', it has a process that is not connected with the agent" % yid in
             (r.get("comment") or ""))
     r = await ask(ws, "kill-yuno", {"id": yid})
     check("25. kill-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
@@ -1415,6 +1424,8 @@ async def delete_of_a_launched_yuno(ws, yid, snap):
     r = await ask(ws, "disable-yuno", {"id": yid})
     check("25. disable-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
     await a.close()
+    await write_agent("timeout_expiration", 30000)
+    await write_agent("alert_not_connected", 600000)
 
 
 async def yunos_out_of_a_snap(ws, config64):

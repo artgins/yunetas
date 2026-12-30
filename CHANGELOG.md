@@ -687,8 +687,15 @@
   `public_services` go too, and their ports are free. The answer counts them, and says which ones a snap holds: those
   stay, unless `force=1`. Up to 7.44.5 the rows stayed for ever, and each yuno deleted took a port of the range of its
   realm. To free the ports of the yunos deleted before, use `list-public-services` and `delete-public-service id=<id>`.
-- **`delete-yuno` refuses a yuno that was launched and is not connected yet.** Its process went on with no record, and the agent
+- **`delete-yuno` refuses a yuno with a process that is not connected with the agent.** For example, it was launched and it did not
+  connect yet, or the agent started again and the yuno did not connect again. Its process went on with no record, and the agent
   was not able to stop it. Wait for it, or stop it with `kill-yuno`.
+- **`delete-yuno` and `disable-yuno` end the alerts of the yuno.** An agent that sends its alerts only to the control center
+  (`alerts_to_controlcenter`) kept the alert of a yuno that is not there any more. And `delete-yuno` forgets what the agent
+  knew of the yuno: its stores, the SDK that they need and its last openings. A yuno created later with the same id got them.
+- **A public service that cannot be written whole is an error of `create-yuno`.** The agent wrote the row first and its port later. If
+  the second write failed, the row had the port 0, and the next service got the same port. Now it is one write.
+- **`activate-snap` of a snap that cannot be read whole says how to go on**: `ignore_min_sdk=1`. The refusal had only the cause.
 - **`delete-instance`: an instance with no value of its `pkey2` can be deleted when there is a snapshot.** It was refused with an ERROR, *"instance
   without pkey2 value"*, also when no snapshot held it. Now it is one more instance: only a snapshot that has it holds it.
 - **The old files of a topic stay while its treedb is closed.** A treedb that closes leaves its topics open in the tranger. Then `keep_days`,
@@ -699,6 +706,8 @@
 - **A live replica: a round with more files than the whole disk can have is refused as a wrong round.** The keeper said that its disk had no
   room, with an ERROR in each try of the node.
 - **`EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB` of `C_TREEDB` log a WARNING, and not an ERROR.** The two events do nothing, and any peer can send them.
+- **`disable-yuno` sends its pause to a yuno that plays.** Up to 7.44.5 the pause had no content and it did not go: the agent logged four
+  ERRORs, *"kw NULL"* the first one, and the yuno was stopped with no pause before.
 
 ### JavaScript
 

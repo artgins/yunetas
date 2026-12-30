@@ -30,7 +30,8 @@
 #      here): one that ends by itself, one with a launch that fails, and one
 #      that nobody knows how it ended. Each one is an alert `down`, and it is
 #      over when the yuno connects, or with kill-yuno. With 0 there is no alert.
-#      A launch that fails before there is a process has it too.
+#      A launch that fails before there is a process has it too. disable-yuno
+#      ends it, and says it.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -241,10 +242,16 @@ async def never_connects(ws):
     await other.close()
 
     await write_agent(ws, "alert_not_connected", 4000)
+    n = len(await emails(ws))
     other = await launch(ws, "11. no end known", 16, {})
     await alerts_when(ws, "11. no end known",
         one("it was launched and did not connect in 4 s, and its end is not known"), secs=8)
     await other.close()
+    await email_with(ws, "11. no end known", n + 1, ["Started:", "status_teller^x: down (not_connected)"])
+    n = len(await emails(ws))
+    r = await ask(ws, "disable-yuno", {"id": YID}, secs=30)
+    check("11. disable-yuno: %s" % r.get("comment"), r.get("result") == 0)
+    await email_with(ws, "11. disable-yuno ends its alert", n + 1, ["Over:", "status_teller^x: down (not_connected)"])
     os.unlink(binary)
     os.rename(binary + ".good", binary)
 
