@@ -13,6 +13,11 @@ Tests the commands of `C_YUNO` that work on one gobj (`c_yuno.c`).
     with a WARNING. Up to 7.44.5 it answered `0` and left a file with an empty
     dict.
 
+  The test also writes the traces that the yuno finds saved at its start, with
+  a number where the name of a level goes. The yuno leaves them out, with an
+  ERROR for each. Up to 7.44.5 the number turned on all the traces of its
+  gclass, and the first global one.
+
 ## Run
 
 ```bash

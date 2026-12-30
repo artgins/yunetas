@@ -296,6 +296,10 @@ PRIVATE void mt_destroy(hgobj gobj)
  ***************************************************************************/
 PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
 {
+    if(!stats) {
+        stats = "";     // all of them: a NULL left the request without its stack, and no answer came back
+    }
+
     if(gobj_current_state(gobj) != ST_SESSION || transport_closing(gobj)) {
         /*
          *  The link is down, or closing (see transport_closing()): answered
@@ -305,7 +309,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
          *  a stack).
          */
         char name[65];  // the caller's text: masked, then capped (a cap first can unshape a token)
-        mask_secrets_inline_capped(name, sizeof(name), stats? stats : "", stats? strlen(stats) : 0);
+        mask_secrets_inline_capped(name, sizeof(name), stats, strlen(stats));
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_OPERATIONAL,
@@ -941,6 +945,9 @@ PRIVATE int send_static_iev(
         // error already logged
         return -1;
     }
+    if(event == EV_IDENTITY_CARD) {
+        gbuffer_set_secret(gbuf, TRUE);     // it carries the jwt: no dump of the traffic shows it
+    }
     json_t *kw_send = json_pack("{s:I}",
         "gbuffer", (json_int_t)(uintptr_t)gbuf
     );
@@ -1359,7 +1366,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      */
     send_identity_card(gobj);
 
-    JSON_DECREF(kw)
+    KW_DECREF(kw)
     return 0;
 }
 
@@ -1462,7 +1469,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_publish_event(gobj, EV_ON_OPEN_ERROR, kw_on_open_error);
     }
 
-    JSON_DECREF(kw)
+    KW_DECREF(kw)
     return 0;
 }
 
@@ -1487,7 +1494,7 @@ PRIVATE int ac_link_lost(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 empty_string(role)? gobj_name(gobj) : role, since)
         ), gobj);
     }
-    JSON_DECREF(kw)
+    KW_DECREF(kw)
     return 0;
 }
 
@@ -2338,7 +2345,7 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, 0, gobj);
 
-    JSON_DECREF(kw)
+    KW_DECREF(kw)
     return 0;
 }
 
@@ -2350,7 +2357,7 @@ PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(gobj_is_volatil(src)) {
         gobj_destroy(src);
     }
-    JSON_DECREF(kw)
+    KW_DECREF(kw)
     return 0;
 }
 

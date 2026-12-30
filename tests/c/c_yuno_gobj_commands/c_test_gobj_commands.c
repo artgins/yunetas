@@ -13,6 +13,9 @@
  *            3. `remove-persistent-attrs` of a gobj that is not a service:
  *               refused with -1. Up to 7.44.5 it answered 0, and left a
  *               file with an empty dict.
+ *            4. The traces saved by main_test1.c, where a level is a number,
+ *               not a name: left out with an ERROR. Up to 7.44.5 it turned
+ *               on all the traces of its gclass, and the first global one.
  *
  *          One gclass with two roles: the driver, a service, and the
  *          volatil gobj (`is_volatil_child`), which publishes EV_STOPPED
@@ -221,6 +224,14 @@ PRIVATE void run_checks(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char comment[256];
+
+    /*
+     *  4. what the yuno did at its start with the traces saved
+     */
+    check(gobj, "a saved global level that is no name turns on nothing",
+        gobj_global_trace_level2() == 0);
+    check(gobj, "a saved level of a gclass that is no name turns on nothing",
+        gobj_trace_level(gobj) == 0);
 
     /*
      *  1. disable-gobj

@@ -299,6 +299,21 @@ PRIVATE BOOL key_matches_cert(mbedtls_x509_crt *cert, mbedtls_pk_context *pkey)
 }
 
 /***************************************************************************
+ *  A key of the crypto config that this backend does not apply
+ ***************************************************************************/
+PRIVATE void warn_ignored_key(hgobj gobj, const char *key, BOOL server)
+{
+    gobj_log_warning(gobj, 0,
+        "function",         "%s", __FUNCTION__,
+        "msgset",           "%s", MSGSET_MBEDTLS,
+        "msg",              "%s", "Key of the crypto config not applied by the mbedtls backend: use the openssl one if it is needed",
+        "key",              "%s", key,
+        "server",           "%d", server?1:0,
+        NULL
+    );
+}
+
+/***************************************************************************
  *  Build a fully-configured mbedtls_state_t from jn_config.
  *  Returns a new state with refcount=1 on success, or NULL on failure.
  *
@@ -370,6 +385,20 @@ PRIVATE mbedtls_state_t *build_state(
                 NULL
             );
         }
+    }
+
+    /*
+     *  The keys that only the openssl backend applies. The same config serves
+     *  both, so one that is given and does nothing here is said.
+     */
+    if(!empty_string(kw_get_str(gobj, jn_config, "ssl_ciphers", "", 0))) {
+        warn_ignored_key(gobj, "ssl_ciphers", server);
+    }
+    if(json_object_get(jn_config, "ssl_verify_depth")) {
+        warn_ignored_key(gobj, "ssl_verify_depth", server);
+    }
+    if(!kw_get_bool(gobj, jn_config, "ssl_disable_renegotiation", 1, 0)) {
+        warn_ignored_key(gobj, "ssl_disable_renegotiation", server);
     }
 
     const char *ssl_certificate = kw_get_str(
@@ -450,16 +479,29 @@ PRIVATE mbedtls_state_t *build_state(
         gobj, jn_config, "ssl_trusted_certificate", "", 0
     );
     if(ssl_trusted_certificate && ssl_trusted_certificate[0] != '\0') {
-        if(mbedtls_x509_crt_parse_file(&s->ca_cert, ssl_trusted_certificate) != 0) {
+        // 0: all of it, >0: the certificates that this library cannot read, <0: nothing
+        int ret = mbedtls_x509_crt_parse_file(&s->ca_cert, ssl_trusted_certificate);
+        if(ret < 0) {
             gobj_log_error(gobj, 0,
                 "function",         "%s", __FUNCTION__,
                 "msgset",           "%s", MSGSET_MBEDTLS,
                 "msg",              "%s", "mbedtls_x509_crt_parse_file() FAILED for trusted cert",
                 "ssl_trusted_certificate", "%s", ssl_trusted_certificate,
+                "error_code",       "%d", ret,
                 NULL
             );
             state_decref(s);
             return NULL;
+        }
+        if(ret > 0) {
+            gobj_log_warning(gobj, 0,
+                "function",         "%s", __FUNCTION__,
+                "msgset",           "%s", MSGSET_MBEDTLS,
+                "msg",              "%s", "ssl_trusted_certificate: some certificates not loaded",
+                "ssl_trusted_certificate", "%s", ssl_trusted_certificate,
+                "not_loaded",       "%d", ret,
+                NULL
+            );
         }
         s->has_ca_cert = TRUE;
     }

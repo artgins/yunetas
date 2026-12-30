@@ -902,6 +902,67 @@ SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario, "
 A service that checks with a kw that does not carry the key refuses every
 scoped grant. Pinned by `tests/c/authz_scoped_permissions`.
 
+[`gobj_user_has_authz_on()`](#gobj_user_has_authz_on) makes that kw (after
+7.44.5). The service gives the scope, and the function takes from the request
+only who asks. Use it for each permission that declares keys:
+
+```c
+if(!gobj_user_has_authz_on(
+    gobj,
+    "read-scenarios",
+    json_pack("{s:s}", "scenario_id", scenario_id), // what is going to be read
+    kw,     // not owned: only who asks is taken from it
+    src
+)) {
+    // refuse with -403
+}
+```
+
+The runtime services build these keys (after 7.44.5):
+
+| Service | Permission | Keys of the scope |
+|---|---|---|
+| `C_NODE` (a treedb) | `create` | `treedb_name`, `topic_name` |
+| `C_NODE` (a treedb) | `read`, `update`, `delete` | `treedb_name`, `topic_name`, `id` |
+| `C_TRANGER` | all | `topic_name` |
+| `C_TREEDB` | `create-delete`, `write`, `read` | `treedb_name` |
+| `C_AUTHZ` (its users) | `create`, `read`, `update`, `delete` | those of the treedb of the users: `users` and the `username`, `roles` and the role |
+
+Four rules follow from this:
+
+- A command that acts on a whole topic (a list, a snap) has no `id` to give,
+  so a permission scoped to some ids does not let it run.
+- A link changes its two ends. `link-nodes`, `unlink-nodes`, the links inside
+  an `update-node` with `autolink`, and the `role` of `create-user` and
+  `update-user` ask `update` on the parent and on the child.
+- `children` and `jtree` show nodes of other topics, so they ask `read` on
+  each topic that they show.
+- A `C_TRANGER` command that names an open list or an iterator is asked on the
+  topic of that list.
+
+Pinned by `tests/c/authz_scoped_commands`. This role edits one department and
+reads all of them, and it cannot give a user a role:
+
+```json
+{
+    "id": "edit-sales",
+    "realm_id": "*",
+    "service": "treedb_company",
+    "permission": "update",
+    "parameters": {"topic_name": "departments", "id": "sales"},
+    "permissions": [
+        {"permission": "read", "parameters": {"topic_name": "departments"}}
+    ]
+}
+```
+
+:::{warning}
+Give `update` on the topic `users` of a users treedb only to a user who can be
+trusted as `root`. It lets its holder set the password of any user, `root`
+users included, and log in as that user. Scope it to an `id` when one user is
+enough.
+:::
+
 **A deny against a grant: the order decides, unless `deny_wins`.** The
 grants and the denies of all the roles of a user go into one table in the
 order the roles are read: for one permission the last entry weighed stays,
@@ -961,6 +1022,9 @@ This is how `ycommand` reaches the agent of its own node:
 ```bash
 ycommand -c 'list-yunos'      # ws://127.0.0.1:1991, no token: yuneta, root
 ```
+
+The address is the one of the transport. An identity card that carries a
+`peername` or a `sockname` of its own is read without them.
 
 **The trap: a proxy on the same host.** nginx on the host of a yuno, in front
 of its `C_IEVENT_SRV`, connects from `127.0.0.1`, so every browser behind it

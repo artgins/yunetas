@@ -11775,6 +11775,38 @@ PUBLIC BOOL gobj_user_has_authz(
 }
 
 /****************************************************************************
+ *  Return if user has authz in gobj on what `jn_scope` says
+ ****************************************************************************/
+PUBLIC BOOL gobj_user_has_authz_on(
+    hgobj gobj,
+    const char *authz,
+    json_t *jn_scope,   // owned
+    json_t *kw,         // NOT owned
+    hgobj src
+)
+{
+    json_t *kw_authz = json_object();
+
+    const char *key; json_t *value;
+    json_object_foreach(jn_scope, key, value) {
+        if(!json_is_null(value)) {
+            json_object_set(kw_authz, key, value);
+        }
+    }
+    JSON_DECREF(jn_scope)
+
+    const char *who[] = {"__username__", "__md_iev__", 0};
+    for(int i=0; who[i]; i++) {
+        json_t *jn_who = json_object_get(kw, who[i]);
+        if(jn_who) {
+            json_object_set(kw_authz, who[i], jn_who);
+        }
+    }
+
+    return gobj_user_has_authz(gobj, authz, kw_authz, src);
+}
+
+/****************************************************************************
  *
  ****************************************************************************/
 PUBLIC const sdata_desc_t *gobj_get_global_authz_table(void)

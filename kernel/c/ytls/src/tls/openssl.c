@@ -44,6 +44,7 @@
  *              Constants
  ***************************************************************/
 #define PEER_LOG_INTERVAL_MS (10*1000)  // one "TLS handshake rejected" per interval, with the count of the rest
+#define DEFAULT_CIPHERS "HIGH:!aNULL:!kRSA:!PSK:!SRP:!MD5:!RC4"
 
 /***************************************************************
  *              Structures
@@ -509,12 +510,7 @@ PRIVATE SSL_CTX *build_ssl_ctx(
     const char *ssl_certificate_key = kw_get_str(gobj,
         jn_config, "ssl_certificate_key", "", server?KW_REQUIRED:0
     );
-    const char *ssl_ciphers = kw_get_str(gobj,
-        jn_config,
-        "ssl_ciphers",
-        "HIGH:!aNULL:!kRSA:!PSK:!SRP:!MD5:!RC4",
-        0
-    );
+    const char *ssl_ciphers = kw_get_str(gobj, jn_config, "ssl_ciphers", DEFAULT_CIPHERS, 0);
     const char *ssl_trusted_certificate = kw_get_str(gobj,
         jn_config, "ssl_trusted_certificate", "", 0
     );
@@ -526,15 +522,28 @@ PRIVATE SSL_CTX *build_ssl_ctx(
      */
     int ssl_verify_depth = kw_get_int(gobj, jn_config, "ssl_verify_depth", 2, 0);
 
-    if(SSL_CTX_set_cipher_list(ctx, ssl_ciphers)<0) {
+    /*
+     *  A list that selects no cipher of TLS 1.2 is set anyway (OpenSSL): the
+     *  context speaks TLS 1.3 only. One that cannot be parsed leaves the list
+     *  of OpenSSL, which is wider than the default here.
+     */
+    if(SSL_CTX_set_cipher_list(ctx, ssl_ciphers)!=1) {
         unsigned long err = ERR_get_error();
+        BOOL no_match = ERR_GET_REASON(err)==SSL_R_NO_CIPHER_MATCH;
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_OPENSSL,
-            "msg",          "%s", "SSL_CTX_set_cipher_list() FAILED",
+            "msg",          "%s", no_match?
+                "ssl_ciphers selects no cipher of TLS 1.2: only TLS 1.3 connects" :
+                "Cannot parse ssl_ciphers, using the default list",
             "error",        "%s", ERR_error_string(err, NULL),
+            "ssl_ciphers",  "%s", ssl_ciphers,
             NULL
         );
+        ERR_clear_error();
+        if(!no_match) {
+            SSL_CTX_set_cipher_list(ctx, DEFAULT_CIPHERS);
+        }
     }
 
     /*

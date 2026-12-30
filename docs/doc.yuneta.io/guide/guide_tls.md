@@ -209,7 +209,8 @@ in the `C_TCP` section of the transport GClasses page.
 Defaults to **`true`** (renegotiation disabled), closing the renegotiation-based
 DoS/abuse surface. TLS 1.3 has no renegotiation at all. Set it to `false` only on
 a gate that genuinely needs it — that re-enable is logged as an auditable
-downgrade. OpenSSL backend only.
+downgrade. OpenSSL backend only: the mbed-TLS one never renegotiates, and it
+logs a WARNING when the key is `false`.
 
 ### Peer verification — `ssl_verify_mode`
 
@@ -320,7 +321,23 @@ clients and are unaffected.
 | `ssl_use_system_ca` | `false` | also trust the OS CA store (both backends: mbed-TLS parses the system bundle) |
 | `ssl_verify_depth` | `2` | max certificate chain depth (leaf → intermediate → root) |
 | `ssl_allow_insecure_client` | `false` | `true` → run an unverified **client** anyway (accept the MITM risk) |
-| `ssl_ciphers` | backend default | cipher list (`@SECLEVEL=0` to reach legacy suites) |
+| `ssl_ciphers` | `HIGH:!aNULL:!kRSA:!PSK:!SRP:!MD5:!RC4` | cipher list of OpenSSL, up to TLS 1.2 (`@SECLEVEL=0` to reach legacy suites) |
+
+The mbed-TLS backend does not apply `ssl_ciphers`, `ssl_verify_depth` and
+`ssl_disable_renegotiation`. If one of them is set, it logs one WARNING for the
+key each time that it makes a context (after 7.44.5).
+
+The OpenSSL backend logs an ERROR for an `ssl_ciphers` that it cannot use
+(after 7.44.5):
+
+| `ssl_ciphers` | What the context does |
+|---|---|
+| `"NO-SUCH-CIPHER"` (no cipher of TLS 1.2 is selected) | it speaks TLS 1.3 only |
+| `"HIGH:@NOSUCHCOMMAND"` (the list cannot be parsed) | it uses the default list |
+
+If mbed-TLS cannot read some certificates of `ssl_trusted_certificate` (for
+example an Ed25519 one), it loads the rest and logs a WARNING with the count.
+Up to 7.44.5 it refused the whole file.
 
 Regression coverage:
 [`test_tls_floor_openssl.c`](https://github.com/artgins/yunetas/blob/7.44.5/tests/c/ytls/test_tls_floor_openssl.c)

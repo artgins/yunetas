@@ -210,11 +210,22 @@ time_measure_t time_measure;
 int refusal_lines = 0;
 int refusal_priority = -1;
 
+/*
+ *  The identity card of a client carries its jwt: the dumps of the traffic
+ *  hide it (C_WEBSOCKET keeps the mark, C_TCP dumps). Three sessions, three
+ *  cards.
+ */
+#define HIDDEN_MARK "bytes hidden>"
+int hidden_dumps = 0;
+
 static int refusal_log_write(void *v, int priority, const char *bf, size_t len)
 {
     if(memmem(bf, len, REFUSAL_MARK, strlen(REFUSAL_MARK))) {
         refusal_lines++;
         refusal_priority = priority;
+    }
+    if(memmem(bf, len, HIDDEN_MARK, strlen(HIDDEN_MARK))) {
+        hidden_dumps++;
     }
     return 0;
 }
@@ -233,6 +244,8 @@ static int register_yuno_and_more(void)
      *  Register gclass
      *--------------------*/
     result += register_c_test_play_pause();
+
+    gobj_set_gclass_trace(gclass_find_by_name("C_TCP"), "traffic", TRUE);
 
     /*------------------------------*
      *  Start test
@@ -272,6 +285,15 @@ static void cleaning(void)
             refusal_lines,
             refusal_priority,
             LOG_WARNING,
+            Color_Off
+        );
+        result += -1;
+    }
+    if(hidden_dumps != 3) {
+        printf("%sERROR --> %s: %d (expected 3)%s\n",
+            On_Red BWhite,
+            "the dumps of the traffic that hide the jwt of a client",
+            hidden_dumps,
             Color_Off
         );
         result += -1;

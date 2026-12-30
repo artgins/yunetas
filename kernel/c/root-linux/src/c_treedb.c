@@ -496,6 +496,13 @@ PRIVATE int diff_node_attrs(
     const char **skip,      // attributes that say how a node is STORED
     json_t *desc            // not owned, descriptor of the node's topic, may be NULL
 );
+PRIVATE BOOL user_may_in_treedb(
+    hgobj gobj,
+    const char *permission,
+    const char *treedb_name,    // NULL: every one
+    json_t *kw,                 // NOT owned
+    hgobj src
+);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -929,7 +936,7 @@ PRIVATE json_t *mt_treedbs(
      *  gobj_treedbs() reads as a dict of one treedb named "result".
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, NULL, kw, src)) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_AUTH,
@@ -945,6 +952,34 @@ PRIVATE json_t *mt_treedbs(
     return treedb_list_treedb(
         priv->tranger_system_,
         kw
+    );
+}
+
+
+
+
+/***************************************************************************
+ *  Has the user of the kw `permission` on `treedb_name`? NULL (or empty) is
+ *  every treedb. It is the treedb the command acts on, told by the command:
+ *  up to 7.44.5 the scope of a role was compared with the kw of the client,
+ *  who could add a `treedb_name` that the command does not read.
+ ***************************************************************************/
+PRIVATE BOOL user_may_in_treedb(
+    hgobj gobj,
+    const char *permission,
+    const char *treedb_name,    // NULL: every one
+    json_t *kw,                 // NOT owned
+    hgobj src
+)
+{
+    return gobj_user_has_authz_on(
+        gobj,
+        permission,
+        json_pack("{s:s*}",
+            "treedb_name", empty_string(treedb_name)? NULL : treedb_name
+        ),
+        kw,
+        src
     );
 }
 
@@ -1006,7 +1041,7 @@ PRIVATE json_t *cmd_open_treedb(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  log write what its values are not
      *----------------------------------------*/
     const char *permission = "open-close";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -1395,7 +1430,7 @@ PRIVATE json_t *cmd_close_treedb(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Check AUTHZS, before any value is read
      *----------------------------------------*/
     const char *permission = "open-close";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -1609,7 +1644,7 @@ PRIVATE json_t *cmd_delete_treedb(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  Check AUTHZS, before any value is read
      *----------------------------------------*/
     const char *permission = "open-close";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -1836,7 +1871,7 @@ PRIVATE json_t *cmd_create_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Check AUTHZS, before any value is read
      *----------------------------------------*/
     const char *permission = "create-delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -2018,7 +2053,7 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Check AUTHZS, before any value is read
      *----------------------------------------*/
     const char *permission = "create-delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -2778,7 +2813,7 @@ PRIVATE json_t *cmd_treedbs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -3303,7 +3338,7 @@ PRIVATE json_t *cmd_save_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *permission = "write";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -3917,7 +3952,7 @@ PRIVATE json_t *cmd_save_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_saved_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4447,7 +4482,7 @@ PRIVATE json_t *apply_schema_data(
 PRIVATE json_t *cmd_apply_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *permission = "create-delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4824,7 +4859,7 @@ PRIVATE json_t *cmd_diff_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Check AUTHZS, before any value is read
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, kw_get_str(gobj, kw, "treedb_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4951,7 +4986,7 @@ PRIVATE json_t *cmd_diff_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *permission = "write";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_treedb(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,

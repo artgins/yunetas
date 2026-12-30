@@ -151,6 +151,68 @@ Returns `TRUE` if the user has the required authorization, otherwise returns `FA
 
 If the `hgobj` has a local authorization checker (`mt_authz_checker`), it is used first. If not, the global authorization checker is used. If neither is defined, the function defaults to returning `TRUE`.
 
+For a permission that declares keys in its `SDATAAUTHZ`, use [`gobj_user_has_authz_on()`](<#gobj_user_has_authz_on>).
+
+---
+
+(gobj_user_has_authz_on)=
+## `gobj_user_has_authz_on()`
+
+Checks if a user has a permission on the thing that the caller is going to act on. Use it for a permission that declares keys (the `items` of its `SDATAAUTHZ`), because a role can be [scoped](#authz-scoped-permissions) by those keys. New after 7.44.5.
+
+```C
+BOOL gobj_user_has_authz_on(
+    hgobj gobj,
+    const char *authz,
+    json_t *jn_scope,
+    json_t *kw,
+    hgobj src
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The service whose permission is checked. |
+| `authz` | `const char *` | The name of the permission. |
+| `jn_scope` | `json_t *` | Owned. The keys of the scope, with what the caller is going to act on. A key that is `null` is left out. |
+| `kw` | `json_t *` | Not owned. The request. Only who asks is taken from it (`__username__` and `__md_iev__`). |
+| `src` | `hgobj` | The source of the request. |
+
+**Returns**
+
+Returns `TRUE` if the user has the permission in that scope, otherwise returns `FALSE`.
+
+**Notes**
+
+The caller gives the scope. The request never gives it, so a key that the client adds to its request answers for no scope. When a key of the scope is not known, leave it out: a scoped grant does not hold then, and a scoped deny does.
+
+**Example**
+
+```C
+if(!gobj_user_has_authz_on(
+    gobj,
+    "update",
+    json_pack("{s:s, s:s, s:s}",
+        "treedb_name", priv->treedb_name,
+        "topic_name", topic_name,
+        "id", id
+    ),
+    kw,
+    src
+)) {
+    return msg_iev_build_response(
+        gobj,
+        -403,
+        json_sprintf("%s: no permission to '%s'", gobj_yuno_role_plus_name(), "update"),
+        0,
+        0,
+        kw  // owned
+    );
+}
+```
+
 ---
 
 (authz_get_level_desc)=

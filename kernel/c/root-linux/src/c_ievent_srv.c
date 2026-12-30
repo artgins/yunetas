@@ -434,6 +434,10 @@ PRIVATE int mt_stop(hgobj gobj)
  ***************************************************************************/
 PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
 {
+    if(!stats) {
+        stats = "";     // all of them: a NULL left the request without its stack, and no answer came back
+    }
+
     if(gobj_current_state(gobj) != ST_SESSION || transport_closing(gobj)) {
         /*
          *  The peer is gone, or closing (see transport_closing()): a state,
@@ -443,7 +447,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
          *  DEFINED in state" in the transport).
          */
         char name[65];  // the caller's text: masked, then capped (a cap first can unshape a token)
-        mask_secrets_inline_capped(name, sizeof(name), stats? stats : "", stats? strlen(stats) : 0);
+        mask_secrets_inline_capped(name, sizeof(name), stats, strlen(stats));
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_OPERATIONAL,
@@ -1205,6 +1209,14 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     /*-------------------------*
      *  Do authentication
      *-------------------------*/
+    /*
+     *  The address of the peer is the one of its transport. C_AUTHZ reads it
+     *  there, and in the kw when the transport has none: what the peer says
+     *  of itself must not get to it (127.0.0.* is a trusted address).
+     */
+    json_object_del(kw, "peername");
+    json_object_del(kw, "sockname");
+
     /*
      *  If no jwt was supplied in the IDENTITY_CARD message (browser
      *  clients using the BFF/httpOnly-cookie flow send an empty string),

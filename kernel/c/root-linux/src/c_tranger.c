@@ -542,6 +542,14 @@ PRIVATE int set_store_groups(hgobj gobj);
 PRIVATE void refuse_store_appends(hgobj gobj);
 PRIVATE void watch_owner(hgobj gobj, hgobj src);
 PRIVATE void stamp_owner_user(hgobj gobj, json_t *jn_entry, json_t *kw);
+PRIVATE BOOL user_may_in_topic(
+    hgobj gobj,
+    const char *permission,
+    const char *topic_name, // NULL: the whole tranger
+    json_t *kw,             // NOT owned
+    hgobj src
+);
+PRIVATE const char *topic_of_handle(json_t *registry, const char *id);
 PRIVATE json_t *refuse_foreign_handle(
     hgobj gobj,
     json_t *jn_entry,
@@ -1364,6 +1372,40 @@ PRIVATE void stamp_owner_user(hgobj gobj, json_t *jn_entry, json_t *kw)
         "src_user",
         json_string(kw_get_str(gobj, kw, "__username__", "", 0))
     );
+}
+
+/***************************************************************************
+ *  Has the user of the kw `permission` on `topic_name`? NULL (or empty) is
+ *  the whole tranger. It is the topic the command acts on, told by the
+ *  command: up to 7.44.5 the scope of a role was compared with the kw of the
+ *  client, who could add a `topic_name` that the command does not read.
+ ***************************************************************************/
+PRIVATE BOOL user_may_in_topic(
+    hgobj gobj,
+    const char *permission,
+    const char *topic_name, // NULL: the whole tranger
+    json_t *kw,             // NOT owned
+    hgobj src
+)
+{
+    return gobj_user_has_authz_on(
+        gobj,
+        permission,
+        json_pack("{s:s*}",
+            "topic_name", empty_string(topic_name)? NULL : topic_name
+        ),
+        kw,
+        src
+    );
+}
+
+/***************************************************************************
+ *  The topic of an open list, iterator or feed: what a command that names a
+ *  handle acts on. NULL when there is no such handle.
+ ***************************************************************************/
+PRIVATE const char *topic_of_handle(json_t *registry, const char *id)
+{
+    return json_string_value(json_object_get(json_object_get(registry, id), "topic_name"));
 }
 
 /***************************************************************************
@@ -4027,7 +4069,7 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4084,7 +4126,7 @@ PRIVATE json_t *cmd_cipher_info(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4117,7 +4159,7 @@ PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "write";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4221,7 +4263,7 @@ PRIVATE json_t *cmd_check_json(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  json and change nothing.
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4304,7 +4346,7 @@ PRIVATE json_t *cmd_create_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "create";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4409,7 +4451,7 @@ PRIVATE json_t *cmd_open_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4481,7 +4523,7 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4619,7 +4661,7 @@ PRIVATE json_t *cmd_delete_key(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4827,7 +4869,7 @@ PRIVATE json_t *compress_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL expa
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "write";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4954,7 +4996,7 @@ PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4994,7 +5036,7 @@ PRIVATE json_t *cmd_journal_info(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -5033,7 +5075,7 @@ PRIVATE json_t *cmd_retention_info(hgobj gobj, const char *cmd, json_t *kw, hgob
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -5077,7 +5119,7 @@ PRIVATE json_t *refuse_copy_command(
     hgobj src
 )
 {
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -5254,7 +5296,7 @@ PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BO
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -5508,7 +5550,7 @@ PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "list";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -5568,7 +5610,7 @@ PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -5761,7 +5803,7 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -6173,7 +6215,9 @@ PRIVATE json_t *cmd_close_list(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(
+        gobj, permission, topic_of_handle(priv->lists, kw_get_str(gobj, kw, "list_id", "", 0)), kw, src
+    )) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -6263,7 +6307,7 @@ PRIVATE json_t *cmd_add_record(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "write";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -6451,7 +6495,9 @@ PRIVATE json_t *cmd_get_list_data(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(
+        gobj, permission, topic_of_handle(priv->lists, kw_get_str(gobj, kw, "list_id", "", 0)), kw, src
+    )) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -7062,7 +7108,7 @@ PRIVATE json_t *cmd_list_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -7483,7 +7529,7 @@ PRIVATE json_t *cmd_open_iterator(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -7687,7 +7733,9 @@ PRIVATE json_t *cmd_get_page(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(
+        gobj, permission, topic_of_handle(priv->iterators, kw_get_str(gobj, kw, "iterator_id", "", 0)), kw, src
+    )) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -7887,7 +7935,9 @@ PRIVATE json_t *cmd_close_iterator(hgobj gobj, const char *cmd, json_t *kw, hgob
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(
+        gobj, permission, topic_of_handle(priv->iterators, kw_get_str(gobj, kw, "iterator_id", "", 0)), kw, src
+    )) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -7970,7 +8020,7 @@ PRIVATE json_t *cmd_open_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(gobj, permission, kw_get_str(gobj, kw, "topic_name", "", 0), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -8193,7 +8243,9 @@ PRIVATE json_t *cmd_close_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in_topic(
+        gobj, permission, topic_of_handle(priv->rts, kw_get_str(gobj, kw, "rt_id", "", 0)), kw, src
+    )) {
         return msg_iev_build_response(
             gobj,
             -403,

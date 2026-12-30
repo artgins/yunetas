@@ -1741,6 +1741,23 @@ PUBLIC BOOL gobj_user_has_authz(
     hgobj src
 );
 
+/*
+ *  The same, for a permission that declares parameters (the keys a role can
+ *  scope it by): `jn_scope` is what the caller is going to act on, built by
+ *  the caller, and NOTHING else of the request is weighed. Of `kw` only who
+ *  asks is taken (`__username__`, `__md_iev__`), so a key that the client
+ *  adds to its request answers for no scope.
+ *  A key of the scope that is not known is left out (or null): a scoped
+ *  grant does not hold then, and a scoped deny does.
+ */
+PUBLIC BOOL gobj_user_has_authz_on(
+    hgobj gobj,
+    const char *authz,
+    json_t *jn_scope,   // owned
+    json_t *kw,         // NOT owned
+    hgobj src
+);
+
 PUBLIC const sdata_desc_t *gobj_get_global_authz_table(void);
 
 PUBLIC json_t *authzs_list(

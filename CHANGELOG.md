@@ -277,6 +277,26 @@
   `remove-persistent-attrs` of a gobj that is not a service answered that it was done: now it answers `-1`.
 - **`ycli` crashed when it had no terminal, and gave the same name to two windows.** After the close of one window of three, the next one took
   the name of the last one. And `add-shortkey` leaked memory, and saved all the attributes and not only its own.
+- **A permission scoped by a role is asked on what the command acts on.** The services of the runtime (`C_NODE`, `C_TRANGER`, `C_TREEDB` and
+  `C_AUTHZ`) now build the scope themselves, and nothing else in the request counts for it. A link asks `update` on its two ends, and
+  `children` and `jtree` ask `read` on each topic that they show. A role with no `parameters` works as before. A role with `parameters` on one
+  of these services can see now a refusal that is right: look at its scope after the update. New C function
+  [`gobj_user_has_authz_on()`](https://doc.yuneta.io/authz#gobj_user_has_authz_on) for the services of the applications. See
+  [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).
+- **The passwords of `C_AUTHZ`.** No command used the attributes `hashIterations` and `algorithm`: now they do, when it is given none. A
+  login checks at most four credentials of a user. A stored credential that is not base64 is said in the log. An `add-jwk` that fails leaves
+  no key behind.
+- **The line editor of `ycommand`, `ycli` and `mqtt_tui` lost its history.** The key Del (or Ctrl+D) on an empty line took the last command
+  from the history, and the next Enter saved the file without it. A completion longer than the line wrote out of its buffer: now it is cut,
+  with a WARNING. After a clear of the history, the next line was lost.
+- **The token that a client sends when it connects showed in the `traffic` trace.** `C_IEVENT_CLI` marks that message as secret now, and the
+  client side of `C_WEBSOCKET` keeps the mark, so the dumps say `<N bytes hidden>`.
+- **A peer cannot say its own address.** `C_IEVENT_SRV` takes a `peername` out of the identity card. The address is the one of the connection.
+- **What a key of `crypto` does not do is said.** An `ssl_ciphers` that OpenSSL cannot use gives an ERROR. mbedTLS gives a WARNING for each key
+  that it does not apply, and it loads a file of `ssl_trusted_certificate` with one certificate that it cannot read: it refused the whole
+  file. See [TLS](https://doc.yuneta.io/guide-tls).
+- **A saved trace level that is not a text turned on all the traces.** Now the yuno says it with an ERROR and leaves it out. And a `/yuneta`
+  in a file system with no blocks does not stop the yuno.
 
 ### JavaScript
 

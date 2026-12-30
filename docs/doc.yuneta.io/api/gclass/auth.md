@@ -81,6 +81,30 @@ A credential imported with more than 2000000 rounds no longer logs in
 (ERROR *"PBKDF2 iterations out of range"*, with `iterations` and `max`):
 set the password again. `tests/c/authz_login`, case 18.
 
+When a command gives no `hashIterations` or no `algorithm`, it takes the
+attribute of the service. Up to 7.44.5 it always took 27500 and `sha256`:
+
+```json
+"global": {
+    "Authz.hashIterations": 210000,
+    "Authz.algorithm": "sha512"
+}
+```
+
+A login checks at most four `credentials` of a user (after 7.44.5). Each one
+costs a hash, and the commands write only one. If a user has more, the login
+checks the first four and logs an ERROR. A stored credential that is not
+base64 matches no password and logs an ERROR.
+
+Two limits of the passwords are known and stay as they are:
+
+- A login of a user that does not exist answers sooner than a login with a bad
+  password, because no hash is computed. A peer can use the difference to learn
+  if a name exists. To hash for unknown names too lets a peer with no user spend
+  the time of the yuno. The brake on failed logins limits both.
+- A change of password does not close the open sessions of the user. To close
+  them, run `disable-user` and then `enable-user`.
+
 **`master` is configuration, default `false`, never set by the service.** With
 an empty `tranger_path` the path is built from `authz_service` (or the yuno
 role), the realm and `authz_tenant`. Only a master creates the directory. A

@@ -7,6 +7,9 @@
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <errno.h>
+#include <stdio.h>
+#include <sys/stat.h>
 #include <yunetas.h>
 #include "c_test_gobj_commands.h"
 
@@ -15,6 +18,7 @@
  ***************************************************************************/
 #define APP_NAME        "test_yuno_gobj_commands_" "test1"
 #define APP_DOC         "Test: the commands of a yuno over a gobj"
+#define SAVED_DIR       "/tmp/test_c_yuno_gobj_commands"    // work_dir/domain_dir
 
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
@@ -101,8 +105,11 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
+        "msg", "Saved trace level is not a string: ignored",    // __global_trace__
+        "msg", "Saved trace level is not a string: ignored",    // C_TEST_GOBJ_COMMANDS
+        "msg", "Saved trace level is not a string: ignored",    // __global_trace__, at the start
         "msg", "Playing yuno",
         "msg", "Only gobj services can load/save persistent attrs",
         "msg", "Exit to die",
@@ -136,6 +143,27 @@ static void cleaning(void)
 }
 
 /***************************************************************************
+ *  What the yuno finds saved at its start
+ ***************************************************************************/
+static int save_bad_trace_levels(void)
+{
+    const char *dirs[] = {SAVED_DIR, SAVED_DIR "/data", NULL};
+    for(int i=0; dirs[i]; i++) {
+        if(mkdir(dirs[i], 0775) < 0 && errno != EEXIST) {
+            return -1;
+        }
+    }
+    FILE *file = fopen(SAVED_DIR "/data/C_YUNO--persistent-attrs.json", "w");
+    if(!file) {
+        return -1;
+    }
+    fprintf(file,
+        "{\"trace_levels\": {\"__global_trace__\": [5], \"C_TEST_GOBJ_COMMANDS\": [7]}}\n"
+    );
+    return fclose(file);
+}
+
+/***************************************************************************
  *                      Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -158,6 +186,14 @@ int main(int argc, char *argv[])
     );
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
 
+
+    /*------------------------------------------------*
+     *      The traces saved: a level that is no name
+     *------------------------------------------------*/
+    if(save_bad_trace_levels() < 0) {
+        printf("%sERROR --> %s%s\n", On_Red BWhite, "cannot write the saved traces", Color_Off);
+        return -1;
+    }
 
     /*------------------------------------------------*
      *      To check memory loss

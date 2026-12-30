@@ -96,6 +96,8 @@ Checker selection is "first one set wins"; the authentication path
 
 1. **Request Authorization:**
     - Call `gobj_user_has_authz()` with the required permission (`authz`).
+    - If the permission declares keys (a role can be scoped by them), call
+      [`gobj_user_has_authz_on()`](<#gobj_user_has_authz_on>) with what is going to be changed or read.
 
 2. **Checker Selection:**
     - If the GClass defines `mt_authz_checker`, it is called.

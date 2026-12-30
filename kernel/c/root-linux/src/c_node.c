@@ -240,7 +240,7 @@ SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node id"),
 SDATAPM (DTP_STRING,    "hook",         0,              0,          "Hook to build the tree"),
 SDATAPM (DTP_STRING,    "rename_hook",  0,              0,          "Rename the hook field in the response"),
-SDATAPM (DTP_JSON,      "filter",       0,              0,          "Filter to children"),
+SDATAPM (DTP_DICT,      "filter",       0,              0,          "Filter to children"),
 SDATAPM (DTP_JSON,      "options",      0,              0,          "Options: refs, hook_refs, fkey_refs, only_id, hook_only_id, fkey_only_id, list_dict, hook_list_dict, fkey_list_dict, size, hook_size"),
 SDATA_END()
 };
@@ -316,14 +316,14 @@ PRIVATE sdata_desc_t pm_children[] = {
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node id"),
 SDATAPM (DTP_STRING,    "hook",         0,              0,          "Hook port to children"),
-SDATAPM (DTP_JSON,      "filter",       0,              0,          "Filter to children"),
+SDATAPM (DTP_DICT,      "filter",       0,              0,          "Filter to children"),
 SDATAPM (DTP_JSON,      "options",      0,              0,          "Options: recursive, refs, hook_refs, only_id, hook_only_id, list_dict, fkey_list_dict, size, hook_size"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_list_nodes[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
-SDATAPM (DTP_JSON,      "filter",       0,              0,          "Search filter"),
+SDATAPM (DTP_DICT,      "filter",       0,              0,          "Search filter"),
 SDATAPM (DTP_INTEGER,   "from",         0,              0,          "First matching node to return, 1-based (with limit)"),
 SDATAPM (DTP_INTEGER,   "limit",        0,              0,          "How many nodes to return. 0 = every one, and the answer is the plain list it has always been"),
 SDATAPM (DTP_JSON,      "options",      0,              0,          "Options: refs, hook_refs, fkey_refs, only_id, hook_only_id, fkey_only_id, list_dict, hook_list_dict, fkey_list_dict, size, hook_size"),
@@ -340,7 +340,7 @@ PRIVATE sdata_desc_t pm_node_instances[] = {
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node id"),
 SDATAPM (DTP_STRING,    "pkey2",        0,              0,          "PKey2 field"),
-SDATAPM (DTP_JSON,      "filter",       0,              0,          "Search filter"),
+SDATAPM (DTP_DICT,      "filter",       0,              0,          "Search filter"),
 SDATAPM (DTP_JSON,      "options",      0,              0,          "Options: only_id, list_dict, size"),
 SDATA_END()
 };
@@ -2483,6 +2483,38 @@ PRIVATE json_t *build_readonly_response(hgobj gobj, json_t *kw)
 }
 
 /***************************************************************************
+ *  Has the user of the kw `permission` on the node `id` of `topic_name` of
+ *  this treedb? NULL (or empty) is "all of them": the whole topic, the
+ *  whole treedb. It is what the command acts on, told by the command: up to
+ *  7.44.5 the scope of a role was compared with the kw of the client, who
+ *  could add to it the keys of another node.
+ ***************************************************************************/
+PRIVATE BOOL user_may_in(
+    hgobj gobj,
+    const char *permission,
+    const char *treedb_name,    // NULL: this one
+    const char *topic_name,
+    const char *id,
+    json_t *kw,     // NOT owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    return gobj_user_has_authz_on(
+        gobj,
+        permission,
+        json_pack("{s:s, s:s*, s:s*}",
+            "treedb_name", empty_string(treedb_name)? priv->treedb_name : treedb_name,
+            "topic_name", empty_string(topic_name)? NULL : topic_name,
+            "id", empty_string(id)? NULL : id
+        ),
+        kw,
+        src
+    );
+}
+
+/***************************************************************************
  *  The response of a command the user has no `permission` for, or NULL when
  *  they have it (kw untouched). One permission per command, and every command
  *  that reads or writes the treedb asks for one: only `nodes` and the four
@@ -2492,11 +2524,13 @@ PRIVATE json_t *build_readonly_response(hgobj gobj, json_t *kw)
 PRIVATE json_t *refuse_without_authz(
     hgobj gobj,
     const char *permission,
-    json_t *kw,     // owned only when refused
+    const char *topic_name, // NULL: the whole treedb
+    const char *id,         // NULL: the whole topic
+    json_t *kw,             // owned only when refused
     hgobj src
 )
 {
-    if(gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(user_may_in(gobj, permission, NULL, topic_name, id, kw, src)) {
         return NULL;
     }
     return msg_iev_build_response(
@@ -2523,6 +2557,8 @@ PRIVATE json_t *refuse_without_authz(
 PRIVATE json_t *refuse_show_hidden_without_authz(
     hgobj gobj,
     json_t *jn_options, // NOT owned
+    const char *topic_name,
+    const char *id,     // NULL: the whole topic
     json_t *kw,         // owned only when refused
     hgobj src
 )
@@ -2530,7 +2566,7 @@ PRIVATE json_t *refuse_show_hidden_without_authz(
     if(!jn_options || !kw_get_bool(gobj, jn_options, "show_hidden", 0, KW_WILD_NUMBER)) {
         return NULL;
     }
-    if(gobj_user_has_authz(gobj, "update", kw_incref(kw), src)) {
+    if(user_may_in(gobj, "update", NULL, topic_name, id, kw, src)) {
         return NULL;
     }
     return msg_iev_build_response(
@@ -2542,6 +2578,247 @@ PRIVATE json_t *refuse_show_hidden_without_authz(
         0,
         kw  // owned
     );
+}
+
+/***************************************************************************
+ *  The id of a record of a peer, for its permission: a string, or NULL.
+ *  Quiet: the record is checked after the permission.
+ ***************************************************************************/
+PRIVATE const char *id_of_record(json_t *record)
+{
+    return json_string_value(json_object_get(record, "id"));
+}
+
+/***************************************************************************
+ *  The topic and the id of a ref of a peer, "topic^id" (a child: the id is
+ *  all the rest) or "topic^id^hook" (a parent), for its permission. Quiet:
+ *  the ref is checked after the permission. A ref of another shape names
+ *  nothing, both empty: the whole treedb.
+ ***************************************************************************/
+PRIVATE void ends_of_ref(
+    const char *ref,
+    BOOL is_parent,
+    char *topic_name, size_t topic_name_size,
+    char *id, size_t id_size
+)
+{
+    *topic_name = 0;
+    *id = 0;
+
+    const char *first = strchr(ref, '^');
+    if(!first) {
+        return;
+    }
+    size_t topic_len = (size_t)(first - ref);
+    size_t id_len = strlen(first + 1);
+    if(is_parent) {
+        const char *last = strrchr(ref, '^');
+        if(last == first || strchr(first + 1, '^') != last) {
+            return;
+        }
+        id_len = (size_t)(last - first - 1);
+    }
+    if(topic_len == 0 || topic_len >= topic_name_size || id_len == 0 || id_len >= id_size) {
+        return;
+    }
+    snprintf(topic_name, topic_name_size, "%.*s", (int)topic_len, ref);
+    snprintf(id, id_size, "%.*s", (int)id_len, first + 1);
+}
+
+/***************************************************************************
+ *  A link (and an unlink) is an `update` of its two ends. It writes the
+ *  child only, but what it gives is the parent's: the role a user gets, the
+ *  group a device enters. With the child alone, who may update one node
+ *  could hang it from any other.
+ ***************************************************************************/
+PRIVATE json_t *refuse_link_without_authz(
+    hgobj gobj,
+    const char *parent_ref,
+    const char *child_ref,
+    json_t *kw,     // owned only when refused
+    hgobj src
+)
+{
+    char topic_name[NAME_MAX];
+    char id[RECORD_KEY_VALUE_MAX];
+
+    ends_of_ref(child_ref, FALSE, topic_name, sizeof(topic_name), id, sizeof(id));
+    json_t *refused = refuse_without_authz(gobj, "update", topic_name, id, kw, src);
+    if(refused) {
+        return refused;
+    }
+    ends_of_ref(parent_ref, TRUE, topic_name, sizeof(topic_name), id, sizeof(id));
+    return refuse_without_authz(gobj, "update", topic_name, id, kw, src);
+}
+
+/***************************************************************************
+ *  The refs "topic^id^hook" of the value of an fkey column, as the keys of
+ *  `refs`: every form that treedb takes (a string, a list of strings or of
+ *  {topic_name, id, hook_name}, a dict by ref). Quiet: what is not a ref is
+ *  left to treedb, which refuses it.
+ ***************************************************************************/
+PRIVATE void collect_refs(
+    json_t *refs,   // NOT owned
+    json_t *value   // NOT owned
+)
+{
+    if(json_is_string(value)) {
+        json_object_set_new(refs, json_string_value(value), json_true());
+
+    } else if(json_is_array(value)) {
+        size_t idx; json_t *item;
+        json_array_foreach(value, idx, item) {
+            if(json_is_object(item)) {
+                const char *topic_name = json_string_value(json_object_get(item, "topic_name"));
+                const char *id = json_string_value(json_object_get(item, "id"));
+                const char *hook_name = json_string_value(json_object_get(item, "hook_name"));
+                if(topic_name && id && hook_name) {
+                    json_t *jn_ref = json_sprintf("%s^%s^%s", topic_name, id, hook_name);
+                    if(jn_ref) {
+                        json_object_set_new(refs, json_string_value(jn_ref), json_true());
+                        JSON_DECREF(jn_ref)
+                    }
+                }
+            } else if(json_is_string(item)) {
+                json_object_set_new(refs, json_string_value(item), json_true());
+            }
+        }
+
+    } else if(json_is_object(value)) {
+        const char *ref; json_t *item;
+        json_object_foreach(value, ref, item) {
+            json_object_set_new(refs, ref, json_true());
+        }
+    }
+}
+
+/***************************************************************************
+ *  An update with `autolink` replaces the links of the node by the ones its
+ *  record names, so it asks what link-nodes and unlink-nodes ask: `update`
+ *  of every parent that it takes or leaves (the node itself is asked by the
+ *  caller). The `file` columns are not asked: their parent is the content
+ *  of the column, and a plain update moves them too.
+ ***************************************************************************/
+PRIVATE json_t *refuse_autolink_without_authz(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *record, // NOT owned
+    json_t *kw,     // owned only when refused
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(user_may_in(gobj, "update", NULL, NULL, NULL, kw, src)) {
+        return NULL;    // of the whole treedb, no parent to look at
+    }
+
+    json_t *node = fetch_node(gobj, topic_name, record);    // NOT yours
+    json_t *cols = tranger2_dict_topic_desc_cols(priv->tranger, topic_name);
+    json_t *refused = NULL;
+
+    const char *col_name; json_t *col;
+    json_object_foreach(cols, col_name, col) {
+        json_t *desc_flag = json_object_get(col, "flag");
+        if(refused || !kw_has_word(gobj, desc_flag, "fkey", 0) || kw_has_word(gobj, desc_flag, "file", 0)) {
+            continue;
+        }
+        json_t *had = json_object();
+        json_t *wanted = json_object();
+        collect_refs(had, json_object_get(node, col_name));
+        collect_refs(wanted, json_object_get(record, col_name));
+
+        json_t *moved = json_object();
+        const char *ref; json_t *item;
+        json_object_foreach(had, ref, item) {
+            if(!json_object_get(wanted, ref)) {
+                json_object_set(moved, ref, item);
+            }
+        }
+        json_object_foreach(wanted, ref, item) {
+            if(!json_object_get(had, ref)) {
+                json_object_set(moved, ref, item);
+            }
+        }
+
+        json_object_foreach(moved, ref, item) {
+            char parent_topic_name[NAME_MAX];
+            char parent_id[NAME_MAX];
+            ends_of_ref(ref, TRUE,
+                parent_topic_name, sizeof(parent_topic_name),
+                parent_id, sizeof(parent_id)
+            );
+            if(empty_string(parent_topic_name)) {
+                continue;   // not a ref, treedb refuses it
+            }
+            refused = refuse_without_authz(gobj, "update", parent_topic_name, parent_id, kw, src);
+            if(refused) {
+                break;
+            }
+        }
+        JSON_DECREF(moved)
+        JSON_DECREF(had)
+        JSON_DECREF(wanted)
+    }
+
+    JSON_DECREF(cols)
+    return refused;
+}
+
+/***************************************************************************
+ *  `children` and `jtree` answer the nodes of OTHER topics, the ones their
+ *  hook holds: each one asks its `read`, and its `update` with
+ *  `show_hidden`. `deep`: the hook of the children too (jtree, and
+ *  `recursive`).
+ ***************************************************************************/
+PRIVATE json_t *refuse_children_without_authz(
+    hgobj gobj,
+    const char *topic_name,
+    const char *hook,
+    BOOL deep,
+    json_t *jn_options, // NOT owned
+    json_t *kw,         // owned only when refused
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *refused = NULL;
+    json_t *asked = json_object();
+    json_t *pending = json_array();
+    json_array_append_new(pending, json_string(topic_name));
+
+    for(size_t i=0; !refused && i<json_array_size(pending); i++) {
+        if(i > 0 && !deep) {
+            break;
+        }
+        json_t *cols = tranger2_dict_topic_desc_cols(
+            priv->tranger, json_string_value(json_array_get(pending, i))
+        );
+        json_t *child_topics = json_object_get(json_object_get(cols, hook), "hook");
+        const char *child_topic; json_t *jn_fkey;
+        json_object_foreach(child_topics, child_topic, jn_fkey) {
+            if(json_object_get(asked, child_topic)) {
+                continue;
+            }
+            json_object_set_new(asked, child_topic, json_true());
+            json_array_append_new(pending, json_string(child_topic));
+
+            refused = refuse_without_authz(gobj, "read", child_topic, NULL, kw, src);
+            if(!refused) {
+                refused = refuse_show_hidden_without_authz(
+                    gobj, jn_options, child_topic, NULL, kw, src
+                );
+            }
+            if(refused) {
+                break;
+            }
+        }
+        JSON_DECREF(cols)
+    }
+
+    JSON_DECREF(pending)
+    JSON_DECREF(asked)
+    return refused;
 }
 
 
@@ -2695,7 +2972,7 @@ PRIVATE json_t *cmd_import_assets(hgobj gobj, const char *cmd, json_t *kw, hgobj
     }
 
     const char *permission = "create";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in(gobj, permission, NULL, "__assets__", NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -2758,7 +3035,7 @@ PRIVATE json_t *cmd_gc_assets(hgobj gobj, const char *cmd, json_t *kw, hgobj src
     }
 
     const char *permission = "delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in(gobj, permission, NULL, "__assets__", NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -2921,7 +3198,7 @@ PRIVATE json_t *cmd_create_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "create";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in(gobj, permission, NULL, topic_name, id_of_record(jn_content), kw, src)) {
         json_decref(jn_content);
         GBUFFER_DECREF(gbuf_files)
         return msg_iev_build_response(
@@ -2933,7 +3210,9 @@ PRIVATE json_t *cmd_create_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             kw  // owned
         );
     }
-    json_t *refused_hidden = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    json_t *refused_hidden = refuse_show_hidden_without_authz(
+        gobj, _jn_options, topic_name, id_of_record(jn_content), kw, src
+    );
     if(refused_hidden) {
         json_decref(jn_content);
         GBUFFER_DECREF(gbuf_files)
@@ -3133,7 +3412,7 @@ PRIVATE json_t *cmd_update_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "update";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in(gobj, permission, NULL, topic_name, id_of_record(jn_content), kw, src)) {
         json_decref(jn_content);
         GBUFFER_DECREF(gbuf_files)
         return msg_iev_build_response(
@@ -3268,19 +3547,17 @@ PRIVATE json_t *cmd_update_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         return resp;
     }
 
-    if(create) {
-        if(is_new && !gobj_user_has_authz(gobj, "create", kw_incref(kw), src)) {
-            json_decref(jn_content);
-            GBUFFER_DECREF(gbuf_files)
-            return msg_iev_build_response(
-                gobj,
-                -403,
-                json_sprintf("No permission to '%s' in service '%s'", "create", gobj_name(gobj)),
-                0,
-                0,
-                kw  // owned
-            );
-        }
+    json_t *refused = NULL;
+    if(is_new) {
+        refused = refuse_without_authz(gobj, "create", topic_name, id_of_record(jn_content), kw, src);
+    }
+    if(!refused && _jn_options && kw_get_bool(gobj, _jn_options, "autolink", 0, KW_WILD_NUMBER)) {
+        refused = refuse_autolink_without_authz(gobj, topic_name, jn_content, kw, src);
+    }
+    if(refused) {
+        json_decref(jn_content);
+        GBUFFER_DECREF(gbuf_files)
+        return refused;
     }
 
     json_t *own_record = hand_files_to_record(gobj, kw, jn_content, gbuf_files);
@@ -3397,7 +3674,7 @@ PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "delete";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in(gobj, permission, NULL, topic_name, id_of_record(_jn_record), kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -3444,7 +3721,7 @@ PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  rollback points shoot-snap made, the active one too (up to 7.33.0).
      */
     if(strcmp(topic_name, "__snaps__")==0) {
-        json_t *refused = refuse_without_authz(gobj, "create", kw, src);
+        json_t *refused = refuse_without_authz(gobj, "create", NULL, NULL, kw, src);
         if(refused) {
             return refused;
         }
@@ -3473,7 +3750,7 @@ PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  shoot-snap made. Taking them away asks what making them asks.
      */
     if(_jn_options && kw_get_bool(gobj, _jn_options, "ignore_snaps", 0, KW_WILD_NUMBER)) {
-        json_t *refused = refuse_without_authz(gobj, "create", kw, src);
+        json_t *refused = refuse_without_authz(gobj, "create", NULL, NULL, kw, src);
         if(refused) {
             return refused;
         }
@@ -3546,16 +3823,13 @@ PRIVATE json_t *cmd_link_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         return build_readonly_response(gobj, kw);
     }
 
-    /*
-     *  A link writes the child's fkey: an update
-     */
-    json_t *refused = refuse_without_authz(gobj, "update", kw, src);
+    const char *parent_ref = kw_get_str(gobj, kw, "parent_ref", "", 0);
+    const char *child_ref = kw_get_str(gobj, kw, "child_ref", "", 0);
+    json_t *refused = refuse_link_without_authz(gobj, parent_ref, child_ref, kw, src);
     if(refused) {
         return refused;
     }
 
-    const char *parent_ref = kw_get_str(gobj, kw, "parent_ref", "", 0);
-    const char *child_ref = kw_get_str(gobj, kw, "child_ref", "", 0);
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
 
     if(empty_string(parent_ref)) {
@@ -3753,16 +4027,13 @@ PRIVATE json_t *cmd_unlink_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         return build_readonly_response(gobj, kw);
     }
 
-    /*
-     *  An unlink clears the child's fkey: an update
-     */
-    json_t *refused = refuse_without_authz(gobj, "update", kw, src);
+    const char *parent_ref = kw_get_str(gobj, kw, "parent_ref", "", 0);
+    const char *child_ref = kw_get_str(gobj, kw, "child_ref", "", 0);
+    json_t *refused = refuse_link_without_authz(gobj, parent_ref, child_ref, kw, src);
     if(refused) {
         return refused;
     }
 
-    const char *parent_ref = kw_get_str(gobj, kw, "parent_ref", "", 0);
-    const char *child_ref = kw_get_str(gobj, kw, "child_ref", "", 0);
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
 
     if(empty_string(parent_ref)) {
@@ -3953,7 +4224,7 @@ PRIVATE json_t *cmd_unlink_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj 
  ***************************************************************************/
 PRIVATE json_t *cmd_treedbs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -3984,14 +4255,20 @@ PRIVATE json_t *cmd_treedbs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_treedb_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
-    if(refused) {
-        return refused;
-    }
-
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *treedb_name = kw_get_str(gobj, kw, "treedb_name", "", 0);
+    if(!user_may_in(gobj, "read", treedb_name, NULL, NULL, kw, src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("No permission to '%s' in service '%s'", "read", gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
     if(empty_string(treedb_name)) {
         treedb_name = priv->treedb_name;
     }
@@ -4048,14 +4325,20 @@ PRIVATE json_t *cmd_treedb_info(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  ***************************************************************************/
 PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
-    if(refused) {
-        return refused;
-    }
-
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *treedb_name = kw_get_str(gobj, kw, "treedb_name", "", 0);
+    if(!user_may_in(gobj, "read", treedb_name, NULL, NULL, kw, src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("No permission to '%s' in service '%s'", "read", gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
 
     if(empty_string(treedb_name)) {
@@ -4082,15 +4365,15 @@ PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_jtree(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, node_id, kw, src);
     if(refused) {
         return refused;
     }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
-    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *hook = kw_get_str(gobj, kw, "hook", "", 0);
     const char *rename_hook = kw_get_str(gobj, kw, "rename_hook", "", 0);
     json_t *_jn_filter = kw_get_dict(gobj, kw, "filter", 0, 0);
@@ -4127,7 +4410,11 @@ PRIVATE json_t *cmd_jtree(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
-    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, topic_name, node_id, kw, src);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_children_without_authz(gobj, topic_name, hook, TRUE, _jn_options, kw, src);
     if(refused) {
         return refused;
     }
@@ -4212,12 +4499,12 @@ PRIVATE json_t *cmd_jtree(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, NULL, kw, src);
     if(refused) {
         return refused;
     }
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
     if(strcmp(cmd, "desc")==0) {
         if(empty_string(topic_name)) {
             return msg_iev_build_response(
@@ -4271,7 +4558,7 @@ PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t* cmd_system_schema(hgobj gobj, const char* cmd, json_t* kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -4307,7 +4594,7 @@ PRIVATE json_t* cmd_system_schema(hgobj gobj, const char* cmd, json_t* kw, hgobj
  ***************************************************************************/
 PRIVATE json_t *cmd_schema_file(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -4384,7 +4671,7 @@ PRIVATE json_t *cmd_schema_file(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_trace(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     /*  The treedb trace is process-wide: it is not a read  */
-    json_t *refused = refuse_without_authz(gobj, "update", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "update", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -4425,13 +4712,13 @@ PRIVATE json_t *cmd_set_link_events(hgobj gobj, const char *cmd, json_t *kw, hgo
         (json_is_string(jn_set) && empty_string(json_string_value(jn_set)));
 
     if(show_only) {
-        json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+        json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
         if(refused) {
             return refused;
         }
     } else {
         const char *permission = "update";
-        if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        if(!user_may_in(gobj, permission, NULL, NULL, NULL, kw, src)) {
             return msg_iev_build_response(
                 gobj,
                 -403,
@@ -4481,14 +4768,13 @@ PRIVATE json_t *cmd_set_link_events(hgobj gobj, const char *cmd, json_t *kw, hgo
  ***************************************************************************/
 PRIVATE json_t *cmd_links(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, NULL, kw, src);
     if(refused) {
         return refused;
     }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
 
     if(!empty_string(topic_name) && refuse_peer_topic_name(gobj, topic_name)) {
         return msg_iev_build_response(
@@ -4519,14 +4805,13 @@ PRIVATE json_t *cmd_links(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_hooks(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, NULL, kw, src);
     if(refused) {
         return refused;
     }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
 
     if(!empty_string(topic_name) && refuse_peer_topic_name(gobj, topic_name)) {
         return msg_iev_build_response(
@@ -4558,13 +4843,13 @@ PRIVATE json_t *cmd_hooks(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_parents(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, node_id, kw, src);
     if(refused) {
         return refused;
     }
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
-    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *link = kw_get_str(gobj, kw, "link", "", 0);
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
 
@@ -4627,13 +4912,13 @@ PRIVATE json_t *cmd_parents(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_children(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, node_id, kw, src);
     if(refused) {
         return refused;
     }
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
-    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *hook = kw_get_str(gobj, kw, "hook", "", 0);
     json_t *_jn_filter = kw_get_dict(gobj, kw, "filter", 0, 0);
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
@@ -4679,7 +4964,12 @@ PRIVATE json_t *cmd_children(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
-    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, topic_name, node_id, kw, src);
+    if(refused) {
+        return refused;
+    }
+    BOOL deep = _jn_options && kw_get_bool(gobj, _jn_options, "recursive", 0, KW_WILD_NUMBER);
+    refused = refuse_children_without_authz(gobj, topic_name, hook, deep, _jn_options, kw, src);
     if(refused) {
         return refused;
     }
@@ -4737,7 +5027,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  Check AUTHZS
      *----------------------------------------*/
     const char *permission = "read";
-    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+    if(!user_may_in(gobj, permission, NULL, topic_name, NULL, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4763,7 +5053,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             kw  // owned
         );
     }
-    json_t *refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    json_t *refused = refuse_show_hidden_without_authz(gobj, _jn_options, topic_name, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -4853,15 +5143,15 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
  ***************************************************************************/
 PRIVATE json_t *cmd_get_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    const char *id = kw_get_str(gobj, kw, "node_id", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, id, kw, src);
     if(refused) {
         return refused;
     }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
-    const char *id = kw_get_str(gobj, kw, "node_id", "", 0);
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
 
     if(empty_string(topic_name)) {
@@ -4895,7 +5185,7 @@ PRIVATE json_t *cmd_get_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
-    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, topic_name, id, kw, src);
     if(refused) {
         return refused;
     }
@@ -4923,15 +5213,15 @@ PRIVATE json_t *cmd_get_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_node_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, node_id, kw, src);
     if(refused) {
         return refused;
     }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
-    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *pkey2 = kw_get_str(gobj, kw, "pkey2", "", 0);
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
 
@@ -4996,7 +5286,7 @@ PRIVATE json_t *cmd_node_instances(hgobj gobj, const char *cmd, json_t *kw, hgob
         }
     }
 
-    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, topic_name, node_id, kw, src);
     if(refused) {
         return refused;
     }
@@ -5047,14 +5337,14 @@ PRIVATE json_t *cmd_node_instances(hgobj gobj, const char *cmd, json_t *kw, hgob
  ***************************************************************************/
 PRIVATE json_t *cmd_node_pkey2s(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, NULL, kw, src);
     if(refused) {
         return refused;
     }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
             gobj,
@@ -5294,7 +5584,8 @@ PRIVATE int walk_snap_of_topic(
 
 PRIVATE json_t *cmd_snap_content(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    json_t *refused = refuse_without_authz(gobj, "read", topic_name, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5347,8 +5638,6 @@ PRIVATE json_t *cmd_snap_content(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             kw  // owned
         );
     }
-
-    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
 
     /*
      *  No topic_name: WHICH records the snap tags, one row per record of
@@ -5482,7 +5771,7 @@ PRIVATE json_t *cmd_snap_content(hgobj gobj, const char *cmd, json_t *kw, hgobj 
  ***************************************************************************/
 PRIVATE json_t *cmd_list_snaps(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5516,7 +5805,7 @@ PRIVATE json_t *cmd_shoot_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         return build_readonly_response(gobj, kw);
     }
 
-    json_t *refused = refuse_without_authz(gobj, "create", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "create", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5576,7 +5865,7 @@ PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj
         return build_readonly_response(gobj, kw);
     }
 
-    json_t *refused = refuse_without_authz(gobj, "update", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "update", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5645,7 +5934,7 @@ PRIVATE json_t *cmd_deactivate_snap(hgobj gobj, const char *cmd, json_t *kw, hgo
         return build_readonly_response(gobj, kw);
     }
 
-    json_t *refused = refuse_without_authz(gobj, "update", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "update", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5687,11 +5976,11 @@ PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         return build_readonly_response(gobj, kw);
     }
 
-    json_t *refused = refuse_without_authz(gobj, "delete", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "delete", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
-    refused = refuse_without_authz(gobj, "create", kw, src);
+    refused = refuse_without_authz(gobj, "create", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5772,7 +6061,7 @@ PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  ***************************************************************************/
 PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5818,7 +6107,7 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
  ***************************************************************************/
 PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    json_t *refused = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "read", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5826,7 +6115,7 @@ PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
      *  It reads the treedb, and it WRITES a file on the node, under a name
      *  the caller gives, as many times as it is asked: `create` too
      */
-    refused = refuse_without_authz(gobj, "create", kw, src);
+    refused = refuse_without_authz(gobj, "create", NULL, NULL, kw, src);
     if(refused) {
         return refused;
     }
@@ -5995,9 +6284,9 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
     /*
      *  An import creates nodes and overwrites existing ones
      */
-    json_t *refused = refuse_without_authz(gobj, "create", kw, src);
+    json_t *refused = refuse_without_authz(gobj, "create", NULL, NULL, kw, src);
     if(!refused) {
-        refused = refuse_without_authz(gobj, "update", kw, src);
+        refused = refuse_without_authz(gobj, "update", NULL, NULL, kw, src);
     }
     if(refused) {
         return refused;

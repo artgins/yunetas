@@ -2541,6 +2541,14 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         14+ln,
         14+ln
     );
+    if(!gbuf) {
+        // Error already logged
+        KW_DECREF(kw)
+        return -1;
+    }
+    if(gbuffer_is_secret(gbuf_data)) {
+        gbuffer_set_secret(gbuf, TRUE);     // the mask goes beside the data: it hides nothing
+    }
     _add_frame_header(gobj, gbuf, TRUE, h_opcode, ln);
 
     /*
@@ -2561,6 +2569,10 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     json_t *kww = json_pack("{s:I}",
         "gbuffer", (json_int_t)(uintptr_t)gbuf
     );
+    json_t *jn_secret = json_object_get(kw, "__secret__");
+    if(jn_secret) {
+        json_object_set(kww, "__secret__", jn_secret);  // C_TCP hides its dump
+    }
     int ret = gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj);
 
     KW_DECREF(kw)

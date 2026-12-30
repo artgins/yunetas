@@ -261,7 +261,15 @@ PRIVATE json_t *cmd_users(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_accesses(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_create_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *refuse_on_replica(hgobj gobj, json_t *kw);
-PRIVATE json_t *refuse_without_authz(hgobj gobj, const char *permission, json_t *kw, hgobj src);
+PRIVATE json_t *refuse_without_authz(
+    hgobj gobj,
+    const char *permission,
+    const char *topic_name, // NULL: the whole treedb
+    const char *id,         // NULL: the whole topic
+    json_t *kw,             // owned only when refused
+    hgobj src
+);
+PRIVATE json_t *refuse_role_without_authz(hgobj gobj, const char *username, json_t *kw, hgobj src);
 PRIVATE json_t *refuse_filter_on_hidden_col(
     hgobj gobj,
     const char *topic_name,
@@ -324,7 +332,7 @@ SDATA_END()
 };
 PRIVATE sdata_desc_t pm_users[] = {
 /*-PM----type-----------name------------flag----default-----description---------- */
-SDATAPM (DTP_JSON,      "filter",       0,      0,          "Filter"),
+SDATAPM (DTP_DICT,      "filter",       0,      0,          "Filter: {column: value}"),
 SDATA_END()
 };
 
@@ -335,8 +343,8 @@ SDATAPM (DTP_STRING,    "role",         0,      0,          "ROLE format: roles^
 SDATAPM (DTP_BOOLEAN,   "disabled",     0,      0,          "Disabled"),
 
 SDATAPM (DTP_STRING,    "password",     SDF_SECRET, 0,      "Password"),
-SDATAPM (DTP_INTEGER,   "hashIterations",0,     "27500",    "Default To build a password. 1 to 2000000: another number is refused"),
-SDATAPM (DTP_STRING,    "algorithm",    0,      "sha256",   "Default To build a password"),
+SDATAPM (DTP_INTEGER,   "hashIterations",0,     0,          "To build the password. 1 to 2000000: another number is refused. By default, the attribute hashIterations"),
+SDATAPM (DTP_STRING,    "algorithm",    0,      0,          "To build the password. By default, the attribute algorithm"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_user[] = {
@@ -361,14 +369,14 @@ PRIVATE sdata_desc_t pm_set_passw[] = {
 /*-PM----type-----------name------------flag----default-----description---------- */
 SDATAPM (DTP_STRING,    "username",     0,      0,          "Username"),
 SDATAPM (DTP_STRING,    "password",     SDF_SECRET, 0,      "Password"),
-SDATAPM (DTP_INTEGER,   "hashIterations",0,     "27500",    "Default To build a password. 1 to 2000000: another number is refused"),
-SDATAPM (DTP_STRING,    "algorithm",    0,      "sha256",   "Default To build a password"),
+SDATAPM (DTP_INTEGER,   "hashIterations",0,     0,          "To build the password. 1 to 2000000: another number is refused. By default, the attribute hashIterations"),
+SDATAPM (DTP_STRING,    "algorithm",    0,      0,          "To build the password. By default, the attribute algorithm"),
 SDATA_END()
 };
 
 PRIVATE sdata_desc_t pm_roles[] = {
 /*-PM----type-----------name------------flag----default-----description---------- */
-SDATAPM (DTP_JSON,      "filter",       0,      0,          "Filter"),
+SDATAPM (DTP_DICT,      "filter",       0,      0,          "Filter: {column: value}"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_user_roles[] = {
@@ -1983,7 +1991,20 @@ PRIVATE json_t *cmd_add_jwk(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 
     json_t *jn_comment = NULL;
     int status = create_validation_key(gobj, jn_jwk, priv->jwks, priv->jn_validations);
+    json_incref(jn_record);
     if(status != 0) {
+        /*
+         *  Out of the running set: list-jwk showed a key that validates
+         *  nothing, and add-jwk refused the good one, "already exists"
+         */
+        size_t idx = json_array_size(jwks);
+        while(idx > 0) {
+            idx--;
+            if(json_array_get(jwks, idx) == jn_record) {
+                json_array_remove(jwks, idx);
+                break;
+            }
+        }
         jn_comment = json_sprintf("%s: Cannot create validation key", gobj_yuno_role_plus_name());
     } else {
         jn_comment = json_sprintf(
@@ -1997,7 +2018,7 @@ PRIVATE json_t *cmd_add_jwk(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         status,
         jn_comment,
         json_desc_to_schema(jwk_desc),
-        json_incref(jn_record),
+        jn_record,
         kw  // owned
     );
 }
@@ -2135,7 +2156,7 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 PRIVATE json_t *cmd_users(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused_authz = refuse_without_authz(gobj, "read", "users", NULL, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2171,7 +2192,7 @@ PRIVATE json_t *cmd_users(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 PRIVATE json_t *cmd_accesses(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused_authz = refuse_without_authz(gobj, "read", "users_accesses", NULL, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2226,10 +2247,41 @@ PRIVATE json_t *refuse_on_replica(hgobj gobj, json_t *kw)
 }
 
 /***************************************************************************
+ *  Has the user of the kw `permission` in the users treedb, on the node `id`
+ *  of `topic_name`? NULL is "all of them": the whole topic, the whole
+ *  treedb. The scope is what the command acts on, never what the client
+ *  says: a role can be scoped by these keys (C_NODE declares them).
+ ***************************************************************************/
+PRIVATE BOOL user_may_in_treedb(
+    hgobj gobj,
+    const char *permission,
+    const char *topic_name,
+    const char *id,
+    json_t *kw, // NOT owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    return gobj_user_has_authz_on(
+        priv->gobj_treedb,
+        permission,
+        json_pack("{s:s, s:s*, s:s*}",
+            "treedb_name", gobj_read_str_attr(priv->gobj_treedb, "treedb_name"),
+            "topic_name", empty_string(topic_name)? NULL : topic_name,
+            "id", empty_string(id)? NULL : id
+        ),
+        kw,
+        src
+    );
+}
+
+/***************************************************************************
  *  The response of a command the user has no `permission` for, or NULL when
  *  they have it (kw untouched). The permission is the one of the users
- *  treedb's own C_NODE (create, read, update, delete), so the same user may
- *  do the same thing through `link-nodes` and through `create-user role=`.
+ *  treedb's own C_NODE (create, read, update, delete), on the topic and the
+ *  node the command acts on, so the same user may do the same thing through
+ *  `link-nodes` and through `create-user role=`.
  *  Always on, as C_NODE's: up to 7.25.21 these commands were SDF_AUTHZ_X
  *  only, which does nothing while `enable_command_authz` is off (the
  *  default), so any user the gate let in managed users, roles and the
@@ -2237,7 +2289,14 @@ PRIVATE json_t *refuse_on_replica(hgobj gobj, json_t *kw)
  *  carries the `__username__` the entry gate set, which a peer cannot
  *  spoof), as command_parser does: an internal call carries none.
  ***************************************************************************/
-PRIVATE json_t *refuse_without_authz(hgobj gobj, const char *permission, json_t *kw, hgobj src)
+PRIVATE json_t *refuse_without_authz(
+    hgobj gobj,
+    const char *permission,
+    const char *topic_name, // NULL: the whole treedb
+    const char *id,         // NULL: the whole topic
+    json_t *kw,             // owned only when refused
+    hgobj src
+)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -2263,7 +2322,7 @@ PRIVATE json_t *refuse_without_authz(hgobj gobj, const char *permission, json_t 
             kw  // owned
         );
     }
-    if(gobj_user_has_authz(priv->gobj_treedb, permission, kw_incref(kw), src)) {
+    if(user_may_in_treedb(gobj, permission, topic_name, id, kw, src)) {
         return NULL;
     }
     return msg_iev_build_response(
@@ -2272,12 +2331,45 @@ PRIVATE json_t *refuse_without_authz(hgobj gobj, const char *permission, json_t 
         json_sprintf("%s: no permission to '%s' in service '%s'",
             gobj_yuno_role_plus_name(),
             permission,
-            priv->gobj_treedb? gobj_name(priv->gobj_treedb) : "treedb_authzs"
+            gobj_name(priv->gobj_treedb)
         ),
         0,
         0,
         kw  // owned
     );
+}
+
+/***************************************************************************
+ *  The role of create-user and update-user is a link, an update of its two
+ *  ends, as link-nodes: of the user, and of the ROLE. A permission scoped to
+ *  a user does not give that user a role.
+ *  `roles^ROLE^users`: a ref of another shape is refused later, with its
+ *  cause; here it names no role, so only a permission on the whole topic
+ *  holds.
+ ***************************************************************************/
+PRIVATE json_t *refuse_role_without_authz(hgobj gobj, const char *username, json_t *kw, hgobj src)
+{
+    const char *role = kw_get_str(gobj, kw, "role", "", 0);
+    if(empty_string(role)) {
+        return NULL;
+    }
+
+    char role_id[NAME_MAX] = {0};
+    const char *prefix = "roles^";
+    size_t prefix_len = strlen(prefix);
+    if(strncmp(role, prefix, prefix_len)==0) {
+        const char *id = role + prefix_len;
+        size_t len = strcspn(id, "^");
+        if(id[len] == '^' && len < sizeof(role_id)) {
+            snprintf(role_id, sizeof(role_id), "%.*s", (int)len, id);
+        }
+    }
+
+    json_t *refused = refuse_without_authz(gobj, "update", "users", username, kw, src);
+    if(refused) {
+        return refused;
+    }
+    return refuse_without_authz(gobj, "update", "roles", role_id, kw, src);
 }
 
 /***************************************************************************
@@ -2351,7 +2443,7 @@ PRIVATE json_t *refuse_jwk_without_authz(hgobj gobj, const char *permission, jso
             kw  // owned
         );
     }
-    return refuse_without_authz(gobj, permission, kw, src);
+    return refuse_without_authz(gobj, permission, NULL, NULL, kw, src);
 }
 
 /***************************************************************************
@@ -2383,28 +2475,20 @@ PRIVATE BOOL users_store_written_here(hgobj gobj, const char *what, const char *
 PRIVATE json_t *cmd_create_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "create", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "create", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
-    if(!empty_string(kw_get_str(gobj, kw, "role", "", 0))) {
-        /*
-         *  The role link is an update of the users treedb, as link-nodes
-         */
-        refused_authz = refuse_without_authz(gobj, "update", kw, src);
-        if(refused_authz) {
-            return refused_authz;
-        }
+    refused_authz = refuse_role_without_authz(gobj, username, kw, src);
+    if(refused_authz) {
+        return refused_authz;
     }
     json_t *refused = refuse_on_replica(gobj, kw);
     if(refused) {
         return refused;
     }
 
-    /*--------------------------*
-     *      Get parameters
-     *--------------------------*/
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
     if(empty_string(username)) {
         return msg_iev_build_response(
             gobj,
@@ -2446,6 +2530,7 @@ PRIVATE json_t *cmd_create_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  explicitly given; otherwise create the user password-less, the same
      *  way register-idp-user and the initial_load users do.
      *-----------------------------*/
+    json_object_del(kw, "credentials");     // built here, from the password only
     const char *password = kw_get_str(gobj, kw, "password", "", 0);
     if(!empty_string(password)) {
         json_int_t hashIterations = kw_get_int(
@@ -2530,7 +2615,12 @@ PRIVATE json_t *cmd_create_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_update_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "update", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "update", "users", username, kw, src);
+    if(refused_authz) {
+        return refused_authz;
+    }
+    refused_authz = refuse_role_without_authz(gobj, username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2539,10 +2629,6 @@ PRIVATE json_t *cmd_update_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         return refused;
     }
 
-    /*--------------------------*
-     *      Get parameters
-     *--------------------------*/
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
     if(empty_string(username)) {
         return msg_iev_build_response(
             gobj,
@@ -2585,6 +2671,7 @@ PRIVATE json_t *cmd_update_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  (gobj_update_node merges columns), so a password-less update keeps
      *  the existing password / JWT-only login intact.
      *-----------------------------*/
+    json_object_del(kw, "credentials");     // built here, from the password only
     const char *password = kw_get_str(gobj, kw, "password", "", 0);
     if(!empty_string(password)) {
         json_int_t hashIterations = kw_get_int(
@@ -2669,7 +2756,8 @@ PRIVATE json_t *cmd_update_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_enable_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "update", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "update", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2677,7 +2765,6 @@ PRIVATE json_t *cmd_enable_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     if(refused) {
         return refused;
     }
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
 
     if(empty_string(username)) {
         return msg_iev_build_response(
@@ -2753,7 +2840,8 @@ PRIVATE json_t *cmd_enable_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_disable_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "update", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "update", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2761,7 +2849,6 @@ PRIVATE json_t *cmd_disable_user(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     if(refused) {
         return refused;
     }
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
 
     if(empty_string(username)) {
         return msg_iev_build_response(
@@ -2845,7 +2932,8 @@ PRIVATE json_t *cmd_disable_user(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_delete_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "delete", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "delete", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2853,7 +2941,6 @@ PRIVATE json_t *cmd_delete_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     if(refused) {
         return refused;
     }
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
     BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
 
     if(empty_string(username)) {
@@ -2974,7 +3061,8 @@ PRIVATE json_t *cmd_delete_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_check_user_passw(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "update", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "update", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -2982,7 +3070,6 @@ PRIVATE json_t *cmd_check_user_passw(hgobj gobj, const char *cmd, json_t *kw, hg
     /*--------------------------*
      *      Get parameters
      *--------------------------*/
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
     const char *password = kw_get_str(gobj, kw, "password", "", 0);
     if(empty_string(username)) {
         return msg_iev_build_response(
@@ -3047,7 +3134,8 @@ PRIVATE json_t *cmd_check_user_passw(hgobj gobj, const char *cmd, json_t *kw, hg
 PRIVATE json_t *cmd_set_user_passw(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "update", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "update", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -3059,7 +3147,6 @@ PRIVATE json_t *cmd_set_user_passw(hgobj gobj, const char *cmd, json_t *kw, hgob
     /*--------------------------*
      *      Get parameters
      *--------------------------*/
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
     const char *password = kw_get_str(gobj, kw, "password", "", 0);
     if(empty_string(username)) {
         return msg_iev_build_response(
@@ -3181,7 +3268,7 @@ PRIVATE json_t *cmd_set_user_passw(hgobj gobj, const char *cmd, json_t *kw, hgob
 PRIVATE json_t *cmd_roles(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "read", kw, src);
+    json_t *refused_authz = refuse_without_authz(gobj, "read", "roles", NULL, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -3219,12 +3306,11 @@ PRIVATE json_t *cmd_roles(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 PRIVATE json_t *cmd_user_roles(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "read", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "read", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
-
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
 
     if(empty_string(username)) {
         return msg_iev_build_response(
@@ -3289,12 +3375,15 @@ PRIVATE json_t *cmd_user_roles(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 PRIVATE json_t *cmd_user_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "read", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "read", "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
-
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    refused_authz = refuse_without_authz(gobj, "read", "roles", NULL, kw, src);
+    if(refused_authz) {
+        return refused_authz;
+    }
 
     if(empty_string(username)) {
         return msg_iev_build_response(
@@ -3400,7 +3489,8 @@ PRIVATE json_t *cmd_user_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_set_max_sessions(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *refused_authz = refuse_without_authz(gobj, "update", kw, src);
+    const char *username = kw_get_str(gobj, kw, "username", "", 0);
+    json_t *refused_authz = refuse_without_authz(gobj, "update", empty_string(username)? NULL : "users", username, kw, src);
     if(refused_authz) {
         return refused_authz;
     }
@@ -3409,7 +3499,6 @@ PRIVATE json_t *cmd_set_max_sessions(hgobj gobj, const char *cmd, json_t *kw, hg
         return refused;
     }
 
-    const char *username = kw_get_str(gobj, kw, "username", "", 0);
     int max_sessions = (int)kw_get_int(gobj, kw, "max_sessions", 0, KW_WILD_NUMBER);
 
     const char *dst;
@@ -3976,6 +4065,12 @@ PRIVATE int gen_salt(hgobj gobj, uint8_t *salt, size_t salt_len)
  ***************************************************************************/
 #define PBKDF2_MAX_ITERATIONS   2000000
 
+/*
+ *  Each credential of a user costs a PBKDF2 in the login of a peer nobody
+ *  knows yet. The commands write one.
+ */
+#define MAX_CREDENTIALS_CHECKED 4
+
 PRIVATE int pbkdf2_any(
     hgobj gobj,
     const char *password,
@@ -4314,6 +4409,17 @@ PRIVATE int match_hash(
 {
     gbuffer_t *gbuf_hash = gbuffer_base64_to_binary((const char *)hash_b64, strlen(hash_b64));
     gbuffer_t *gbuf_salt = gbuffer_base64_to_binary((const char *)salt_b64, strlen(salt_b64));
+    if(!gbuf_hash || !gbuf_salt) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "A credential of the user is not base64, it matches no password",
+            NULL
+        );
+        GBUFFER_DECREF(gbuf_hash);
+        GBUFFER_DECREF(gbuf_salt);
+        return -1;
+    }
     uint8_t *hash = gbuffer_cur_rd_pointer(gbuf_hash);
     uint8_t *salt = gbuffer_cur_rd_pointer(gbuf_salt);
     size_t hash_len = gbuffer_leftbytes(gbuf_hash);
@@ -4727,6 +4833,18 @@ PRIVATE int check_password(
 
     int idx; json_t *credential;
     json_array_foreach(credentials, idx, credential) {
+        if(idx >= MAX_CREDENTIALS_CHECKED) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "The user has too many credentials, only the first ones are checked",
+                "username",     "%s", username,
+                "credentials",  "%d", (int)json_array_size(credentials),
+                "checked",      "%d", MAX_CREDENTIALS_CHECKED,
+                NULL
+            );
+            break;
+        }
         const char *hash_saved = kw_get_str(
             gobj,
             credential,
@@ -6060,8 +6178,13 @@ PRIVATE json_t *lmt_has_role(hgobj gobj, const char *lmethod, json_t *kw, hgobj 
     BOOL may_link = TRUE;
     const char *username = kw_get_str(gobj, kw, "__username__", NULL, 0);
     if(!empty_string(username)) {
+        /*
+         *  The user is not known here (the provider creates it), so a
+         *  permission scoped to some users does not link
+         */
         may_link = (priv->gobj_treedb &&
-            gobj_user_has_authz(priv->gobj_treedb, "update", kw_incref(kw), src))? TRUE : FALSE;
+            user_may_in_treedb(gobj, "update", "users", NULL, kw, src) &&
+            user_may_in_treedb(gobj, "update", "roles", role, kw, src))? TRUE : FALSE;
     }
 
     if(!priv->gobj_treedb) {

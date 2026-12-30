@@ -768,6 +768,27 @@ static void freeCompletions(linenoiseCompletions *lc) {
 }
 
 /***************************************************************************
+ *  Put `text` in the edit line, with the cursor at its end. What does not
+ *  fit is cut: `len` is what the buffer HOLDS, never the length of the text
+ *  (the return of snprintf() left it out of the buffer).
+ ***************************************************************************/
+PRIVATE void set_edit_line(PRIVATE_DATA *l, const char *text)
+{
+    int needed = snprintf(l->buf, l->buflen, "%s", text);
+    if(needed < 0 || (size_t)needed >= l->buflen) {
+        gobj_log_warning(l->gobj_self, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Text longer than the edit line, cut",
+            "len",          "%d", needed,
+            "buffer",       "%d", (int)l->buflen,
+            NULL
+        );
+    }
+    l->len = l->pos = strlen(l->buf);
+}
+
+/***************************************************************************
  *  Popup candidate preview: copy cvec[idx] into the edit buffer so the
  *  selected candidate is visible on the editline while the user decides.
  ***************************************************************************/
@@ -776,9 +797,7 @@ PRIVATE void completion_preview_candidate(PRIVATE_DATA *l, size_t idx)
     if(idx >= l->completion_len || !l->completion_cvec) {
         return;
     }
-    const char *cand = l->completion_cvec[idx];
-    size_t nwritten = (size_t)snprintf(l->buf, l->buflen, "%s", cand);
-    l->len = l->pos = nwritten;
+    set_edit_line(l, l->completion_cvec[idx]);
     refreshLine(l);
 }
 
@@ -1162,7 +1181,7 @@ static int completeLine(hgobj gobj)
 {
     PRIVATE_DATA *ls = gobj_priv_data(gobj);
     linenoiseCompletions lc = { 0 };
-    int nread, nwritten;
+    int nread;
     char c = 0;
 
     if(ls->completion_callback) {
@@ -1172,8 +1191,7 @@ static int completeLine(hgobj gobj)
         linenoiseBeep();
     } else if (lc.len == 1) {
         /* Exactly one candidate: apply directly, no cycling. */
-        nwritten = snprintf(ls->buf, ls->buflen, "%s", lc.cvec[0]);
-        ls->len = ls->pos = (size_t)nwritten;
+        set_edit_line(ls, lc.cvec[0]);
         refreshLine(ls);
         freeCompletions(&lc);
         return c;
@@ -1239,8 +1257,7 @@ static int completeLine(hgobj gobj)
                     break;
                 default:
                     if (i < lc.len) {
-                        nwritten = snprintf(ls->buf,ls->buflen,"%s",lc.cvec[i]);
-                        ls->len = ls->pos = nwritten;
+                        set_edit_line(ls, lc.cvec[i]);
                         refreshLine(ls);
                     }
                     stop = 1;
@@ -1968,15 +1985,11 @@ PRIVATE int ac_del_char(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *l = gobj_priv_data(gobj);
 
     /*
-     *  remove char at right of cursor,
-     *  or if theline is empty, act as end-of-file.
+     *  Remove the char at the right of the cursor. An empty line has none:
+     *  the end-of-file of linenoise (it freed the last entry of the history,
+     *  and exited) is not for a line that goes on
      */
-    if (l->len > 0) {
-        linenoiseEditDelete(l);
-    } else {
-        l->history_len--;
-        gbmem_free(l->history[l->history_len]);
-    }
+    linenoiseEditDelete(l);
 
     KW_DECREF(kw);
     return 0;
@@ -2097,8 +2110,10 @@ PRIVATE int ac_enter(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     if(!empty_string(priv->buf) && strlen(priv->buf)>1) {
-        l->history_len--;
-        gbmem_free(l->history[l->history_len]);
+        if(l->history_len > 0) {
+            l->history_len--;   // the entry of the line in edition
+            gbmem_free(l->history[l->history_len]);
+        }
         linenoiseHistoryAdd(priv, priv->buf); /* Add to the history. */
         if(!empty_string(priv->history_file)) {
             linenoiseHistorySave(priv, priv->history_file); /* Save the history on disk. */
@@ -2316,6 +2331,7 @@ PRIVATE int ac_settext(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *l = priv;
     l->oldpos = l->pos = 0;
     l->len = 0;
+    l->buf[0] = 0;  // a text with nothing to insert leaves an empty line
     l->history_index = 0;
 
     if(!empty_string(data)) {
@@ -2327,7 +2343,6 @@ PRIVATE int ac_settext(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
          *  The latest history entry is always our current buffer, that
          *  initially is just an empty string.
          */
-        l->buf[0] = 0;
         linenoiseHistoryAdd(l, "");
     }
 
@@ -2444,7 +2459,7 @@ PRIVATE int ac_clear_history(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     freeHistory(priv);
-    priv->history = gbmem_malloc(sizeof(char*) * priv->history_max_len);
+    linenoiseHistoryAdd(priv, "");  // the entry of the line in edition, as in mt_create
 
     if(!empty_string(priv->history_file)) {
         unlink(priv->history_file);

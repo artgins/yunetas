@@ -5979,6 +5979,25 @@ PRIVATE int save_pid_in_file(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A level of a saved list of traces. Only a name is a level: the setters
+ *  of the kernel read a NULL as "all of them".
+ ***************************************************************************/
+PRIVATE const char *saved_trace_level(hgobj gobj, const char *name, json_t *jn_level)
+{
+    if(!json_is_string(jn_level)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Saved trace level is not a string: ignored",
+            "name",         "%s", name,
+            NULL
+        );
+        return NULL;
+    }
+    return json_string_value(jn_level);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int set_user_gclass_traces(hgobj gobj)
@@ -6004,7 +6023,10 @@ PRIVATE int set_user_gclass_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_global, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, "__global_trace__", jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             gobj_set_global_trace(level, TRUE);
         }
     }
@@ -6040,7 +6062,10 @@ PRIVATE int set_user_gclass_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_name, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, name, jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             gobj_set_gclass_trace(gclass, level, TRUE);
         }
     }
@@ -6067,7 +6092,10 @@ PRIVATE int set_user_gclass_no_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_global, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, "__global_no_trace__", jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             gobj_set_global_no_trace(level, TRUE);
         }
     }
@@ -6096,7 +6124,10 @@ PRIVATE int set_user_gclass_no_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_name, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, name, jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             gobj_set_gclass_no_trace(gclass, level, TRUE);
         }
     }
@@ -6164,7 +6195,10 @@ PRIVATE int set_user_gobj_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_global, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, "__global_trace__", jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             gobj_set_global_trace(level, TRUE);
         }
     }
@@ -6229,7 +6263,10 @@ PRIVATE int set_user_gobj_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_name, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, name, jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             if(namedgobj) {
                 gobj_set_gobj_trace(namedgobj, level, TRUE, 0); // Se pierden los "channel_name"!!!
             }
@@ -6314,7 +6351,10 @@ PRIVATE int set_user_gobj_no_traces(hgobj gobj)
         size_t idx;
         json_t *jn_level;
         json_array_foreach(jn_name, idx, jn_level) {
-            const char *level = json_string_value(jn_level);
+            const char *level = saved_trace_level(gobj, name, jn_level);
+            if(!level) {
+                continue; // Error already logged
+            }
             if(namedgobj) {
                 gobj_set_gobj_no_trace(namedgobj, level, TRUE);
             }
@@ -6614,7 +6654,7 @@ PRIVATE void load_stats(hgobj gobj)
     {
         struct statvfs st;
 
-        if(statvfs("/yuneta", &st)==0) {
+        if(statvfs("/yuneta", &st)==0 && st.f_blocks>0) {
             int free_percent = (int)((st.f_bavail * 100)/st.f_blocks);
             uint64_t total_size = (uint64_t)st.f_frsize * st.f_blocks;
             total_size = total_size/(1024LL*1024LL*1024LL);

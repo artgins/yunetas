@@ -28,6 +28,10 @@ One yuno holds both sides: a raw websocket server on `ws://127.0.0.1:7897`
 
 Up to 7.30.26 the first pause of `cli_other` paused the yuno.
 
+The two clients have a `jwt`, and the `traffic` trace of `C_TCP` is on. The
+dump of each of the three identity cards must say `<N bytes hidden>`, so the
+log never shows the token. Up to 7.44.5 no card was hidden.
+
 Mutants killed:
 
 - The check removed.
