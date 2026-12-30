@@ -106,6 +106,7 @@
 - **An append says why it is refused when the size of a compressed content cannot be read.** It said that the record goes inside the compressed part.
 - **A live replica reads less in each round.** For each send, the sender read the names of all the epochs of the journal and the newest one.
   Now it reads the one of the round.
+- **A purge writes in the journal only the files that it removed.** It wrote the five names of each period, and most of them were never there.
 - **`stats_list` prints `null` for a value that cannot be read, and its errors go to stderr.** It printed `0`, and with `--raw` an error
   was in the middle of the json.
 - **`yuneta-fail2ban remove` cleans a node that has no fail2ban now.** When somebody removed the package of fail2ban first, the removal of Yuneta left

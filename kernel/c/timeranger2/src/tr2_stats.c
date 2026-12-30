@@ -947,10 +947,15 @@ PUBLIC json_t *rstats_list_metrics(hgobj gobj, json_t *tranger)
 {
     json_t *jn_metrics = json_array();
     json_t *jn_topics = sort_names(gobj, tranger2_list_topic_names(tranger));
+    json_t *jn_units = json_array();    // of each topic: its row in units_table, -1 when it has none
+    int idx; json_t *jn_topic_name;
+    json_array_foreach(jn_topics, idx, jn_topic_name) {
+        const units_t *units = units_on_disk(gobj, tranger, json_string_value(jn_topic_name));
+        json_array_append_new(jn_units, json_integer(units? units - units_table: -1));
+    }
     for(const units_t *u = units_table; u->units; u++) {
-        int idx; json_t *jn_topic_name;
         json_array_foreach(jn_topics, idx, jn_topic_name) {
-            if(units_on_disk(gobj, tranger, json_string_value(jn_topic_name)) == u) {
+            if(json_integer_value(json_array_get(jn_units, idx)) == u - units_table) {
                 json_array_append_new(jn_metrics, json_pack("{s:O, s:s, s:i}",
                     "id", jn_topic_name,
                     "units", u->units,
@@ -959,6 +964,7 @@ PUBLIC json_t *rstats_list_metrics(hgobj gobj, json_t *tranger)
             }
         }
     }
+    JSON_DECREF(jn_units)
     JSON_DECREF(jn_topics)
     return jn_metrics;
 }

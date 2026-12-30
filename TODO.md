@@ -875,6 +875,11 @@ out of this file with the release that has it.
   until a `begin` of any channel drops it (`stale_session_timeout`). Such
   channels can use up the `__range__`. Proposed: a timer of the keeper that
   drops the channels silent for more than `stale_session_timeout`.
+- **The look at all the copies is one turn of the loop** (`look_at_copies("", "")` of
+  `c_copy_keeper.c`, each hour and at the start, seen in the review of 2026-12-30). It reads some 6
+  small files for each copy. With 10 nodes it is nothing. With 300 nodes and a cold disk, the
+  loop can stop for more than a minute. Proposed: one node for each turn, with an event that the gclass posts
+  to itself, and the end of the alerts and of `.sources.json` after the last node.
 - **`same_batch()` rehashes a whole batch in one event**, without yielding
   the loop. It runs only when a sender ships again a batch already stored
   (after a lost `stored`). Hash it in slices, posting an event to itself per

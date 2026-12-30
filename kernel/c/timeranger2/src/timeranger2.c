@@ -17315,7 +17315,9 @@ PRIVATE int remove_purged_files(
                 failed++;
                 continue;   // Error already logged
             }
-            if(unlink(path) < 0 && errno != ENOENT) {
+            if(unlink(path) == 0) {
+                tr2_note_replaced(path);
+            } else if(errno != ENOENT) {
                 gobj_log_error(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_SYSTEM,
@@ -17327,7 +17329,6 @@ PRIVATE int remove_purged_files(
                 );
                 failed++;
             }
-            tr2_note_replaced(path);
         }
     }
     return failed;
