@@ -6341,8 +6341,8 @@ PRIVATE int check_c_caller_open_as_before(hgobj gobj)
     JSON_DECREF(jn_resp)
 
     char dir[PATH_MAX];
-    build_path(dir, sizeof(dir), priv->path_database, db, "leftover", NULL);
-    mkrdir(dir, 02770);
+    build_path(dir, sizeof(dir), priv->path_database, db, "leftover", "keys", NULL);
+    mkrdir(dir, 02770);     // not empty: tranger2_create_topic() removes an empty one
 
     /*  A peer's: refused (the leftover directory; the seed)  */
     result += check_refused(gobj, "open-treedb of a peer over a leftover topic directory",

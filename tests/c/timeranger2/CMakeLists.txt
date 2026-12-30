@@ -62,6 +62,7 @@ set(SRCS
     test_topic_pkey_integer_iterator6
     test_delete_instance
     test_delete_key_propagation
+    test_delete_topic
     test_delete_key_files
     test_delete_key_files_follower
     test_archive_key_files

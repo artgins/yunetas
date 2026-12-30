@@ -3982,7 +3982,7 @@ if(treedb_peer_data()) {
 (treedb_shoot_snap)=
 ## [`treedb_shoot_snap()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22246)
 
-Captures the current primary set of every user topic by stamping each primary record's `user_flag` field with the snap's id. The snap is registered as a row in `__snaps__` (assigned an integer `id` from its `g_rowid`). That same `id` is then written *in place* via `tranger2_write_user_flag()` on the live `.md2` record of each current primary. The snap is created with `active: false` — use [`treedb_activate_snap()`](<#treedb_activate_snap>) to switch to it.
+Captures the current primary set of every user topic by stamping each primary record's `user_flag` field with the snap's id. The function reserves the `id`, the next one of `__snaps__`, and writes it *in place* via `tranger2_write_user_flag()` on the live `.md2` record of each current primary. When every record has the tag, the function registers the snap as a row in `__snaps__` with that `id`. The snap is created with `active: false` — use [`treedb_activate_snap()`](<#treedb_activate_snap>) to switch to it.
 
 ```C
 int treedb_shoot_snap(
@@ -4012,6 +4012,15 @@ The ceiling is asked before anything is written (after 7.33.0): when `__snaps__`
 /*  __snaps__ holds a row with the id "65534"  */
 int ret = treedb_shoot_snap(tranger, "treedb_links", "s3", "");
     // -1, ERROR "Cannot shoot a snap: the ids of __snaps__ are spent, ...": no row 's3', the counter as it was
+```
+
+A snap exists only when all its records have its tag (after 7.44.5). When a tag cannot be written (a full disk), the call logs *"Snap not made: some of its records could not take its tag"* and answers `-1`, and `__snaps__` has no row of it. A stop in the middle of a shot leaves the same. The records keep the tag of a snap that does not exist, and nothing honors it. The same name can be shot again, and it takes a new id. Up to 7.44.5 the row was written first. A shot that failed was listed as a snap, and its activation loaded a treedb without the records that had no tag.
+
+```C
+/*  the disk is full  */
+treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // -1: `snaps` does not list s4
+/*  with space again  */
+treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // 0: s4 with all the records
 ```
 
 **Behavior**

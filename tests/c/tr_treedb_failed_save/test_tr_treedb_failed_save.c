@@ -31,7 +31,8 @@
  *          A write that cannot be taken back whole says so. With two snaps
  *          active on disk, the open deactivates all but the last; a
  *          deactivation that cannot be saved leaves the snap active in
- *          memory as on disk, and a replica does not try.
+ *          memory as on disk, and a replica does not try. And a snap whose
+ *          tags cannot all be written does not exist.
  *
  *          A take-back puts every child back in its place in the hooks
  *          of its parents: the order of a hook is the one it had before
@@ -1503,6 +1504,66 @@ PRIVATE int test_deactivate_snap_failed_save(void)
 }
 
 /***************************************************************************
+ *  A snap exists when all its records have its tag: a tag that cannot be
+ *  written answers -1, and __snaps__ does not list that snap; the same
+ *  name is shot again with the writes working, and takes a new id. Up to
+ *  7.44.5 its row was written first: the snap was listed with a part of
+ *  the records, its activation loaded a treedb without the others, and
+ *  the retry was refused ("already exists").
+ ***************************************************************************/
+PRIVATE int test_snap_not_made_whole(void)
+{
+    int result = 0;
+    const char *test = "snaps: a snap whose tags cannot all be written does not exist";
+
+    json_t *tranger = open_all(test, NULL);
+    if(treedb_shoot_snap(tranger, TREEDB_NAME, "whole", "each record is tagged") < 0) {
+        result += fail(test, "the first snap was not shot", NULL);
+    }
+    json_int_t whole_id = kw_get_int(0, get_snap(tranger, "whole"), "id", 0, KW_WILD_NUMBER);
+    result += test_json(NULL);
+
+    // bob has the tag of "whole": the next snap appends a clone of it, and cannot
+    set_expected_results(test, json_pack("[{s:s}, {s:s}, {s:s}]",
+        "msg", "Cannot append record, write FAILED",
+        "msg", "Cannot append cloned record for snap",
+        "msg", "Snap not made: some of its records could not take its tag"
+    ), NULL, NULL, 1);
+    fail_writes_of_key("users", "bob", 0);
+    int ret = treedb_shoot_snap(tranger, TREEDB_NAME, "partial", "bob cannot be tagged");
+    fail_writes_of_key(NULL, NULL, 0);
+    if(ret != -1) {
+        result += fail(test, "the shot answered success", NULL);
+    }
+    if(get_snap(tranger, "partial")) {
+        result += fail(test, "a snap with a part of its records is listed", get_snap(tranger, "partial"));
+    }
+    result += test_json(NULL);
+    close_all(tranger);
+
+    test = "snaps: the snap not made is not on disk, and its name can be shot";
+    tranger = open_all(test, NULL);
+    if(get_snap(tranger, "partial")) {
+        result += fail(test, "a snap with a part of its records is on disk", get_snap(tranger, "partial"));
+    }
+    if(treedb_shoot_snap(tranger, TREEDB_NAME, "partial", "the same name again") < 0) {
+        result += fail(test, "the snap was not shot again", NULL);
+    }
+    json_int_t again_id = kw_get_int(0, get_snap(tranger, "partial"), "id", 0, KW_WILD_NUMBER);
+    if(again_id != whole_id + 2) {  // whole_id + 1 is the tag of the one not made
+        result += fail(test, "the id of the snap not made was used again", get_snap(tranger, "partial"));
+    }
+    json_t *bob = treedb_get_node(tranger, TREEDB_NAME, "users", "bob");
+    if(kw_get_int(0, bob, "__md_treedb__`tag", 0, 0) != again_id) {
+        result += fail(test, "bob has not the tag of the snap", bob);
+    }
+    result += test_json(NULL);
+    json_check_refcounts(tranger, 1000, &result);
+    close_all(tranger);
+    return result;
+}
+
+/***************************************************************************
  *  A take-back puts the child back into the INSTANCE of the parent that
  *  held it. versions has a pkey2: P/v1 (the primary) and P/v2 are two
  *  instances of one id, and a ref names the id alone. The children hang
@@ -1945,6 +2006,7 @@ PRIVATE int do_test(void)
     close_all(tranger);
 
     result += test_deactivate_snap_failed_save();
+    result += test_snap_not_made_whole();
     result += test_too_many_active_snaps();
 
     result += test_take_back_into_its_instance();

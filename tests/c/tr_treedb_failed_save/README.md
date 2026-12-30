@@ -50,6 +50,9 @@ disk says what memory said.
     their order: the unlink and the save of each child, then the unlink of
     the node from its parent, then the delete. The delete tells the events of
     its children itself (they are not held one by one).
+12. A snap whose tags cannot all be written: `treedb_shoot_snap()` answers
+    `-1`, `__snaps__` has no row of it (in memory and on disk), and the same
+    name is shot again with a new id.
 
 ## Run
 

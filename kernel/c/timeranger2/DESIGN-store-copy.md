@@ -100,7 +100,7 @@ path of a directory ends in `/`:
   master there, because its writes go in the files of the store that the copy came from.
 
 What is not in the copy: `disks/` of each topic (the signals to the followers), and the
-names of a work that did not finish (`*.new`, `*.tmp`, `.deleted_key.*`).
+names of a work that did not finish (`*.new`, `*.tmp`, `.deleted_key.*`, `.deleted_topic.*`).
 
 ## 4. How it is made
 

@@ -8792,7 +8792,7 @@ PRIVATE BOOL inherit_links(
  *  the deleted highest one.
  *
  *  last_rowid_id() is the last id handed out, and writes nothing
- *  (treedb_shoot_snap() asks it before it creates the row of a snap);
+ *  (treedb_shoot_snap() asks it before it reserves the id of a snap);
  *  get_next_rowid_id() hands out the next one.
  *
  *  The scan is not done at every create: it walked every key of the topic,
@@ -22441,59 +22441,30 @@ PUBLIC int treedb_shoot_snap( // tag the current tree db
     }
 
     /*
-     *  Register the tag
+     *  The tag is the id of the snap, reserved now; the row of __snaps__ is
+     *  written when every record has the tag. A shot cut by a stop, or with
+     *  a tag that cannot be written, leaves records with the tag of a snap
+     *  that does not exist, as a deleted snap does: nothing honours it, and
+     *  its id is never reused. Up to 7.44.5 the row was written first: that
+     *  snap was listed with a part of the records, and its activation loaded
+     *  a treedb without the others.
      */
-    time_t t;
-    time(&t);
-    struct tm tm;
-
-#ifdef WIN32
-    gmtime_s(&tm, &t);
-#else
-    gmtime_r(&t, &tm);
-#endif
-
-    char date[80];
-    strftime(date, sizeof(date), "%d %b %Y %T %z", &tm);
-    json_t *jn_new_snap = json_pack("{s:s, s:s, s:s, s:b}",
-        "name", snap_name,
-        "date", date,
-        "description", description,
-        "active", 0
-    );
-    json_t *snap = treedb_create_node( // Return is NOT YOURS, pure node
-        tranger,
-        treedb_name,
-        "__snaps__",
-        jn_new_snap // owned
-    );
-
-    if(!snap) {
+    json_int_t snap_id = get_next_rowid_id(gobj, tranger, "__snaps__");
+    // The tag rides the appended record's md2 user_flag field, which is
+    // uint16_t — so cap at 0xFFFE (treedb_open_db treats snap_tag=0 as
+    // "no snap active").
+    if(snap_id <= 0 || snap_id >= 0xFFFF) {
         gobj_log_critical(gobj, kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
-            "msg",          "%s", "Cannot save record tag",
+            "msg",          "%s", "Cannot get the tag of a snap",
             "snap",         "%s", snap_name,
+            "snap_id",      "%lld", (long long)snap_id,
             NULL
         );
         return -1;
     }
-
-    uint32_t user_flag = kw_get_int(gobj, snap, "id", 0, KW_REQUIRED|KW_WILD_NUMBER);
-    // user_flag is the snap's id (handed out by the `rowid` flag of
-    // __snaps__, never reused) and rides the
-    // appended record's md2 user_flag field, which is uint16_t — so cap
-    // at 0xFFFE (treedb_open_db treats snap_tag=0 as "no snap active").
-    if(user_flag==0 || user_flag >= 0xFFFF) {
-        gobj_log_critical(gobj, kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TREEDB,
-            "msg",          "%s", "rowid for tag too big",
-            "snap",         "%s", snap_name,
-            NULL
-        );
-        return -1;
-    }
+    uint32_t user_flag = (uint32_t)snap_id;
 
     int ret = 0;
     json_t *topics = treedb_topics(tranger, treedb_name, 0);
@@ -22617,9 +22588,62 @@ PUBLIC int treedb_shoot_snap( // tag the current tree db
             }
         }
     }
-
     JSON_DECREF(topics)
-    return ret;
+
+    if(ret < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Snap not made: some of its records could not take its tag",
+            "treedb_name",  "%s", treedb_name,
+            "snap",         "%s", snap_name,
+            "records",      "%d", -ret,
+            NULL
+        );
+        gobj_log_set_last_message("Snap '%s' not made: %d records could not take its tag", snap_name, -ret);
+        return -1;
+    }
+
+    /*
+     *  Every record is tagged: the snap exists
+     */
+    time_t t;
+    time(&t);
+    struct tm tm;
+
+#ifdef WIN32
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+
+    char date[80];
+    strftime(date, sizeof(date), "%d %b %Y %T %z", &tm);
+    json_t *jn_new_snap = json_pack("{s:o, s:s, s:s, s:s, s:b}",
+        "id", json_sprintf("%"JSON_INTEGER_FORMAT, snap_id),
+        "name", snap_name,
+        "date", date,
+        "description", description,
+        "active", 0
+    );
+    json_t *snap = treedb_create_node( // Return is NOT YOURS, pure node
+        tranger,
+        treedb_name,
+        "__snaps__",
+        jn_new_snap // owned
+    );
+    if(!snap) {
+        gobj_log_critical(gobj, kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Cannot save record tag",
+            "snap",         "%s", snap_name,
+            NULL
+        );
+        return -1;
+    }
+
+    return 0;
 }
 
 /***************************************************************************

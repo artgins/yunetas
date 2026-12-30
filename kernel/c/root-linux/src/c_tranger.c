@@ -4635,9 +4635,7 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     }
 
     int ret = tranger2_delete_topic(priv->tranger, topic_name);
-    if(ret >= 0) {
-        drop_handles_of_topic(gobj, topic_name);
-    }
+    drop_handles_of_topic(gobj, topic_name);    // the topic was closed, deleted or not
 
     return msg_iev_build_response(gobj,
         ret,

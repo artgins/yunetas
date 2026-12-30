@@ -402,6 +402,12 @@
   DISCONNECT 0x95 in MQTT 5. It cost three ERRORs, two of them with a stack.
 - **MQTT: small corrections of the parser.** The properties of a CONNECT with the version byte 0x85 are read. A property that does not fit in the
   length of the properties is named in its WARNING.
+- **treedb: a snap exists only when all its records have its tag.** The row of `__snaps__` was written first. A shot with a tag that was not written
+  (a full disk), or cut by a stop, was listed as a snap. Its activation loaded a treedb without the other records, and a new shot with its name was refused.
+  Now `treedb_shoot_snap()` writes the row last, and answers `-1` with no row when a tag fails.
+- **timeranger2: the delete of a topic is one step.** `tranger2_delete_topic()` removed the directory file by file. A stop in the middle left a directory
+  that did not open, and a create or a delete with its name was refused. Now the directory is moved aside with a `rename()`, then removed. The next start of
+  the master removes what is left. The empty directory of a create that was cut does not block its name either.
 
 ### JavaScript
 

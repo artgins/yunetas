@@ -1937,7 +1937,7 @@ it by hand, run the script.
 
 15. **`tr2_answering_frame`** — `PUBLIC json_t *tr2_answering_frame(tr2_answering_t *answering)`
 
-### `tr2_copy.h` — 27 functions
+### `tr2_copy.h` — 28 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_copy.h`
 
@@ -1951,49 +1951,51 @@ it by hand, run the script.
 
 5. **`tr2_is_never_copied`** — `PUBLIC BOOL tr2_is_never_copied(const char *rel)`
 
-6. **`tr2_is_unfinished_file`** — `PUBLIC BOOL tr2_is_unfinished_file(const char *rel)`
+6. **`tr2_is_moved_aside`** — `PUBLIC BOOL tr2_is_moved_aside(const char *name, const char *prefix)`
 
-7. **`tr2_close_wr_files`** — `PUBLIC void tr2_close_wr_files(json_t *tranger)`
+7. **`tr2_is_unfinished_file`** — `PUBLIC BOOL tr2_is_unfinished_file(const char *rel)`
 
-8. **`tr2_md2_can_be_cut`** — `PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)`
+8. **`tr2_close_wr_files`** — `PUBLIC void tr2_close_wr_files(json_t *tranger)`
 
-9. **`tr2_revive_tranger`** — `PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger)`
+9. **`tr2_md2_can_be_cut`** — `PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)`
 
-10. **`tr2_join_path`** — `PUBLIC int tr2_join_path(char *bf, size_t bfsize, const char *root, const char *rel)`
+10. **`tr2_revive_tranger`** — `PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger)`
 
-11. **`tr2_mtime_of`** — `PUBLIC json_int_t tr2_mtime_of(const struct stat *st)`
+11. **`tr2_join_path`** — `PUBLIC int tr2_join_path(char *bf, size_t bfsize, const char *root, const char *rel)`
 
-12. **`tr2_path_is_inside`** — `PUBLIC BOOL tr2_path_is_inside(const char *rel)`
+12. **`tr2_mtime_of`** — `PUBLIC json_int_t tr2_mtime_of(const struct stat *st)`
 
-13. **`tr2_path_is_deep`** — `PUBLIC BOOL tr2_path_is_deep(const char *rel)`
+13. **`tr2_path_is_inside`** — `PUBLIC BOOL tr2_path_is_inside(const char *rel)`
 
-14. **`tr2_open_inside`** — `PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st)`
+14. **`tr2_path_is_deep`** — `PUBLIC BOOL tr2_path_is_deep(const char *rel)`
 
-15. **`tr2_walk_enter`** — `PUBLIC int tr2_walk_enter(tree_walk_t *walk)`
+15. **`tr2_open_inside`** — `PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st)`
 
-16. **`tr2_walk_stat`** — `PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st)`
+16. **`tr2_walk_enter`** — `PUBLIC int tr2_walk_enter(tree_walk_t *walk)`
 
-17. **`tr2_walk_next`** — `PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk)`
+17. **`tr2_walk_stat`** — `PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st)`
 
-18. **`tr2_walk_close`** — `PUBLIC void tr2_walk_close(tree_walk_t *walk)`
+18. **`tr2_walk_next`** — `PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk)`
 
-19. **`tr2_write_list_line`** — `PUBLIC int tr2_write_list_line(FILE *file, const char *path, json_int_t size, json_int_t mtime)`
+19. **`tr2_walk_close`** — `PUBLIC void tr2_walk_close(tree_walk_t *walk)`
 
-20. **`tr2_read_list_line`** — `PUBLIC int tr2_read_list_line( FILE *file, char *line, json_t **pjn_line, const char **ppath, json_int_t *psize, json_int_t *pmtime )`
+20. **`tr2_write_list_line`** — `PUBLIC int tr2_write_list_line(FILE *file, const char *path, json_int_t size, json_int_t mtime)`
 
-21. **`tr2_write_json_file`** — `PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync)`
+21. **`tr2_read_list_line`** — `PUBLIC int tr2_read_list_line( FILE *file, char *line, json_t **pjn_line, const char **ppath, json_int_t *psize, json_int_t *pmtime )`
 
-22. **`tr2_read_json_file`** — `PUBLIC json_t *tr2_read_json_file(const char *path)`
+22. **`tr2_write_json_file`** — `PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync)`
 
-23. **`tr2_is_copy_id`** — `PUBLIC BOOL tr2_is_copy_id(const char *name)`
+23. **`tr2_read_json_file`** — `PUBLIC json_t *tr2_read_json_file(const char *path)`
 
-24. **`tr2_is_copy`** — `PUBLIC BOOL tr2_is_copy(const char *base, const char *name)`
+24. **`tr2_is_copy_id`** — `PUBLIC BOOL tr2_is_copy_id(const char *name)`
 
-25. **`tr2_list_copy_names`** — `PUBLIC json_t *tr2_list_copy_names(const char *base)`
+25. **`tr2_is_copy`** — `PUBLIC BOOL tr2_is_copy(const char *base, const char *name)`
 
-26. **`tr2_retire_copy`** — `PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id)`
+26. **`tr2_list_copy_names`** — `PUBLIC json_t *tr2_list_copy_names(const char *base)`
 
-27. **`tr2_remove_unit`** — `PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes)`
+27. **`tr2_retire_copy`** — `PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id)`
+
+28. **`tr2_remove_unit`** — `PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes)`
 
 ### `tr2_journal.h` — 6 functions
 
@@ -2509,7 +2511,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 387 functions**
+**Total: 388 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2956,7 +2958,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1298 functions** sorted alphabetically with their source header.
+All **1299 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3845,6 +3847,7 @@ All **1298 functions** sorted alphabetically with their source header.
 | **`tr2_is_copy_tree`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_good_path`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
 | [**`tr2_is_good_promoted_path`**](timeranger2/tr2_replica.md#tr2_is_good_promoted_path) | `tr2_replica.h` | timeranger2 (Time-Series DB) |
+| **`tr2_is_moved_aside`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_never_copied`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_no_space`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_plain_name`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |

@@ -988,7 +988,16 @@ PRIVATE void drop_gone_head_cells(
     const char *key
 );
 PRIVATE void carry_renumbered(json_t *topic, const char *key, json_t *new_key_cache);
+PRIVATE int move_directory_aside(
+    hgobj gobj,
+    const char *path,
+    const char *base,
+    const char *prefix,
+    char *away,
+    size_t away_size
+);
 PRIVATE void sweep_deleted_keys_left(hgobj gobj, const char *topic_dir);
+PRIVATE void sweep_deleted_topics_left(hgobj gobj, const char *directory);
 PRIVATE unsigned long long process_start_time(pid_t pid);
 PRIVATE unsigned long long own_process_start_time(void);
 PRIVATE int build_closing_path(char *closing_path, size_t size, const char *topic_directory);
@@ -1544,6 +1553,10 @@ PUBLIC json_t *tranger2_startup(
      */
     if(file_exists(directory, CIPHER_MARKER)) {
         json_object_set_new(tranger, "cipher_required", json_true());
+    }
+
+    if(master) {
+        sweep_deleted_topics_left(gobj, directory);     // Errors already logged
     }
 
     if(master && store_opened_callback) {
@@ -4156,7 +4169,26 @@ PUBLIC json_t *tranger2_create_topic( // WARNING returned json IS NOT YOURS
         topic_name
     );
 
-    if(!is_directory(directory)) {
+    BOOL exists = is_directory(directory);
+    if(exists && master && !file_exists(directory, "topic_desc.json") && rmdir(directory) == 0) {
+        /*
+         *  A create that a stop cut after its first mkdir(). Up to 7.44.5
+         *  the name could not be created nor deleted again. Another
+         *  directory that is not a topic (saved_schemas/) is not empty.
+         */
+        exists = FALSE;
+        tr2_note_replaced(directory);
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The empty directory of a topic, left by a create, was removed",
+            "topic",        "%s", topic_name,
+            "path",         "%s", directory,
+            NULL
+        );
+    }
+
+    if(!exists) {
         /*-------------------------------*
          *  Create topic if master
          *-------------------------------*/
@@ -5168,6 +5200,15 @@ PUBLIC int tranger2_close_topic(
 
 /***************************************************************************
    Delete topic. Alias delete table.
+
+   A topic must not lose a part of its files and keep its name: with no
+   topic_desc.json it does not open, and its name could not be created nor
+   deleted again (up to 7.44.5 the directory was removed in place, file by
+   file, and a stop in the middle left that). So its directory is first
+   moved to a name of its own, `.deleted_topic.<pid>.<start>.<n>` -- a
+   rename() is atomic: the topic is there whole, or its name is free -- and
+   then removed. What cannot be removed, or a stop leaves, is swept at the
+   next tranger2_startup() of the master.
  ***************************************************************************/
 PUBLIC int tranger2_delete_topic(
     json_t *tranger,
@@ -5248,13 +5289,42 @@ PUBLIC int tranger2_delete_topic(
      */
     tranger2_close_topic(tranger, topic_name);
 
-    /*
-     *  Check if the topic already exists
-     */
-    int ret = rmrdir(directory);
+    char away[PATH_MAX];
+    if(move_directory_aside(
+            gobj,
+            directory,
+            kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED),
+            DELETED_TOPIC_PREFIX,
+            away,
+            sizeof(away)) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot delete topic, rename() of its directory FAILED: the topic stays as it was, closed",
+            "topic",        "%s", topic_name,
+            "path",         "%s", directory,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
     tr2_note_replaced(directory);
     tr2_touch_parent(tranger, directory);
-    return ret;
+
+    if(rmrdir(away) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Topic deleted, but its directory moved aside cannot be removed: it is swept at the next start of the store",
+            "topic",        "%s", topic_name,
+            "path",         "%s", away,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -9766,12 +9836,105 @@ PRIVATE void mirror_key_purge_to_disks(
 }
 
 /***************************************************************************
- *  The name of a key directory moved aside to be removed, in the topic's
- *  directory: `.deleted_key.<pid>.<start>.<n>`. No key and no topic file starts
- *  with '.'; a master removes the ones left at its next open of the topic
- *  (sweep_deleted_keys_left()).
+ *  Move the directory `path`, whole, to a name of its own in `base`:
+ *  `<prefix><pid>.<start>.<n>`, the pid and the start of this process (a pid
+ *  comes back after a reboot), and a number of this process
+ *  (tr2_is_moved_aside() knows it). One taken by a leftover that could not
+ *  be removed is passed over.
+ *  Return 0 with the new path in `away`, or -1 with errno, not logged, and
+ *  the directory as it was.
  ***************************************************************************/
-#define DELETED_KEY_PREFIX  ".deleted_key."
+PRIVATE int move_directory_aside(
+    hgobj gobj,
+    const char *path,
+    const char *base,
+    const char *prefix,
+    char *away,
+    size_t away_size
+)
+{
+    static unsigned away_seq = 0;
+    unsigned long long started = own_process_start_time();
+    int err = 0;
+    for(int tries = 0; tries < 100; tries++) {
+        char away_name[NAME_MAX];
+        snprintf(away_name, sizeof(away_name), "%s%d.%llu.%u",
+            prefix, (int)getpid(), started, ++away_seq
+        );
+        if(!build_path(away, away_size, base, away_name, NULL)) {
+            errno = ENAMETOOLONG;
+            return -1;  // Error already logged
+        }
+        if(rename(path, away) == 0) {
+            return 0;
+        }
+        err = errno;
+        if(err != EEXIST && err != ENOTEMPTY) {
+            break;
+        }
+    }
+    errno = err;
+    return -1;
+}
+
+/***************************************************************************
+ *  MASTER: remove the directories of `base` that a delete moved aside
+ *  (move_directory_aside()) and did not remove
+ ***************************************************************************/
+PRIVATE void sweep_directories_left(
+    hgobj gobj,
+    const char *base,
+    const char *prefix,
+    const char *removed_msg,
+    const char *not_listed_msg
+)
+{
+    DIR *dir = opendir(base);
+    if(!dir) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", not_listed_msg,
+            "path",         "%s", base,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+    struct dirent *entry;
+    while((errno = 0, entry = readdir(dir)) != NULL) {
+        if(!tr2_is_moved_aside(entry->d_name, prefix)) {
+            continue;
+        }
+        char path[PATH_MAX];
+        if(!build_path(path, sizeof(path), base, entry->d_name, NULL)) {
+            continue;   // Error already logged
+        }
+        if(rmrdir(path) < 0) {
+            continue;   // Error already logged by rmrdir
+        }
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", removed_msg,
+            "path",         "%s", path,
+            NULL
+        );
+    }
+    if(errno != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", not_listed_msg,
+            "path",         "%s", base,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+    closedir(dir);
+}
 
 /***************************************************************************
  *  Remove the directory of a key. A key must not lose some of its files and
@@ -9794,33 +9957,9 @@ PRIVATE int remove_key_directory(
     const char *path_key
 )
 {
-    /*
-     *  Its name: the pid and the start of this process (a pid comes back
-     *  after a reboot), and a number of this process; one taken by a
-     *  leftover that could not be removed is passed over
-     */
-    static unsigned deleted_seq = 0;
-    unsigned long long started = own_process_start_time();
     char away[PATH_MAX];
-    int err = 0;
-    for(int tries = 0; tries < 100; tries++) {
-        char away_name[NAME_MAX];
-        snprintf(away_name, sizeof(away_name), DELETED_KEY_PREFIX "%d.%llu.%u",
-            (int)getpid(), started, ++deleted_seq
-        );
-        if(!build_path(away, sizeof(away), topic_dir, away_name, NULL)) {
-            return -1;  // Error already logged
-        }
-        if(rename(path_key, away) == 0) {
-            err = 0;
-            break;
-        }
-        err = errno;
-        if(err != EEXIST && err != ENOTEMPTY) {
-            break;
-        }
-    }
-    if(err) {
+    if(move_directory_aside(gobj, path_key, topic_dir, DELETED_KEY_PREFIX, away, sizeof(away)) < 0) {
+        int err = errno;
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -9857,51 +9996,22 @@ PRIVATE int remove_key_directory(
  ***************************************************************************/
 PRIVATE void sweep_deleted_keys_left(hgobj gobj, const char *topic_dir)
 {
-    DIR *dir = opendir(topic_dir);
-    if(!dir) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot look for the deleted keys left in the topic, opendir() FAILED",
-            "path",         "%s", topic_dir,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-        return;
-    }
-    struct dirent *entry;
-    while((errno = 0, entry = readdir(dir)) != NULL) {
-        if(strncmp(entry->d_name, DELETED_KEY_PREFIX, sizeof(DELETED_KEY_PREFIX) - 1) != 0) {
-            continue;
-        }
-        char path[PATH_MAX];
-        if(!build_path(path, sizeof(path), topic_dir, entry->d_name, NULL)) {
-            continue;   // Error already logged
-        }
-        if(rmrdir(path) < 0) {
-            continue;   // Error already logged by rmrdir
-        }
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "A directory of a deleted key, left by a delete, was removed",
-            "path",         "%s", path,
-            NULL
-        );
-    }
-    if(errno != 0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot look for every deleted key left in the topic, readdir() FAILED",
-            "path",         "%s", topic_dir,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-    }
-    closedir(dir);
+    sweep_directories_left(gobj, topic_dir, DELETED_KEY_PREFIX,
+        "A directory of a deleted key, left by a delete, was removed",
+        "Cannot look for the deleted keys left in the topic"
+    );
+}
+
+/***************************************************************************
+ *  MASTER: remove the topic directories a delete moved aside and a stop, or
+ *  a failure, did not let it remove (tranger2_delete_topic())
+ ***************************************************************************/
+PRIVATE void sweep_deleted_topics_left(hgobj gobj, const char *directory)
+{
+    sweep_directories_left(gobj, directory, DELETED_TOPIC_PREFIX,
+        "A directory of a deleted topic, left by a delete, was removed",
+        "Cannot look for the deleted topics left in the store"
+    );
 }
 
 /***************************************************************************

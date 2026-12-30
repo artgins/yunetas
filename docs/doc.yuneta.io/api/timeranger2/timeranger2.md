@@ -2966,11 +2966,30 @@ int tranger2_delete_topic(
 
 **Returns**
 
-Returns `0` on success, or a negative value if an error occurs.
+Returns `0` when the topic is deleted, and also when it is not there. Returns `-1`, with an ERROR in the log, when the topic stays.
 
 **Notes**
 
 Deleting a topic is irreversible. Make sure that the topic is no longer needed before calling [`tranger2_delete_topic()`](<#tranger2_delete_topic>).
+
+The delete is one step (after 7.44.5). The function closes the topic. Then it
+moves the directory of the topic, whole, to
+`<store>/.deleted_topic.<pid>.<start>.<n>` with a `rename()`, which is atomic.
+Then it removes that directory. A stop of the process in the middle cannot leave
+a topic with a part of its files: the topic is there whole, or its name is free.
+
+```text
+tranger2_delete_topic(tranger, "tracks")            -> 0, tracks/ is not there
+the store directory cannot be written               -> -1, tracks/ as it was, closed: the next use opens it
+a file of the topic cannot be removed               -> 0 and an ERROR, .deleted_topic.* left, "tracks" can be created again
+the next tranger2_startup() of the master           -> .deleted_topic.* removed, with a WARNING
+```
+
+A directory that is left is not a topic: [`tranger2_list_topics()`](<#tranger2_list_topics>)
+does not list it, and no copy and no replica of the store has it. Up to 7.44.5
+the directory was removed in its place, file by file. A removal that stopped in
+the middle left a directory that did not open, and a create or a delete with its
+name was refused.
 
 Only a master can delete: on a replica (`master=0`) it returns `-1` with *"Only master can delete"*, and the directory stays. The topic name follows the [topic name rule](<#timeranger2-topic-name-rule>): `tranger2_delete_topic(tranger, "../other_db/users")` returns `-1` and deletes nothing.
 

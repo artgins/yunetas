@@ -1047,11 +1047,14 @@ PUBLIC int tranger2_close_topic(
 );
 
 /*
-   Delete a topic (alias: delete table): close it in memory, then rmrdir its
-   directory tree from disk — irrecoverable.
+   Delete a topic (alias: delete table): close it in memory, move its
+   directory to `.deleted_topic.<pid>.<start>.<n>` of the store (a rename():
+   the topic is there whole, or its name is free), then remove that directory
+   -- irrecoverable. What cannot be removed is logged, and swept at the next
+   tranger2_startup() of the master: the topic is deleted all the same (0).
    Returns 0 as a no-op if the directory does not exist (supports pre-creation
-   cleanup). Returns -1 if the topic cannot be opened or is a system_topic
-   (system topics are refused). Otherwise returns the rmrdir() result.
+   cleanup). Returns -1 if the topic cannot be opened, is a system_topic, or
+   its directory cannot be moved: it stays on disk as it was, closed.
 */
 PUBLIC int tranger2_delete_topic(
     json_t *tranger,

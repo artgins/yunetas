@@ -297,10 +297,14 @@ PUBLIC void tr2_walk_close(tree_walk_t *walk)
 
 /***************************************************************************
  *  The paths of the store that are not in a copy: what is in disks/ of a
- *  topic (the signals to the followers), and a key that is being deleted
+ *  topic (the signals to the followers), and a topic or a key that is being
+ *  deleted
  ***************************************************************************/
 PUBLIC BOOL tr2_is_never_copied(const char *rel)
 {
+    if(tr2_is_moved_aside(rel, DELETED_TOPIC_PREFIX)) {
+        return TRUE;
+    }
     const char *second = strchr(rel, '/');
     if(!second || strncmp(rel, ".blobs/", 7) == 0) {
         return FALSE;
@@ -309,7 +313,21 @@ PUBLIC BOOL tr2_is_never_copied(const char *rel)
     if(strncmp(second, "disks/", 6) == 0) {
         return TRUE;
     }
-    return strncmp(second, ".deleted_key.", 13) == 0? TRUE: FALSE;
+    return tr2_is_moved_aside(second, DELETED_KEY_PREFIX);
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC BOOL tr2_is_moved_aside(const char *name, const char *prefix)
+{
+    size_t len = strlen(prefix);
+    if(strncmp(name, prefix, len) != 0) {
+        return FALSE;
+    }
+    size_t numbers = strspn(name + len, "0123456789.");
+    char end = name[len + numbers];
+    return (numbers > 0 && (end == 0 || end == '/'))? TRUE: FALSE;
 }
 
 /***************************************************************************

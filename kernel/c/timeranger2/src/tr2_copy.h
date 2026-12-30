@@ -99,10 +99,23 @@ PUBLIC BOOL tr2_is_copy_tree(const char *directory);
 
 /*
  *  Of a path from the store. Neither a copy nor a journal has it: the signals
- *  to the followers (disks/) and a key that is being deleted, or a file that is
- *  not whole yet (it is renamed when it is)
+ *  to the followers (disks/) and a topic or a key that is being deleted, or a
+ *  file that is not whole yet (it is renamed when it is)
  */
 PUBLIC BOOL tr2_is_never_copied(const char *rel);
+
+/*
+ *  A delete moves the directory of a key, or of a topic, to a name of its own
+ *  before it removes it: `<prefix><pid>.<start>.<n>`, a key in the directory of
+ *  its topic, a topic in the store. The master sweeps the ones left, at its next
+ *  open of the topic and at its next start of the store. A topic can begin with
+ *  '.' (the queues of an MQTT client id: ".deleted_topic.1-IN"), so the whole
+ *  name is looked at: digits and dots after the prefix, to its end or to a '/'.
+ */
+#define DELETED_KEY_PREFIX      ".deleted_key."
+#define DELETED_TOPIC_PREFIX    ".deleted_topic."
+PUBLIC BOOL tr2_is_moved_aside(const char *name, const char *prefix);
+
 PUBLIC BOOL tr2_is_unfinished_file(const char *rel);
 
 /*
