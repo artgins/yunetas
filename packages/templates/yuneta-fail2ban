@@ -446,7 +446,9 @@ install_node_files() {
                 return 1
             fi
             found=1
-            put_file "$file" "${F2B_DIR}/${sub}/${name}" || return 1
+            if ! put_file "$file" "${F2B_DIR}/${sub}/${name}"; then
+                return 1
+            fi
         done
     done
     if [ "$found" -eq 0 ]; then
@@ -543,12 +545,23 @@ write_cut_action() {
 #
 EOF
     cat >> "$1" <<'EOF'
-#   It deletes the connection-tracking entries of the address. The next
-#   packet of an open connection then starts a new entry, as a NEW
-#   connection, and the ban rule refuses it. So it runs AFTER the ban action
-#   of the jail, when that rule is in place
-#   (jail.d/zz-yuneta-cut-open-connections.conf).
+#   It runs AFTER the ban action of the jail, when its rule is in place
+#   (jail.d/zz-yuneta-cut-open-connections.conf), and does two things:
 #
+#   1. ss closes the TCP connections of this machine with the address, of any
+#      port, and tells the other end (a RST). Those that no ban refuses open
+#      again.
+#   2. conntrack deletes the connection-tracking entries of the address, for
+#      the connections that this machine forwards (to a container, to another
+#      machine) and has no socket of. The next packet that comes from the
+#      address then starts a new entry, as a NEW connection, and the ban rule
+#      refuses it.
+#
+#   conntrack is not enough where the server is this machine: if the next
+#   packet goes TO the address, the entry is made again from it, what comes
+#   back is of an established connection, and the ban does not see it.
+#
+#   ss answers exit 0 when it cannot close: what it writes to stderr says it.
 #   conntrack answers exit 1 and "0 flow entries have been deleted." when the
 #   address has no open connection: a ban restored when fail2ban starts, a
 #   scanner that has already gone. That is not an error. Any other failure
@@ -557,22 +570,30 @@ EOF
 #   No `;` in the command: fail2ban reads a line that starts with one, and
 #   anything after a space and a `;`, as a comment (a `case` lost its `;;`).
 #
-#   Needs /usr/sbin/conntrack: package conntrack (Debian), conntrack-tools
-#   (Rocky). With SELinux it is iptables_exec_t, so fail2ban runs it in
-#   iptables_t, as it runs iptables.
+#   Needs ss (package iproute2, iproute) and /usr/sbin/conntrack: package
+#   conntrack (Debian), conntrack-tools (Rocky). With SELinux conntrack is
+#   iptables_exec_t, so fail2ban runs it in iptables_t, as it runs iptables.
 #
 [Definition]
 actionstart =
 actionstop =
 actioncheck =
-actionban = if ! out="$(conntrack -D -s <ip> 2>&1)"
+actionban = failed=0
+            out="$(ss -K -H -t dst "[<ip>]" 2>&1 >/dev/null)"
+            if [ -n "$out" ]
+            then
+                echo "ss -K: $out" >&2
+                failed=1
+            fi
+            if ! out="$(conntrack -D -s <ip> 2>&1)"
             then
                 if ! echo "$out" | grep -qF "0 flow entries have been deleted."
                 then
                     echo "$out" >&2
-                    exit 1
+                    failed=1
                 fi
             fi
+            exit "$failed"
 actionunban =
 EOF
 }
@@ -643,7 +664,9 @@ update_cut_action() {
 put_cut() {
     local jails before tmp rc=0 made_action=0 right=0
 
-    update_cut_action || return 1
+    if ! update_cut_action; then
+        return 1
+    fi
     jails="$(jails_that_do_not_cut)"
     if [ -z "$jails" ]; then
         if [[ " $(configured_actions) " == *" ${CUT_ACTION} "* ]]; then
@@ -685,7 +708,12 @@ put_cut() {
     install -m 0644 "$tmp" "$CUT_JAILS_FILE" || rc=1
     if [ "$rc" -ne 0 ]; then
         err "cannot install $CUT_ACTION_FILE and $CUT_JAILS_FILE"
-    elif test_configuration && read_dump; then
+    elif ! test_configuration; then     # it said why
+        err "fail2ban refuses its configuration with $CUT_JAILS_FILE: the file is taken away, and the bans do not cut the connections that the address has open"
+        rc=1
+    elif ! read_dump; then
+        rc=1
+    else
         printf '%s\n' "$DUMP" > "$tmp"
         if [ -z "$(grep -vxF -f "$tmp" <<<"$before")" ] && [ -z "$(jails_that_do_not_cut)" ]; then
             right=1
@@ -933,8 +961,12 @@ cmd_setup() {
 
     #   Before the test: a jail that is on and whose log is not there is a
     #   configuration that does not load
-    make_access_log || return 1
-    label_logs || return 1
+    if ! make_access_log; then
+        return 1
+    fi
+    if ! label_logs; then
+        return 1
+    fi
 
     #   Files of the node can be the ones that correct a configuration that
     #   does not load: with them, only the test after them counts
@@ -942,20 +974,28 @@ cmd_setup() {
         err "fail2ban does not load the configuration that this node has: its files stay as they are"
         return 1
     fi
-    install_node_files || return 1
+    if ! install_node_files; then
+        return 1
+    fi
     if [ -n "$NODE_FILES" ] && ! test_configuration; then
         err "fail2ban does not load the files of $NODE_FILES"
         return 1
     fi
-    read_dump || return 1
-    enable_jails || return 1
+    if ! read_dump; then
+        return 1
+    fi
+    if ! enable_jails; then
+        return 1
+    fi
     if ! test_configuration; then
         err "fail2ban does not load the jails of the web server"
         return 1
     fi
     CHECKED=1
     set_put jails
-    read_dump || return 1
+    if ! read_dump; then
+        return 1
+    fi
 
     put_cut || rc=1
     put_missing_commands || rc=1

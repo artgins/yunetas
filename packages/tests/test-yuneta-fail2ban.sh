@@ -147,7 +147,7 @@ loads() {
         echo "ERROR Errors in jail 'broken'." >&2
         return 1
     fi
-    if [ -e "$CUT_JAILS" ] && [ ! -e "$CUT_ACTION" ]; then
+    if [ -e "$CUT_JAILS" ] && { [ ! -e "$CUT_ACTION" ] || [ -e "$FAKE/cut-refused" ]; }; then
         echo "ERROR Unable to read action 'yuneta-cut-open-connections'" >&2
         return 1
     fi
@@ -488,6 +488,42 @@ f2b setup
 printf '[other]\naction = yuneta-cut-open-connections\n' > "${JAIL_D}/own.conf"
 f2b remove
 check "the cut, remove: an action that the node names stays" "$(both_files) $(said 'names it')" "no yes 1"
+#   fail2ban refuses the configuration with the file of ours: that is not an
+#   'action' of the node, and the next setup tries again
+firewalld_node
+mv "$FAKE/conntrack" "${STUBS}/conntrack"
+touch "$FAKE/cut-refused"
+f2b setup --installing
+check "the cut, a configuration refused with it: an error, and nothing stays" \
+    "$RC $(both_files) $(said 'refuses its configuration with') $(said "of its own")" "1 no no 1 0"
+rm "$FAKE/cut-refused"
+f2b setup --installing
+check "the cut, after that: it is put" "$RC $(both_files)" "0 yes yes"
+
+#
+#   7c. The command of the cut, with no network (test-fail2ban-cut.sh runs it
+#   on real connections)
+#
+cut_command() {     # what ss writes to stderr, what conntrack writes, its exit
+    stub "${STUBS}/ss" "echo an-open-socket; printf '%s' '$1' >&2"
+    stub "${STUBS}/conntrack" "echo '$2' >&2; exit $3"
+    : > "$LOG"
+    RC=0
+    env PATH="${STUBS}:${TOOLS}" sh -c "$(sed -n '/^actionban = /,/^actionunban/p' "$CUT_ACTION" \
+        | sed -e 's/^actionban = //' -e '/^actionunban/d' -e 's/<ip>/2001:db8::7/g')" > "$OUT" 2>&1 || RC=$?
+}
+NONE="conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted."
+cut_command "" "conntrack v1.4.8 (conntrack-tools): 2 flow entries have been deleted." 0
+check "the command of the cut: ss first, then conntrack" "$RC $(tr '\n' '|' < "$LOG")" \
+    "0 ss -K -H -t dst [2001:db8::7]|conntrack -D -s 2001:db8::7|"
+check "the command of the cut: nothing said" "$(wc -c < "$OUT")" "0"
+cut_command "" "$NONE" 1
+check "the command of the cut, no connection open: no error" "$RC $(wc -c < "$OUT")" "0 0"
+cut_command "SOCK_DESTROY answers: Operation not permitted" "$NONE" 1
+check "the command of the cut, ss cannot close: an error, and conntrack runs" \
+    "$RC $(said 'ss -K: SOCK_DESTROY answers') $(calls '^conntrack')" "1 1 1"
+cut_command "" "conntrack v1.4.8 (conntrack-tools): Operation failed: Operation not permitted" 1
+check "the command of the cut, conntrack fails: an error" "$RC $(said 'Operation failed')" "1 1"
 
 #
 #   8. What the operator takes away

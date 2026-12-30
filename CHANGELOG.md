@@ -21,7 +21,7 @@
   [A node that takes only configurations](https://doc.yuneta.io/yuneta-agent#agent-deploy-configs).
 - **A ban of fail2ban also cuts the connections that the address has open, where firewalld applies the bans.** firewalld refuses only the new
   ones: a scanner made 242 more requests after its ban, on the connection that it had. Now `yuneta-fail2ban setup` adds an action to the
-  jails that ends them, with `conntrack`. The `.rpm` recommends `conntrack-tools`. In a node with an `action` of its own nothing changes, and the
+  jails that ends them, with `ss -K` and `conntrack`. The `.rpm` recommends `conntrack-tools`. In a node with an `action` of its own nothing changes, and the
   program says it. Nodes with nftables or iptables did not need it. To see it:
 
   ```bash
@@ -408,6 +408,9 @@
 - **timeranger2: the delete of a topic is one step.** `tranger2_delete_topic()` removed the directory file by file. A stop in the middle left a directory
   that did not open, and a create or a delete with its name was refused. Now the directory is moved aside with a `rename()`, then removed. The next start of
   the master removes what is left. The empty directory of a create that was cut does not block its name either.
+- **The type of an attached file is always checked against its bytes** (treedb, a `file` column). A row of `__assets__` can come before its bytes,
+  from an `import-db` for example. When the bytes arrived, the `content_type` of that row won with no check, so they were served as what the row
+  said. Now it stays only if it agrees with the bytes and the column accepts it. If not, it is corrected, and a WARNING says it.
 
 ### JavaScript
 

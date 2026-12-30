@@ -706,9 +706,10 @@ requests that way after its ban. The bans of nftables and iptables come before
 that rule, and cut the connection. So where a jail bans with an action
 `firewallcmd-*`, the program writes two files (7.44.6+):
 
-- `action.d/yuneta-cut-open-connections.conf`: `conntrack -D -s <ip>`. The next
-  packet of an open connection is then a new connection, and the ban refuses
-  it.
+- `action.d/yuneta-cut-open-connections.conf`: `ss -K` closes the connections
+  of this machine with the address. Then `conntrack -D -s <ip>` deletes the
+  entries of the ones that it forwards to a container or to another machine.
+  The next packet of one of those is a new connection, and the ban refuses it.
 - `jail.d/zz-yuneta-cut-open-connections.conf`: it gives that action to each
   jail, after the ban action.
 
@@ -717,6 +718,14 @@ that rule, and cut the connection. So where a jail bans with an action
 action = %(action_)s
          yuneta-cut-open-connections
 ```
+
+`conntrack` alone does not cut a connection of this machine when the server
+sends the next packet, a websocket for example. That packet makes the entry
+again, and the ban does not see the packets of the address.
+
+The cut ends every connection of the address, of any port. A ban of `sshd`, for
+example, also ends its connections to the web server. The ones that no ban
+refuses open again.
 
 `setup` by hand installs `conntrack` if it is not there. An install does not:
 it says that the bans do not cut the open connections, and `check` says it too.

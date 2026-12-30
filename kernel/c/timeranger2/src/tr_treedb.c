@@ -19364,9 +19364,42 @@ PRIVATE json_t *store_file_bytes(
      *  never be served, never be found by the gc, and never be removed by
      *  the delete. The stored content_type wins; the declared one was
      *  already checked against the bytes, and is only a claim about them.
+     *
+     *  A row that came without its bytes (import-db, a create-node of
+     *  __assets__) named nothing: this is their first arrival, and what the
+     *  row says of them is a claim too. Its content_type stays when it
+     *  passes what a declared one passes; if not, the declared one is
+     *  written over it. Up to 7.44.5 it won with no check, and the bytes
+     *  were served as whatever the row said.
      *--------------------------------------------*/
     json_t *node = treedb_get_node(tranger, treedb_name, TREEDB_ASSETS_TOPIC, id);
     const char *stored_type = node? kw_get_str(gobj, node, "content_type", "", 0): "";
+    BOOL row_without_bytes = FALSE;
+    if(node) {
+        char stored_path[PATH_MAX];
+        if(treedb_blob_path(tranger, id, stored_type, stored_path, sizeof(stored_path))<0) {
+            snprintf(reason, reason_len, "cannot build the blob path");
+            return NULL;    // Error already logged
+        }
+        if(!(is_regular_file(stored_path) && filesize(stored_path) == (off_t)size)) {
+            row_without_bytes = TRUE;
+        }
+    }
+    if(row_without_bytes && !empty_string(stored_type) &&
+            (!content_type_compatible(stored_type, sniffed) ||
+            !files_type_allowed(gobj, tranger, treedb_name, col, stored_type))) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "asset row without its bytes says a content_type that is not theirs, corrected",
+            "id",           "%s", id,
+            "stored",       "%s", stored_type,
+            "declared",     "%s", declared_type,
+            "original_name","%s", original_name,
+            NULL
+        );
+        stored_type = "";
+    }
     if(!empty_string(stored_type) && strcmp(stored_type, declared_type)!=0) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -19410,15 +19443,31 @@ PRIVATE json_t *store_file_bytes(
          *  every update appends an instance, so a repeated import of the
          *  same directory appended one per asset that repeated the
          *  previous one. Only a NEW name is history.
+         *
+         *  To a row that came without them the bytes arrive now: what they
+         *  are and who put them is written.
          */
+        json_t *jn_news = json_object();
         if(!empty_string(original_name) &&
                 strcmp(original_name, kw_get_str(gobj, node, "original_name", "", 0))!=0) {
-            node = treedb_update_node(
-                tranger,
-                node,
-                json_pack("{s:s}", "original_name", original_name),
-                TRUE
-            );
+            json_object_set_new(jn_news, "original_name", json_string(original_name));
+        }
+        if(row_without_bytes) {
+            if(strcmp(declared_type, kw_get_str(gobj, node, "content_type", "", 0))!=0) {
+                json_object_set_new(jn_news, "content_type", json_string(declared_type));
+            }
+            if(kw_get_int(gobj, node, "size", 0, 0) != (json_int_t)size) {
+                json_object_set_new(jn_news, "size", json_integer((json_int_t)size));
+            }
+            if(!empty_string(uploaded_by) &&
+                    strcmp(uploaded_by, kw_get_str(gobj, node, "uploaded_by", "", 0))!=0) {
+                json_object_set_new(jn_news, "uploaded_by", json_string(uploaded_by));
+            }
+        }
+        if(json_object_size(jn_news) > 0) {
+            node = treedb_update_node(tranger, node, jn_news, TRUE);    // jn_news owned
+        } else {
+            JSON_DECREF(jn_news)
         }
     } else {
         node = treedb_create_node(

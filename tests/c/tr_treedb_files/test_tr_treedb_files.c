@@ -16,6 +16,7 @@
  *            7. one kw, two files (a gbuffer and a manifest of slices)
  *            8. no leak
  *            9. one asset, ONE blob, and a snapshot refuses the delete
+ *           9b. a row that came without its bytes does not say their type
  *           10. the hooks follow the schema at RUN TIME, both ways
  *           11. the write path links a file column itself, autolink or not
  *           12. two treedbs on one tranger share __assets__: the gc and the
@@ -82,6 +83,7 @@
 #define PNG_I   "\x89PNG\r\n\x1a\n" "IHDR fixture I, the image of the replica case"
 #define PNG_J   "\x89PNG\r\n\x1a\n" "IHDR fixture J, handed to a replica"
 #define PNG_K   "\x89PNG\r\n\x1a\n" "IHDR fixture K, renamed by an autolink that fails"
+#define PNG_L   "\x89PNG\r\n\x1a\n" "IHDR fixture L, its row came before its bytes"
 #define SVG_A   "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
 #define GZ_A    "\x1f\x8b\x08\x00" "fixture, a tarball of the files of a program"
 #define XZ_A    "\xfd" "7zXZ\x00" "fixture, the tarball of a runtime"
@@ -89,6 +91,7 @@
 /*  One CONTAINER, two legal names for it: isobmff is 'video/mp4' by its
  *  bytes and 'audio/mp4' just as compatibly.  */
 #define MP4_A   "\x00\x00\x00\x18" "ftypisom" "fixture, one container two names"
+#define MP4_B   "\x00\x00\x00\x18" "ftypisom" "fixture, its row came before its bytes"
 
 /***************************************************************
  *              Prototypes
@@ -549,6 +552,84 @@ PRIVATE int test_derived_hooks_persist_nothing(json_t *tranger)
             result += -1;
         }
     }
+
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  9b. A row of __assets__ that came without its bytes (import-db carries
+ *  the rows and not the blobs; a create-node of the topic): the bytes that
+ *  arrive are checked against the row, not the reverse. A content_type
+ *  that is not theirs is corrected, with its size; one that is stays. Up
+ *  to 7.44.5 the row's won with no check, and the blob was written with
+ *  its extension.
+ ***************************************************************************/
+PRIVATE int test_row_without_its_bytes(json_t *tranger)
+{
+    int result = 0;
+    const char *test = "9b. a row of an asset without its bytes";
+    set_expected_results(
+        test,
+        json_pack("[{s:s},{s:s}]",
+            "msg", "asset row without its bytes says a content_type that is not theirs, corrected",
+            "msg", "asset already stored under another content_type, keeping the stored one"
+        ),
+        NULL, NULL, 1
+    );
+
+    /*  a png whose row says it is a page  */
+    size_t len = sizeof(PNG_L)-1;
+    char id[SHA256_HEX_LEN + 1];
+    snprintf(id, sizeof(id), "%s", sha(PNG_L, len));
+    json_t *row = treedb_create_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC,
+        json_pack("{s:s, s:s, s:i, s:s}",
+            "id", id, "content_type", "text/html", "size", 1, "original_name", "page.html"));
+    if(!row) {
+        printf("%s  FAIL: the row was not made%s\n", On_Red BWhite, Color_Off);
+        return -1;
+    }
+    if(!create_item_with_image(tranger, "item-row1", PNG_L, len, "image/png", 0)) {
+        printf("%s  FAIL: the png was refused%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(!blob_exists(tranger, id, "image/png") || blob_exists(tranger, id, "text/html")) {
+        printf("%s  FAIL: the bytes took the type of the row%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    json_t *asset = treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id);
+    if(strcmp(kw_get_str(0, asset, "content_type", "", 0), "image/png")!=0 ||
+            kw_get_int(0, asset, "size", 0, 0) != (json_int_t)len) {
+        printf("%s  FAIL: the row does not say what the bytes are%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*  an mp4 whose row says another name of the same container: it stays  */
+    len = sizeof(MP4_B)-1;
+    char id2[SHA256_HEX_LEN + 1];
+    snprintf(id2, sizeof(id2), "%s", sha(MP4_B, len));
+    treedb_create_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC,
+        json_pack("{s:s, s:s, s:i, s:s}",
+            "id", id2, "content_type", "audio/mp4", "size", (int)len, "original_name", "a.m4a"));
+    if(!create_item_with_image(tranger, "item-row2", MP4_B, len, "video/mp4", 0)) {
+        printf("%s  FAIL: the mp4 was refused%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(!blob_exists(tranger, id2, "audio/mp4") || blob_exists(tranger, id2, "video/mp4")) {
+        printf("%s  FAIL: the bytes did not take the good type of the row%s\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*  They go, and their items: the cases of the gc count  */
+    result += treedb_delete_node(tranger,
+        treedb_get_node(tranger, TREEDB_NAME, "items", "item-row1"), json_pack("{s:b}", "force", 1));
+    result += treedb_delete_node(tranger,
+        treedb_get_node(tranger, TREEDB_NAME, "items", "item-row2"), json_pack("{s:b}", "force", 1));
+    result += treedb_delete_node(tranger,
+        treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id), json_object());
+    result += treedb_delete_node(tranger,
+        treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id2), json_object());
 
     result += test_json(NULL);
     return result;
@@ -2961,6 +3042,7 @@ PRIVATE int do_test(void)
     result += test_one_kw_two_files(tranger);
     result += test_write_path_links(tranger);
     result += test_one_asset_one_blob(tranger);
+    result += test_row_without_its_bytes(tranger);
     result += test_gc_three_ways(tranger);
     /*  after the gc: it leaves an orphan of its own, and case 6 counts  */
     result += test_hooks_follow_the_schema(tranger);

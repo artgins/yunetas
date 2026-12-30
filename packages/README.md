@@ -289,6 +289,15 @@ firewalls and SELinux:
 packages/tests/test-yuneta-fail2ban.sh
 ```
 
+`tests/test-fail2ban-cut.sh` tests the command that cuts the open connections
+of a banned address, on real connections in a network of its own. It needs
+`conntrack` and fail2ban in the machine. If they are not there, it says it and
+tests nothing:
+
+```bash
+packages/tests/test-fail2ban-cut.sh
+```
+
 The triggers of dpkg and rpm that run it have no test in the repository. Test a
 change of them with an install in a container that runs systemd: the package and
 fail2ban together, and fail2ban after the package.

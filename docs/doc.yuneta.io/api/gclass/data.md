@@ -2076,6 +2076,12 @@ on disk. Design note:
   arrival that declares another member of the same container (`audio/mp4`
   for what was stored as `video/mp4`) keeps the stored `content_type` and
   says so in the log.
+- **A row can come before its bytes** (an `import-db`, a `create-node` of
+  `__assets__`), and then the bytes decide. When they arrive, the
+  `content_type` of the row stays only if it agrees with what they are and the
+  column accepts it. If not, the declared one, which passed the same
+  checks, is written over it, with the size and the user, and a WARNING says it
+  (7.44.6+).
 - **`gc-assets` reads the snapshots, exactly.** `shoot-snap` skips every `__`
   topic, so an asset node never carries a tag and the tag guard never protects
   it: the collector walks the instances on disk of every topic with a `file`
@@ -2112,7 +2118,8 @@ on disk. Design note:
   on disk"* there unless a web server in front is serving a copy of the blob
   directory. Getting the bytes to a replica is not solved — plan for it, or
   serve the assets from the master. The same holds for `export-db` /
-  `import-db`: they carry the rows of `__assets__` and not the `.blobs`.
+  `import-db`: they carry the rows of `__assets__` and not the `.blobs`. A
+  second upload of the same file puts the bytes in their place.
 
 Serving the bytes to a browser is [`C_ASSETS`](#gclass-c-assets)' job.
 
