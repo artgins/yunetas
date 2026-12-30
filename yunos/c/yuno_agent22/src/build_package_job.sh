@@ -70,7 +70,11 @@
 #
 #   A failure ends the job with state=failed and a reason that a program
 #   can read: dirty-tree, unknown-tag, config-not-release, stopped,
-#   step-failed (job.log says why).
+#   step-failed. With step-failed, error_line is the first line of the log of
+#   that step that says an error (or what the job says of it), and in step 5
+#   failed_part tells the build of the SDK (compile) from the builder of the
+#   package (package). It is the exit code of `yunetas package`, 3 or 4: it is
+#   empty with a CLI up to 1.8.2, which answers 1 for both.
 #
 #   The job holds `lock` while it runs: agent22 takes it for an instant to
 #   tell a job that runs from one that died.
@@ -142,6 +146,9 @@ PACKAGE=""
 CLI_VERSION=""
 TAG_CLI_VERSION=""
 PROJECTS_FAILED=""      # <name>:<reason>, one blank between two
+FAILED_PART=""          # of step 5: compile, package
+ERROR_LINE=""
+STEP_LOG=0              # where the log of the step starts, in bytes
 
 write_status() {
     {
@@ -159,12 +166,15 @@ write_status() {
         echo "cli_version=$CLI_VERSION"
         echo "tag_cli_version=$TAG_CLI_VERSION"
         echo "projects_failed=$PROJECTS_FAILED"
+        echo "failed_part=$FAILED_PART"
+        echo "error_line=$ERROR_LINE"
     } > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
 }
 
 start_step() {     # number, name
     STEP=$1
     STEP_NAME=$2
+    STEP_LOG=$(stat -c %s "$DIR/job.log")
     echo
     echo "=== step $STEP: $STEP_NAME ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
     write_status
@@ -185,7 +195,23 @@ end_job() {        # state, reason, exit code
     exit 1
 }
 
+printable() {      # one line of printable ASCII, 300 bytes at most, as agent22 takes a value
+    LC_ALL=C sed "s/\xe2\x80[\x98\x99]/'/g" | LC_ALL=C tr -cd ' -~' | cut -c 1-300
+}
+
+error_of_step() {  # the first line of its log that says an error: a compiler, make, git, a script
+    tail -c "+$((STEP_LOG + 1))" "$DIR/job.log" |
+        LC_ALL=C grep -a -i -m 1 -E '(^|[^[:alnum:]_])(error|fatal):|CMake Error|undefined reference to|: \*\*\* ' |
+        printable
+}
+
 fail() {           # reason, what happened, exit code (default 1)
+    if [ "$1" = step-failed ]; then
+        ERROR_LINE=$(error_of_step)
+        if [ -z "$ERROR_LINE" ]; then
+            ERROR_LINE=$(printf '%s' "$2" | printable)
+        fi
+    fi
     echo "FAILED: $2"
     end_job failed "$1" "${3:-1}"
 }
@@ -381,6 +407,14 @@ fi
 start_step 5 package
 yunetas package -y "${JOBS_OPTION[@]}"
 rc=$?
+case $rc in
+    3)
+        FAILED_PART=compile
+        ;;
+    4)
+        FAILED_PART=package
+        ;;
+esac
 if [ $rc -ne 0 ]; then
     fail step-failed "yunetas package ended with $rc" $rc
 fi
@@ -393,6 +427,7 @@ for f in $(ls -t "packages/deb/dist/yuneta-agent-$version-"*.deb "packages/rpm/d
 done
 if ! [[ "$PACKAGE" =~ ^[A-Za-z0-9._+~-]+$ ]]; then
     PACKAGE=""
+    FAILED_PART=package
     fail step-failed "yunetas package ended well, but dist/ has no package of $version with its .sha256"
 fi
 echo "the package: $PACKAGE"

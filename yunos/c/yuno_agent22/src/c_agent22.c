@@ -4068,7 +4068,9 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
  *  failed), job_id, pid, tag, jobs, step and step_name, reason (when it
  *  failed), exit_code, started_at and ended_at, projects_failed (the
  *  registered projects that did not build, of a job that ended done: up to
- *  7.37.1 the first one ended the job, failed), and the end of its log
+ *  7.37.1 the first one ended the job, failed), error_line (the first error
+ *  in the log of the step, reason step-failed), failed_part (of step 5:
+ *  compile or package, empty when the CLI does not tell), and the end of its log
  *  (`lines` lines, BUILD_PACKAGE_LOG_MAX bytes at most). A job that says
  *  running, holds no lock and whose pid runs no job died (a reboot, a
  *  kill -9): it is failed, reason job-lost. When done: file, size, mtime and sha256 of its package, as
@@ -4158,14 +4160,20 @@ PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw
             failed? ", and some registered projects did not build (projects_failed)" : ""
         );
     } else {
-        jn_comment = json_sprintf("%s: build-package job %s (tag %s): %s (%s) at step %d %s",
+        const char *failed_part = kw_get_str(gobj, jn_data, "failed_part", "", 0);
+        const char *error_line = kw_get_str(gobj, jn_data, "error_line", "", 0);
+        jn_comment = json_sprintf("%s: build-package job %s (tag %s): %s (%s) at step %d %s%s%s%s%s",
             gobj_yuno_role_plus_name(),
             kw_get_str(gobj, jn_data, "job_id", "", 0),
             kw_get_str(gobj, jn_data, "tag", "", 0),
             state,
             kw_get_str(gobj, jn_data, "reason", "", 0),
             (int)kw_get_int(gobj, jn_data, "step", 0, 0),
-            kw_get_str(gobj, jn_data, "step_name", "", 0)
+            kw_get_str(gobj, jn_data, "step_name", "", 0),
+            empty_string(failed_part)? "" : ", part ",
+            failed_part,
+            empty_string(error_line)? "" : ": ",
+            error_line
         );
     }
 
@@ -5726,7 +5734,7 @@ PRIVATE json_t *read_build_package_status(hgobj gobj)
 {
     static const char *text_keys[] = {
         "job_id", "tag", "state", "step_name", "reason", "started_at", "ended_at", "package",
-        "cli_version", "tag_cli_version", NULL
+        "cli_version", "tag_cli_version", "failed_part", "error_line", NULL
     };
     static const char *number_keys[] = {"jobs", "step", "exit_code", NULL};
 

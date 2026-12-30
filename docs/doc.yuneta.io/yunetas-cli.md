@@ -641,6 +641,15 @@ package of that version and release with the builder's own name (one made
 by hand with `AMD64.sh`), the command refuses. Keep that package, or move it
 out of `dist/` to make a new one.
 
+The exit code says what failed (since the CLI after 1.8.2):
+
+| Exit code | What failed |
+|---|---|
+| 0 | Nothing. |
+| 1 | A check, the name of the package, or its copy to the store. |
+| 3 | The build of the SDK. |
+| 4 | The builder of the package. |
+
 After the command:
 - `outputs/` holds the SDK only. Build the registered projects again
   (`yunetas build <project>`) before you push their yunos from this machine.

@@ -151,7 +151,8 @@ printf '127.0.0.1 localhost\n127.0.0.1 %s.sandbox.cc.test\n' "$MACHINE" > "$WORK
 #   yunetas: `package` makes the package of the YUNETA_VERSION of the
 #   tree, with its .sha256
 #   (after /yuneta/package-secs seconds; it fails while
-#   /yuneta/package-fails is there), and writes the command line of the
+#   /yuneta/package-fails is there: with its number, and saying what the
+#   real one says of that half), and writes the command line of the
 #   job that runs it in /yuneta/job.cmdline; `build` builds nothing, and
 #   fails for a project that /yuneta/build-fails names;
 #   `config diff` answers 0 when .config is /yuneta/release.config, and 1
@@ -166,8 +167,15 @@ case "$1" in
         cat /proc/$$/oom_score_adj >> /yuneta/job.oom
         echo "yunetas $(umask)" >> /yuneta/umasks
         if [ -f /yuneta/package-fails ]; then
-            echo "fake yunetas package: the builder failed"
-            exit 1
+            code=$(cat /yuneta/package-fails)
+            echo "a line with no errors"
+            if [ "$code" = 3 ]; then
+                printf 'src/foo.c:12:5: error: \xe2\x80\x98x\xe2\x80\x99 undeclared\n'
+                echo "make: *** [Makefile:20: all] Error 2"
+            elif [ "$code" = 4 ]; then
+                echo "ERROR: no staging tree"
+            fi
+            exit "$code"
         fi
         if [ -f /yuneta/package-secs ]; then
             sleep "$(cat /yuneta/package-secs)"
@@ -361,10 +369,18 @@ timeout 300 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "DATA build-package tag=$TAG_NEXT jobs=7" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=15' \
-    "SH cp /yuneta/release.config $SRC/.config && touch /yuneta/package-fails" \
+    "SH cp /yuneta/release.config $SRC/.config && echo 3 > /yuneta/package-fails" \
     "DATA build-package tag=$TAG_NEXT jobs=2" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=16' \
+    "SH echo 4 > /yuneta/package-fails" \
+    "DATA build-package tag=$TAG_NEXT jobs=2" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=26' \
+    "SH echo 1 > /yuneta/package-fails" \
+    "DATA build-package tag=$TAG_NEXT jobs=2" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=27' \
     "SH rm /yuneta/package-fails" \
     "DATA build-package tag=$TAG_OLD jobs=9" \
     "DATA build-package tag=$TAG_BASE jobs=9" \
@@ -569,15 +585,22 @@ grep -F "SH 'git -C $SRC stash drop" "$OUT" | grep -q ": exit 0$" ||
     fail "the job of lines=25 did not run with a stash in the tree and in sub"
 ended "build-package-status lines=15" failed config-not-release 3
 ended "build-package-status lines=16" failed step-failed 5
-data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 2"
+data_has "build-package-status lines=16" "d['exit_code'] == 3 and d['jobs'] == 2"
+#   3e. which half of step 5 failed, and its first error; a CLI that does not tell
+data_has "build-package-status lines=16" "d['failed_part'] == 'compile' and d['error_line'] == 'src/foo.c:12:5: error: \\'x\\' undeclared'"
+ended "build-package-status lines=26" failed step-failed 5
+data_has "build-package-status lines=26" "d['failed_part'] == 'package' and d['error_line'] == 'ERROR: no staging tree'"
+ended "build-package-status lines=27" failed step-failed 5
+data_has "build-package-status lines=27" "d['failed_part'] == '' and d['error_line'] == 'yunetas package ended with 1'"
 refused "build-package tag=$TAG_OLD jobs=9" older-tag
 data_has "build-package tag=$TAG_OLD jobs=9" "d.get('running_version') == '$TAG_BASE'"
 data_has "build-package-status lines=17" "d['state'] == 'done' and d['step'] == 6 and d['file'] == 'yuneta-agent-$TAG_BASE-1-amd64-testos-1.0.deb' and d['tag'] == '$TAG_BASE'"
-data_has "build-package-status lines=17" "d['tag_cli_version'] == ''"
+data_has "build-package-status lines=17" "d['tag_cli_version'] == '' and d['failed_part'] == '' and d['error_line'] == ''"
 grep "^SH 'grep -qx 1.0 " "$OUT" | grep -F "$TAG_BASE^{commit}" | grep -q ": exit 0$" ||
     fail "the job of the tag $TAG_BASE (the version of this agent22) did not leave the tree at $TAG_BASE with its external libraries (1.0)"
 ended "build-package-status lines=21" failed step-failed 2
 data_has "build-package-status lines=21" "any('git fetch --tags did not end in 3 s (build_net_timeout of agent22)' in l for l in d['log'])"
+data_has "build-package-status lines=21" "'did not end in 3 s' in d['error_line'] and d['failed_part'] == ''"
 [ "$(head -1 "$WORK/job-source.oom" 2>/dev/null)" = "1000" ] ||
     fail "the job does not run with an oom_score_adj of 1000 (the fake yunetas read '$(head -1 "$WORK/job-source.oom" 2>/dev/null)')"
 #   The umask of the job: 002, but for the CLI; the logs of nginx stay closed

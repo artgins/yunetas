@@ -1132,6 +1132,23 @@ that `list-built-packages` gives for the package. A job that a reboot or a
 `kill -9` stopped says `failed`, with the reason `job-lost`. A job that got
 a signal says `failed`, with the reason `stopped`.
 
+A job that failed with the reason `step-failed` says two more things (after
+7.44.5). `error_line` is the first line of the log of that step that says an
+error, or what the job says when the log has none. `failed_part` tells the two
+halves of step 5: `compile` (the build of the SDK) or `package` (the script that
+makes the `.deb` or the `.rpm`). It is empty in the other steps, and also when
+the `yunetas` CLI of the node is 1.8.2 or older, which does not tell. For example:
+
+```json
+"state": "failed",
+"step": 5,
+"step_name": "package",
+"reason": "step-failed",
+"exit_code": 3,
+"failed_part": "compile",
+"error_line": "src/c_tcp.c:812:5: error: 'xx' undeclared (first use in this function)"
+```
+
 `projects_failed` (7.37.2+) names the registered projects that did not
 build. The package has no part of a project, so the job builds the other
 projects and ends `done`, with its package. The log has a WARNING for each

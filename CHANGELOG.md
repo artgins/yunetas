@@ -603,6 +603,12 @@
   oldest one, also when it waited.
 - **`treedb-info` of a treedb that is not open answers -1.** It answered an empty schema, with ERRORs in the log. And `export-db` does not
   write through a link that somebody left with the name of its temporary file.
+- **`build-package-status` says which half of the step `package` failed.** The step
+  builds the SDK and then makes the package, and its status was the same for both.
+  Now `failed_part` is `compile` or `package`, and `error_line` is the first error
+  of the log of the step. It needs the `yunetas` CLI after 1.8.2, which says it with
+  its exit code (3 or 4). With an older one, `failed_part` is empty. Test:
+  `c_agent22_build_package`.
 - **`logcenter`: `search` and `tail` answer also the last records.** They read the
   log file, and the yuno writes its records to the disk every two seconds
   (`timeout_flush`). A `tail` just after an error did not show it.

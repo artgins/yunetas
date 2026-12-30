@@ -96,8 +96,16 @@ node is a development machine (`"Agent22.development_machine": true`).
    | `tag=999.9.9` | `unknown-tag` | 2 |
    | an untracked file in the tree | `dirty-tree` | 1 |
    | a `.config` that is not the release one | `config-not-release` | 3 |
-   | `yunetas package` fails | `step-failed`, `exit_code` 1 | 5 |
+   | `yunetas package` fails when it compiles (exits 3) | `step-failed`, `exit_code` 3 | 5 |
+   | `yunetas package` fails in the builder of the package (exits 4) | `step-failed`, `exit_code` 4 | 5 |
+   | a `yunetas package` that does not tell (exits 1, CLI up to 1.8.2) | `step-failed`, `exit_code` 1 | 5 |
    | a status that says `running`, with no lock and no process | `job-lost` | 2 |
+
+   `failed_part` is `compile`, `package` or empty in the three cases of step 5,
+   and `error_line` is the first error of the log of the step: the one of the
+   compiler and not the one of `make` after it, with its quotes in ASCII. When
+   the log has none, it is what the job says. A job that ends well has both
+   empty.
 
    A commit on main after the tag does not stop a job: `tag=TAG_NEXT` ends
    `done`, at the tag. A tag older than `agent22` is refused before any job
