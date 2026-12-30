@@ -552,6 +552,9 @@ PRIVATE BOOL pkey2_kids_holds(json_t *parent, json_t *kid)
  *  {P, v2} without force is refused and, after a reopen, both instances
  *  and the link are there. delete-node {P, v1}, an instance that is not the
  *  primary, deletes that instance alone.
+ *
+ *  A delete that names an instance that is not there deletes nothing. Up to
+ *  7.44.5 it deleted the whole key.
  ***************************************************************************/
 PRIVATE int snap_answer(hgobj gobj, hgobj gobj_node, const char *command, const char *name)
 {
@@ -775,6 +778,24 @@ PRIVATE int test_delete_node_of_primary_instance(hgobj gobj)
     jn_snaps = gobj_list_snaps(gobj_node, json_pack("{s:s}", "name", "rows"), gobj);
     result += pkey2_check(gobj, json_array_size(jn_snaps) == 0, "the removed snap is listed");
     JSON_DECREF(jn_snaps)
+
+    /*
+     *  An instance that is not there, by its only name or by one of two
+     */
+    result += pkey2_check(gobj,
+        gobj_delete_node(gobj_node, "builds",
+            json_pack("{s:s, s:s}", "id", "M", "release", "r9"), json_object(), gobj) < 0,
+        "delete-node of an instance that is not there went"
+    );
+    result += pkey2_check(gobj,
+        gobj_delete_node(gobj_node, "builds",
+            json_pack("{s:s, s:s, s:s}", "id", "M", "release", "r1", "build", "b9"), json_object(), gobj) < 0,
+        "delete-node with one of its two instances not there went"
+    );
+    result += pkey2_check(gobj,
+        treedb_get_node(tranger, PKEY2_TREEDB, "builds", "M") != NULL,
+        "the delete of an instance that is not there deleted the node"
+    );
     result += pkey2_check(gobj,
         gobj_delete_node(gobj_node, "builds",
             json_pack("{s:s}", "id", "M"), json_object(), gobj) == 0,

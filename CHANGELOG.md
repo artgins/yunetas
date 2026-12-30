@@ -743,6 +743,8 @@
   a schema that `apply-schema` had put in use was lost, with the saved draft of the operator. Now the treedb opens with the schema of the code, says an ERROR
   with the path of the file, and leaves the file and the draft. With `impose_c_schema`, the schema of the code takes its place, as before. See
   [`treedb_open_db()`](https://doc.yuneta.io/treedb#treedb_open_db).
+- **C_NODE: `delete-node` of an instance that is not there deletes nothing.** In a topic with `pkey2s`, a record with a value that no instance has
+  deleted the node with all its instances. Now it answers `-1`, with an ERROR that gives the key and the value.
 - **`treedb_create_topic()` of a topic that is there returns the topic.** It returned its indexes in the treedb.
 - **timeranger2: in a replica, a key whose directory was not readable does not lose records at the next purge of its master.** The purge moved the
   bounds of an open iterator with rows that the replica did not count yet, so the iterator lost records that were not purged.

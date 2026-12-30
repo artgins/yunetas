@@ -1470,6 +1470,47 @@ PRIVATE int mt_delete_node(
         return -1;
     }
 
+    /*
+     *  An instance named that is not there deletes nothing: left out of the
+     *  filter below, the whole key went
+     */
+    json_t *pkey2s_list = treedb_topic_pkey2s(priv->tranger, topic_name);
+    int idx; json_t *jn_pkey2_name;
+    json_array_foreach(pkey2s_list, idx, jn_pkey2_name) {
+        const char *pkey2_name = json_string_value(jn_pkey2_name);
+        if(empty_string(pkey2_name)) {
+            continue;   // a topic with `'pkey2s': ''` has none
+        }
+        const char *key2 = json_string_value(json_object_get(kw, pkey2_name));
+        if(empty_string(key2) || treedb_get_instance(
+            priv->tranger,
+            priv->treedb_name,
+            topic_name,
+            pkey2_name,
+            id,     // primary key
+            key2    // secondary key
+        )) {
+            continue;
+        }
+        if(!kw_get_bool(gobj, jn_options, "no_verbose", 0, KW_WILD_NUMBER)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TREEDB,
+                "msg",          "%s", "instance of the node not found, nothing deleted",
+                "treedb_name",  "%s", priv->treedb_name,
+                "topic_name",   "%s", topic_name,
+                "id",           "%s", id,
+                "pkey2",        "%s", pkey2_name,
+                "value",        "%s", key2,
+                NULL
+            );
+        }
+        json_decref(pkey2s_list);
+        JSON_DECREF(kw)
+        JSON_DECREF(jn_options)
+        return -1;
+    }
+
     json_t *node = 0;
     int ret = 0;
     json_t *jn_filter = json_object();
@@ -1491,12 +1532,10 @@ PRIVATE int mt_delete_node(
      *  refused. Would the lookup answer a copy of the primary, its rows
      *  were tombstoned here before a refused delete of the key (7.25.4).
      */
-    json_t *pkey2s_list = treedb_topic_pkey2s(priv->tranger, topic_name);
-    int idx; json_t *jn_pkey2_name;
     json_array_foreach(pkey2s_list, idx, jn_pkey2_name) {
         const char *pkey2_name = json_string_value(jn_pkey2_name);
         if(empty_string(pkey2_name)) {
-            continue;   // a topic with `'pkey2s': ''` has none
+            continue;
         }
         const char *key2 = kw_get_str(gobj, kw, pkey2_name, 0, 0);
         node = treedb_get_instance( // WARNING Return is NOT YOURS, pure node
