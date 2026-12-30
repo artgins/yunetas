@@ -2862,9 +2862,11 @@ the yuno ended, when it is known, with its last ERROR:
 }
 ```
 
-- **The yuno ended.** The alert starts one minute after the launch.
-- **The launch failed.** The alert starts at once.
-- **The yuno lives and did not connect, or nobody knows how it ended.** The alert starts after `alert_not_connected`. That
+- **The yuno ended in the first minute.** The alert starts one minute after the launch. If its watcher launched it again
+  only one time, the yuno can be good now, so the alert waits as if the yuno lives.
+- **The launch failed.** The alert starts at once. When it failed before there was a process, the `detail` is
+  *"it cannot be launched: the log of the agent has the cause"*.
+- **The yuno lives and did not connect, it ended later, or nobody knows how it ended.** The alert starts after `alert_not_connected`. That
   time must be longer than the start of the slowest yuno of the node, because a large store takes time to load. If the
   yuno connects later, the alert is over.
 
@@ -2881,6 +2883,9 @@ What to know:
   not answer in 10 seconds, the agent logs one ERROR. The alerts are not `mailed`,
   and the agent sends the email again after `alert_min_period` (5 seconds or more).
   An `emailsender` that was only slow can then send the email two times.
+- A section of the email has 100 lines. When there are more alerts, the last line says how many
+  (*"... and 30 more, in the next email"*), and the next email says them after `alert_min_period`.
+- With no email, 1000 alerts that ended wait at most. Then the agent forgets the oldest ones, with one WARNING.
 - The table is in memory. After a restart of the agent, the alerts that last
   are said again, with a new email.
 - A node that is off sends no email. The control center says it, with the alert
@@ -3072,6 +3077,7 @@ So the one who confirms decides what to look at.
     "asked_at": 1798571611,
     "confirm_by": 1798571911,
     "extended": 0,
+    "starts": 0,
     "ended_at": 0,
     "why": ""
 }
@@ -3081,7 +3087,7 @@ So the one who confirms decides what to look at.
 |---|---|
 | `waiting` | restarted, and waits for `confirm-restart` until `confirm_by`. |
 | `confirmed` | stays as it is. |
-| `went back` | activated the snap. `why` is `not confirmed in time`, or `activate-snap` when a person did it. |
+| `went back` | activated the snap. `why` is `not confirmed in time`, `the agent started again and again with nobody to confirm it`, or `activate-snap` when a person did it. |
 | `cannot go back` | stays as it is, with nobody that confirmed it. `why` has the cause. |
 
 - **The time starts with the command**, so it includes the restart. The agent waits up to 10 seconds
@@ -3106,6 +3112,9 @@ So the one who confirms decides what to look at.
   connected to the agent yet at that time, so all of them restart. In this way, an agent or a machine that falls again
   and again does not keep a bad release. Up to 7.44.5 each start gave the time again, and the node did not go back by
   itself.
+- **After ten starts of the agent, the next one goes back too.** A machine that has no clock with a battery can start each
+  time at the same hour, and then the time of the wait never ends. So `starts` counts all the starts in the wait, whatever
+  the clock says.
 - **After the way back the snap is active.** To leave it, see [Recipe E](#dy-recipe-rollback).
 
 `confirm-restart` answers `-1` when no restart waits, and its data has the last one. If the answer to a

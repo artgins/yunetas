@@ -29,7 +29,13 @@
 #   Then the agent is started and stopped twice (--starts-again 1, 2), as one
 #   that falls again and again: each start gives some time, and says it.
 #   Then the agent is started again (--third-start):
-#   7b. No more time: the node goes back at once, and not in 10 s.
+#   7b. No more time: the node goes back at once, and not in 10 s. A restart
+#      waits 10 minutes, and the agent is stopped. run_test.sh writes that the
+#      agent started 10 times in that wait, as it does in a machine with no
+#      clock of its own that starts each time at the same hour: the deadline
+#      never comes.
+#   Then the agent is started again (--too-many-starts):
+#   7c. The node goes back at once, with minutes left.
 #   8. In a wait the yuno says that its stores need an SDK that s1 has not:
 #      at its time the node does not go back, and it is said. The same pid.
 #   9. That snap is refused at once then.
@@ -55,6 +61,7 @@ check, ask, alive = sandbox.check, sandbox.ask, sandbox.alive
 
 YID = ""
 WHY = "restart_not_confirmed"
+STARTS_AGAIN = "the agent started again and again with nobody to confirm it"
 
 
 def config(n):
@@ -302,10 +309,24 @@ async def third_start():
     ws, ack = await sandbox.session()
     said = await state_when(ws, "7b. it goes back at once", "went back", 8)
     check("7b. before the time of one more wait, and why: %s" % said, said.get("extended") == 2
-        and said.get("why") == "not confirmed in time" and said["ended_at"] - said["confirm_by"] < 10)
+        and said.get("why") == STARTS_AGAIN and said["ended_at"] - said["confirm_by"] < 10)
     pid = await running(ws, "7b.", 1, 0)
     check("7b. s1 is active", (await snaps(ws)).get("s1") is True)
-    await alert(ws, "7b.", "the node went back to the snap 's1'")
+    await alert(ws, "7b.", STARTS_AGAIN + ": the node went back to the snap 's1'")
+    await restart_to_confirm(ws, "7b. to the release 4 again", 600)
+    await running(ws, "7b. to the release 4 again", 4, pid)
+    await ws.close()
+
+
+async def too_many_starts():
+    #   7c. no more time, whatever the clock says
+    await find_yuno("7c. too many starts")
+    ws, ack = await sandbox.session()
+    said = await state_when(ws, "7c. it goes back at once", "went back", 8)
+    check("7c. with time left, and why: %s" % said, said.get("starts") == 10 and said.get("extended") == 0
+        and said.get("why") == STARTS_AGAIN and said["confirm_by"] - said["ended_at"] > 500)
+    pid = await running(ws, "7c.", 1, 0)
+    await alert(ws, "7c.", STARTS_AGAIN + ": the node went back to the snap 's1'")
 
     #   8. it cannot go back
     await restart_to_confirm(ws, "8.", 6)
@@ -349,6 +370,8 @@ elif sys.argv[1:2] == ["--starts-again"]:
     asyncio.run(starts_again(int(sys.argv[2])))
 elif sys.argv[1:2] == ["--third-start"]:
     asyncio.run(third_start())
+elif sys.argv[1:2] == ["--too-many-starts"]:
+    asyncio.run(too_many_starts())
 else:
     asyncio.run(after_restart() if sandbox.AFTER_RESTART else main())
 if sandbox.failures:

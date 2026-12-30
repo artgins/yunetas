@@ -53,7 +53,16 @@ after, one written before its Close and one after.
    while the yuno answers both: an answer after the Close of its operator is
    dropped, one before it reaches the operator.
 
-Three cycles of each. How many orders land in each place depends on the
+3. Three sessions that are not the yuno of their card, after the cycles:
+
+   - The card of the yuno, sent by another user (`ana@example.com`, with its
+     password). It is a client: its commands are answered, and the yuno is not
+     running.
+   - The same card with no `yuno_id`, sent by `yuneta`. It is refused.
+   - Two sessions of `yuneta` with the same card. The end of the first one
+     leaves the yuno running, with the channel of the second one.
+
+Three cycles of 1 and 2. How many orders land in each place depends on the
 order the agent reads its sockets in (the kernel's: both Closes can come
 before the answers, an order after the end of a connection), so the counts
 are not fixed. Every answer an operator gets must be -1. The client counts

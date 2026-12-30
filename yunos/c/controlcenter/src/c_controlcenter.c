@@ -523,8 +523,11 @@ PRIVATE void note_nodes_not_connected(hgobj gobj);
 PRIVATE void forget_lost_node(hgobj gobj, const char *node_id);
 PRIVATE void forget_lost_nodes(hgobj gobj);
 PRIVATE int set_node_alerts(hgobj gobj, const char *node_id, const char *hostname, json_t *jn_alerts, json_int_t more);
+PRIVATE void end_node_alerts(hgobj gobj, const char *node_id);
 PRIVATE void forget_nodes_alerts(hgobj gobj);
+PRIVATE void take_waiting_node_alerts(hgobj gobj);
 PRIVATE void say_lost_nodes(hgobj gobj);
+PRIVATE void arm_node_alerts_timer(hgobj gobj);
 PRIVATE void arm_lost_nodes_timer(hgobj gobj);
 PRIVATE void update_rates(hgobj gobj);
 PRIVATE void start_rates_tick(hgobj gobj);
@@ -707,6 +710,7 @@ SDATA (DTP_INTEGER,     "client_max_tx_queue",SDF_WR,           "8192",     "Mos
 SDATA (DTP_INTEGER,     "client_max_tx_bytes",SDF_WR,           "33554432", "Most bytes a web client may have waiting to be sent when this yuno relays an agent's answer or stream to it: over it the client is dropped, with a warning (the one of client_max_tx_queue). A message is a frame of any size: an answer of an agent can be up to 512 MB (the largest block of memory of this yuno), so the messages alone do not bound the memory. 32 MB, many times the usual answer, and with one answer of the most on top a client that does not read holds some 544 MB of the 4 GB of this yuno. 0: no bound"),
 SDATA (DTP_INTEGER,     "drops_warning_window",SDF_WR,          "60000",    "Milliseconds of a capped warning's window (dropped streams, unrouted PTY and answers, injected agent events): one warning per window, the rest counted and said when it ends"),
 SDATA (DTP_INTEGER,     "timeout_node_lost",SDF_WR|SDF_PERSIST, "600",      "Seconds without the agent of an accepted node to say the alert node_lost (EV_YUNO_ALERT: the agent of this node lists it and mails it). 0: never"),
+SDATA (DTP_INTEGER,     "node_alerts_period",SDF_WR|SDF_PERSIST, "5000",    "Milliseconds between two lists of alerts taken from the agent of a node (EV_NODE_ALERTS): of the ones that come before, only the last one is taken, when the time is over. 0: each list is taken when it comes"),
 SDATA (DTP_BOOLEAN,     "drops_timer_armed",SDF_RD,             "0",        "A capped warning has a count to say when its window ends"),
 
 SDATA (DTP_INTEGER,     "timeout",          SDF_WR,             "1000",     "Period of the rate tick, ms: txMsgsec/rxMsgsec and their maxima are computed on it"),
@@ -808,6 +812,8 @@ typedef struct _PRIVATE_DATA {
 
     json_t *lost_nodes;             // node uuid -> {hostname, until (msectimer), said}: accepted, its agent not connected
     json_t *nodes_alerts;           // node uuid -> {id of the alert: detail}: what its agent tells (EV_NODE_ALERTS)
+    json_t *nodes_telling;          // node uuid -> {next: when another list is taken, waits: that list, ignored_said}
+    hgobj node_alerts_timer;        // the nearest `next` of a list that waits
     hgobj lost_nodes_timer;         // the nearest `until` not said
     BOOL lost_nodes_timer_armed;
 
@@ -848,6 +854,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->refused_knocks = json_object();
     priv->lost_nodes = json_object();
     priv->nodes_alerts = json_object();
+    priv->nodes_telling = json_object();
+    priv->node_alerts_timer = gobj_create_pure_child("node_alerts_timer", C_TIMER, 0, gobj);
     priv->lost_nodes_timer = gobj_create_pure_child("lost_nodes_timer", C_TIMER, 0, gobj);
     priv->enrollment_timer = gobj_create_pure_child("enrollment_timer", C_TIMER, 0, gobj);
     priv->rates_timer = gobj_create_pure_child("rates_timer", C_TIMER0, 0, gobj);
@@ -960,6 +968,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->enrollment)
     JSON_DECREF(priv->lost_nodes)
     JSON_DECREF(priv->nodes_alerts)
+    JSON_DECREF(priv->nodes_telling)
 }
 
 /***************************************************************************
@@ -1171,6 +1180,7 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->drops_timer_armed = FALSE;
     gobj_write_bool_attr(gobj, "drops_timer_armed", FALSE);
     clear_timeout(priv->enrollment_timer);
+    clear_timeout(priv->node_alerts_timer);
     clear_timeout(priv->lost_nodes_timer);
     priv->lost_nodes_timer_armed = FALSE;
     clear_timeout0(priv->rates_timer);
@@ -6660,7 +6670,7 @@ PRIVATE void review_lost_node(
 {
     const char *node_id = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
     if(strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
-        set_node_alerts(gobj, node_id, "", NULL, 0);    // over: nobody takes what it tells
+        end_node_alerts(gobj, node_id);     // nobody takes what it tells
     }
     json_t *jn_keys = presented_keys_by_uuid(gobj);
     if(!node_has_lost_alert(gobj, node) ||
@@ -6843,12 +6853,125 @@ PRIVATE int set_node_alerts(
 }
 
 /***************************************************************************
+ *  A list of alerts of a node. The first one is taken at once, and the next
+ *  one node_alerts_period later: each list has all the alerts that last, so
+ *  the last one that came says it all. A node cannot fill the log of this
+ *  one, nor the table of its agent, with lists that change all the time.
+ ***************************************************************************/
+PRIVATE void take_node_alerts(
+    hgobj gobj,
+    const char *node_id,
+    const char *hostname,
+    json_t *jn_alerts,  // NOT owned, a list
+    json_int_t more
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_telling = json_object_get(priv->nodes_telling, node_id);
+    if(!jn_telling) {
+        jn_telling = json_object();
+        json_object_set_new(priv->nodes_telling, node_id, jn_telling);
+    }
+    uint64_t next = (uint64_t)json_integer_value(json_object_get(jn_telling, "next"));
+    if(next && !test_msectimer(next)) {
+        json_object_set_new(jn_telling, "waits", json_pack("{s:s, s:O, s:I}",
+            "hostname", hostname,
+            "alerts", jn_alerts,
+            "more", more
+        ));
+        arm_node_alerts_timer(gobj);
+        return;
+    }
+    json_int_t period = gobj_read_integer_attr(gobj, "node_alerts_period");
+    json_object_set_new(jn_telling, "next",
+        json_integer(period > 0? (json_int_t)start_msectimer((uint64_t)period) : 0));
+
+    int ignored = set_node_alerts(gobj, node_id, hostname, jn_alerts, more);
+    if(ignored > 0 && !json_is_true(json_object_get(jn_telling, "ignored_said"))) {
+        json_object_set_new(jn_telling, "ignored_said", json_true());   // one WARNING for each session
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "The agent of a node tells alerts too long, or with no known kind, or no why: ignored",
+            "node",         "%s", node_id,
+            "alerts",       "%d", (int)json_array_size(jn_alerts),
+            "ignored",      "%d", ignored,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  The nearest time of a list that waits
+ ***************************************************************************/
+PRIVATE void arm_node_alerts_timer(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    uint64_t nearest = 0;
+    const char *node_id; json_t *jn_telling;
+    json_object_foreach(priv->nodes_telling, node_id, jn_telling) {
+        uint64_t next = (uint64_t)json_integer_value(json_object_get(jn_telling, "next"));
+        if(json_object_get(jn_telling, "waits") && (nearest == 0 || next < nearest)) {
+            nearest = next;
+        }
+    }
+    if(nearest == 0) {
+        clear_timeout(priv->node_alerts_timer);
+        return;
+    }
+    uint64_t now = time_in_milliseconds_monotonic();
+    set_timeout(priv->node_alerts_timer, nearest > now? (json_int_t)(nearest - now) : 1);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void take_waiting_node_alerts(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *node_id; json_t *jn_telling; void *n;
+    json_object_foreach_safe(priv->nodes_telling, n, node_id, jn_telling) {
+        json_t *jn_waits = json_object_get(jn_telling, "waits");
+        if(!jn_waits || !test_msectimer((uint64_t)json_integer_value(json_object_get(jn_telling, "next")))) {
+            continue;
+        }
+        json_incref(jn_waits);
+        json_object_del(jn_telling, "waits");
+        take_node_alerts(
+            gobj,
+            node_id,
+            kw_get_str(gobj, jn_waits, "hostname", "", KW_REQUIRED),
+            kw_get_list(gobj, jn_waits, "alerts", 0, KW_REQUIRED),
+            kw_get_int(gobj, jn_waits, "more", 0, KW_REQUIRED)
+        );
+        JSON_DECREF(jn_waits)
+    }
+    arm_node_alerts_timer(gobj);
+}
+
+/***************************************************************************
+ *  The alerts of a node are over, and the list that waits is not taken
+ ***************************************************************************/
+PRIVATE void end_node_alerts(hgobj gobj, const char *node_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_del(priv->nodes_telling, node_id);
+    set_node_alerts(gobj, node_id, "", NULL, 0);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void forget_nodes_alerts(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    clear_timeout(priv->node_alerts_timer);
+    json_object_clear(priv->nodes_telling);
     const char *node_id; json_t *jn_ids; void *n;
     json_object_foreach_safe(priv->nodes_alerts, n, node_id, jn_ids) {
         set_node_alerts(gobj, node_id, "", NULL, 0);
@@ -6991,13 +7114,15 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         report_twin_agents(gobj, identity_card);
 
         const char *node_id = card_str(identity_card, "id");
-        if(json_object_get(priv->nodes_alerts, node_id) &&
+        json_t *jn_telling = json_object_get(priv->nodes_telling, node_id);
+        json_object_del(jn_telling, "ignored_said");
+        if((json_object_get(priv->nodes_alerts, node_id) || jn_telling) &&
                 !json_is_true(json_object_get(identity_card, "tells_alerts"))) {
             json_t *jn_cert = kw_get_dict(gobj, kw, "peer_cert", 0, 0);
             json_t *jn_node = node_accepted_with_key(gobj, node_id,
                 jn_cert? kw_get_str(gobj, jn_cert, "spki_sha256", "", 0) : "");
             if(jn_node) {
-                set_node_alerts(gobj, node_id, "", NULL, 0);    // it does not tell them any more
+                end_node_alerts(gobj, node_id);     // it does not tell them any more
                 JSON_DECREF(jn_node)
             }
         }
@@ -7060,20 +7185,8 @@ PRIVATE int ac_node_alerts(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         return 0;
     }
 
-    int ignored = set_node_alerts(gobj, node_id, kw_get_str(gobj, jn_node, "hostname", "", 0), jn_alerts,
+    take_node_alerts(gobj, node_id, kw_get_str(gobj, jn_node, "hostname", "", 0), jn_alerts,
         json_integer_value(json_object_get(kw, "more")));
-    if(ignored > 0 && !json_is_true(gobj_read_user_data(channel_gobj, "alerts_ignored"))) {
-        gobj_write_user_data(channel_gobj, "alerts_ignored", json_true());  // one WARNING for each session
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PROTOCOL,
-            "msg",          "%s", "The agent of a node tells alerts too long, or with no known kind, or no why: ignored",
-            "node",         "%s", node_id,
-            "alerts",       "%d", (int)json_array_size(jn_alerts),
-            "ignored",      "%d", ignored,
-            NULL
-        );
-    }
 
     JSON_DECREF(jn_node)
     KW_DECREF(kw);
@@ -7655,6 +7768,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_write_bool_attr(gobj, "drops_timer_armed", FALSE);
         say_pending_drops(gobj, "its window ended", TRUE);
         arm_drops_timer(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    if(src == priv->node_alerts_timer) {
+        take_waiting_node_alerts(gobj);
         KW_DECREF(kw);
         return 0;
     }

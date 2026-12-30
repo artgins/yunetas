@@ -86,10 +86,13 @@
 #define RESTART_CONFIRM_MAX         86400           // s: confirm_within of deactivate-snap
 #define RESTART_CONFIRM_LEAST       60              // s: left for the confirmation when the agent starts again
 #define RESTART_CONFIRM_EXTENSIONS  2               // times that a start of the agent gives that time: the next start goes back
+#define RESTART_CONFIRM_STARTS      10              // starts of the agent in a wait, whatever its clock says: the next one goes back
 #define WHY_NOT_CONFIRMED           "not confirmed in time"
+#define WHY_STARTS_AGAIN            "the agent started again and again with nobody to confirm it"
 #define CC_ALERTS_DELAY             1000            // ms: the changes of the alerts that go together to the control center
 #define CC_ALERTS_MAX               20              // alerts of this node told to the control center, that keeps no more
 #define LAUNCHED_FIRST_LOOK         60000           // ms: a yuno launched and not connected whose end is known has its alert then
+#define LAUNCHED_RELAUNCHES         2               // of its watcher: with fewer it can be loading its stores yet
 
 /*
  *  restart-agent22: agent22's binary, its unit, the pid file its worker
@@ -234,7 +237,7 @@ PRIVATE void add_busy_yuno(hgobj gobj, json_t *jn_busy, json_t *yuno);
 PRIVATE json_t *status_text(json_t *kw, const char *key);
 PRIVATE json_t *status_alerts(json_t *kw);
 PRIVATE void alerts_from_status(hgobj gobj, const char *yuno_id, const char *yuno, json_t *jn_status);
-PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id);
+PRIVATE void yuno_is_stopped(hgobj gobj, const char *yuno_id);
 PRIVATE void yuno_is_down(hgobj gobj, json_t *yuno, BOOL down);
 PRIVATE void wait_connection(hgobj gobj, const char *yuno_id);
 PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno);
@@ -254,7 +257,7 @@ PRIVATE json_t *refuse_snap_of_older_sdk(hgobj gobj, const char *cmd, json_t *kw
 PRIVATE json_t *snap_too_old_for_stores(hgobj gobj, const char *name, json_t **pjn_old);
 PRIVATE BOOL restart_waits_confirm(hgobj gobj);
 PRIVATE void rearm_restart_confirm(hgobj gobj, BOOL agent_starts);
-PRIVATE void restart_not_confirmed(hgobj gobj);
+PRIVATE void restart_not_confirmed(hgobj gobj, const char *why);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
 PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
 PRIVATE void orderly_stop_deadline(hgobj gobj);
@@ -466,6 +469,7 @@ PRIVATE int publication_ask(hgobj gobj, json_t *yuno, const char *yuno_id, const
 GOBJ_DECLARE_EVENT(EV_WATCH_READING);
 GOBJ_DECLARE_EVENT(EV_CLOSE_CONSOLE);
 GOBJ_DECLARE_EVENT(EV_HASH_BINARY);
+GOBJ_DECLARE_EVENT(EV_RESTART_NOT_CONFIRMED);
 PRIVATE int watch_answer(hgobj gobj, json_t *jn_watch_md, json_t *kw);
 PRIVATE int delete_watch_of_channel(hgobj gobj, hgobj channel_gobj);
 PRIVATE int get_last_public_port(hgobj gobj);
@@ -1646,7 +1650,7 @@ SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
 SDATA (DTP_BOOLEAN,     "alerts_to_controlcenter",SDF_WR|SDF_PERSIST,"0",       "Tell the alerts of this node (list-alerts) to its control center, which says each one as an alert of its own: the agent of that node sends the email, to its alert_to. For a node with no emailsender. The control center (7.44.6 or later) takes them only from a node accepted with its key"),
-SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended, the alert comes in one minute at most. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
+SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended in the first minute, the alert comes then. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
@@ -1802,7 +1806,8 @@ typedef struct _PRIVATE_DATA {
     BOOL alerts_email_armed;
     BOOL alerts_email_failed;       // said: no emailsender takes it
     BOOL alerts_email_refused;      // said: emailsender does not queue it
-    json_t *alerts_in_email;        // {yuno_id, alerts}: of the email that waits for the answer of emailsender
+    json_t *alerts_in_email;        // {yuno_id, said}: of the email that waits for the answer of emailsender
+    BOOL ended_alerts_dropped;      // said once, until an email goes
     uint64_t t_alerts_email;        // msectimer: no email before
 
     /*
@@ -11355,7 +11360,7 @@ PRIVATE json_t *restart_confirm_of_command(
     }
 
     json_int_t now = (json_int_t)time(NULL);
-    *pjn_confirm = json_pack("{s:s, s:o, s:I, s:s, s:I, s:I, s:i, s:I, s:s}",
+    *pjn_confirm = json_pack("{s:s, s:o, s:I, s:s, s:I, s:I, s:i, s:i, s:I, s:s}",
         "state", "waiting",
         "back_to", jn_back_to,  // owned
         "confirm_within", confirm_within,
@@ -11363,6 +11368,7 @@ PRIVATE json_t *restart_confirm_of_command(
         "asked_at", now,
         "confirm_by", now + confirm_within,
         "extended", 0,
+        "starts", 0,
         "ended_at", (json_int_t)0,
         "why", ""
     );
@@ -11467,10 +11473,13 @@ PRIVATE json_t *restart_not_confirmed_detail(hgobj gobj)
         return json_sprintf("nobody confirmed the restart in %d s: the node went back to the snap '%s'",
             confirm_within, back_to);
     }
+    if(strcmp(state, "went back")==0 && strcmp(why, WHY_STARTS_AGAIN)==0) {
+        return json_sprintf("%s: the node went back to the snap '%s'", why, back_to);
+    }
     if(strcmp(state, "cannot go back")==0) {
         return json_sprintf(
-            "nobody confirmed the restart in %d s, and the node cannot go back to the snap '%s': %s",
-            confirm_within, back_to, why);
+            "nobody confirmed the restart, and the node cannot go back to the snap '%s': %s",
+            back_to, why);
     }
     return NULL;
 }
@@ -11481,9 +11490,11 @@ PRIVATE json_t *restart_not_confirmed_detail(hgobj gobj)
  *  any case; and never more than the time asked, whatever the clock did.
  *  That time beyond the deadline is given RESTART_CONFIRM_EXTENSIONS times,
  *  and the next start goes back at once: with an agent (or a machine) that
- *  falls again and again the deadline would never come. No yuno is connected
- *  so early, and restart_nodes() restarts them all: better than waiting for
- *  them with an agent that may fall meanwhile.
+ *  falls again and again the deadline would never come. Nor would it in a
+ *  machine with no clock of its own that starts each time at the same hour:
+ *  for that one the starts are counted (RESTART_CONFIRM_STARTS). No yuno is
+ *  connected so early, and restart_nodes() restarts them all: better than
+ *  waiting for them with an agent that may fall meanwhile.
  *  With no wait, the alert of a restart that nobody confirmed is said again:
  *  only a restart that somebody asks for ends it.
  ***************************************************************************/
@@ -11508,24 +11519,30 @@ PRIVATE void rearm_restart_confirm(
     json_int_t left = kw_get_int(gobj, jn_confirm, "confirm_by", 0, 0) - now;
     json_int_t least = MIN(RESTART_CONFIRM_LEAST, MAX(confirm_within, 1));
     json_int_t extended = kw_get_int(gobj, jn_confirm, "extended", 0, 0);
+    json_int_t starts = kw_get_int(gobj, jn_confirm, "starts", 0, 0);
+    if(agent_starts && (starts >= RESTART_CONFIRM_STARTS ||
+            (left < least && extended >= RESTART_CONFIRM_EXTENSIONS))) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Restart of the node: the agent started again and again with nobody to confirm it, no more time",
+            "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
+            "extended",     "%d", (int)extended,
+            "starts",       "%d", (int)starts,
+            NULL
+        );
+        JSON_DECREF(jn_confirm)
+        gobj_post_event(gobj, EV_RESTART_NOT_CONFIRMED, json_object(), gobj);
+        return;
+    }
     if(left < least) {
-        if(agent_starts && extended >= RESTART_CONFIRM_EXTENSIONS) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_OPERATIONAL,
-                "msg",          "%s", "Restart of the node: the agent started again and again with nobody to confirm it, no more time",
-                "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
-                "extended",     "%d", (int)extended,
-                NULL
-            );
-            JSON_DECREF(jn_confirm)
-            set_timeout(priv->restart_confirm_timer, 1);    // the deadline is now
-            return;
-        }
         if(agent_starts) {
             extended++;
         }
         left = least;
+    }
+    if(agent_starts) {
+        starts++;
     }
     left = MIN(left, MAX(confirm_within, 1));
     set_timeout(priv->restart_confirm_timer, left * 1000);
@@ -11537,10 +11554,12 @@ PRIVATE void rearm_restart_confirm(
         "back_to",      "%s", kw_get_str(gobj, jn_confirm, "back_to", "", 0),
         "left",         "%d", (int)left,
         "extended",     "%d", (int)extended,
+        "starts",       "%d", (int)starts,
         NULL
     );
     json_object_set_new(jn_confirm, "confirm_by", json_integer(now + left));
     json_object_set_new(jn_confirm, "extended", json_integer(extended));
+    json_object_set_new(jn_confirm, "starts", json_integer(starts));
     write_restart_confirm(gobj, jn_confirm);    // Error already logged
 }
 
@@ -11550,7 +11569,7 @@ PRIVATE void rearm_restart_confirm(
  *  the restart) is not activated: an old binary would write there what
  *  nobody can read later.
  ***************************************************************************/
-PRIVATE void restart_not_confirmed(hgobj gobj)
+PRIVATE void restart_not_confirmed(hgobj gobj, const char *why)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -11583,6 +11602,7 @@ PRIVATE void restart_not_confirmed(hgobj gobj)
             "msg",          "%s", "Restart of the node not confirmed in time, and it cannot go back to the snap",
             "back_to",      "%s", back_to,
             "confirm_within", "%d", confirm_within,
+            "over",         "%s", why,
             "why",          "%s", json_string_value(jn_why),
             "yunos",        "%j", jn_old? jn_old : json_null(),
             NULL
@@ -11595,9 +11615,10 @@ PRIVATE void restart_not_confirmed(hgobj gobj)
             "msg",          "%s", "Restart of the node not confirmed in time: back to the snap",
             "back_to",      "%s", back_to,
             "confirm_within", "%d", confirm_within,
+            "over",         "%s", why,
             NULL
         );
-        end_restart_confirm(gobj, "went back", WHY_NOT_CONFIRMED);  // Error already logged
+        end_restart_confirm(gobj, "went back", why);  // Error already logged
     }
     json_t *jn_detail = restart_not_confirmed_detail(gobj);
     restart_confirm_alert(gobj, TRUE, json_string_value(jn_detail));
@@ -20454,6 +20475,7 @@ PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno)
 #define YUNO_ALERTS_MAX 1000    // a control center has one for each node lost
 #define ALERTS_EMAIL_ANSWER_MS  (10*1000)   // to emailsender, to say whether it queued the email
 #define ALERTS_EMAIL_RETRY_MS   (5*1000)    // the least from an email not queued to the next one
+#define ENDED_ALERTS_MAX        1000        // that wait for the email of their end
 
 PRIVATE json_t *status_alerts(json_t *kw)
 {
@@ -20549,11 +20571,15 @@ PRIVATE void alerts_from_status(hgobj gobj, const char *yuno_id, const char *yun
 }
 
 /***************************************************************************
- *  The agent stopped the yuno: nothing of it to look at
+ *  kill-yuno: nobody waits for the yuno to connect, its end is no alert, and
+ *  there is nothing of it to look at
  ***************************************************************************/
-PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id)
+PRIVATE void yuno_is_stopped(hgobj gobj, const char *yuno_id)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_set_new(priv->stopped_yunos, yuno_id, json_true());
+    json_object_del(priv->launched_waiting, yuno_id);
 
     const char *key; json_t *row;
     json_object_foreach(priv->node_alerts, key, row) {
@@ -20664,7 +20690,8 @@ PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno)
 
     json_t *jn_end = end_of_yuno(gobj, yuno);
     const char *end = kw_get_str(gobj, jn_end, "end", "", 0);
-    const char *last_error = kw_get_str(gobj, jn_end, "end_last_error", "", 0);
+    json_t *jn_last_error = status_text(jn_end, "end_last_error");
+    const char *last_error = json_string_value(jn_last_error);
     const char *sep = empty_string(last_error)? "" : ". Its last error: ";
     json_t *jn_detail;
     if(strcmp(end, "exited")==0) {
@@ -20688,14 +20715,40 @@ PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno)
         "id", "",
         "detail", jn_detail     // owned
     ));
+    JSON_DECREF(jn_last_error)
     JSON_DECREF(jn_end)
+    arm_alerts_email(gobj);
+}
+
+/***************************************************************************
+ *  The alert of a launch that failed before there was a process: the log of
+ *  the agent has why
+ ***************************************************************************/
+PRIVATE void yuno_cannot_be_launched(hgobj gobj, json_t *yuno)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *yuno_id = kw_get_str(gobj, yuno, "id", "", KW_REQUIRED);
+    json_object_del(priv->launched_waiting, yuno_id);
+    if(gobj_read_integer_attr(gobj, "alert_not_connected") <= 0) {
+        return;
+    }
+    char name[NAME_MAX];
+    build_role_plus_name(gobj, name, sizeof(name), yuno);
+    start_alert(gobj, json_sprintf("%s`down", yuno_id), yuno_id, name, "down", json_pack("{s:s, s:s, s:s, s:s}",
+        "gobj", "",
+        "why", "not_connected",
+        "id", "",
+        "detail", "it cannot be launched: the log of the agent has the cause"
+    ));
     arm_alerts_email(gobj);
 }
 
 /***************************************************************************
  *  The yunos launched whose time to connect is over. The first look is only
  *  for one that ended (its watcher wrote its end): one that lives can be
- *  loading its stores yet, and has until its last look.
+ *  loading its stores yet, and has until its last look. So does one that its
+ *  watcher launched again, unless it ends again and again.
  ***************************************************************************/
 PRIVATE void look_at_launched_yunos(hgobj gobj)
 {
@@ -20723,9 +20776,13 @@ PRIVATE void look_at_launched_yunos(hgobj gobj)
         }
         json_t *jn_end = end_of_yuno(gobj, yuno);
         const char *end = kw_get_str(gobj, jn_end, "end", "", 0);
+        BOOL ended = !empty_string(end) && !(
+            kw_get_bool(gobj, jn_end, "end_relaunch", 0, 0) &&
+            kw_get_int(gobj, jn_end, "end_relaunches", 0, 0) < LAUNCHED_RELAUNCHES
+        );
         if(strcmp(end, "stopped")==0) {
             json_object_del(priv->launched_waiting, key);   // somebody stopped it
-        } else if(last_look || !empty_string(end)) {
+        } else if(last_look || ended) {
             yuno_never_connected(gobj, yuno);
         } else {
             json_object_set(jn_wait, "look", json_object_get(jn_wait, "last"));
@@ -20931,6 +20988,17 @@ PRIVATE void arm_alerts_email(hgobj gobj)
         node_alerts_drop_ended(priv->node_alerts);
         return;
     }
+    int dropped = node_alerts_limit_ended(priv->node_alerts, ENDED_ALERTS_MAX);
+    if(dropped > 0 && !priv->ended_alerts_dropped) {
+        priv->ended_alerts_dropped = TRUE;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Too many alerts that ended wait for their email: the oldest ones are forgotten",
+            "max",          "%d", ENDED_ALERTS_MAX,
+            NULL
+        );
+    }
     if(priv->alerts_email_armed || priv->alerts_email_failed || priv->alerts_in_email ||
             !node_alerts_to_mail(priv->node_alerts)) {
         return;
@@ -20988,7 +21056,7 @@ PRIVATE void send_alerts_email(hgobj gobj)
             sent = TRUE;
             priv->alerts_in_email = json_pack("{s:s, s:o}",     // arm_alerts_email(): one at a time
                 "yuno_id", SDATA_GET_ID(yuno),
-                "alerts", json_deep_copy(priv->node_alerts)
+                "said", json_deep_copy(json_object_get(jn_email, "said"))
             );
             set_timeout(priv->alerts_timer, ALERTS_EMAIL_ANSWER_MS);
             break;
@@ -21009,8 +21077,9 @@ PRIVATE void send_alerts_email(hgobj gobj)
         JSON_DECREF(jn_email)
         return;
     }
+    node_alerts_mailed(priv->node_alerts, json_object_get(jn_email, "said"));
+    priv->ended_alerts_dropped = FALSE;
     JSON_DECREF(jn_email)
-    node_alerts_mailed(priv->node_alerts);
     priv->t_alerts_email = start_msectimer(gobj_read_integer_attr(gobj, "alert_min_period"));
 }
 
@@ -21035,7 +21104,7 @@ PRIVATE void alerts_email_answer(hgobj gobj, const char *yuno_id, BOOL queued, c
     } else {
         node_alerts_not_mailed(
             priv->node_alerts,
-            kw_get_dict(gobj, priv->alerts_in_email, "alerts", 0, KW_REQUIRED)
+            kw_get_dict(gobj, priv->alerts_in_email, "said", 0, KW_REQUIRED)
         );
         priv->t_alerts_email = start_msectimer(
             MAX(gobj_read_integer_attr(gobj, "alert_min_period"), ALERTS_EMAIL_RETRY_MS)
@@ -21867,9 +21936,11 @@ PRIVATE json_t *signal_unconnected_yunos(
             continue;   // Error already logged
         }
         if(json_array_size(jn_pids) == 0) {
+            yuno_is_stopped(gobj, id);
             JSON_DECREF(jn_pids)
             continue;
         }
+        BOOL all_signalled = TRUE;
         if(signal2kill == SIGKILL) {
             send_stop_before_kill(jn_pids);
         }
@@ -21891,10 +21962,14 @@ PRIVATE json_t *signal_unconnected_yunos(
                         NULL
                     );
                     (*not_signalled)++;
+                    all_signalled = FALSE;
                 }
                 continue;
             }
             json_array_append_new(jn_signalled_pids, json_integer(pid));
+        }
+        if(all_signalled) {
+            yuno_is_stopped(gobj, id);
         }
         JSON_DECREF(jn_pids)
         jn_pids = jn_signalled_pids;
@@ -21955,6 +22030,7 @@ PRIVATE int run_yuno(
     gbuffer_t *gbuf_sh = gbuffer_create(4*1024, 32*1024);
     if(!build_yuno_running_script(gobj, gbuf_sh, yuno, bfbinary, sizeof(bfbinary), FALSE)) {
         // Error already logged
+        yuno_cannot_be_launched(gobj, yuno);
         gbuffer_decref(gbuf_sh);
         return -1;
     }
@@ -21973,12 +22049,14 @@ PRIVATE int run_yuno(
      */
     char yuno_bin_path[PATH_MAX];
     if(!build_yuno_bin_path(gobj, yuno, yuno_bin_path, sizeof(yuno_bin_path), TRUE)) {
+        yuno_cannot_be_launched(gobj, yuno);
         gbuffer_decref(gbuf_sh);
         return -1;  // Error already logged
     }
 
     char role_plus_name[NAME_MAX];
     if(build_role_plus_name(gobj, role_plus_name, sizeof(role_plus_name), yuno) < 0) {
+        yuno_cannot_be_launched(gobj, yuno);
         gbuffer_decref(gbuf_sh);
         return -1;  // Error already logged
     }
@@ -21997,10 +22075,12 @@ PRIVATE int run_yuno(
             "role_plus_name", "%s", role_plus_name,
             NULL
         );
+        yuno_cannot_be_launched(gobj, yuno);
         gbuffer_decref(gbuf_sh);
         return -1;
     }
     if(!build_path(script_path, sizeof(script_path), yuno_bin_path, script_name, NULL)) {
+        yuno_cannot_be_launched(gobj, yuno);
         gbuffer_decref(gbuf_sh);
         return -1;  // Error already logged
     }
@@ -22114,8 +22194,6 @@ PRIVATE int run_yuno(
  ***************************************************************************/
 PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     /*
      *  Get some yuno data
      */
@@ -22238,9 +22316,7 @@ PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
     }
 
     if(ret == 0) {
-        json_object_set_new(priv->stopped_yunos, yuno_id, json_true());
-        json_object_del(priv->launched_waiting, yuno_id);
-        end_alerts_of_yuno(gobj, yuno_id);
+        yuno_is_stopped(gobj, yuno_id);
     }
 
     if(orderly && ret == 0 && !yuno_was_gone) {
@@ -26190,8 +26266,16 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         KW_DECREF(kw);
         return 0;
     }
+    if(strcmp(kw_get_str(gobj, kw, "__username__", "", KW_REQUIRED), "yuneta")!=0) {
+        /*
+         *  A yuno of this node logs in as yuneta, by its address. Whoever is
+         *  another user is a client, whatever role its card says
+         */
+        KW_DECREF(kw);
+        return 0;
+    }
 
-    const char *yuno_id = kw_get_str(gobj, kw, "identity_card`yuno_id", 0, KW_REQUIRED);
+    const char *yuno_id = kw_get_str(gobj, kw, "identity_card`yuno_id", "", KW_REQUIRED);
     pid_t pid = (pid_t)kw_get_int(gobj, kw, "identity_card`pid", 0, KW_REQUIRED);
     pid_t watcher_pid = (pid_t)kw_get_int(gobj, kw, "identity_card`watcher_pid", 0, 0);
     BOOL playing = kw_get_bool(gobj, kw, "identity_card`playing", 0, KW_REQUIRED);
@@ -26211,14 +26295,19 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "realm_id", realm_id
     );
 
-    json_t *iter_yunos = gobj_list_nodes(
-        priv->resource,
-        "yunos",
-        kw_find, // filter
-        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
-        channel_gobj
-    );
-
+    json_t *iter_yunos;
+    if(empty_string(yuno_id)) {
+        iter_yunos = json_array();      // a card of no yuno
+        JSON_DECREF(kw_find)
+    } else {
+        iter_yunos = gobj_list_nodes(
+            priv->resource,
+            "yunos",
+            kw_find, // filter
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            channel_gobj
+        );
+    }
 
     int found = (int)json_array_size(iter_yunos);
     if(found==0) {
@@ -26232,7 +26321,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         json_t *yuno_of_id = gobj_get_node(
             priv->resource,
             "yunos",
-            json_pack("{s:s}", "id", yuno_id?yuno_id:""),
+            json_pack("{s:s}", "id", yuno_id),
             json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
             channel_gobj
         );
@@ -26552,6 +26641,21 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "__yuno__",
         json_string("")
     );
+
+    hgobj yuno_channel = (hgobj)(size_t)SDATA_GET_INT(yuno, "_channel_gobj");
+    if(yuno_channel && yuno_channel != channel_gobj) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "A channel closed that had the card of a yuno, and the yuno has another channel: it goes on",
+            "yuno_id",      "%s", SDATA_GET_ID(yuno),
+            "pid",          "%d", (int)SDATA_GET_INT(yuno, "yuno_pid"),
+            NULL
+        );
+        JSON_DECREF(yuno)
+        KW_DECREF(kw);
+        return 0;
+    }
 
     const char *realm_id = SDATA_GET_STR(yuno, "realm_id`0");
     const char *yuno_role = SDATA_GET_STR(yuno, "yuno_role");
@@ -27273,7 +27377,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
     if(src == priv->restart_confirm_timer) {
-        restart_not_confirmed(gobj);
+        restart_not_confirmed(gobj, WHY_NOT_CONFIRMED);
         KW_DECREF(kw);
         return 0;
     }
@@ -27370,6 +27474,20 @@ PRIVATE int ac_watch_reading(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     return 0;
 }
 
+/***************************************************************************
+ *  The agent started again and again with a restart to confirm: posted by
+ *  its start (rearm_restart_confirm())
+ ***************************************************************************/
+PRIVATE int ac_restart_not_confirmed(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    if(gobj_is_playing(gobj)) {
+        restart_not_confirmed(gobj, WHY_STARTS_AGAIN);
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
 /***********************************************************************
  *                          FSM
  ***********************************************************************/
@@ -27405,6 +27523,7 @@ GOBJ_DEFINE_EVENT(EV_READ_RUNNING_BIN);
 GOBJ_DEFINE_EVENT(EV_WATCH_READING);
 GOBJ_DEFINE_EVENT(EV_CLOSE_CONSOLE);
 GOBJ_DEFINE_EVENT(EV_HASH_BINARY);
+GOBJ_DEFINE_EVENT(EV_RESTART_NOT_CONFIRMED);
 
 /***************************************************************************
  *  Authz service notifications.  In mt_start the agent subscribes to ALL of
@@ -27472,6 +27591,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_WATCH_READING,        ac_watch_reading,       0},
         {EV_CLOSE_CONSOLE,        ac_close_console,       0},
         {EV_HASH_BINARY,          ac_hash_binary,         0},
+        {EV_RESTART_NOT_CONFIRMED, ac_restart_not_confirmed, 0},
         {EV_TX_READY,             ac_console_tx_ready,    0},
         {EV_DISCONNECTED,         ac_console_transport_gone, 0},
         {EV_STOPPED,              0,                      0},
@@ -27515,6 +27635,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_WATCH_READING,        0},
         {EV_CLOSE_CONSOLE,        0},
         {EV_HASH_BINARY,          0},
+        {EV_RESTART_NOT_CONFIRMED, 0},
         {EV_TX_READY,             0},
         {EV_DISCONNECTED,         0},
         {EV_STOPPED,              0},

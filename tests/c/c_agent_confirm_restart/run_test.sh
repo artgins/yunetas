@@ -83,7 +83,9 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     run_agent '$WORK/agent3.log' third '--starts-again 1'
     run_agent '$WORK/agent4.log' fourth '--starts-again 2'
     run_agent '$WORK/agent5.log' fifth --third-start
-    run_agent '$WORK/agent6.log' sixth --after-another-restart
+    grep -rl '\"starts\"' /yuneta --include='*.json' | xargs sed -i 's/\"starts\": *0/\"starts\": 10/'
+    run_agent '$WORK/agent6.log' sixth --too-many-starts
+    run_agent '$WORK/agent7.log' seventh --after-another-restart
 "
 
 #
@@ -96,18 +98,18 @@ fail() {
     echo "TEST FAILED: $1"
     failed=1
 }
-for run in first second third fourth fifth sixth; do
+for run in first second third fourth fifth sixth seventh; do
     grep -q "^$run client exit code 0$" "$WORK/client.rc" || fail "a check of the $run client"
     grep -q "^$run agent exit code 0$" "$WORK/client.rc" || fail "the $run agent did not end in order"
 done
-for n in 2 3 4 5 6; do
+for n in 2 3 4 5 6 7; do
     cat "$WORK/agent$n.log" >> "$WORK/agent.log"
 done
 grep -aq "system memory not free" "$WORK/agent.log" && fail "memory not free at the end of the agent"
 n=$(grep -ac '"msg": "Restart of the node not confirmed in time: back to the snap"' "$WORK/agent.log")
-[ "$n" = "3" ] || fail "$n WARNINGs of a node that went back, expected 3"
-n=$(grep -ac "the agent started again and again with nobody to confirm it" "$WORK/agent.log")
-[ "$n" = "1" ] || fail "$n WARNINGs of an agent that started again and again, expected 1"
+[ "$n" = "4" ] || fail "$n WARNINGs of a node that went back, expected 4"
+n=$(grep -ac "the agent started again and again with nobody to confirm it, no more time" "$WORK/agent.log")
+[ "$n" = "2" ] || fail "$n WARNINGs of an agent that started again and again, expected 2"
 CANNOT="Restart of the node not confirmed in time, and it cannot go back to the snap"
 n=$(grep -ac "\"msg\": \"$CANNOT\"" "$WORK/agent.log")
 [ "$n" = "1" ] || fail "$n ERRORs of a node that cannot go back, expected 1"

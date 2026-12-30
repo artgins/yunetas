@@ -437,13 +437,13 @@
 - **The agent: a restart to confirm goes back at the third start of the agent.** `deactivate-snap back_to=... confirm_within=...` goes back to the
   snap when nobody confirms it. Each start of the agent gave at least 60 seconds more. So an agent or a machine that fell again and again kept
   the bad release. Now two starts can give more time, and the next one goes back at once, with a WARNING. `restart_confirm` counts them in
-  `extended`. See [A restart that goes back by itself](https://doc.yuneta.io/yuneta-agent#yuneta-agent-confirm-restart).
+  `extended`. The eleventh start goes back too, whatever the clock of the machine says. The alert and `why` say that this was the cause. See [A restart that goes back by itself](https://doc.yuneta.io/yuneta-agent#yuneta-agent-confirm-restart).
 - **agent22 goes on with an empty `node_owner`.** It ended at once (exit 0), so a node with a wrong configuration lost its second agent when it was
   necessary. Now it says it with an ERROR, takes `none` and goes on with no link to a control center, as the main agent does.
 - **An alert for a yuno that the agent launched and that did not connect.** After a boot, for example, a yuno that ended before it connected had no
   alert: only `check-yunos` said it. Now it has the alert `down`, with `not_connected` and how the yuno ended, and it is over when the yuno
-  connects. The new attribute `alert_not_connected` of the agent is the time to wait, 10 minutes. A yuno that ended has its alert after one
-  minute, and a launch that failed has it at once. If a yuno of the node needs more time to load its stores, set a longer time. `0` is no alert:
+  connects or with `kill-yuno`. The new attribute `alert_not_connected` of the agent is the time to wait, 10 minutes. A yuno that ended in the first minute has its alert
+  then, and a launch that failed has it at once. If a yuno of the node needs more time to load its stores, set a longer time. `0` is no alert:
 
   ```bash
   ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_not_connected value=1800000'    # 30 minutes
@@ -515,6 +515,16 @@
   deleted keys are told in `tranger2_set_rt_key_deleted_callback()`, so this function can call the callback before it returns. The master and the
   follower must both have this version. The append of a record does no more work. See
   [`tranger2_open_rt_disk()`](https://doc.yuneta.io/timeranger2#tranger2-open-rt-disk), also for the four cases that stay outside.
+- **A filter on a link column with a value that is no text.** `list-nodes topic_name=users filter={"departments": [1]}` read the `1` as a text. Now a
+  value that is no text matches nothing, in a column of links (`fkey`) and in a `hook`, where it matched every node.
+- **The agent takes a session for a yuno only when it is one.** A yuno of the node logs in as `yuneta`. The session of any other user is a client now,
+  whatever its card says. A card with no `yuno_id` is refused. When two sessions had the same card, the end of the first one was the end of the yuno
+  for the agent, and the yuno went on with the other: now it stays running. See
+  [How the agent manages yunos](https://doc.yuneta.io/yuno-lifecycle).
+- **The email of the alerts says all of them.** A section has 100 lines, and the alerts that had no room were marked as `mailed` with no email that
+  names them. In a control center with many nodes that is easy. Now the next email says them. The control center takes one list of alerts of each
+  node every 5 seconds at most (`node_alerts_period`), so a node cannot fill its log. See
+  [The alerts that a node tells](https://doc.yuneta.io/controlcenter#controlcenter-node-alerts).
 
 ### JavaScript
 

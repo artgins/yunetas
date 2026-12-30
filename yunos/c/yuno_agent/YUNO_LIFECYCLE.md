@@ -451,8 +451,14 @@ Driven by [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/
 becomes `running` from the agent's point of view, even if `ps` shows the
 process alive. See §5 *Stale pid*.
 
+**Who is a yuno.** A yuno of the node logs in as the user `yuneta`, by its
+local address. The agent takes a session of any other user as a client,
+whatever role and `yuno_id` its card says. The record of that yuno does not
+change, and the orders for it do not go to that session. Up to 7.44.5 only
+the role of the card decided it.
+
 **A card the agent refuses.** `ac_on_open()` refuses the card of a yuno it
-does not know (*"yuno NOT FOUND"*), of a second instance of a yuno that is
+does not know, or with no `yuno_id` (*"yuno NOT FOUND"*), of a second instance of a yuno that is
 alive (*"yuno ALREADY living, killing new yuno"*), and of a yuno whose role,
 name, release or realm do not match its record. Then it sends SIGKILL to the
 `pid` of the card, but only when that pid is one of the processes of that
@@ -488,6 +494,11 @@ pids of the card were recorded as they came. A session that sent the
 identity of a registered yuno that was not running, with `"pid": -1`, made
 the next `kill-yuno` send SIGQUIT to every process of the user.
 `tests/c/c_agent_sandbox` runs the real agent and sends these cards.
+
+**Two sessions with the same card.** The last one that the agent accepted is
+the channel of the yuno. When the other one closes, the yuno goes on
+running, and one WARNING says it. Up to 7.44.5 the agent took it as the end
+of the yuno. Test: `tests/c/c_agent_peer_close`.
 
 #### Command response: one answer per command, and the `play=0` knob
 

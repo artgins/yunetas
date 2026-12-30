@@ -56,6 +56,16 @@ PRIVATE json_int_t field(json_t *alerts, const char *key, const char *name)
 }
 
 /***************************************************************************
+ *  An email goes
+ ***************************************************************************/
+PRIVATE void mail(json_t *alerts)
+{
+    json_t *jn_email = node_alerts_email(alerts, "node1");
+    node_alerts_mailed(alerts, json_object_get(jn_email, "said"));
+    JSON_DECREF(jn_email)
+}
+
+/***************************************************************************
  *  The email of the table has every text of `texts`, in their order
  ***************************************************************************/
 PRIVATE void check_email(json_t *alerts, const char *subject, const char **texts, const char *name)
@@ -95,14 +105,14 @@ PRIVATE void test_table(void)
         "an alert said again keeps its start, and is one");
     ok_or_fail(node_alerts_to_mail(alerts), "a start to mail");
 
-    node_alerts_mailed(alerts);
+    mail(alerts);
     ok_or_fail(!node_alerts_to_mail(alerts) && field(alerts, "a", "mailed")==1, "mailed, and it lasts");
     start(alerts, "a", "three");
     ok_or_fail(!node_alerts_to_mail(alerts), "said again after its email: nothing to mail");
 
     node_alert_off(alerts, "a");
     ok_or_fail(node_alerts_to_mail(alerts), "an end to mail");
-    node_alerts_mailed(alerts);
+    mail(alerts);
     ok_or_fail(json_object_size(alerts)==0, "its end mailed, it leaves the table");
 
     /*
@@ -114,20 +124,23 @@ PRIVATE void test_table(void)
     json_t *others = json_object();
     start(others, "r", "one");
     start(others, "s", "one");
-    node_alerts_mailed(others);
+    mail(others);
     start(others, "p", "one");
     node_alert_off(others, "p");
     start(others, "q", "one");
     start(others, "u", "one");
     node_alert_off(others, "r");
-    json_t *in_email = json_deep_copy(others);
-    node_alerts_mailed(others);
+    json_t *jn_email = node_alerts_email(others, "node1");
+    json_t *said = json_object_get(jn_email, "said");
+    ok_or_fail(json_object_size(said)==4 && !json_object_get(said, "s"),
+        "an email says what no email said, and nothing else");
+    node_alerts_mailed(others, said);
     ok_or_fail(!node_alerts_to_mail(others), "all said by the email");
     start(others, "p", "one");
     node_alert_off(others, "q");
     start(others, "t", "one");
     json_object_del(others, "u");
-    node_alerts_not_mailed(others, in_email);
+    node_alerts_not_mailed(others, said);
     ok_or_fail(field(others, "p", "mailed")==0 && field(others, "p", "times")==2 && field(others, "p", "until")==0,
         "not sent: an alert that started again has its 2 starts to mail");
     ok_or_fail(field(others, "q", "mailed")==0 && field(others, "q", "times")==1 && field(others, "q", "until")>0,
@@ -140,7 +153,7 @@ PRIVATE void test_table(void)
         "not sent: one that started after it, as it was");
     ok_or_fail(!json_object_get(others, "u"),
         "not sent: one that lasted and left the table meanwhile does not come back");
-    JSON_DECREF(in_email)
+    JSON_DECREF(jn_email)
     JSON_DECREF(others)
 
     start(alerts, "b", "one");
@@ -152,6 +165,17 @@ PRIVATE void test_table(void)
     start(alerts, "c", "one");
     node_alerts_drop_ended(alerts);
     ok_or_fail(json_object_size(alerts)==1 && json_object_get(alerts, "c"), "with nobody to mail, the ended ones leave");
+
+    char name[32];
+    for(int i = 1; i <= 5; i++) {
+        snprintf(name, sizeof(name), "e%d", i);
+        start(alerts, name, "one");
+        node_alert_off(alerts, name);
+    }
+    ok_or_fail(node_alerts_limit_ended(alerts, 5)==0 && json_object_size(alerts)==6, "5 that ended, and 5 can wait");
+    ok_or_fail(node_alerts_limit_ended(alerts, 3)==2 && json_object_size(alerts)==4 &&
+        json_object_get(alerts, "c") && !json_object_get(alerts, "e2") && json_object_get(alerts, "e3"),
+        "3 can wait: the 2 oldest of the ones that ended leave, not the one that lasts");
 
     JSON_DECREF(alerts)
 }
@@ -181,7 +205,7 @@ PRIVATE void test_email(void)
         "the yunos with the same alert share a line, up to 10 named"
     );
 
-    node_alerts_mailed(alerts);
+    mail(alerts);
     for(int i = 1; i <= 12; i++) {
         snprintf(name, sizeof(name), "gate^%d", i);
         node_alert_off(alerts, name);
@@ -211,10 +235,22 @@ PRIVATE void test_email(void)
         snprintf(name, sizeof(name), "y^%d", i);
         start(alerts, name, name);
     }
-    check_email(alerts, "node1: 130 alerts started, 0 over",
-        (const char *[]){"- y^100: ", "- ... and 30 more\n", "Alerts now: 130.", NULL},
+    check_email(alerts, "node1: 100 alerts started, 0 over",
+        (const char *[]){"- y^100: ", "- ... and 30 more, in the next email\n", "Alerts now: 130.", NULL},
         "100 lines, and how many are left out"
     );
+    mail(alerts);
+    ok_or_fail(node_alerts_to_mail(alerts) && field(alerts, "y^100", "mailed")==1 && field(alerts, "y^101", "mailed")==0,
+        "the ones left out are not mailed");
+    node_alert_off(alerts, "y^1");
+    node_alert_off(alerts, "y^130");
+    check_email(alerts, "node1: 30 alerts started, 2 over",
+        (const char *[]){"Started:\n- y^101: ", "- y^129: ", "Started, and over now:\n- y^130: ", "Over:\n- y^1: ",
+            "Alerts now: 128.", NULL},
+        "and the next email says them"
+    );
+    mail(alerts);
+    ok_or_fail(!node_alerts_to_mail(alerts) && json_object_size(alerts)==128, "all of them said");
     JSON_DECREF(alerts)
 
     /*
@@ -227,8 +263,8 @@ PRIVATE void test_email(void)
         json_object_set_new(json_object_get(alerts, name), "why", json_string("node_alert"));
     }
     start(alerts, "db^x", "of this node");
-    check_email(alerts, "node1: 111 alerts started, 0 over",
-        (const char *[]){"Started:\n- db^x: ", "- n^1: ", "- n^99: ", "- ... and 11 more\n", NULL},
+    check_email(alerts, "node1: 100 alerts started, 0 over",
+        (const char *[]){"Started:\n- db^x: ", "- n^1: ", "- n^99: ", "- ... and 11 more, in the next email\n", NULL},
         "the alerts of this node go before the ones of other nodes"
     );
     JSON_DECREF(alerts)

@@ -6008,7 +6008,9 @@ PRIVATE int test_nodes_lost(hgobj gobj)
  *      leaves, and they are over when its next session says that it does
  *      not tell them, when the node is refused, and with the pause. What a
  *      node says stays in one line. A node has 20 of them at most, and all
- *      the nodes 500: the rest of a node are one that says how many.
+ *      the nodes 500: the rest of a node are one that says how many. With
+ *      node_alerts_period, a list that comes before its time waits, and the
+ *      last one that came is taken then (check_last_told_alerts(), later).
  ***************************************************************************/
 #define UUID_ALERTS "uuid-alerts"
 #define HOST_ALERTS "host-alerts"
@@ -6163,6 +6165,7 @@ PRIVATE int test_alerts_of_a_node(hgobj gobj)
     const char *disk_10 = "node 'host-alerts': gate^two: alert (disk_low): less than 10% free";
     const char *disk_5 = "node 'host-alerts': gate^two: alert (disk_low): less than 5% free";
 
+    gobj_write_integer_attr(priv->cc, "node_alerts_period", 0);
     ret += accept_node_with(gobj, priv->client1, UUID_ALERTS, KEY_ALERTS, 0, "accepted", "62: accept-node");
     ret += set_lost_alert(gobj, UUID_ALERTS, FALSE);    // its node_lost is not of this case
 
@@ -6244,10 +6247,22 @@ PRIVATE int test_alerts_of_a_node(hgobj gobj)
 
     ret += accept_node_with(gobj, priv->client1, UUID_ALERTS, KEY_ALERTS, 0, "accepted", "62: accept-node again");
     priv->node_telling = open_telling_node(gobj, "alerts-5", TRUE);
+    gobj_write_integer_attr(priv->cc, "node_alerts_period", 300);
+    agent_tells_alerts(gobj, priv->node_telling, json_pack("[o]",
+        alert_row("gate^two", "alert", "disk_low", "less than 5% free")));
+    ret += check_node_alerts(gobj, disk_5, "62: the first list is taken at once");
+    agent_tells_alerts(gobj, priv->node_telling, many_alerts(20));
     agent_tells_alerts(gobj, priv->node_telling, json_pack("[o]",
         alert_row("gate^two", "alert", "disk_low", "less than 10% free")));
-    ret += check_node_alerts(gobj, disk_10, "62: before the pause");
+    ret += check_node_alerts(gobj, disk_5, "62: the next ones wait");
     return ret;
+}
+
+/*  In a later turn, before the pause: the last list told is taken, and the one before it never was  */
+PRIVATE int check_last_told_alerts(hgobj gobj)
+{
+    return check_node_alerts(gobj, "node 'host-alerts': gate^two: alert (disk_low): less than 10% free",
+        "62: the last list, when its time comes");
 }
 
 /***************************************************************************
@@ -6354,10 +6369,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             priv->result += test_nodes_lost(gobj);
             priv->result += test_alerts_of_a_node(gobj);
             priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);  // a tick with the 3 messages
-            set_timeout(priv->timer, 100);
+            set_timeout(priv->timer, 1100);     // and the time of the alerts that wait (62)
             KW_DECREF(kw)
             return 0;
         case 5:
+            priv->result += check_last_told_alerts(gobj);
             priv->result += test_stop_outside_shutdown(gobj);
             priv->result += test_no_assertion_key_with_gbuffer(gobj);
             break;

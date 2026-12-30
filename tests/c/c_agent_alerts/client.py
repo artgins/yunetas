@@ -29,7 +29,8 @@
 #   11. A yuno that is launched and does not connect (alert_not_connected, 4 s
 #      here): one that ends by itself, one with a launch that fails, and one
 #      that nobody knows how it ended. Each one is an alert `down`, and it is
-#      over when the yuno connects. With 0 there is no alert.
+#      over when the yuno connects, or with kill-yuno. With 0 there is no alert.
+#      A launch that fails before there is a process has it too.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -201,6 +202,21 @@ async def never_connects(ws):
     other = await launch(ws, "11. a launch that fails", 13, {})
     await alerts_when(ws, "11. a launch that fails", one("its launch failed. It ended before its start"), secs=3)
     await other.close()
+    r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    check("11. kill-yuno of one that does not live: %s" % r.get("comment"), r.get("result") == -1)
+    await alerts_when(ws, "11. kill-yuno ends its alert", lambda rows: rows == [], secs=2)
+
+    #   Its launch fails before there is a process: its directory is a file
+    bin_dir = glob.glob("/yuneta/realms/**/status_teller^%s/bin" % YID, recursive=True)[0]
+    os.rename(bin_dir, bin_dir + ".good")
+    with open(bin_dir, "w") as f:
+        f.write("not a directory")
+    other = await launch(ws, "11. it cannot be launched", 131, {})
+    await alerts_when(ws, "11. it cannot be launched", one("it cannot be launched: the log of the agent has the cause"),
+        secs=3)
+    await other.close()
+    os.unlink(bin_dir)
+    os.rename(bin_dir + ".good", bin_dir)
 
     #   Nobody wrote how it ended. The alert that lasts keeps its text: it is ended before
     await write_agent(ws, "alert_not_connected", 0)

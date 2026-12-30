@@ -27,6 +27,11 @@
 #      operator has nobody to go to, and is dropped; one before it reaches
 #      the operator.
 #
+#   3. A session that is not the yuno its card says: the card of another user
+#      (it is a client, and the yuno is not running), one with no yuno_id
+#      (refused), and two sessions with the same card: the end of the first
+#      one leaves the yuno running with the other.
+#
 #   The agent reads its sockets in an order of the kernel's, which can put
 #   both Closes before the answers, or an order after the end of the
 #   connection, so the counts are not fixed: each answer "not connected to
@@ -73,18 +78,21 @@ def routing(src_role):
     }
 
 
-def card(role, pid, yuno_id="", yuno_name="x", yuno_release="1", realm_id="", watcher_pid=0):
+def card(role, pid, yuno_id="", yuno_name="x", yuno_release="1", realm_id="", watcher_pid=0,
+        username="yuneta", password=""):
     kw = {
         "yuno_role": role, "yuno_id": yuno_id, "yuno_name": yuno_name, "yuno_tag": "",
         "yuno_version": "1", "yuno_release": yuno_release, "yuneta_version": "",
         "playing": False, "pid": pid, "watcher_pid": watcher_pid,
-        "jwt": "", "username": "yuneta", "launch_id": 0, "yuno_startdate": "",
+        "jwt": "", "username": username, "launch_id": 0, "yuno_startdate": "",
         "id": "sandbox", "realm_id": realm_id, "required_services": [],
         "__md_iev__": {
             "ievent_gate_stack": [routing(role)],
             "__msg_type__": "__identity__",
         },
     }
+    if password:
+        kw["password"] = password
     return {"event": "EV_IDENTITY_CARD", "kw": kw}
 
 
@@ -271,6 +279,45 @@ async def not_running(op, yid, secs=10):
     return False
 
 
+async def is_running(op, yid):
+    r = await op.ask("list-yunos", {"id": yid})
+    return bool((r.get("data") or [{}])[0].get("yuno_running"))
+
+
+async def sessions_that_are_not_the_yuno(op, yuno, realm_id):
+    yid = yuno["id"]
+
+    r = await op.ask("command-agent service=authz command=create-user username=ana@example.com "
+        "role=roles^root^users password=ana-secret", {})
+    check("3. create-user: %s" % r.get("comment"), r.get("result") == 0)
+    p = await Peer().open()
+    p.send(card("logcenter", -1, yuno_id=yid, yuno_name="x", yuno_release=yuno["yuno_release"],
+        realm_id=realm_id, watcher_pid=-1, username="ana@example.com", password="ana-secret"))
+    ack = ((await p.until("EV_IDENTITY_CARD_ACK", 10)) or {}).get("kw", {})
+    check("3. the card of another user: a session: %s" % ack.get("comment"), ack.get("result") == 0)
+    r = await p.ask("list-yunos", {"id": yid})
+    check("3. it is a client: its commands are answered", r.get("result") == 0)
+    check("3. and the yuno is not running", not await is_running(op, yid))
+    p.close()
+
+    p = await Peer().open()
+    iev = card("logcenter", -1, yuno_name="x", yuno_release=yuno["yuno_release"], realm_id=realm_id)
+    del iev["kw"]["yuno_id"]
+    p.send(iev)
+    await asyncio.sleep(0.5)
+    check("3. a card with no yuno_id: the yuno is not running", not await is_running(op, yid))
+    p.close()
+
+    first, first_ok = await yuno_session(yuno, realm_id)
+    second, second_ok = await yuno_session(yuno, realm_id)
+    check("3. two sessions with the card of the yuno", first_ok and second_ok and await is_running(op, yid))
+    first.close()
+    await asyncio.sleep(0.5)
+    check("3. the first one ends: the yuno goes on with the other", await is_running(op, yid))
+    second.close()
+    check("3. the other one ends: the yuno is not running", await not_running(op, yid))
+
+
 async def main():
     op = await Peer().open()
     op.send(card("ycommand", os.getpid()))
@@ -374,6 +421,9 @@ async def main():
         if not await not_running(op, yid):
             check("cycle %d: the yuno is not running for the agent" % cycle, False)
             return
+
+    #   3. Sessions that are not the yuno
+    await sessions_that_are_not_the_yuno(op, yuno, realm_id)
 
     r = await op.ask("help", {"cmd": "stats-yuno"})
     check("the agent still answers", r.get("result") == 0)

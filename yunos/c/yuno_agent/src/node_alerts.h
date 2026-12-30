@@ -53,26 +53,34 @@ PUBLIC void node_alert_off(json_t *alerts, const char *key);
 PUBLIC BOOL node_alerts_to_mail(json_t *alerts);
 
 /*
- *  The email of what no email said: {"subject", "body"}, plain text.
- *  Yunos with the same why and detail share a line. Yours.
+ *  The email of what no email said: {"subject", "body"}, plain text, and
+ *  "said", a copy {key: row} of the alerts that it says: the ones with no
+ *  room are for the next email. Yunos with the same why and detail share a
+ *  line. Yours.
  */
 PUBLIC json_t *node_alerts_email(json_t *alerts, const char *node);
 
 /*
- *  The email went: its alerts are said, and those that ended leave the table.
+ *  The email went: the alerts of its `said` (not owned) are mailed, and those
+ *  that ended leave the table.
  */
-PUBLIC void node_alerts_mailed(json_t *alerts);
+PUBLIC void node_alerts_mailed(json_t *alerts, json_t *said);
 
 /*
- *  That email did not go: `in_email` (not owned), a copy of the table made
- *  before node_alerts_mailed(), says what is to be mailed again.
+ *  That email did not go: its `said` (not owned) is to be mailed again.
  */
-PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *in_email);
+PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *said);
 
 /*
  *  The alerts that ended leave the table (nobody gets an email of them).
  */
 PUBLIC void node_alerts_drop_ended(json_t *alerts);
+
+/*
+ *  `max` alerts that ended at most wait for their email: the oldest ones
+ *  leave the table. Return how many left.
+ */
+PUBLIC int node_alerts_limit_ended(json_t *alerts, int max);
 
 #ifdef __cplusplus
 }

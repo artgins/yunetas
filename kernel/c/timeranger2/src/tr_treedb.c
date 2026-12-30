@@ -16457,8 +16457,8 @@ PRIVATE BOOL match_fkey(json_t *jn_filter_value, json_t *jn_fkey_value)
         BOOL match = FALSE;
         int x; json_t *jn_filter_v;
         json_array_foreach(jn_filter_value, x, jn_filter_v) {
-            const char *id = json_string_value(jn_filter_v);
-            if(id_in_fkeys(id, jn_fkey_value)) {
+            const char *id = json_string_value(jn_filter_v);    // NULL: of a peer, it is no id
+            if(id && id_in_fkeys(id, jn_fkey_value)) {
                 match = TRUE;
                 break;
             }
@@ -16518,8 +16518,8 @@ PRIVATE BOOL match_hook(json_t *jn_filter_value, json_t *jn_hook_value)
         BOOL match = FALSE;
         int x; json_t *jn_filter_v;
         json_array_foreach(jn_filter_value, x, jn_filter_v) {
-            const char *id = json_string_value(jn_filter_v);
-            if(kwid_match_id(gobj, jn_hook_value, id)) {
+            const char *id = json_string_value(jn_filter_v);    // NULL: of a peer, it is no id
+            if(id && kwid_match_id(gobj, jn_hook_value, id)) {
                 match = TRUE;
                 break;
             }

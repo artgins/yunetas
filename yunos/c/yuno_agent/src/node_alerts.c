@@ -93,22 +93,23 @@ PRIVATE void format_time(char *bf, size_t bfsize, json_int_t epoch)
 }
 
 /***************************************************************************
- *  A section of the email: the alerts of `rows` (a list), a line for each
+ *  A section of the email: the alerts of `rows` ({key: row}), a line for each
  *  why and detail, with the yunos that have it. The ones of other nodes
  *  (node_alert, in the node of a control center) after the others: they are
- *  the ones that do not fit.
+ *  the ones that do not fit, and the next email says them. Return how many
+ *  alerts it says; they are added to `said`.
  ***************************************************************************/
-PRIVATE void add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL ended)
+PRIVATE int add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL ended, json_t *said)
 {
-    if(json_array_size(rows)==0) {
-        return;
+    if(json_object_size(rows)==0) {
+        return 0;
     }
     gbuffer_printf(gbuf, "\n%s\n", title);
 
-    json_t *lines = json_object();  // {"kind`why`detail": [row]}
-    size_t idx; json_t *row;
+    json_t *lines = json_object();  // {"kind`why`detail": {key: row}}
+    const char *key; json_t *row;
     for(int of_other_nodes = 0; of_other_nodes < 2; of_other_nodes++) {
-        json_array_foreach(rows, idx, row) {
+        json_object_foreach(rows, key, row) {
             if((strcmp(text_of(row, "why"), "node_alert")==0) != of_other_nodes) {
                 continue;
             }
@@ -117,30 +118,39 @@ PRIVATE void add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL 
             );
             json_t *same = json_object_get(lines, json_string_value(jn_line));
             if(!same) {
-                same = json_array();
+                same = json_object();
                 json_object_set_new(lines, json_string_value(jn_line), same);
             }
-            json_array_append(same, row);
+            json_object_set(same, key, row);
             JSON_DECREF(jn_line)
         }
     }
 
     int n = 0;
+    int alerts_said = 0;
     const char *line; json_t *same;
     json_object_foreach(lines, line, same) {
         if(++n > MAX_LINES) {
-            gbuffer_printf(gbuf, "- ... and %d more\n", (int)json_object_size(lines) - MAX_LINES);
+            gbuffer_printf(gbuf, "- ... and %d more, in the next email\n", (int)json_object_size(lines) - MAX_LINES);
             break;
         }
-        json_t *first = json_array_get(same, 0);
+        json_t *first = NULL;
+        int yunos = 0;
         gbuffer_printf(gbuf, "- ");
-        json_array_foreach(same, idx, row) {
-            if(idx >= MAX_YUNOS) {
-                gbuffer_printf(gbuf, " and %d more", (int)json_array_size(same) - MAX_YUNOS);
-                break;
+        json_object_foreach(same, key, row) {
+            if(!first) {
+                first = row;
             }
-            gbuffer_printf(gbuf, "%s%s", idx? ", ":"", text_of(row, "yuno"));
+            if(yunos < MAX_YUNOS) {
+                gbuffer_printf(gbuf, "%s%s", yunos? ", ":"", text_of(row, "yuno"));
+            }
+            yunos++;
+            json_object_set_new(said, key, json_deep_copy(row));
         }
+        if(yunos > MAX_YUNOS) {
+            gbuffer_printf(gbuf, " and %d more", yunos - MAX_YUNOS);
+        }
+        alerts_said += yunos;
         gbuffer_printf(gbuf, ": %s (%s): %s\n", text_of(first, "kind"), text_of(first, "why"), text_of(first, "detail"));
 
         char since[64];
@@ -158,6 +168,7 @@ PRIVATE void add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL 
         gbuffer_printf(gbuf, "\n");
     }
     JSON_DECREF(lines)
+    return alerts_said;
 }
 
 /***************************************************************************
@@ -165,9 +176,9 @@ PRIVATE void add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL 
  ***************************************************************************/
 PUBLIC json_t *node_alerts_email(json_t *alerts, const char *node)
 {
-    json_t *started = json_array();
-    json_t *passed = json_array();  // started and ended, with no email between
-    json_t *ended = json_array();
+    json_t *started = json_object();
+    json_t *passed = json_object(); // started and ended, with no email between
+    json_t *ended = json_object();
     int lasting = 0;
 
     const char *key; json_t *row;
@@ -178,9 +189,9 @@ PUBLIC json_t *node_alerts_email(json_t *alerts, const char *node)
             lasting++;
         }
         if(!mailed) {
-            json_array_append(over? passed : started, row);
+            json_object_set(over? passed : started, key, row);
         } else if(over) {
-            json_array_append(ended, row);
+            json_object_set(ended, key, row);
         }
     }
 
@@ -192,19 +203,19 @@ PUBLIC json_t *node_alerts_email(json_t *alerts, const char *node)
         JSON_DECREF(ended)
         return NULL;
     }
+    json_t *jn_said = json_object();
     gbuffer_printf(gbuf, "Node %s\n", node);
-    add_section(gbuf, "Started:", started, FALSE);
-    add_section(gbuf, "Started, and over now:", passed, TRUE);
-    add_section(gbuf, "Over:", ended, TRUE);
+    int n_started = add_section(gbuf, "Started:", started, FALSE, jn_said);
+    int n_passed = add_section(gbuf, "Started, and over now:", passed, TRUE, jn_said);
+    int n_ended = add_section(gbuf, "Over:", ended, TRUE, jn_said);
     gbuffer_printf(gbuf, "\nAlerts now: %d. To see them: ycommand -c 'list-alerts'\n", lasting);
 
-    json_t *jn_email = json_pack("{s:o, s:s}",
+    json_t *jn_email = json_pack("{s:o, s:s, s:o}",
         "subject", json_sprintf("%s: %d alerts started, %d over",
-            node,
-            (int)(json_array_size(started) + json_array_size(passed)),
-            (int)(json_array_size(ended) + json_array_size(passed))
+            node, n_started + n_passed, n_ended + n_passed
         ),
-        "body", (char *)gbuffer_cur_rd_pointer(gbuf)
+        "body", (char *)gbuffer_cur_rd_pointer(gbuf),
+        "said", jn_said     // owned
     );
     GBUFFER_DECREF(gbuf)
     JSON_DECREF(started)
@@ -216,34 +227,38 @@ PUBLIC json_t *node_alerts_email(json_t *alerts, const char *node)
 /***************************************************************************
  *
  ***************************************************************************/
-PUBLIC void node_alerts_mailed(json_t *alerts)
+PUBLIC void node_alerts_mailed(json_t *alerts, json_t *said)
 {
-    const char *key; json_t *row;
-    json_object_foreach(alerts, key, row) {
-        json_object_set_new(row, "mailed", json_true());
-        json_object_set_new(row, "times", json_integer(0));
+    const char *key; json_t *jn_row_said;
+    json_object_foreach(said, key, jn_row_said) {
+        json_t *row = json_object_get(alerts, key);
+        if(json_integer_value(json_object_get(row, "until")) > 0) {
+            json_object_del(alerts, key);
+        } else if(row) {
+            json_object_set_new(row, "mailed", json_true());
+            json_object_set_new(row, "times", json_integer(0));
+        }
     }
-    node_alerts_drop_ended(alerts);
 }
 
 /***************************************************************************
  *
  ***************************************************************************/
-PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *in_email)
+PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *said)
 {
-    const char *key; json_t *said;
-    json_object_foreach(in_email, key, said) {
+    const char *key; json_t *jn_row_said;
+    json_object_foreach(said, key, jn_row_said) {
         json_t *row = json_object_get(alerts, key);
         if(!row) {
-            if(json_integer_value(json_object_get(said, "until")) > 0) {
-                json_object_set_new(alerts, key, json_deep_copy(said));     // its end is not said
+            if(json_integer_value(json_object_get(jn_row_said, "until")) > 0) {
+                json_object_set_new(alerts, key, json_deep_copy(jn_row_said));  // its end is not said
             }
             continue;   // one that lasted then, and is not there: over, with nobody to mail
         }
-        json_object_set(row, "mailed", json_object_get(said, "mailed"));
+        json_object_set(row, "mailed", json_object_get(jn_row_said, "mailed"));
         json_object_set_new(row, "times", json_integer(
             json_integer_value(json_object_get(row, "times")) +
-            json_integer_value(json_object_get(said, "times"))
+            json_integer_value(json_object_get(jn_row_said, "times"))
         ));
     }
 }
@@ -259,4 +274,29 @@ PUBLIC void node_alerts_drop_ended(json_t *alerts)
             json_object_del(alerts, key);
         }
     }
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC int node_alerts_limit_ended(json_t *alerts, int max)
+{
+    int ended = 0;
+    const char *key; json_t *row; void *n;
+    json_object_foreach(alerts, key, row) {
+        if(json_integer_value(json_object_get(row, "until")) > 0) {
+            ended++;
+        }
+    }
+    int dropped = 0;
+    json_object_foreach_safe(alerts, n, key, row) {
+        if(ended - dropped <= max) {
+            break;
+        }
+        if(json_integer_value(json_object_get(row, "until")) > 0) {
+            json_object_del(alerts, key);
+            dropped++;
+        }
+    }
+    return dropped;
 }

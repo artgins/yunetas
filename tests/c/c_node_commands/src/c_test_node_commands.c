@@ -766,6 +766,24 @@ PRIVATE int run_tests(hgobj gobj)
     int result = create_data(gobj);
 
     /*
+     *  The filter of a peer by a fkey or a hook column: an element that is
+     *  no string is no id, and matches nothing. In a fkey column it ended
+     *  the yuno (strcmp() of NULL), in a hook column it matched every node
+     */
+    CHECK(expect_ids, "nodes by a list of parents", "nodes",
+        json_pack("{s:s, s:{s:[s,s]}}", "topic_name", "departments", "filter", "department_id", "top", "nosuch"),
+        "", "dev ops")
+    CHECK(expect_ids, "nodes by a parent that is a number", "nodes",
+        json_pack("{s:s, s:{s:[i]}}", "topic_name", "departments", "filter", "department_id", 1), "", "")
+    CHECK(expect_ids, "nodes by a number, a null, a dict and a parent", "nodes",
+        json_pack("{s:s, s:{s:[i,n,{},s]}}", "topic_name", "departments", "filter", "department_id", 1, "top"),
+        "", "dev ops")
+    CHECK(expect_ids, "nodes by a number in a list of fkeys", "nodes",
+        json_pack("{s:s, s:{s:[i]}}", "topic_name", "users", "filter", "departments", 1), "", "")
+    CHECK(expect_ids, "nodes by a child that is a number", "nodes",
+        json_pack("{s:s, s:{s:[i]}}", "topic_name", "departments", "filter", "users", 1), "", "")
+
+    /*
      *  What a command names is the PEER's data: a name that is unknown or
      *  breaks the name rule is a WARNING and a refusal, the same for every
      *  command. main.c lists the warnings, in order.

@@ -10,6 +10,9 @@ hook `departments`), users under departments (`users`), items with a pkey2
 - `node`: a node with its links (`department_id` names `top`, the `users`
   hook holds `ana`). A node that is not there answers `-1`, *"Node not
   found"*, `data` null.
+- `nodes` with a filter by a fkey or a hook column whose list holds a number, a
+  null or a dict: that element matches nothing. Up to 7.44.5 it was read as a
+  text in a fkey column, and it matched every node in a hook column.
 - `instances` (both versions of `item1`, `v1` and `v2`) and `pkey2s`
   (`["version"]`).
 - `jtree` of `top` by `departments` with `rename_hook: "data"`: the children

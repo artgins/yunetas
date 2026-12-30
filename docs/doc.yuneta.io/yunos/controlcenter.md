@@ -743,7 +743,9 @@ No node can hide the alerts of the others:
   *"node 'web-02': 12 alerts more: list-alerts of the node says them"*.
 - All the nodes have 500. When there is no more room, each new node has one alert, which says how many it has.
 - In the email, the alerts of the node of the control center go before the ones of the other nodes. A section of the email
-  has 100 lines.
+  has 100 lines, and [the next email](#yuneta-agent-alerts) says the rest.
+- The control center takes one list of each node every 5 seconds at most (`node_alerts_period`). Each list has all the
+  alerts that last. So, of the lists that come before that time, it takes only the last one, when the time is over.
 - Each text is one line: a control character (a line break, for example) is a space.
 - An alert that names no `why`, or with a `kind` that is not `down`, `degraded` or `alert`, is ignored, with one WARNING
   for the session.
@@ -1659,6 +1661,7 @@ Key attributes of `C_CONTROLCENTER`:
 | Attribute | Purpose |
 |-----------|---------|
 | `timeout_node_lost` | Seconds without the agent of an accepted node to say [`node_lost`](#controlcenter-node-lost) (600, `0` never) |
+| `node_alerts_period` | Milliseconds between two lists of [alerts of a node](#controlcenter-node-alerts) (5000, `0`: each list when it comes) |
 | `drops_warning_window` | Milliseconds of the window of a capped warning (60000) |
 | `timeout` | Period of the rate tick, ms (1000): `rxMsgsec`/`txMsgsec` and their maxima |
 
