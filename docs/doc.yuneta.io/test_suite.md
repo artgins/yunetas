@@ -1158,7 +1158,9 @@ benchmark that breaks is seen: `perf_c_tcp/test4`, `perf_c_tcp/test5`,
 yet: `perf_mqtt_churn` (MQTT connections to the embedded broker, port
 24340), `perf_c_timer` (a `C_TIMER` armed and disarmed among 10, 100 and
 1 000 armed ones) and `perf_qiogate` (5 000 messages queued, sent and acked
-by a `C_QIOGATE`, twice). Each one is `RUN_SERIAL`.
+by a `C_QIOGATE`, twice). `perf_replica` is a live replica of a store: three processes
+joined by TCP, with 500 keys and 500 records each second for 5 seconds. It
+fails if the replica is not the store at the end. Its port is 7971. Each one is `RUN_SERIAL`.
 
 ```bash
 ctest -R '^perf_' --output-on-failure --test-dir build

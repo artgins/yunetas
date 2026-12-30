@@ -135,6 +135,14 @@ A yuno that sends 100 000 messages to a `C_QIOGATE` whose bottom side is a sink 
 
 Source: `src/main.c`, `src/c_perf_qiogate.c`, `src/c_perf_qsink.c`
 
+### perf_replica -- a store followed in another machine
+
+**Binary:** `perf_replica`, run by `perf_replica.py`
+
+Three processes joined by TCP: a store with a journal that writes 10 000 records each second in 10 000 keys, its `C_REPLICA_SENDER` and a `C_ARCHIVE_KEEPER`. It gives the CPU, the memory and the lateness of each process, the time of a round of the journal and how far behind the replica is, and it compares the replica with the store at the end. See [`perf_replica/README.md`](perf_replica/README.md).
+
+Source: `perf_replica.py`, `src/main.c`, `src/c_perf_replica.c`
+
 ### perf_timeranger2 -- timeranger2 open, topic create, tm query, iterator reads
 
 **Binary:** `perf_timeranger2`
@@ -1445,4 +1453,7 @@ performance/c/
   perf_qiogate/                           # a message through C_QIOGATE (a yuno)
     CMakeLists.txt, small.json
     src/main.c, src/c_perf_qiogate.c/h, src/c_perf_qsink.c/h
+  perf_replica/                           # a live replica: store, sender and keeper (a yuno)
+    CMakeLists.txt, perf_replica.py
+    src/main.c, src/c_perf_replica.c/h
 ```

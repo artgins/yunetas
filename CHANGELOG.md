@@ -81,6 +81,14 @@
   ```
 
   See [the restore test](https://doc.yuneta.io/archive-keeper#archive-keeper-restore-test).
+- **`perf_replica`, a benchmark of the live replica**: a store, its sender and a keeper in three processes, joined by TCP. It gives how far behind
+  its store the replica is, and the CPU and the memory of each process. With 10,000 keys and 10,000 records each second, the replica is 1.3
+  seconds behind at most, and 3.7 in a checkpoint of the keeper. The keeper can be in another machine:
+
+  ```bash
+  performance/c/perf_replica/perf_replica.py --keys=10000 --rate=10000
+  ```
+
 - **archive_keeper: `list-copies newest=1`** answers one row for each source, the one of its newest copy, with `copies` and
   `damaged_copies`, and `arriving_copy_id` if another one arrives. A program that looks at hundreds of nodes does not have to read a row
   for each copy.

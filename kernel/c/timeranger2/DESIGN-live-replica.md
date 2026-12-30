@@ -550,6 +550,20 @@ attributes from `global`:
 4. **The two gclasses**, the lists and the alerts, with a real link that is cut.
 5. **The promotion** of several stores, with a crash between two renames, and a yuno that starts on them and goes on writing. The check. The way back.
 6. The documentation, the review, the study of performance.
+7. **The whole, with the load of a real installation** (measured, `performance/c/perf_replica/`): 10,000 devices that say where they are one
+   time each second. That is 10,000 keys, 10,000 records each second and 20,000 files in each round. The store, its
+   sender and the keeper are three processes in one machine (Core i7-11370H), joined by TCP, for 60 seconds:
+
+   | | Store with no journal | Store | Sender | Keeper |
+   |---|---|---|---|---|
+   | CPU (100 is one core) | 20 % | 32 % | 16 % | 27 % |
+   | Memory | 55 MB | 75 MB | 76 MB | 21 MB |
+   | The longest that its event loop was busy | 1 ms | 106 ms | | |
+
+   The replica holds that load. The keeper has a round in its disk 0.4 seconds after its instant, as a mean, so the replica is
+   1.3 seconds behind at most. In a checkpoint of the keeper (each 10 seconds) it is up to 3.7 seconds behind. At the end the replica is the
+   store, byte by byte. The cost for the yuno of the store is the pause of 0.1 seconds in each round. If that is too long for it, give it a
+   longer `journal_period`: the same pause, less times.
 
 ## 12. What comes later
 
