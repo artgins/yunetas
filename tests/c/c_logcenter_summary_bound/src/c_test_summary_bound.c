@@ -31,7 +31,8 @@
  *                          counted as (others) / (others) of the infos
  *
  *          When logcenter's stats say Info 1, display-summary must give
- *          exactly that. Then reset-counters, and two records more:
+ *          exactly that, and its own WARNING, "Summary full", as another one
+ *          of (others) / (others). Then reset-counters, and two records more:
  *          New / n1 (WARNING) and Test / "record after the reset" (INFO):
  *          the summary takes entries again, and holds those two alone.
  *
@@ -319,7 +320,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(info == 1 && summary_is(gobj,
                 "{'Queue': {'Queue opened: the gate accepts messages': 1, '(others)': 1},"
                 " 'Flood': {'m1': 2, 'm2': 1, '(others)': {'': 1, '(others)': 1}},"
-                " '(others)': {'(others)': 1}}",
+                " '(others)': {'(others)': 2}}",
                 "{'(others)': {'(others)': 1}}")) {
             gobj_log_info(gobj, 0,
                 "function",     "%s", __FUNCTION__,

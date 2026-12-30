@@ -22,8 +22,8 @@ crc in 8 hex), a NUL after each:
 
 Then it asks logcenter's stats every 50 ms until `Info` is 2 (the records are
 processed in order, so the four bad ones are done by then), at most 5 s, and
-checks that the other seven (`Alert`, `Critical`, `Error`, `Warning`,
-`Debug`, `Audit`, `Monitor`) are 0.
+checks that `Warning` is 1 (the one of logcenter itself) and the other six
+(`Alert`, `Critical`, `Error`, `Debug`, `Audit`, `Monitor`) are 0.
 
 The captured log must be, in this order: the two INFO records around ONE
 WARNING *"Log record with an invalid priority, not written"*, and the

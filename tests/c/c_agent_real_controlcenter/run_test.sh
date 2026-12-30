@@ -3,7 +3,7 @@
 #   Run the real agent linked to the real control center, both in one
 #   sandbox, and look at both logs. See README.md.
 #
-#   Usage: run_test.sh <yuneta_agent binary> <controlcenter binary>
+#   Usage: run_test.sh <yuneta_agent binary> <controlcenter binary> <logcenter binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
 #
 #   Copyright (c) 2026, ArtGins.
@@ -16,12 +16,14 @@
 HERE=$(dirname "$(readlink -f "$0")")
 AGENT="$1"
 CC="$2"
+LOGCENTER="$3"
 skip() {
     echo "SKIPPED: $1"
     exit 77
 }
 [ -x "$AGENT" ] || skip "no agent binary at '$AGENT' (built by yunetas build)"
 [ -x "$CC" ] || skip "no control center binary at '$CC' (built by yunetas build)"
+[ -x "$LOGCENTER" ] || skip "no logcenter binary at '$LOGCENTER' (built by yunetas build)"
 command -v openssl >/dev/null || skip "no 'openssl' command to make the certificates"
 command -v ip >/dev/null || skip "no 'ip' command to bring up the loopback of the sandbox"
 unshare -rmn --pid --fork --mount-proc true 2>/dev/null || skip "unprivileged namespaces not allowed here"
@@ -34,6 +36,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cp "$AGENT" "$WORK/yuneta_agent"
 cp "$CC" "$WORK/controlcenter"
+cp "$LOGCENTER" "$WORK/logcenter"
 cp "$HERE/client.py" "$HERE/agent.json" "$HERE/controlcenter.json" "$WORK/"
 printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"
 printf 'yuneta:x:0:yuneta\n' > "$WORK/group"
@@ -59,7 +62,7 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
     cp '$WORK/agent.key' /yuneta/agent/certs/yuneta_agent.key
     cp '$WORK/cc.crt' /yuneta/store/certs/controlcenter.crt
     cp '$WORK/cc.key' /yuneta/store/certs/controlcenter.key
-    cp '$WORK/yuneta_agent' '$WORK/controlcenter' '$WORK/controlcenter.json' /yuneta/agent/
+    cp '$WORK/yuneta_agent' '$WORK/controlcenter' '$WORK/logcenter' '$WORK/controlcenter.json' /yuneta/agent/
     cp '$WORK/agent.json' /yuneta/agent/yuneta_agent.json
     ulimit -c 0
     python3 -u -I '$WORK/client.py' '$WORK' > '$WORK/client.out' 2>&1
@@ -83,12 +86,13 @@ for yuno in agent cc; do
         echo "TEST FAILED: $yuno ended with memory not free"
         failed=1
     fi
-    n=$(grep -acE "$ERROR_LINE" "$log")
+    #   logcenter asks for an emailsender, and this node has none
+    n=$(grep -aE "$ERROR_LINE" "$log" | grep -acvE 'required service NOT FOUND.*"emailsender"')
     if [ "$n" != "0" ]; then
         echo "TEST FAILED: $n ERROR(s) in the log of $yuno (expected 0)"
         failed=1
     fi
-    if grep -aE "WARNING" "$log" | grep -aqE "routing|does not take the alerts|not authorized|refused|channel closed|peer"; then
+    if grep -aE "WARNING" "$log" | grep -aqE "routing|does not take the|not authorized|refused|channel closed|peer"; then
         echo "TEST FAILED: a WARNING of the link in the log of $yuno"
         failed=1
     fi
@@ -103,5 +107,5 @@ if [ $failed -ne 0 ]; then
     done
     exit 1
 fi
-echo "TEST PASSED: the real agent and the real control center: the node came in by its key, a command went down and its answer came back, and the control center said the alerts of the node"
+echo "TEST PASSED: the real agent and the real control center: the node came in by its key, a command went down and its answer came back, and the control center said the alerts and the errors of the node"
 exit 0

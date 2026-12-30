@@ -136,6 +136,9 @@ PRIVATE int write_assertion_key(void)
 static BOOL test_authz_checker(hgobj gobj, const char *authz, json_t *kw, hgobj src)
 {
     const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
+    if(empty_string(username) && src && gobj_has_attr(src, "__username__")) {
+        username = gobj_read_str_attr(src, "__username__");     // as authz_checker() of C_AUTHZ
+    }
     BOOL allow = strcmp(username, "viewer")!=0;
     KW_DECREF(kw)
     return allow;
@@ -513,7 +516,7 @@ PRIVATE const char *expected_msgs[] = {
      *  timeout_periodic above). "msg|when|dropped": fields checked too  */
     "stream for a web client that is gone, dropped|its window ended|1",
     "PTY output of an agent for no requester of this control center, dropped|its window ended|1",
-    "event of an agent not from the agents' side, dropped|its window ended|13",  // 6: eight, 10: five
+    "event of an agent not from the agents' side, dropped|its window ended|14",  // 6: nine, 10: five
     "answer of an agent for a web client that did not ask that agent, dropped|its window ended|46",  // 49: 38, 54: 5, 55: 3
     "answer of an agent for no requester of this control center, dropped|its window ended|3",
     "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
@@ -579,6 +582,14 @@ PRIVATE const char *expected_msgs[] = {
     "Alert over",
     "Node key decided",                                                             // 62: accepted again
     "Alert: somebody has to look at it||||WARNING",
+    "Node key decided",                                                             // 63: accept of uuid-errors
+    "Alert node_lost of a node decided",                                            // 63: off
+    "The agent of a node tells errors that are not right, or too many: those are ignored||||WARNING",
+    "The agent of a node tells its errors too often: the rest of the minute is ignored||||WARNING",
+    "The errors of a node are not a list: ignored||||WARNING",
+    "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 63: with no key
+    "The errors of a node are ignored: it is not accepted with its key||||WARNING",
+    "No permission to subscribe event||||WARNING",                                  // 63: viewer
     "Alert over",                                                                   // 61: the pause
     "Alert over",
     "Alert over",                                                                   // 62: the pause

@@ -265,6 +265,18 @@ PUBLIC int gobj_log_register_handler(
     loghandler_fwrite_fn_t fwrite_fn    // for backtrace
 ) {
     if(max_log_register >= MAX_LOG_HANDLER_TYPES) {
+        print_error(0, "gobj_log_register_handler(): no room for the type '%s', %d types already",
+            handler_type, max_log_register
+        );
+        return -1;
+    }
+    if(empty_string(handler_type) || strlen(handler_type) >= sizeof(log_register[0].handler_type)) {
+        /*
+         *  Cut, no gobj_log_add_handler() would find it by its name
+         */
+        print_error(0, "gobj_log_register_handler(): type '%s' without name or longer than %d",
+            handler_type? handler_type : "", (int)sizeof(log_register[0].handler_type) - 1
+        );
         return -1;
     }
     strncpy(

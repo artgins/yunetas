@@ -85,7 +85,9 @@
  *                that gave it (`cc_answered_by`, written here over what the
  *                agent wrote), to a web client and to a link;
  *              - the dispatch answer of a request sent to an agent says
- *                where it went: `data` {agent_id, id, host}.
+ *                where it went: `data` {agent_id, id, host};
+ *              - the errors that a node tells reach who may read them, with
+ *                the node they are of.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -201,6 +203,7 @@ typedef struct _PRIVATE_DATA {
     hgobj node_twice;       // case 61: the second session of uuid-lost-11
     time_t t_lost_11;       // case 61: when the last session of uuid-lost-11 closed
     hgobj node_telling;     // case 62: the session of the node whose alert ends with the pause
+    json_t *node_errors;    // case 63: the EV_NODE_ERRORS published by the control center
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
     int result;
@@ -751,6 +754,7 @@ PRIVATE int test_injected_agent_events(hgobj gobj, hgobj victim, hgobj attacker)
         EV_YUNO_STATS,
         EV_READ_FILE,
         EV_NODE_ALERTS,
+        EV_LOG_ERRORS,
         0
     };
     json_int_t victim_connection = json_integer_value(
@@ -6273,6 +6277,178 @@ PRIVATE int check_last_told_alerts(hgobj gobj)
 }
 
 /***************************************************************************
+ *  63. The warnings and errors that the logcenter of a node counted and its
+ *      agent tells (EV_LOG_ERRORS), published as EV_NODE_ERRORS with the
+ *      node of the key of the session: only the fields of a row, each one
+ *      of its type, in one line and of 256 bytes at most. A row that is
+ *      none is ignored, and so are the ones over 100, the events over 120
+ *      in a minute, what is no list and what a session without the key of
+ *      its node tells: one WARNING for each session. A client gets the
+ *      event only with the permission read-node-errors.
+ ***************************************************************************/
+#define UUID_ERRORS "uuid-errors"
+#define HOST_ERRORS "host-errors"
+#define KEY_ERRORS  "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d"
+
+PRIVATE json_t *error_row(const char *level, const char *msg, const char *detail, int count)
+{
+    return json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:i, s:i}",
+        "yuno", "gate^one", "level", level, "msgset", "Internal", "msg", msg, "detail", detail,
+        "count", count, "first_t", 1000, "last_t", 2000);
+}
+
+PRIVATE json_t *many_errors(int many)
+{
+    json_t *jn_errors = json_array();
+    for(int i = 0; i < many; i++) {
+        json_array_append_new(jn_errors, error_row("ERROR", "path NOT FOUND", "x", 1));
+    }
+    return jn_errors;
+}
+
+PRIVATE void agent_tells_errors(hgobj gobj, hgobj channel, json_t *jn_errors, int more)  // jn_errors owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_send_event(priv->cc, EV_LOG_ERRORS,
+        json_pack("{s:o, s:i, s:{s:I}}",
+            "errors", jn_errors,
+            "more", more,
+            "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel
+        ),
+        priv->input_side
+    );
+}
+
+/*  The events published since the last check are `jn_expected` (owned)  */
+PRIVATE int check_node_errors(hgobj gobj, json_t *jn_expected, const char *what)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int ret = 0;
+    if(!json_equal(priv->node_errors, jn_expected)) {
+        char *s = json_dumps(priv->node_errors, JSON_COMPACT);
+        ret = fail(gobj, what, s);
+        gbmem_free(s);
+    }
+    json_array_clear(priv->node_errors);
+    JSON_DECREF(jn_expected)
+    return ret;
+}
+
+PRIVATE json_t *node_errors_event(json_t *jn_errors, int more)  // jn_errors owned, the return is yours
+{
+    return json_pack("{s:s, s:s, s:o, s:i}",
+        "node_id", UUID_ERRORS, "hostname", HOST_ERRORS, "errors", jn_errors, "more", more);
+}
+
+/*  A session of a client with `username` asks EV_NODE_ERRORS  */
+PRIVATE BOOL client_may_read_node_errors(hgobj gobj, const char *username)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj channel = create_peer("errors-reader", priv->top_side);
+    hgobj srv = gobj_create("errors-reader", C_IEVENT_SRV, json_pack("{s:s, s:s, s:s}",
+        "client_yuno_role", "gui",
+        "client_yuno_name", "errors-reader",
+        "client_yuno_service", "gui"
+    ), channel);
+    gobj_write_str_attr(srv, "__username__", username);
+    json_t *subs = gobj_subscribe_event(priv->cc, EV_NODE_ERRORS, 0, srv);
+    BOOL may_read = subs? TRUE : FALSE;
+    if(subs) {
+        gobj_unsubscribe_event(priv->cc, EV_NODE_ERRORS, 0, srv);
+    }
+    gobj_stop_tree(channel);
+    gobj_destroy(channel);
+    return may_read;
+}
+
+PRIVATE int test_errors_of_a_node(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    ret += accept_node_with(gobj, priv->client1, UUID_ERRORS, KEY_ERRORS, 0, "accepted", "63: accept-node");
+    ret += set_lost_alert(gobj, UUID_ERRORS, FALSE);    // its node_lost is not of this case
+    priv->node_errors = json_array();
+    gobj_subscribe_event(priv->cc, EV_NODE_ERRORS, 0, gobj);
+
+    hgobj channel = open_telling_node_of(gobj, "errors-1", UUID_ERRORS, HOST_ERRORS, KEY_ERRORS, FALSE);
+    char long_text[301];
+    memset(long_text, 'x', sizeof(long_text) - 1);
+    long_text[sizeof(long_text) - 1] = 0;
+    char cut_text[257];
+    memset(cut_text, 'x', sizeof(cut_text) - 1);
+    cut_text[sizeof(cut_text) - 1] = 0;
+
+    json_t *jn_row = error_row("ERROR", "path NOT FOUND", "less\r\nmore", 3);
+    json_object_set_new(jn_row, "other", json_string("no field of a row"));
+    json_object_set_new(jn_row, "first_t", json_string("no number"));
+    json_t *jn_expected_row = error_row("ERROR", "path NOT FOUND", "less  more", 3);
+    json_object_set_new(jn_expected_row, "first_t", json_integer(0));
+    agent_tells_errors(gobj, channel,
+        json_pack("[o, o]", jn_row, error_row("WARNING", long_text, "", 1)), 7);
+    ret += check_node_errors(gobj, json_pack("[o]", node_errors_event(
+        json_pack("[o, o]", jn_expected_row, error_row("WARNING", cut_text, "", 1)), 7)),
+        "63: two rows, with the fields of a row");
+
+    for(int i = 0; i < 2; i++) {    // one WARNING for each session
+        agent_tells_errors(gobj, channel, json_pack("[o, o, s, o]",
+            error_row("INFO", "no error", "", 1),
+            error_row("ERROR", "never", "", 0),
+            "not a dict",
+            error_row("ALERT", "the right one", "", 1)), -5);
+        ret += check_node_errors(gobj, json_pack("[o]", node_errors_event(
+            json_pack("[o]", error_row("ALERT", "the right one", "", 1)), 0)),
+            "63: the rows that are none are ignored");
+    }
+    agent_tells_errors(gobj, channel, json_pack("[s]", "not a dict"), 0);
+    agent_tells_errors(gobj, channel, json_array(), 0);
+    ret += check_node_errors(gobj, json_array(), "63: with no row there is no event");
+    agent_tells_errors(gobj, channel, many_errors(101), 0);
+    ret += check_node_errors(gobj, json_pack("[o]", node_errors_event(many_errors(100), 0)),
+        "63: 100 rows at most");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+
+    channel = open_telling_node_of(gobj, "errors-2", UUID_ERRORS, HOST_ERRORS, KEY_ERRORS, FALSE);
+    json_t *jn_expected = json_array();
+    for(int i = 0; i < 122; i++) {
+        agent_tells_errors(gobj, channel, many_errors(1), 0);
+        if(i < 120) {
+            json_array_append_new(jn_expected, node_errors_event(many_errors(1), 0));
+        }
+    }
+    ret += check_node_errors(gobj, jn_expected, "63: 120 events in a minute at most");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+
+    channel = open_telling_node_of(gobj, "errors-3", UUID_ERRORS, HOST_ERRORS, KEY_ERRORS, FALSE);
+    agent_tells_errors(gobj, channel, json_string("none"), 0);
+    ret += check_node_errors(gobj, json_array(), "63: not a list");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+
+    channel = open_keyed_session(gobj, "errors-not-it", UUID_ERRORS, HOST_ERRORS, NULL);
+    agent_tells_errors(gobj, channel, many_errors(1), 0);
+    ret += check_node_errors(gobj, json_array(), "63: a session with no key tells no errors of the node");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+
+    gobj_unsubscribe_event(priv->cc, EV_NODE_ERRORS, 0, gobj);
+    JSON_DECREF(priv->node_errors)
+
+    if(client_may_read_node_errors(gobj, "viewer")) {
+        ret += fail(gobj, "63: a client with no permission is subscribed", "");
+    }
+    if(!client_may_read_node_errors(gobj, "operator")) {
+        ret += fail(gobj, "63: a client with the permission is not subscribed", "");
+    }
+    return ret;
+}
+
+/***************************************************************************
  *  Phase 3, once the drops timer fired again: the 3 were said by it (dropped=3, the expected logs,
  *  before the PASSED), and it is not left armed.
  ***************************************************************************/
@@ -6375,6 +6551,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             priv->result += test_rates_read(gobj);
             priv->result += test_nodes_lost(gobj);
             priv->result += test_alerts_of_a_node(gobj);
+            priv->result += test_errors_of_a_node(gobj);
             priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);  // a tick with the 3 messages
             set_timeout(priv->timer, 1100);     // and the time of the alerts that wait (62)
             KW_DECREF(kw)
@@ -6420,6 +6597,18 @@ PRIVATE int ac_node_updated(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
             priv->nodes_seen++;
         }
     }
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The errors of a node, as a subscriber gets them (case 63)
+ ***************************************************************************/
+PRIVATE int ac_node_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_array_append(priv->node_errors, kw);
     KW_DECREF(kw)
     return 0;
 }
@@ -6502,6 +6691,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_STOPPED,                ac_stopped,         0},
         {EV_PERMISSIONS_CHANGED,    ac_permissions_changed, 0},
         {EV_TREEDB_NODE_UPDATED,    ac_node_updated,    0},
+        {EV_NODE_ERRORS,            ac_node_errors,     0},
         {0, 0, 0}
     };
 
@@ -6515,6 +6705,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_STOPPED,                0},
         {EV_PERMISSIONS_CHANGED,    0},
         {EV_TREEDB_NODE_UPDATED,    0},
+        {EV_NODE_ERRORS,            0},
         {0, 0}
     };
 

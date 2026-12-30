@@ -525,14 +525,14 @@ int gobj_log_register_handler(
 
 | Key | Type | Description |
 |---|---|---|
-| `handler_type` | `const char *` | The name of the log handler type to be registered. |
+| `handler_type` | `const char *` | The name of the log handler type to be registered. It has 16 bytes at most. |
 | `close_fn` | `loghandler_close_fn_t` | Function pointer for closing the log handler, or NULL if not applicable. |
 | `write_fn` | `loghandler_write_fn_t` | Function pointer for writing log messages. |
 | `fwrite_fn` | `loghandler_fwrite_fn_t` | Function pointer for formatted writing of log messages. |
 
 **Returns**
 
-Returns 0 on success, or -1 if the maximum number of log handler types was reached.
+Returns 0 on success, or -1 if the maximum number of log handler types was reached, or if the name is empty or too long. After 7.44.5 the function prints the cause.
 
 **Notes**
 

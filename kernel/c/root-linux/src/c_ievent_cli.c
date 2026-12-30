@@ -142,6 +142,7 @@ typedef struct _PRIVATE_DATA {
     BOOL verify_operator;
     BOOL inform_on_close;
     BOOL tells_yuno_status; // subscribed to EV_YUNO_STATUS of the yuno, in this session
+    BOOL tells_log_errors;  // the same, to EV_LOG_ERRORS of its default service
     BOOL inside_on_open;    // TODO review,not used
                             // avoid duplicates, no subscriptions while in on_open,
                             // they will send in resend_subscriptions
@@ -1402,6 +1403,12 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         priv->tells_yuno_status = FALSE;
         gobj_unsubscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
     }
+    if(priv->tells_log_errors) {
+        priv->tells_log_errors = FALSE;
+        if(gobj_default_service()) {    // destroyed, its subscriptions went with it
+            gobj_unsubscribe_event(gobj_default_service(), EV_LOG_ERRORS, 0, gobj);
+        }
+    }
 
     /*
      *  Route (channel) close.
@@ -1596,6 +1603,9 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
         if(kw_get_bool(gobj, kw, "takes_node_alerts", 0, 0)) {
             json_object_set_new(kw_on_open, "takes_node_alerts", json_true());
         }
+        if(kw_get_bool(gobj, kw, "takes_log_errors", 0, 0)) {
+            json_object_set_new(kw_on_open, "takes_log_errors", json_true());
+        }
 
         gobj_publish_event(gobj, EV_ON_OPEN, kw_on_open);
 
@@ -1630,6 +1640,19 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
                 json_object_set(kw_status, attrs[i], gobj_read_attr(gobj_yuno(), attrs[i], gobj));
             }
             gobj_send_event(gobj, EV_YUNO_STATUS, kw_status, gobj);
+        }
+
+        /*
+         *  And the errors of its node, from the yuno that has them (logcenter)
+         */
+        if(is_link_to_my_agent(gobj) &&
+                !empty_string(gobj_yuno_id()) &&
+                kw_get_bool(gobj, kw, "takes_log_errors", 0, 0) &&
+                gobj_default_service() &&
+                gobj_has_output_event(gobj_default_service(), EV_LOG_ERRORS, EVF_PUBLIC_EVENT) &&
+                gobj_current_state(gobj) == ST_SESSION) {
+            gobj_subscribe_event(gobj_default_service(), EV_LOG_ERRORS, 0, gobj);
+            priv->tells_log_errors = TRUE;
         }
     }
 
@@ -2383,6 +2406,15 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 }
 
 /***************************************************************************
+ *  The errors of this node: of my default service for my agent, or of my
+ *  agent for its control center
+ ***************************************************************************/
+PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    return mt_inject_event(gobj, event, kw, src);
+}
+
+/***************************************************************************
  *  For asynchronous responses
  ***************************************************************************/
 PRIVATE int ac_send_command_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -2514,6 +2546,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_PLAY_YUNO,          ac_play_yuno,           0},
         {EV_PAUSE_YUNO,         ac_pause_yuno,          0},
         {EV_YUNO_STATUS,        ac_yuno_status,         0},
+        {EV_LOG_ERRORS,         ac_log_errors,          0},
         {EV_SUBSCRIPTION_REFUSED, ac_subscription_refused, 0},
         {EV_ON_CLOSE,           ac_on_close,            ST_DISCONNECTED},
         {EV_DROP,               ac_drop,                0},
@@ -2537,6 +2570,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_PLAY_YUNO,              EVF_PUBLIC_EVENT},  // Extra events to let agent
         {EV_PAUSE_YUNO,             EVF_PUBLIC_EVENT},  // request clients
         {EV_YUNO_STATUS,            0},     // of my yuno, for the agent: never from the wire
+        {EV_LOG_ERRORS,             0},     // the same
         {EV_SUBSCRIPTION_REFUSED,   EVF_PUBLIC_EVENT},  // the answer to a subscription refused
 
         {EV_ON_OPEN,                EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},

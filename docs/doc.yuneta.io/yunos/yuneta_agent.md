@@ -2922,6 +2922,24 @@ ycommand -c 'list-alerts'
 - When you turn it off, or somebody refuses the node, the control center ends the alerts of the node.
 - Do not use it in the node of the control center. Its agent has these alerts already, and lists each one two times.
 
+(yuneta-agent-log-errors-to-controlcenter)=
+### The errors of this node in the control center (`log_errors_to_controlcenter`)
+
+The `logcenter` of a node groups the warnings and errors of its yunos, and tells them to the agent
+([`EV_LOG_ERRORS`](#logcenter-log-errors)). With `log_errors_to_controlcenter`, the agent sends them to its control center
+(7.44.6+), which gives them to who [subscribes to the errors of the nodes](#controlcenter-node-errors):
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=log_errors_to_controlcenter value=1'
+```
+
+- It is off by default: the text of an error can say things of the node.
+- The agent takes the errors only from the yuno with the role `logcenter`.
+- What happens with no session with the control center is not sent later. `logcenter` has it, see
+  [`display-summary`](#logcenter-summary-details).
+- The control center must be 7.44.6 or later. An older one does not say that it takes the errors, and the agent does not
+  send them to it. The agent logs one WARNING in each session.
+
 (yuneta-agent-link-lost)=
 ### The control center itself is lost (`link_lost`)
 

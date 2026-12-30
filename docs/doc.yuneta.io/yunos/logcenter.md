@@ -266,7 +266,8 @@ One datagram fans out three ways; only JSON bodies reach the summary tree.
    the ones of one file. With `send_summary_disabled` there is no e-mail, and the
    counters are reset all the same (up to 7.44.5 they went on adding up until
    `reset-counters` or a restart). The record that begins a file is counted in
-   that file. The counters are not persistent.
+   that file. The counters are not persistent. The summary of the file before stays in memory, see
+   [The summary of the previous file](#logcenter-previous-summary).
    The same file opened again after a write that failed (a quota, no inodes,
    `EIO`) or after an `rm` is not a new file: no e-mail. When the new file of
    a day cannot be opened at once, its e-mail goes at the first open that
@@ -274,7 +275,11 @@ One datagram fans out three ways; only JSON bodies reach the summary tree.
    one file for ever: it is appended to at every start, never emptied by a
    date. See [rotatory](#rotatory-file-names).
 3. **Aggregates** JSON records into a summary grouped by `msgset` → `msg` →
-   count (separately for errors, warnings, infos).
+   count (separately for errors, warnings, infos). It also keeps
+   [the details](#logcenter-summary-details) of the warnings and errors.
+
+`logcenter` writes its own records to the same file. Its own warnings and errors are in the counters and in the summary
+too (7.44.6+). Before, they were only in the file.
 
 ## Configuration
 
@@ -294,7 +299,11 @@ Inspect the effective config at runtime with
 | `min_free_disk` | `20` | Stop writing / warn below this % free disk |
 | `min_free_mem` | `20` | Warn below this % free RAM |
 | `send_summary_disabled` | `false` | Suppress summary e-mails |
-| `max_summary_keys` | `0` | Entries (a msgset, a msg, a detail of a msg) that the summary takes between two resets of the counters. `0`: no bound. See [The bound of the summary](#logcenter-summary-bound) |
+| `max_summary_keys` | `5000` | Entries (a msgset, a msg, a detail of a msg) that the summary takes between two resets of the counters. `0`: no bound. See [The bound of the summary](#logcenter-summary-bound) |
+| `summary_details` | four messages | The messages that have one entry for each value of a field: `{beginning of the msg: field}`. See [The details](#logcenter-summary-details) |
+| `log_errors_level` | `warning` | What `EV_LOG_ERRORS` tells: `warning` (warnings and worse) or `error` (errors and worse). See [The errors when they happen](#logcenter-log-errors) |
+| `log_errors_period` | `10000` | Milliseconds between two `EV_LOG_ERRORS`, `1000` at least |
+| `mem_alert_percent` | `5` | The [alert](#c_yuno_alerts) `mem_low` starts when the available memory of the node is below this percentage. `0`: no alert |
 | `restart_on_alarm` | `false` | Run `restart_yuneta_command` on a queue alarm |
 | `restart_yuneta_command` | `/yuneta/bin/restart-yuneta -s` (where it exists, or else `yshutdown -s; … yuneta_agent --start …`) | Command run on alarm, with `sh -c` (with no signal blocked: up to 7.29.3 it ran with `system()`, which gave it the signals the yuno keeps blocked for its signalfd). `restart-yuneta` stops the yunos but logcenter and restarts the agent IN its systemd unit (`sudo -n systemctl restart yuneta_agent.service`). Up to 7.25.22, the default started the agent with `--start`, outside its unit, where systemd did not see it and the next boot did not start it. Config only: up to 7.25.21, `write-attr` was able to set it and persist it (`"global": {"logcenter.restart_yuneta_command": "..."}`) |
 | `queue_restart_limit` | `0` | Only restart if reported `queue_size` ≥ this (cmd enforces ≥ 10000) |
@@ -329,14 +338,43 @@ affected: logcenter reads its own file.
 
 | Command | Parameters | Description |
 |---------|------------|-------------|
-| `display-summary` | — | Return the summary report (includes internal errors) |
+| `display-summary` | `details`, `previous` | Return the summary report (includes internal errors). `details=1` adds [who, when and an example](#logcenter-summary-details) of each error. `previous=1` is [the summary of the previous file](#logcenter-previous-summary) |
 | `send-summary` | — | E-mail the summary report now (via `emailsender`). The answer is `-1` if `emailsender` does not take it, see [The summary e-mail](#logcenter-summary-email) |
 | `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled` |
-| `reset-counters` | — | Zero the priority counters and summary trees, and empty the current log file. `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
-| `search` | `text`, `maxcount` | Search the stored log records |
-| `tail` | `lines` | Output the last `lines` log records (default 100) |
+| `reset-counters` | `keep_file` | Zero the priority counters and summary trees, and empty the current log file. With `keep_file=1` the log file stays (7.44.6+). `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
+| `search` | `text`, `maxcount`, and the filters | [Search the stored log records](#logcenter-search), 1000 at most by default |
+| `tail` | `lines`, and the filters | Output the last `lines` log records (default 100) |
 | `restart-yuneta-on-queue-alarm` | `enable`, `queue_restart_limit`, `timeout_restart_yuneta` | Configure the queue-alarm self-heal |
 | `help` | `cmd`, `level` | Command help |
+
+(logcenter-search)=
+### Search the log file
+
+`search` and `tail` take these filters (7.44.6+). A record must agree with all of them:
+
+| Parameter | The record |
+|---|---|
+| `text` | has the text in one of its strings. Only `search` takes it |
+| `log_level` | has this level: `ALERT`, `CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG`... |
+| `log_yuno` | is of this yuno: `gate^one`, or `gate` for all the yunos of that role |
+| `log_msgset` | has this `msgset` |
+| `since`, `until` | is of this time or later, and of this time or earlier: `2026-12-30T10:00:00`, `2 hours ago` |
+
+```bash
+# the errors of one yuno in the last two hours
+ycommand -c "command-yuno yuno_role=logcenter service=logcenter command=search log_level=ERROR log_yuno=gate^one since='2 hours ago'"
+# its last 20 warnings
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=tail lines=20 log_level=WARNING log_yuno=gate^one'
+```
+
+- `search` needs a `text` or a filter. It reads the file from its beginning, and answers 1000 records at most.
+  When it stops there, its `comment` says it. `maxcount` changes that number, and `maxcount=-1` answers all of them.
+  Up to 7.44.5 there was no limit.
+- The answer has the records up to this moment. Up to 7.44.5 it did not have
+  those of the last two seconds.
+- `tail` reads the last 16 MB of the file. It answers fewer records when that part has no more.
+- The two commands run in `logcenter`, which receives no records meanwhile. A search in a file of hundreds of MB takes
+  seconds, so use the filters.
 
 `search` and `tail` read the log file (`log_filename`). When it cannot be
 read they answer `result` -1 and the cause in `comment`, and log an ERROR
@@ -355,12 +393,126 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 ```json
 {
     "Global Counters": { "Alert": 0, "Critical": 0, "Error": 2, "Warning": 39, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0, "Lost": 0 },
+    "Since": "2026-12-30T00:00:01.000000000+0100",
     "Node Owner": "artgins",
     "Global Errors":   { "App": { "email NOT sent": 1 }, "Liburing": { "getaddrinfo() FAILED": 1 } },
     "Global Warnings": { "Info": { "No authz db, authz only to local access": 1 } },
     "Global Infos":    { "Connect Disconnect": { "Connected": 295, "Disconnected": 386 } }
 }
 ```
+
+`Since` is the time of the first count: the start of the log file, or the last `reset-counters`.
+
+(logcenter-summary-details)=
+### Who, when and an example (`details=1`)
+
+The summary says how many times each error came. With `details=1` it also has `Details`: a list with one row for each
+warning, error, critical and alert, the worst level first (7.44.6+):
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary details=1'
+```
+
+```json
+"Details": [
+    {
+        "level": "WARNING",
+        "msgset": "Parameter",
+        "msg": "path NOT FOUND, default value returned",
+        "detail": "device`id",
+        "count": 3,
+        "first": "2026-12-30T09:12:40.000000000+0100",
+        "last": "2026-12-30T11:02:05.000000000+0100",
+        "yunos": { "gate^one": 2, "gate^two": 1 },
+        "example": { "timestamp": "2026-12-30T09:12:40.120000000+0100", "process": "gate^one", "msg": "..." }
+    }
+]
+```
+
+- `first` and `last` are the times at which `logcenter` received the first and the last record.
+- `example` is the first record. If it has more than 1 KB, it is its first KB, as a string.
+- `yunos` names 20 yunos at most. The others are in `(others)`.
+- The list has 2000 rows at most. The counters of the summary have the rest.
+- INFO records have no details.
+
+`detail` tells apart the records that have the same `msg`. The attribute `summary_details` says which field of the
+record it is: `{beginning of the msg: name of the field}`. These are the default ones:
+
+```json
+"kw": {
+    "summary_details": {
+        "path NOT FOUND": "path",
+        "path MUST BE": "path",
+        "GClass Attribute NOT FOUND": "attr",
+        "Publish event WITHOUT subscribers": "event"
+    }
+}
+```
+
+A value in the configuration of the yuno replaces all of them, so write the default ones too. Example, one entry for
+each table of the errors of a database:
+
+```json
+"global": {
+    "logcenter.summary_details": {
+        "path NOT FOUND": "path",
+        "path MUST BE": "path",
+        "GClass Attribute NOT FOUND": "attr",
+        "Publish event WITHOUT subscribers": "event",
+        "Cannot write in the table": "table"
+    }
+}
+```
+
+(logcenter-previous-summary)=
+### The summary of the previous file (`previous=1`)
+
+The counters begin again with each log file. A person or a program that reads the summary every few hours does not see
+what came between its last look and the new file. For that, `logcenter` keeps the last summary of the previous file
+(7.44.6+):
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary previous=1 details=1'
+```
+
+It has the times `Since` and `Until`. It is in memory, so after a restart of `logcenter` the command answers `-1` until
+the next new file:
+
+```
+ERROR -1: logcenter^mynode: No previous summary: the log file did not change since logcenter started
+```
+
+(logcenter-log-errors)=
+### The errors when they happen (`EV_LOG_ERRORS`)
+
+`logcenter` publishes `EV_LOG_ERRORS` with the warnings and errors that it receives (7.44.6+). The first one goes at
+once. The ones that come after it go together, one `log_errors_period` later:
+
+```json
+{
+    "errors": [
+        {
+            "yuno": "gate^one",
+            "level": "ERROR",
+            "msgset": "App",
+            "msg": "email NOT sent",
+            "detail": "",
+            "count": 14,
+            "first_t": 1798624360,
+            "last_t": 1798624369
+        }
+    ],
+    "more": 0
+}
+```
+
+- Each row is of one yuno, one level and one message. `first_t` and `last_t` are seconds from 1970.
+- An event has 100 rows at most. `more` says how many records are not in a row.
+- With `log_errors_level` `error`, the warnings do not go.
+- Nobody keeps the events. A client that was not connected asks `display-summary details=1`, and `previous=1`.
+
+The agent of the node takes the event and, if you say so, sends it to the control center. See
+[The errors of the nodes](#controlcenter-node-errors).
 
 (logcenter-summary-email)=
 ### The summary e-mail
@@ -388,6 +540,9 @@ $ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=send-s
 logcenter^mynode: Summary report given to the emailsender, to ops@example.com
 ```
 
+The e-mail has the first 100 rows of [the details](#logcenter-summary-details), without their examples, because a
+record can hold data that is not for an e-mail. `Details not shown` says how many rows are not there.
+
 With the link down:
 
 ```
@@ -406,6 +561,9 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
 - **Resource watch:** on its timer `logcenter` checks free disk and free RAM
   (each re-armed for 24 h after a check). When either falls to/below
   `min_free_disk` / `min_free_mem` it logs a warning and e-mails a report.
+- **Alert of little memory:** once a minute `logcenter` reads the available memory of the node. Below
+  `mem_alert_percent` it says the [alert](#c_yuno_alerts) `mem_low`, which `list-alerts` of the agent shows
+  (7.44.6+). The alert is over 2 points above that limit. The disk has its own alert in each yuno, `disk_low`.
 - **Queue-alarm restart:** when a record of the msgset `Queue` carries a
   `queue_size` field and
   `restart_on_alarm` is set with `queue_size ≥ queue_restart_limit`, it runs
@@ -426,7 +584,7 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
 ### The bound of the summary
 
 The summary has one entry per `msgset`, per `msg` and per detail of a msg
-(the `path`, `attr` or `event` of three known messages). The records give
+([`summary_details`](#logcenter-summary-details)). The records give
 the names, and any process that reaches the UDP port sends records. With no bound, a sender that puts a new `msg` in each record makes the
 summary grow until the memory of the yuno ends. The summary is emptied with
 each new log file and with `reset-counters`.
@@ -439,18 +597,17 @@ full: the records of a new msgset, msg or detail are counted under
 the summary already has are counted as always, and every record is still
 written to the log file and counted by its priority.
 
-It is `0` by default (no bound, as up to 7.33.0): **the summary is unbounded
-until you set it.** A node logs a few hundred different entries a day, so a
-bound of some thousands changes nothing for it:
+It is `5000` by default. A node logs a few hundred different entries a day, so this bound
+changes nothing for it. Up to 7.44.5 the default was `0`, no bound. To change it:
 
 ```json
 "kw": {
-    "max_summary_keys": 5000
+    "max_summary_keys": 20000
 }
 ```
 
 ```bash
-ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=logcenter attribute=max_summary_keys value=5000'
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=logcenter attribute=max_summary_keys value=20000'
 ```
 
 With a bound of 5, and six WARNING records (`Flood`/`m1`, `Flood`/`m2`,

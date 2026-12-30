@@ -136,11 +136,6 @@ application's gate (one application).
   spawning yunos, `/var/crash`). An OCI image as the build environment is the
   portable form of the matrix option. Not urgent while every node is ours.
 
-- **`logcenter`: the summary of the previous file** (asked by the deploy center, 2026-12-30). The counters begin again with each log
-  file. A reader that asks `display-summary` each few hours loses what came between its last read and the change of the file. Proposal: keep
-  the summary before the reset, and `display-summary previous=1` answers it, with the time of its start and of its end. It goes with the
-  other requests for `logcenter`, in the same decision of the user.
-
 - **liburing 2.16** (2026-12-29) goes in the next full release. It came out on the day of 7.44.5, which changes the agent only, and a new
   library means a rebuild of every yuno. It has no security advisory. Its fixes are in the checks of its sanitizer, the setup of a
   ring on memory of the application, and the registered waits.
@@ -431,7 +426,6 @@ application's gate (one application).
     - `C_AUTHZ`: `deny_wins`. `C_YUNO`: `enable_stats_authz`.
     - `C_AUTH_BFF`: `max_login_failures`, `idp_forward_client_address`.
     - emailsender: `attachments_dir`, `auth_requires_tls`.
-    - logcenter: `max_summary_keys`.
 - **The findings of the audit in `kernel/c/root-esp32` are not addressed**
   (six, out of scope by decision, and the report is kept outside this
   repository). Some files there are links to sources of `root-linux` and
@@ -449,13 +443,8 @@ application's gate (one application).
 - **logcenter's file is 0660.** An account outside group `yuneta` that read
   it (a log shipper) is added to the group, or the yuno gets
   `"global": {"Logcenter.rpermission": 436}`.
-- **`search` of logcenter has no default `maxcount`.** A search that every
-  record answers still parses the whole file inside the loop that receives
-  the node's logs. A selective one costs a sixth of what it did.
 - **`C_GSS_UDP_S` makes a zeroed buffer of 4 KB per frame** (about 4,800 of
   the 10,700 instructions left of a datagram).
-- **The failure answers of logcenter's older commands** (*"What text?"*,
-  *"What enable?..."*) do not start with the yuno identity. The new ones do.
 
 ---
 

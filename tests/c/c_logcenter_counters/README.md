@@ -24,7 +24,8 @@ records that never arrived, and the records of one log file.
    | 7 | The same datagram again. This process lost nothing, so the count stays |
    | 9 | One record is lost |
 
-   The stats and `display-summary` must say `Lost` 4 and `Info` 17.
+   The stats and `display-summary` must say `Lost` 4, `Info` 17, and `Warning` 1.
+   The warning is the one that logcenter itself writes for the lost records.
 2. The test makes the log file longer than its maximum, so the next record begins
    a new file. The counters begin with it: `Info` 1, `Lost` 0, and the summary has
    only that record.

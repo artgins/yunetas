@@ -17,7 +17,8 @@
  *
  *          Then it asks logcenter's stats every 50 ms until Info is 2 (the
  *          records are processed in order, so the four bad ones are done by
- *          then), at most 5 s, and checks the other seven are 0.
+ *          then), at most 5 s, and checks that Warning is 1, the one of
+ *          logcenter itself, and the other six are 0.
  *
  *          Up to 7.33.0 nothing was said for a bad priority: this test is
  *          red there because the WARNING is missing. The bytes 0x20 and '/'
@@ -295,14 +296,15 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(info != 2) {
         wrong = "Info";
     } else {
-        const char *zeros[] = {
+        const char *names[] = {
             "Alert", "Critical", "Error", "Warning", "Debug", "Audit", "Monitor", NULL
         };
-        for(int i=0; zeros[i]; i++) {
+        for(int i=0; names[i]; i++) {
             char path[32];
-            snprintf(path, sizeof(path), "data`%s", zeros[i]);
-            if(kw_get_int(gobj, jn_stats, path, -1, 0) != 0) {
-                wrong = zeros[i];
+            snprintf(path, sizeof(path), "data`%s", names[i]);
+            int own = strcmp(names[i], "Warning")==0? 1 : 0;
+            if(kw_get_int(gobj, jn_stats, path, -1, 0) != own) {
+                wrong = names[i];
                 break;
             }
         }

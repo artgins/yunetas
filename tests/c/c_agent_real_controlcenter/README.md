@@ -18,12 +18,16 @@ so the test needs no python package.
 2. `command-agent` with `ping` has two answers: the one of the control center, and the one of the agent.
 3. With `alerts_to_controlcenter` off, the control center says no `node_alert`. With it on, it says the alert of the
    certificate of the node, then the one of the disk (`disk_alert_percent` 101), and the second one ends. The link stays.
-4. The agent stops: its alert stays. The agent starts again: it tells its alerts again, because the attribute is persistent.
-5. With the attribute off again, the control center says no `node_alert`.
-6. Both end in order with exit code 0, with no ERROR, no *"system memory not free"* and no WARNING of the link in their
+4. The real `logcenter` runs as a yuno of the agent, and the test sends it errors as a yuno does, by UDP. With
+   `log_errors_to_controlcenter` off, the control center publishes no `EV_NODE_ERRORS`. With it on, an operator that
+   subscribed gets one with the node, the yuno, the message and the count.
+5. The agent stops: its alert stays. The agent starts again: it tells its alerts and its errors again, because the
+   attributes are persistent.
+6. With `alerts_to_controlcenter` off again, the control center says no `node_alert`.
+7. The agent and the control center end in order with exit code 0, with no ERROR, no *"system memory not free"* and no WARNING of the link in their
    logs.
 
-Skipped (exit 77) without the two binaries, `openssl`, `ip` or unprivileged namespaces.
+Skipped (exit 77) without the three binaries, `openssl`, `ip` or unprivileged namespaces.
 
 ## Run
 

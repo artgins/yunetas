@@ -26,6 +26,11 @@
  *  without a reload. A user's own record is not watched: it changes at every
  *  login (its sessions), and disabling or deleting a user drops its sessions.
  *
+ *  It publishes EV_NODE_ERRORS (public, permission read-node-errors) to the
+ *  clients that subscribed: the warnings and errors of a node, grouped, as
+ *  its agent tells them (EV_LOG_ERRORS, log_errors_to_controlcenter of the
+ *  agent).
+ *
  *  A web client is told apart by its CONNECTION, not by the name of its
  *  channel in `__top_side__`: that name is taken by the next client once
  *  it closes. Each connection gets a number when it opens
@@ -267,6 +272,9 @@
 #define MAX_NODE_ALERTS     20      // alerts of a node, the last one says how many more it has
 #define MAX_NODES_ALERTS    500     // of all the nodes: with no room, a node has the one that says how many
 #define MAX_ALERT_DETAIL    1024    // bytes of the text of each one
+#define MAX_LOG_ERRORS      100     // rows of an EV_LOG_ERRORS of a node, what its logcenter sends at most
+#define MAX_LOG_ERROR_TEXT  256     // bytes of each text of a row
+#define MAX_LOG_ERRORS_PER_MINUTE 120 // events of a session: its logcenter sends one a second at most
 #define MAX_ALERT_ID        512     // and of what names it (its yuno, its kind, its gobj, why): what the agent keeps of an id
 
 /*  A store event that does not come from the store: one warning per this
@@ -651,6 +659,7 @@ PRIVATE const char *a_write_tty[] = {"EV_WRITE_TTY", 0};
 
 /*  The kinds of the alerts of a node, as its agent says them  */
 PRIVATE const char *alert_kinds[] = {"down", "degraded", "alert", 0};
+PRIVATE const char *log_error_levels[] = {"ALERT", "CRITICAL", "ERROR", "WARNING", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
@@ -742,6 +751,7 @@ SDATAAUTHZ (DTP_SCHEMA, "command-agent",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "drop-agent",       0,      0,      0,      "Permission to drop connection to remote agent"),
 SDATAAUTHZ (DTP_SCHEMA, "logout-user",      0,      0,      0,      "Permission to logout users"),
 SDATAAUTHZ (DTP_SCHEMA, "write-tty",        0,      0,      0,      "Internal use. Feed remote consola from local keyboard"),
+SDATAAUTHZ (DTP_SCHEMA, "read-node-errors", 0,      0,      0,      "Permission to subscribe to EV_NODE_ERRORS: the warnings and errors of the nodes"),
 SDATAAUTHZ (DTP_SCHEMA, "manage-nodes",     0,      0,      0,      "Permission to accept or refuse the key of a node, and its hostname and address"),
 
 SDATA_END()
@@ -969,6 +979,36 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->lost_nodes)
     JSON_DECREF(priv->nodes_alerts)
     JSON_DECREF(priv->nodes_telling)
+}
+
+/***************************************************************************
+ *      Framework Method subscription_added
+ *  The errors of the nodes are for who has the permission, whatever
+ *  `enable_subscription_authz` of the yuno says: that gate is for all its
+ *  events, and it is off by default
+ ***************************************************************************/
+PRIVATE int mt_subscription_added(hgobj gobj, json_t *subs)
+{
+    gobj_event_t event = (gobj_event_t)(size_t)kw_get_int(gobj, subs, "event", 0, KW_REQUIRED);
+    hgobj subscriber = (hgobj)(size_t)kw_get_int(gobj, subs, "subscriber", 0, KW_REQUIRED);
+    if(event != EV_NODE_ERRORS || !gobj_typeof_gclass(subscriber, C_IEVENT_SRV)) {
+        return 0;
+    }
+    const char *permission = "read-node-errors";
+    if(!gobj_user_has_authz(gobj, permission, json_object(), subscriber)) {
+        const char *username = gobj_read_str_attr(subscriber, "__username__");
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "No permission to subscribe event",
+            "event",        "%s", event,
+            "permission",   "%s", permission,
+            "username",     "%s", username? username : "",
+            NULL
+        );
+        return -1;
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -5117,6 +5157,8 @@ PRIVATE BOOL check_node_key(hgobj gobj, json_t *kw_open)
     if(channel_gobj) {
         gobj_write_user_data(channel_gobj, "node_refused", json_false());
         gobj_write_user_data(channel_gobj, "alerts_refused", json_false());
+        gobj_write_user_data(channel_gobj, "log_errors_refused", json_false());
+        gobj_write_user_data(channel_gobj, "log_errors_window", json_integer(0));
     }
 
     const char *bad_card = NULL;
@@ -7200,6 +7242,114 @@ PRIVATE int ac_node_alerts(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 }
 
 /***************************************************************************
+ *  A row of EV_LOG_ERRORS with the fields that a subscriber gets, each one
+ *  of its type and in its size, or NULL if it is no row. Yours.
+ ***************************************************************************/
+PRIVATE json_t *row_of_log_errors(json_t *jn_row)
+{
+    const char *level = text_of_alert(jn_row, "level");
+    json_int_t count = json_integer_value(json_object_get(jn_row, "count"));
+    if(!str_in_list(log_error_levels, level, FALSE) || count <= 0) {
+        return NULL;
+    }
+    const char *names[] = {"yuno", "msgset", "msg", "detail", 0};
+    json_t *jn_clean = json_pack("{s:s, s:I, s:I, s:I}",
+        "level", level,
+        "count", count,
+        "first_t", json_integer_value(json_object_get(jn_row, "first_t")),
+        "last_t", json_integer_value(json_object_get(jn_row, "last_t"))
+    );
+    for(int i = 0; names[i]; i++) {
+        const char *text = text_of_alert(jn_row, names[i]);
+        json_object_set_new(jn_clean, names[i],
+            one_line(json_stringn(text, (size_t)utf8_prefix_len(text, MAX_LOG_ERROR_TEXT))));
+    }
+    return jn_clean;
+}
+
+/***************************************************************************
+ *  The agent of a node tells the warnings and errors that its logcenter
+ *  counted (log_errors_to_controlcenter): published with the node they are
+ *  of, the one that is accepted with the key of this session. An agent that
+ *  sends them without a pause is not told on: the subscribers would pay it.
+ ***************************************************************************/
+PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    if(!is_from_agent_side(gobj, event, kw, src)) {
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
+    const char *node_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
+    json_t *jn_errors = json_object_get(kw, "errors");
+    json_t *jn_node = node_accepted_with_key(gobj, node_id? node_id : "",
+        json_string_value(gobj_read_user_data(channel_gobj, "node_key")));
+
+    uint64_t window_end = (uint64_t)json_integer_value(gobj_read_user_data(channel_gobj, "log_errors_window"));
+    json_int_t in_window = json_integer_value(gobj_read_user_data(channel_gobj, "log_errors_in_window"));
+    if(!window_end || test_msectimer(window_end)) {
+        gobj_write_user_data(channel_gobj, "log_errors_window", json_integer((json_int_t)start_msectimer(60000)));
+        in_window = 0;
+    }
+    gobj_write_user_data(channel_gobj, "log_errors_in_window", json_integer(++in_window));
+
+    const char *refusal = NULL;
+    if(!jn_node) {
+        refusal = "The errors of a node are ignored: it is not accepted with its key";
+    } else if(!json_is_array(jn_errors)) {
+        refusal = "The errors of a node are not a list: ignored";
+    } else if(in_window > MAX_LOG_ERRORS_PER_MINUTE) {
+        refusal = "The agent of a node tells its errors too often: the rest of the minute is ignored";
+    }
+
+    json_t *jn_clean = json_array();
+    json_int_t more = json_integer_value(json_object_get(kw, "more"));
+    more = MIN(MAX(more, 0), INT32_MAX);
+    int ignored = 0;
+    if(!refusal) {
+        size_t idx; json_t *jn_row;
+        json_array_foreach(jn_errors, idx, jn_row) {
+            json_t *jn_clean_row = json_array_size(jn_clean) < MAX_LOG_ERRORS? row_of_log_errors(jn_row) : NULL;
+            if(jn_clean_row) {
+                json_array_append_new(jn_clean, jn_clean_row);
+            } else {
+                ignored++;
+            }
+        }
+        if(ignored > 0) {
+            refusal = "The agent of a node tells errors that are not right, or too many: those are ignored";
+        }
+    }
+    if(refusal && !json_is_true(gobj_read_user_data(channel_gobj, "log_errors_refused"))) {
+        gobj_write_user_data(channel_gobj, "log_errors_refused", json_true());  // one WARNING for each session
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", refusal,
+            "node",         "%s", node_id? node_id : "",
+            "channel",      "%s", gobj_short_name(channel_gobj),
+            "ignored",      "%d", ignored,
+            NULL
+        );
+    }
+
+    if(json_array_size(jn_clean) > 0) {
+        gobj_publish_event(gobj, EV_NODE_ERRORS, json_pack("{s:s, s:s, s:O, s:I}",
+            "node_id", node_id,
+            "hostname", kw_get_str(gobj, jn_node, "hostname", "", 0),
+            "errors", jn_clean,
+            "more", more
+        ));
+    }
+
+    JSON_DECREF(jn_clean)
+    JSON_DECREF(jn_node)
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
  *  Something changed in the users store: a change of what a user may do
  *  -- a role, or a link from a role (a user given or taken it, a child
  *  role) -- is told to the clients, which ask `my-permissions` again. A
@@ -7825,6 +7975,7 @@ PRIVATE const GMETHODS gmt = {
     .mt_writing                 = mt_writing,
     .mt_reading                 = mt_reading,
     .mt_authenticate            = mt_authenticate,
+    .mt_subscription_added      = mt_subscription_added,
 };
 
 /*------------------------*
@@ -7863,6 +8014,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TTY_DATA,               ac_tty_mirror_data,      0},
         {EV_YUNO_STATS,             ac_yuno_stats_relay,     0},
         {EV_NODE_ALERTS,            ac_node_alerts,          0},
+        {EV_LOG_ERRORS,             ac_log_errors,           0},
         {EV_WRITE_TTY,              ac_write_tty,            0},
 
         {EV_ON_OPEN,                ac_on_open,              0},
@@ -7903,6 +8055,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TTY_DATA,               EVF_PUBLIC_EVENT},
         {EV_YUNO_STATS,             EVF_PUBLIC_EVENT},
         {EV_NODE_ALERTS,            EVF_PUBLIC_EVENT},
+        {EV_LOG_ERRORS,             EVF_PUBLIC_EVENT},
+        {EV_NODE_ERRORS,            EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_MT_STATS_ANSWER,        EVF_PUBLIC_EVENT},
         {EV_WRITE_TTY,              0},
 

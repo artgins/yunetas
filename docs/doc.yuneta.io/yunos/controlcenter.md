@@ -762,6 +762,45 @@ It is not over when the node disconnects, because nobody knows if it is.
 
 When the control center starts again, each node says its alerts again, so the next email says them as new ones.
 
+(controlcenter-node-errors)=
+### The errors of the nodes (`EV_NODE_ERRORS`)
+
+A node can send the warnings and errors of its yunos to the control center
+([`log_errors_to_controlcenter`](#yuneta-agent-log-errors-to-controlcenter) in that node, 7.44.6+). The control center
+publishes them with the event `EV_NODE_ERRORS`. A program that watches the nodes subscribes to it, and does not have to ask
+each node for its summary:
+
+```json
+{
+    "node_id": "6f1d3c52-7a10-4a7e-9d2e-0c5b8a7f1e11",
+    "hostname": "web-02",
+    "errors": [
+        {
+            "yuno": "gate^one", "level": "ERROR", "msgset": "App", "msg": "email NOT sent", "detail": "",
+            "count": 14, "first_t": 1798624360, "last_t": 1798624369
+        }
+    ],
+    "more": 0
+}
+```
+
+The rows are the ones of [`EV_LOG_ERRORS`](#logcenter-log-errors) of `logcenter`.
+
+- **The permission is `read-node-errors`.** The control center asks for it always, also when
+  `enable_subscription_authz` is off. A client with no permission gets [`EV_SUBSCRIPTION_REFUSED`](#gclass-c-ievent-cli)
+  with the cause `refused_by_service`. Example, a role that has it:
+
+  ```json
+  {"id": "watch-errors", "realm_id": "*", "service": "controlcenter", "permission": "read-node-errors"}
+  ```
+
+- The control center takes the errors only from a session that presents the key of
+  [an accepted node](#controlcenter-node-keys). From any other session it ignores them, with one WARNING for the session.
+- It takes 100 rows in each event of a node, and 120 events of a node in a minute. The rest is ignored, with one WARNING
+  for the session. Each text has 256 bytes at most, in one line.
+- Nobody keeps the events. A program that was not connected asks the node:
+  `command-agent` with `display-summary details=1` of its `logcenter`.
+
 ## Reaching nodes through the control center (ycommand)
 
 The control center exposes two gates (defined in its realm config, not in the

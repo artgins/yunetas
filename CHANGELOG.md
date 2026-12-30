@@ -43,6 +43,30 @@
   ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alerts_to_controlcenter value=1'
   ```
 - **tests: the real agent and the real control center together** (`test_c_agent_real_controlcenter`). Up to now each test had one real side only.
+- **logcenter: who has each error, when, and an example.** The summary said how many times each error came. Now
+  `display-summary details=1` adds a list with one row for each warning or error: its yunos, its first and last time, and its first record.
+  The email of the summary has the first 100 rows, with no example. `previous=1` answers the summary of the previous log file, so a program
+  that looks at the summary each few hours loses nothing when the file changes. The warnings and errors of `logcenter` itself are counted
+  too: they were only in the file. See [the details](https://doc.yuneta.io/logcenter#logcenter-summary-details).
+
+  ```bash
+  ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary details=1'
+  ```
+- **logcenter: `search` and `tail` by level, yuno, `msgset` and time.** The parameters are `log_level`, `log_yuno`, `log_msgset`, `since` and
+  `until`. A search answers 1000 records at most by default, and its `comment` says when it stops there (`maxcount=-1` for all). Up to now a
+  search that every record answers read a file of hundreds of MB into the answer. `reset-counters keep_file=1` keeps the log file. See
+  [Search the log file](https://doc.yuneta.io/logcenter#logcenter-search).
+- **logcenter, agent, control center: the errors of a node, when they happen.** `logcenter` publishes `EV_LOG_ERRORS` with the warnings and
+  errors, grouped. With the new attribute `log_errors_to_controlcenter` of the agent, off by default, they go to the control center, which
+  publishes them as `EV_NODE_ERRORS`. A program that watches the nodes subscribes to it. It needs the new permission `read-node-errors`, and
+  only a node accepted by its key is heard. See
+  [The errors of the nodes](https://doc.yuneta.io/controlcenter#controlcenter-node-errors).
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=log_errors_to_controlcenter value=1'
+  ```
+- **logcenter: the alert `mem_low`.** It starts when the available memory of the node is below 5 % (`mem_alert_percent`), and `list-alerts` of
+  the agent has it. Up to now only an email said it, once a day.
 
 ### Fixed
 
@@ -543,6 +567,8 @@
 - **MQTT client: `EV_MQTT_PUBLISH` says why the server refused a message.** With QoS 1 and QoS 2 its `kw` has `reason_code`. A value of `0x80` or
   more says that the server refused the message (`0x97`, quota exceeded). Before, a message refused looked as one delivered. Test:
   `c_mqtt/client_pubrec`.
+- **logcenter: the summary has 5000 entries at most.** `max_summary_keys` was `0`, no limit, so a program that sends a new message in each
+  record filled the memory. What comes with another entry is counted under `(others)`. Write `0` in the configuration for no limit.
 - **A client knows that a service refused its subscription.** When `mt_subscription_added()` of the service returned -1, the client got
   nothing and waited for ever. Now it gets `EV_SUBSCRIPTION_REFUSED` with the cause `refused_by_service`.
 - **timeranger2: a follower misses nothing when the master restarts, or when it closes its feed too soon.** Between the read of the topic and
@@ -562,6 +588,13 @@
   oldest one, also when it waited.
 - **`treedb-info` of a treedb that is not open answers -1.** It answered an empty schema, with ERRORs in the log. And `export-db` does not
   write through a link that somebody left with the name of its temporary file.
+- **`logcenter`: `search` and `tail` answer also the last records.** They read the
+  log file, and the yuno writes its records to the disk every two seconds
+  (`timeout_flush`). A `tail` just after an error did not show it.
+- **`gobj_log_register_handler()` refuses a name that is too long.** A name of a
+  type of handler has 16 bytes at most. A longer one was cut with no message, and
+  `gobj_log_add_handler()` then did not find it. The function answers -1 and
+  prints the cause, also when there is no room for one more type.
 
 ### JavaScript
 

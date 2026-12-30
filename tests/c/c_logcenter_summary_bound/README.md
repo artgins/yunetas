@@ -25,13 +25,14 @@ sends, in this order (WARNING records but the last):
 | INFO `Test` / `record after`                       | counted as `(others)` / `(others)` of the infos       |
 
 When logcenter's stats say `Info` 1 (the records are processed in order),
-`display-summary` must give exactly:
+`display-summary` must give exactly this. The second record of `(others)` /
+`(others)` is the WARNING *"Summary full"* of logcenter itself:
 
 ```json
 "Global Warnings": {
     "Queue": {"Queue opened: the gate accepts messages": 1, "(others)": 1},
     "Flood": {"m1": 2, "m2": 1, "(others)": {"": 1, "(others)": 1}},
-    "(others)": {"(others)": 1}
+    "(others)": {"(others)": 2}
 },
 "Global Infos": {"(others)": {"(others)": 1}}
 ```

@@ -1651,6 +1651,7 @@ SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
 SDATA (DTP_BOOLEAN,     "alerts_to_controlcenter",SDF_WR|SDF_PERSIST,"0",       "Tell the alerts of this node (list-alerts) to its control center, which says each one as an alert of its own: the agent of that node sends the email, to its alert_to. For a node with no emailsender. The control center (7.44.6 or later) takes them only from a node accepted with its key"),
+SDATA (DTP_BOOLEAN,     "log_errors_to_controlcenter",SDF_WR|SDF_PERSIST,"0",   "Send the warnings and errors that the logcenter of this node counts, grouped (EV_LOG_ERRORS), to its control center, which publishes them as EV_NODE_ERRORS to who has its permission read-node-errors. The names of the yunos and the texts of their messages leave the node"),
 SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended in the first minute, the alert comes then. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
@@ -1801,6 +1802,8 @@ typedef struct _PRIVATE_DATA {
     json_t *cc_alerts_told;         // what this session of the link was told, NULL: nothing
     BOOL cc_takes_alerts;           // the control center of this session takes EV_NODE_ALERTS
     BOOL cc_not_taking_said;
+    BOOL cc_takes_log_errors;       // the same for EV_LOG_ERRORS
+    BOOL cc_not_taking_errors_said;
     json_t *launched_waiting;       // {yuno_id: {look, last}}: launched, it has to connect (msectimers of its next look and of the last one)
     hgobj launched_timer;           // the next look at them
     hgobj alerts_timer;
@@ -2144,6 +2147,9 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
      if(strcmp(path, "alerts_to_controlcenter")==0 && gobj_is_running(gobj)) {
         write_controlcenter_card(gobj);     // the next session
         arm_cc_alerts(gobj);                // this one
+     }
+     if(strcmp(path, "log_errors_to_controlcenter")==0 && gobj_is_running(gobj)) {
+        write_controlcenter_card(gobj);     // the next session
      }
      if(strcmp(path, "stats_history_period")==0 && priv->resource) {
         stop_stats_history(gobj);
@@ -20857,6 +20863,9 @@ PRIVATE void write_controlcenter_card(hgobj gobj)
     json_object_set_new(jn_extra_info, "tells_alerts",
         json_boolean(gobj_read_bool_attr(gobj, "alerts_to_controlcenter"))
     );
+    json_object_set_new(jn_extra_info, "tells_log_errors",
+        json_boolean(gobj_read_bool_attr(gobj, "log_errors_to_controlcenter"))
+    );
     gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
 }
 
@@ -25967,6 +25976,80 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 }
 
 /***************************************************************************
+ *  The logcenter of the node tells its warnings and errors, grouped: to the
+ *  control center, if this node tells them. What finds no session is not
+ *  told later: the summary of logcenter has it.
+ ***************************************************************************/
+PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
+    json_t *jn_yuno_id = channel_gobj? gobj_read_user_data(channel_gobj, "__yuno__") : NULL;
+    if(json_is_string(jn_yuno_id) && empty_string(json_string_value(jn_yuno_id))) {
+        KW_DECREF(kw)
+        return 0;   // stopped by the agent (kill_running_yuno()), it is ending
+    }
+    const char *yuno_id = ack_yuno_id(gobj, event, kw, src);
+    if(!yuno_id) {
+        KW_DECREF(kw)
+        return 0;   // Error already logged
+    }
+
+    hgobj gobj_controlcenter = controlcenter_in_session(gobj);
+    json_t *jn_errors = json_object_get(kw, "errors");
+    if(!gobj_controlcenter || !json_is_array(jn_errors) ||
+            !gobj_read_bool_attr(gobj, "log_errors_to_controlcenter")) {
+        KW_DECREF(kw)
+        return 0;
+    }
+
+    json_t *yuno = gobj_get_node(
+        priv->resource,
+        "yunos",
+        json_pack("{s:s}", "id", yuno_id),
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    BOOL is_logcenter = yuno && strcmp(kw_get_str(gobj, yuno, "yuno_role", "", 0), "logcenter")==0;
+    JSON_DECREF(yuno)
+    if(!is_logcenter) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "The errors of the node do not come from its logcenter: ignored",
+            "yuno_id",      "%s", yuno_id,
+            NULL
+        );
+        KW_DECREF(kw)
+        return 0;
+    }
+
+    if(!priv->cc_takes_log_errors) {
+        // It closes the channel of an event it does not know (tell_alerts_to_controlcenter())
+        if(!priv->cc_not_taking_errors_said) {
+            priv->cc_not_taking_errors_said = TRUE;
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "The control center does not take the errors of a node: not told",
+                "hint",         "%s", "log_errors_to_controlcenter needs a newer control center",
+                NULL
+            );
+        }
+        KW_DECREF(kw)
+        return 0;
+    }
+    gobj_send_event(gobj_controlcenter, EV_LOG_ERRORS, json_pack("{s:O, s:I}",
+        "errors", jn_errors,
+        "more", json_integer_value(json_object_get(kw, "more"))
+    ), gobj);   // Error already logged
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  Este mensaje llega directamente del channel superior (ievent_srv)
  ***************************************************************************/
 PRIVATE int ac_play_yuno_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -26261,6 +26344,8 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         JSON_DECREF(priv->cc_alerts_told)
         priv->cc_takes_alerts = kw_get_bool(gobj, kw, "takes_node_alerts", 0, 0);
         priv->cc_not_taking_said = FALSE;
+        priv->cc_takes_log_errors = kw_get_bool(gobj, kw, "takes_log_errors", 0, 0);
+        priv->cc_not_taking_errors_said = FALSE;
         arm_cc_alerts(gobj);
         KW_DECREF(kw);
         return 0;
@@ -27603,6 +27688,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_PLAY_YUNO_ACK,        ac_play_yuno_ack,       0},
         {EV_PAUSE_YUNO_ACK,       ac_pause_yuno_ack,      0},
         {EV_YUNO_STATUS,          ac_yuno_status,         0},
+        {EV_LOG_ERRORS,           ac_log_errors,          0},
         {EV_MT_STATS_ANSWER,      ac_stats_yuno_answer,   0},
         {EV_MT_COMMAND_ANSWER,    ac_command_yuno_answer, 0},
         {EV_ON_COMMAND,           ac_command_yuno_answer, 0},
@@ -27675,6 +27761,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_PLAY_YUNO_ACK,        EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_PAUSE_YUNO_ACK,       EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_YUNO_STATUS,          EVF_PUBLIC_EVENT},
+        {EV_LOG_ERRORS,           EVF_PUBLIC_EVENT},
         {EV_MT_STATS_ANSWER,      EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT},
         {EV_MT_COMMAND_ANSWER,    EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT},
 

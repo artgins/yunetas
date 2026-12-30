@@ -18,7 +18,8 @@
  *                  8       it was late: one lost
  *                  12      two more lost, inside the minute: not said
  *                  0, 1    another process with the same port
- *             The stats and display-summary must say Lost 3, Info 13.
+ *             The stats and display-summary must say Lost 4, Info 17, and
+ *             Warning 1: the WARNING of logcenter itself.
  *
  *          2. A new log file. The file is made longer than its maximum, so
  *             the next record begins another one, and the counters begin
@@ -58,6 +59,7 @@ PRIVATE BOOL counters_are(
     hgobj gobj,
     int info,
     int lost,
+    int warning,
     const char *expected_infos,
     BOOL verbose
 );
@@ -316,13 +318,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     int info = priv->phase == 0? 17:1;
     int lost = priv->phase == 0? 4:0;
+    int warning = priv->phase == 0? 1:0;    // its own, of the records lost
     const char *infos = priv->phase == 0?
         "{'Test': {'h1': 3, 'h2': 3, 's5': 1, 's6': 1, 's9': 2, 's8': 1, 's12': 1, "
         "'s0': 1, 's1': 1, 's2000002': 1, 's7': 2}}":
         "{'Test': {'a new file': 1}}";
 
     BOOL last_poll = ++priv->polls >= MAX_POLLS;
-    if(!counters_are(gobj, info, lost, infos, last_poll)) {
+    if(!counters_are(gobj, info, lost, warning, infos, last_poll)) {
         if(!last_poll) {
             set_timeout(priv->timer, POLL_MSEC);
             KW_DECREF(kw)
@@ -380,6 +383,7 @@ PRIVATE BOOL counters_are(
     hgobj gobj,
     int info,
     int lost,
+    int warning,
     const char *expected_infos,
     BOOL verbose
 )
@@ -395,7 +399,7 @@ PRIVATE BOOL counters_are(
     helper_quote2doublequote(bf);
     json_t *jn_infos = string2json(bf, TRUE);
     json_t *jn_counters = json_pack("{s:i, s:i, s:i, s:i, s:i, s:i, s:i, s:i, s:i}",
-        "Alert", 0, "Critical", 0, "Error", 0, "Warning", 0, "Info", info,
+        "Alert", 0, "Critical", 0, "Error", 0, "Warning", warning, "Info", info,
         "Debug", 0, "Audit", 0, "Monitor", 0, "Lost", lost
     );
 
@@ -405,8 +409,8 @@ PRIVATE BOOL counters_are(
     if(!ret && verbose) {
         char *s_stats = json2uglystr(jn_stats);
         char *s_resp = json2uglystr(jn_resp);
-        printf("TEST: stats %s\n      summary %s\n      expected Info %d, Lost %d, %s\n",
-            s_stats, s_resp, info, lost, bf
+        printf("TEST: stats %s\n      summary %s\n      expected Info %d, Lost %d, Warning %d, %s\n",
+            s_stats, s_resp, info, lost, warning, bf
         );
         GBMEM_FREE(s_stats)
         GBMEM_FREE(s_resp)

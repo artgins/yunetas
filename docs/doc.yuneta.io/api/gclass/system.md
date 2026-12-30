@@ -170,6 +170,7 @@ These are the alerts of the SDK:
 |-----|-------|------|-----------|
 | `C_YUNO` | `disk_low` | | The fullest filesystem of the yuno has less than `disk_alert_percent` of free room (default 10, `0` for no alert). It is over 2 points above that limit. |
 | `C_YUNO` | `certificate_expires` | The listener | A certificate expires in `cert_warn_days` days or less (default 7). It is over when `reload-certs` loads the renewed one. |
+| `C_LOGCENTER` | `mem_low` | | The available memory of the node is below `mem_alert_percent` (default 5, `0` for no alert, 7.44.6+). It is over 2 points above that limit. |
 | `C_TRANGER` | `store_copy_failed` | The database | [A copy of the store](#c-tranger-copy-directory) failed (7.39.0+). It is over when a copy is good. |
 | `C_TRANGER` | `store_retention_failed` | The database | [The retention](#c-tranger-keep-days) did not take the old files of some keys (7.40.0+). It is over when a pass is good. |
 | `C_IEVENT_CLI` | `link_lost` | The service of the link | [The link](#ievent-link-lost) has no session with the other yuno for `timeout_link_lost` (7.40.0+, off by default). It is over when the session opens. |

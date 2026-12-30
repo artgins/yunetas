@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -21,8 +22,10 @@ import time
 HOST = "127.0.0.1"
 AGENT_PORT = 1991
 CC_PORT = 19997
+LOGCENTER_PORT = 1992
 WORK = sys.argv[1]
 failures = []
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
 
 def check(what, ok):
@@ -98,10 +101,13 @@ class Peer:
         n = len(payload)
         if n < 126:
             hdr = bytes([0x81, 0x80 | n])
-        else:
+        elif n < 65536:
             hdr = bytes([0x81, 0x80 | 126]) + struct.pack(">H", n)
+        else:       # a binary
+            hdr = bytes([0x81, 0x80 | 127]) + struct.pack(">Q", n)
         mask = os.urandom(4)
-        self.w.write(hdr + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(payload)))
+        key = int.from_bytes((mask * (n // 4 + 1))[:n], "big")
+        self.w.write(hdr + mask + (int.from_bytes(payload, "big") ^ key).to_bytes(n, "big"))
 
     async def recv_event(self, events, secs):
         """The kw of the next of `events`; None at the end or at the time"""
@@ -124,8 +130,8 @@ class Peer:
                 return iev.get("kw", {})
         return None
 
-    async def ask(self, line, service=None, secs=10):
-        kw = {"__command__": line}
+    async def ask(self, line, service=None, secs=10, **parameters):
+        kw = dict(parameters, __command__=line)
         if service:
             kw["service"] = service
         self.send("EV_MT_COMMAND", self.service, "__command__", kw)
@@ -164,6 +170,89 @@ async def write_attr(agent, gobj_name, attribute, value):
     r = await agent.ask("write-attr gobj_name=%s attribute=%s value=%s" % (
         gobj_name, attribute, value), "__yuno__")
     check("%s=%s: %s" % (attribute, value, r.get("comment")), r.get("result") == 0)
+
+
+#
+#   The errors of the node
+#
+async def run_logcenter(agent):
+    """The real logcenter, as a yuno of the agent"""
+    with open("/yuneta/agent/logcenter", "rb") as f:
+        binary64 = base64.b64encode(f.read()).decode()
+    config64 = base64.b64encode(json.dumps({
+        "__version__": "1", "__description__": "sandbox",
+        "global": {
+            "logcenter.from": "a@example.com", "logcenter.to": "b@example.com",
+            "logcenter.log_errors_period": 1000, "logcenter.send_summary_disabled": True,
+        },
+    }).encode()).decode()
+    for cmd, kw in (
+        ("create-realm", {"id": "w.prod.test", "realm_owner": "t", "realm_role": "prod",
+            "realm_name": "w", "realm_env": "test", "bind_ip": "127.0.0.1"}),
+        ("install-binary", {"id": "logcenter", "content64": binary64}),
+        ("create-config", {"id": "logcenter.x", "content64": config64}),
+        ("create-yuno", {"realm_id": "w.prod.test", "yuno_role": "logcenter", "yuno_name": "x",
+            "must_play": True}),
+        ("run-yuno", {"yuno_role": "logcenter"}),
+    ):
+        r = await agent.ask(cmd, secs=30, **kw)
+        check("%s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+
+
+async def counted_errors(agent):
+    """The yuno answers its statistics with an event of their own, and a
+    refusal of the agent is the answer of a command"""
+    agent.send("EV_MT_COMMAND", agent.service, "__command__",
+        {"__command__": "stats-yuno yuno_role=logcenter"})
+    r = await agent.recv_event(("EV_MT_STATS_ANSWER", "EV_MT_COMMAND_ANSWER"), 10) or {}
+    data = r.get("data")
+    return data.get("Error") if isinstance(data, dict) else None
+
+
+sequence = 0
+
+
+def log_error(msg):
+    """An ERROR of a yuno of the node, as its udp log handler sends it"""
+    global sequence
+    body = json.dumps({"process": "gate^one", "msgset": "Test", "msg": msg})
+    frame = "3%08X%s" % (sequence, body)
+    sequence += 1
+    frame += "%08X" % (sum(frame.encode()) & 0xFFFFFFFF)
+    udp.sendto(frame.encode() + b"\0", (HOST, LOGCENTER_PORT))
+
+
+async def told_error(cc, msg, secs):
+    """The EV_NODE_ERRORS with that error, None if it does not come"""
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        kw = await cc.recv_event(("EV_NODE_ERRORS",), end - time.monotonic())
+        if kw and msg in [e.get("msg") for e in kw.get("errors", [])]:
+            return kw
+    return None
+
+
+async def errors_of_the_node(agent, cc, known):
+    await run_logcenter(agent)
+    got = await until(lambda: counted_errors(agent), lambda n: n is not None, 20)
+    check("logcenter plays: %s errors" % got, got == 0)
+    cc.send("EV_NODE_ERRORS", "controlcenter", "__subscribing__", {
+        "__config__": {}, "__global__": {}, "__filter__": {}})
+
+    log_error("nobody tells it")
+    kw = await told_error(cc, "nobody tells it", 4)
+    check("log_errors_to_controlcenter off: nothing told: %s" % kw, kw is None)
+    got = await counted_errors(agent)
+    check("and logcenter counted it: %s" % got, got == 1)
+
+    await write_attr(agent, "agent", "log_errors_to_controlcenter", 1)
+    for i in range(3):
+        log_error("it failed")
+    kw = await told_error(cc, "it failed", 10) or {}
+    row = ([e for e in kw.get("errors", []) if e.get("msg") == "it failed"] or [{}])[0]
+    check("on: the control center publishes the error of its node: %s" % kw,
+        kw.get("node_id") == known.get("id") and kw.get("hostname") == known.get("hostname") and
+        [row.get(k) for k in ("yuno", "level", "msgset", "count")] == ["gate^one", "ERROR", "Test", 3])
 
 
 CERT = "certificate_expires"    # the throwaway certificate of the sandbox: it lasts all the time
@@ -223,6 +312,10 @@ async def main():
         n = len(await agents(cc))
         check("the link is still there: %d" % n, n == 1)
 
+        await errors_of_the_node(agent, cc, known[0] if known else {})
+        n = len(await agents(cc))
+        check("the link is still there after the errors: %d" % n, n == 1)
+
         #
         #   The node leaves and comes back
         #
@@ -239,6 +332,11 @@ async def main():
         await write_attr(agent, "__yuno__", "disk_alert_percent", 101)
         got = await until(lambda: node_alerts(cc), lambda a: says(a, CERT, DISK), 30)
         check("and tells its alerts, the attribute was saved: %s" % got, says(got, CERT, DISK))
+        got = await until(lambda: counted_errors(agent), lambda n: n is not None, 20)
+        check("logcenter is back in its agent: %s errors" % got, got == 4)
+        log_error("it failed again")
+        kw = await told_error(cc, "it failed again", 10)
+        check("and its errors are told: %s" % kw, kw is not None)
         await write_attr(agent, "agent", "alerts_to_controlcenter", 0)
         got = await until(lambda: node_alerts(cc), lambda a: not a, 10)
         check("off: the control center says none: %s" % got, got == [])

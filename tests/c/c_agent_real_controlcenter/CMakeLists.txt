@@ -22,7 +22,7 @@ endif()
 
 ##############################################
 #   Test
-#   The real agent and the real control center (their build dirs: this test
+#   The real agent, control center and logcenter (their build dirs: this test
 #   builds nothing), run in namespaces of their own.
 #   77: what it needs is not on this machine (skipped, said why)
 ##############################################
@@ -31,5 +31,6 @@ add_test(
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh
         ${YUNETAS_BASE}/yunos/c/yuno_agent/build/yuneta_agent
         ${YUNETAS_BASE}/yunos/c/controlcenter/build/controlcenter
+        ${YUNETAS_BASE}/yunos/c/logcenter/build/logcenter
 )
 set_tests_properties(${PROJECT_NAME} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)

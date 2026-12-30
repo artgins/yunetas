@@ -40,9 +40,10 @@
  *
  *          Then it asks logcenter's stats every 50 ms until Info is 2 (the
  *          records are processed in order, so the others are done by then),
- *          at most 5 s, and checks Critical is 2, Warning 3 and Debug 1 (a
- *          record refused by its json or by a field is still counted by
- *          its priority) and the other four are 0.
+ *          at most 5 s, and checks Critical is 2, Warning 7 (the 3 records
+ *          and the 4 WARNINGs of logcenter itself) and Debug 1 (a record
+ *          refused by its json or by a field is still counted by its
+ *          priority) and the other four are 0.
  *
  *          Up to 7.33.0 each frame under 17 bytes was an ERROR "gbuffer too
  *          small" (six here), each record that is not json a WARNING
@@ -340,7 +341,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             const char *name;
             json_int_t count;
         } counters[] = {
-            {"Critical", 2}, {"Warning", 3}, {"Debug", 1},
+            {"Critical", 2}, {"Warning", 3 + 4}, {"Debug", 1},
             {"Alert", 0}, {"Error", 0}, {"Audit", 0}, {"Monitor", 0},
             {NULL, 0}
         };

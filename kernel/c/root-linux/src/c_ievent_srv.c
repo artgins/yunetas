@@ -1457,6 +1457,9 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     if(gobj_has_event(gobj_service, EV_NODE_ALERTS, EVF_PUBLIC_EVENT)) {
         json_object_set_new(jn_resp, "takes_node_alerts", json_true());  // the same
     }
+    if(gobj_has_event(gobj_service, EV_LOG_ERRORS, EVF_PUBLIC_EVENT)) {
+        json_object_set_new(jn_resp, "takes_log_errors", json_true());   // the same
+    }
     KW_INCREF(kw)   // a kw: KW_DECREF()'d by msg_iev_set_back_metadata() and at the end
     json_t *kw_answer = msg_iev_set_back_metadata(
         gobj,

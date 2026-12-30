@@ -37,15 +37,15 @@ still reported and fails the test.
    reached the new client.
 6. A web client sends, from `__top_side__`, each event only an agent sends
    (`EV_MT_COMMAND_ANSWER`, `EV_MT_STATS_ANSWER`, `EV_TTY_OPEN`/`DATA`/`CLOSE`,
-   `EV_YUNO_STATS`, and `EV_READ_FILE` for the answers of the agent's own
-   requests of case 48), routed to another client's channel with that
+   `EV_YUNO_STATS`, `EV_NODE_ALERTS`, `EV_LOG_ERRORS`, and `EV_READ_FILE` for
+   the answers of the agent's own requests of case 48), routed to another client's channel with that
    client's connection: nothing reaches it, one warning each, and the
    sender's channel takes no mirror. Up to 7.25.20 the first six were
    delivered. The warning is
    said once a minute, with `dropped=` counting the others: the first frame
-   is said, these seven are counted (one warning per injected frame let an
-   authenticated client flood the log). The seven counted are said when
-   their window ends (case 11), with the five of case 10 (`dropped=12`).
+   is said, these nine are counted (one warning per injected frame let an
+   authenticated client flood the log). The nine counted are said when
+   their window ends (case 11), with the five of case 10 (`dropped=14`).
    The first frame is one whose bytes the test writes by hand
    (`iev_create_to_gbuffer()` leaves `__temp__` out of every frame, so it
    cannot write this one), decoded as `__top_side__`'s `C_IEVENT_SRV`
@@ -507,6 +507,22 @@ still reported and fails the test.
     second close. A node accepted without key has the alert only after
     `set-lost-alert alert=1`. What is left is over when the control center
     pauses.
+62. The alerts that the agent of a node tells (`EV_NODE_ALERTS`), one alert
+    `node_alert` of the yuno for each one. The list is the whole of what lasts:
+    an alert that is not in it is over. The control center takes it only from a
+    session with the key of its node. The alerts stay when the node leaves. They
+    are over when the next session of the node does not tell alerts, when the
+    node is refused, and with the pause. A node has 20 of them at most, and all
+    the nodes 500. With `node_alerts_period`, a list that comes too soon waits.
+63. The warnings and errors that the agent of a node tells (`EV_LOG_ERRORS`).
+    The control center publishes them as `EV_NODE_ERRORS`, with the node of the
+    key of the session. A subscriber gets only the fields of a row, in one line
+    and cut at 256 bytes. The control center ignores a row that is not right,
+    the rows after 100, the events after 120 in one minute, a value that is not
+    a list, and what a session without the key tells. Each session causes one
+    warning at most. A client without the permission `read-node-errors` is not
+    subscribed.
+
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match
 all of them. The control center refuses a pattern that does not compile, one

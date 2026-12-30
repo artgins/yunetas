@@ -172,6 +172,20 @@ GOBJ_DECLARE_EVENT(EV_YUNO_ALERT);
 GOBJ_DECLARE_EVENT(EV_YUNO_MIN_SDK);
 GOBJ_DECLARE_EVENT(EV_YUNO_STORE);
 GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
+/*
+ *  The warnings and errors of a node, grouped, on their way to who has to
+ *  look at them (events of g_ev_kernel.h):
+ *      EV_LOG_ERRORS   {"errors": [{"yuno", "level", "msgset", "msg",
+ *                                   "detail", "count", "first_t", "last_t"}],
+ *                       "more": 0}
+ *                      logcenter publishes it. The link of logcenter to its
+ *                      agent subscribes to it, if the agent takes it, and
+ *                      the agent sends it to its control center (attribute
+ *                      log_errors_to_controlcenter).
+ *      EV_NODE_ERRORS  the same with "node_id" and "hostname": the control
+ *                      center publishes it, to who has its permission
+ *                      read-node-errors.
+ */
 
 /***************************************************
  *              Prototypes

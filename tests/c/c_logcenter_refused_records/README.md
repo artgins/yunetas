@@ -39,8 +39,9 @@ something it cannot match.
 
 Then it asks logcenter's stats every 50 ms until `Info` is 2 (the records are
 processed in order, so the others are done by then), at most 5 s, and checks
-that `Critical` is 2, `Warning` 3 and `Debug` 1 (a record refused by its json
-or by a field is still counted by its priority) and the other four are 0.
+that `Critical` is 2, `Warning` 7 and `Debug` 1 (a record refused by its json
+or by a field is still counted by its priority) and the other four are 0. The 7
+warnings are 3 records and the 4 that logcenter itself writes.
 
 The captured log must be, in this order: `record before`, *"Log record too
 short, not written"*, *"Log record with an invalid priority, not written"*,

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <errno.h>
+#include <ctype.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/statvfs.h>
@@ -35,6 +36,18 @@
 #define MAX_LATE_RECORDS        100        /* a record this far behind the last one of its sender came late; farther, it is of another process */
 #define MAX_LOST_RECORDS        1000000    /* a jump in a sequence longer than this is not a loss: it is of another process */
 #define SUMMARY_OTHERS          "(others)" /* the entry of the summary that counts what max_summary_keys leaves out */
+#define MAX_SUMMARY_DETAILS     2000       /* entries of the summary with who, when and an example; the next ones are only counted */
+#define MAX_DETAIL_YUNOS        20         /* yunos named in one of them; the others count under SUMMARY_OTHERS */
+#define MAX_DETAIL_EXAMPLE      1024       /* bytes of the record kept as the example of one of them */
+#define MAX_DETAIL_NAME         256        /* bytes of a msg or of its detail in the details and in EV_LOG_ERRORS */
+#define MAX_DETAIL_WHO          128        /* the same, of a yuno or of a msgset */
+#define MAX_EMAIL_DETAILS       100        /* details of the summary that goes by email */
+#define MAX_TOLD_ERRORS         100        /* rows of an EV_LOG_ERRORS; the records of more rows go in its `more` */
+#define MIN_LOG_ERRORS_PERIOD   1000       /* milliseconds */
+#define MAX_OWN_RECORDS         100        /* own warnings and errors that wait for the next tick to go in the summary */
+#define SEARCH_MAXCOUNT         1000       /* records of a search with no maxcount */
+#define MEM_ALERT_PERIOD        60000      /* milliseconds between two readings of the memory for its alert */
+#define OWN_RECORDS_HANDLER     "own_records"   /* log handler, and its type (16 bytes at most) */
 #define TAIL_DEFER_MAX          10000      /* a tail of up to these records parses only the ones it answers */
 #define MAX_SUMMARIES_WAITING   10         /* summary emails that wait for the emailsender: one a day, the oldest is lost */
 #define TAIL_SLACK(lines)       (16 + (lines)/8) /* blocks kept beyond the records asked, for the ones that are not json */
@@ -71,16 +84,32 @@ typedef struct {    // the last records of a tail, as text, see tail_records()
     BOOL failed;        // a record could not be kept
 } tail_ring_t;
 
+typedef struct {    // the records that a search or a tail answers; an empty field asks nothing
+    const char *text;       // in some of its string values
+    const char *yuno;       // role^name, or the role alone
+    const char *msgset;
+    char level[16];         // the priority it is written with in the file
+    char since[20];         // "2026-12-30T10:00:00", in the time of the node, as the records say it
+    char until[20];
+} log_filter_t;
+
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
 PRIVATE int cb_newfile(void *user_data, const char *old_filename, const char *new_filename);
 PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors);
+PRIVATE json_t *list_details(hgobj gobj, BOOL with_example);
+PRIVATE json_t *make_summary_for_email(hgobj gobj);
+PRIVATE const char *level_name(int priority);
+PRIVATE int read_told_priority(hgobj gobj);
+PRIVATE int read_log_filter(hgobj gobj, json_t *kw, log_filter_t *filter, json_t **jn_comment);
+PRIVATE void flush_own_records(hgobj gobj);
+PRIVATE int write_own_record(void *h, int priority, const char *bf, size_t len);
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE void post_summary(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE void forget_summaries(hgobj gobj);
 PRIVATE json_t *summary_of_priority(hgobj gobj, int priority);
-PRIVATE int do_log_stats(hgobj gobj, int priority, json_t* kw, BOOL *bad_field);
+PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, const char *record, BOOL *bad_field);
 PRIVATE const char *summary_key(hgobj gobj, json_t *dict, const char *key);
 PRIVATE void note_refused_record(
     hgobj gobj,
@@ -95,11 +124,17 @@ PRIVATE int reset_counters(hgobj gobj);
 PRIVATE int truncate_data_log_file(hgobj gobj);
 PRIVATE json_t *search_log_message(
     hgobj gobj,
-    const char *text,
+    const log_filter_t *filter,
     uint32_t maxcount,
     json_t **jn_comment
 );
-PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines, json_t **jn_comment);
+PRIVATE json_t *tail_log_message(
+    hgobj gobj,
+    const log_filter_t *filter,
+    uint32_t lines,
+    json_t **jn_comment
+);
+PRIVATE BOOL is_record_start(const char *line);
 PRIVATE FILE *open_log_file_to_read(hgobj gobj, json_t **jn_comment);
 GOBJ_DECLARE_EVENT(EV_SEND_SUMMARIES);      // defined with the machine, below
 
@@ -120,15 +155,40 @@ PRIVATE json_t *cmd_search(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tail(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
+PRIVATE sdata_desc_t pm_display_summary[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_BOOLEAN,   "details",      0,              0,          "Add 'Details': each warning, error, alert and critical with its yunos, its first and last time and an example"),
+SDATAPM (DTP_BOOLEAN,   "previous",     0,              0,          "The summary of the previous log file, kept when this one began. A restart of logcenter loses it"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_reset_counters[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_BOOLEAN,   "keep_file",    0,              0,          "Do not empty the log file. By default the command empties it"),
+SDATA_END()
+};
+/*
+ *  The filters are log_* because command-yuno looks for the yuno with its
+ *  whole kw: a parameter with the name of a column of the yuno is a filter
+ */
 PRIVATE sdata_desc_t pm_search[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_STRING,    "text",         0,              0,          "Text to search."),
-SDATAPM (DTP_STRING,    "maxcount",     0,              0,          "Max count of items to search. Default: -1."),
+SDATAPM (DTP_STRING,    "text",         0,              0,          "Text to search. Optional with a filter"),
+SDATAPM (DTP_STRING,    "maxcount",     0,              0,          "Max count of items to search, from the beginning of the file. Default: 1000. -1: all"),
+SDATAPM (DTP_STRING,    "log_level",    0,              0,          "Filter: only this level (ALERT, CRITICAL, ERROR, WARNING, INFO, DEBUG...)"),
+SDATAPM (DTP_STRING,    "log_yuno",     0,              0,          "Filter: only this yuno, role^name or role"),
+SDATAPM (DTP_STRING,    "log_msgset",   0,              0,          "Filter: only this msgset"),
+SDATAPM (DTP_STRING,    "since",        0,              0,          "Filter: from this time (2026-12-30T10:00:00, '2 hours ago')"),
+SDATAPM (DTP_STRING,    "until",        0,              0,          "Filter: up to this time"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_tail[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_STRING,    "lines",        0,              0,          "Lines to output. Default: 100."),
+SDATAPM (DTP_STRING,    "lines",        0,              0,          "Lines to output. Default: 100. They are looked for in the last 16 MB of the file"),
+SDATAPM (DTP_STRING,    "log_level",    0,              0,          "Filter: only this level (ALERT, CRITICAL, ERROR, WARNING, INFO, DEBUG...)"),
+SDATAPM (DTP_STRING,    "log_yuno",     0,              0,          "Filter: only this yuno, role^name or role"),
+SDATAPM (DTP_STRING,    "log_msgset",   0,              0,          "Filter: only this msgset"),
+SDATAPM (DTP_STRING,    "since",        0,              0,          "Filter: from this time (2026-12-30T10:00:00, '2 hours ago')"),
+SDATAPM (DTP_STRING,    "until",        0,              0,          "Filter: up to this time"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_restart_yuneta[] = {
@@ -150,11 +210,11 @@ PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
-SDATACM (DTP_SCHEMA,    "display-summary",  0,                  0,              cmd_display_summary, "Display the summary report."),
+SDATACM (DTP_SCHEMA,    "display-summary",  0,                  pm_display_summary, cmd_display_summary, "Display the summary report."),
 SDATACM (DTP_SCHEMA,    "send-summary",     0,                  0,              cmd_send_summary, "Send by email the summary report. The answer is -1 if the emailsender does not take it."),
 SDATACM (DTP_SCHEMA,    "enable-send-summary", 0,               0,          cmd_enable_send_summary, "Enable send by email the summary report."),
 SDATACM (DTP_SCHEMA,    "disable-send-summary", 0,              0,          cmd_disable_send_summary, "Disable send by email the summary report."),
-SDATACM (DTP_SCHEMA,    "reset-counters",   0,                  0,              cmd_reset_counters, "Reset counters."),
+SDATACM (DTP_SCHEMA,    "reset-counters",   0,                  pm_reset_counters, cmd_reset_counters, "Reset counters, and empty the log file (see keep_file)."),
 SDATACM (DTP_SCHEMA,    "search",           0,                  pm_search,      cmd_search,     "Search in log messages."),
 SDATACM (DTP_SCHEMA,    "tail",             0,                  pm_tail,        cmd_tail,       "output the last part of log messages."),
 SDATACM (DTP_SCHEMA,    "restart-yuneta-on-queue-alarm",        0,              pm_restart_yuneta, cmd_restart_yuneta,       "Enable or disable restart-yuneta on queue alarm"),
@@ -184,7 +244,11 @@ SDATA (DTP_INTEGER,     "timeout_restart_yuneta",SDF_PERSIST|SDF_WR,        "360
 SDATA (DTP_INTEGER,     "queue_restart_limit",  SDF_PERSIST|SDF_WR,         0, "Restart yuneta when queue size is greater"),
 
 SDATA (DTP_BOOLEAN,     "send_summary_disabled",SDF_PERSIST|SDF_WR,         0, "If true then disable send summary"),
-SDATA (DTP_INTEGER,     "max_summary_keys",     SDF_WR,                     "0", "Entries (a msgset, a msg, a detail of a msg) the summary takes between two resets of the counters; what comes with another one is counted under '(others)', and it is said with one WARNING. 0: no bound, as up to 7.33.0"),
+SDATA (DTP_INTEGER,     "max_summary_keys",     SDF_WR,                     "5000", "Entries (a msgset, a msg, a detail of a msg) the summary takes between two resets of the counters; what comes with another one is counted under '(others)', and it is said with one WARNING. 0: no bound, the default up to 7.44.5"),
+SDATA (DTP_DICT,        "summary_details",      SDF_WR,                     "{\"path NOT FOUND\": \"path\", \"path MUST BE\": \"path\", \"GClass Attribute NOT FOUND\": \"attr\", \"Publish event WITHOUT subscribers\": \"event\"}", "The messages that the summary counts by a field of the record: {beginning of the msg: field}. A value here replaces the whole default"),
+SDATA (DTP_STRING,      "log_errors_level",     SDF_WR,                     "warning", "What EV_LOG_ERRORS tells: 'warning' (warnings, errors, alerts and criticals) or 'error' (the same with no warnings)"),
+SDATA (DTP_INTEGER,     "log_errors_period",    SDF_WR,                     "10000", "Milliseconds between two EV_LOG_ERRORS, 1000 at least: what comes meanwhile goes grouped in the next one"),
+SDATA (DTP_INTEGER,     "mem_alert_percent",    SDF_WR,                     "5",    "An alert mem_low while the available memory of the node is below it, until 2 points above it. 0: no alert"),
 SDATA (DTP_INTEGER,     "timeout",              SDF_RD,                     "1000", "Timeout"),
 SDATA_END()
 };
@@ -242,6 +306,21 @@ typedef struct _PRIVATE_DATA {
 
     json_int_t summary_keys;        // entries the summary took since the counters were reset
     BOOL summary_full_said;         // the WARNING of a full summary was said, since that reset
+    time_t since;                   // the counters count from here
+    json_t *details;                // of the warnings and worse, by their names: see note_details()
+    json_t *previous_summary;       // of the previous log file, with its details; NULL: none yet
+
+    json_t *own_records;            // {priority, record} of the own logs that no summary counted yet
+    BOOL writing_peer_record;       // the record being written is not of this yuno
+
+    json_t *summary_details;        // the attribute, not owned
+    int told_priority;              // EV_LOG_ERRORS tells this one and the worse ones (log_errors_level)
+    json_t *errors_to_tell;         // the rows of the next EV_LOG_ERRORS, by their names
+    json_int_t errors_not_listed;   // records with no room for their row in it
+    uint64_t t_tell_errors;         // msectimer of the next one, 0 none told yet
+
+    uint64_t t_mem_alert;           // msectimer of the next reading of the memory
+    BOOL mem_alert_said;
 } PRIVATE_DATA;
 
 
@@ -277,7 +356,13 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(log_filename,              gobj_read_str_attr)
     SET_PRIV(timeout_restart_yuneta,    gobj_read_integer_attr)
     SET_PRIV(queue_restart_limit,       gobj_read_integer_attr)
+    SET_PRIV(summary_details,           gobj_read_json_attr)
+    priv->told_priority = read_told_priority(gobj);
 
+    priv->since = time(NULL);
+    priv->details = json_object();
+    priv->own_records = json_array();
+    priv->errors_to_tell = json_object();
     priv->global_alerts = json_object();
     priv->global_criticals = json_object();
     priv->global_errors = json_object();
@@ -307,7 +392,12 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
         if(priv->restart_on_alarm == 0) {
             priv->t_restart = 0;
         }
+    ELIF_EQ_SET_PRIV(summary_details,           gobj_read_json_attr)
     END_EQ_SET_PRIV()
+
+    if(strcmp(path, "log_errors_level")==0) {
+        priv->told_priority = read_told_priority(gobj);
+    }
 }
 
 /***************************************************************************
@@ -322,6 +412,10 @@ PRIVATE void mt_destroy(hgobj gobj)
     json_decref(priv->global_warnings);
     json_decref(priv->global_infos);
     json_decref(priv->senders);
+    JSON_DECREF(priv->details)
+    JSON_DECREF(priv->previous_summary)
+    JSON_DECREF(priv->own_records)
+    JSON_DECREF(priv->errors_to_tell)
 }
 
 /***************************************************************************
@@ -402,6 +496,8 @@ PRIVATE int mt_play(hgobj gobj)
             gobj_log_del_handler("to_file");
         }
     }
+    // After the handler of the file: an own record that begins a new file counts in that one
+    gobj_log_add_handler(OWN_RECORDS_HANDLER, OWN_RECORDS_HANDLER, LOG_OPT_UP_WARNING, gobj);
 
     set_timeout_periodic(priv->timer, priv->timeout);
     if(priv->gobj_gss_udp_s) {
@@ -428,6 +524,7 @@ PRIVATE int mt_pause(hgobj gobj)
         );
     }
     gobj_log_del_handler("logcenter");
+    gobj_log_del_handler(OWN_RECORDS_HANDLER);
     forget_summaries(gobj);
 
     clear_timeout(priv->timer);
@@ -506,7 +603,33 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_display_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *jn_summary = make_summary(gobj, TRUE);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL details = kw_get_bool(gobj, kw, "details", 0, 0);
+    json_t *jn_summary;
+    if(kw_get_bool(gobj, kw, "previous", 0, 0)) {
+        if(!priv->previous_summary) {
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: No previous summary: the log file did not change since logcenter started",
+                    gobj_yuno_role_plus_name()
+                ),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+        jn_summary = json_copy(priv->previous_summary);
+        if(!details) {
+            json_object_del(jn_summary, "Details");
+        }
+    } else {
+        jn_summary = make_summary(gobj, TRUE);
+        if(details) {
+            json_object_set_new(jn_summary, "Details", list_details(gobj, TRUE));
+        }
+    }
     return msg_iev_build_response(
         gobj,
         0,
@@ -525,7 +648,7 @@ PRIVATE json_t *cmd_send_summary(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     char fecha[90];
     current_timestamp(fecha, sizeof(fecha));
 
-    json_t *jn_summary = make_summary(gobj, FALSE);
+    json_t *jn_summary = make_summary_for_email(gobj);
     gbuffer_t *gbuf_summary = gbuffer_create(
         32*1024,
         MIN(1*1024*1024L, gbmem_get_maximum_block())
@@ -577,7 +700,7 @@ PRIVATE json_t *cmd_enable_send_summary(hgobj gobj, const char *cmd, json_t *kw,
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("Send summary enabled"),
+        json_sprintf("%s: Send summary enabled", gobj_yuno_role_plus_name()),
         0,
         0,
         kw  // owned
@@ -595,7 +718,7 @@ PRIVATE json_t *cmd_disable_send_summary(hgobj gobj, const char *cmd, json_t *kw
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("Send summary disabled"),
+        json_sprintf("%s: Send summary disabled", gobj_yuno_role_plus_name()),
         0,
         0,
         kw  // owned
@@ -607,8 +730,11 @@ PRIVATE json_t *cmd_disable_send_summary(hgobj gobj, const char *cmd, json_t *kw
  ***************************************************************************/
 PRIVATE json_t *cmd_reset_counters(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
+    BOOL keep_file = kw_get_bool(gobj, kw, "keep_file", 0, 0);
     reset_counters(gobj);
-    truncate_data_log_file(gobj);
+    if(!keep_file) {
+        truncate_data_log_file(gobj);
+    }
     return cmd_display_summary(gobj, "", kw, src);
 }
 
@@ -618,23 +744,41 @@ PRIVATE json_t *cmd_reset_counters(hgobj gobj, const char *cmd, json_t *kw, hgob
 PRIVATE json_t *cmd_search(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *maxcount_ = kw_get_str(gobj, kw, "maxcount", "", 0);
-    uint32_t maxcount = atoi(maxcount_);
+    uint32_t maxcount = atoi(maxcount_);    // -1: all
     if(maxcount <= 0) {
-        maxcount = -1;
+        maxcount = SEARCH_MAXCOUNT;
     }
-    const char *text = kw_get_str(gobj, kw, "text", 0, 0);
-    if(empty_string(text)) {
+    json_t *jn_comment = 0;
+    log_filter_t filter;
+    if(read_log_filter(gobj, kw, &filter, &jn_comment) < 0) {
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("What text?"),
+            jn_comment,
             0,
             0,
             kw  // owned
         );
     }
-    json_t *jn_comment = 0;
-    json_t *jn_log_msg = search_log_message(gobj, text, maxcount, &jn_comment);
+    if(empty_string(filter.text) && empty_string(filter.yuno) && empty_string(filter.msgset) &&
+            empty_string(filter.level) && empty_string(filter.since) && empty_string(filter.until)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: What text?", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    json_t *jn_log_msg = search_log_message(gobj, &filter, maxcount, &jn_comment);
+    if(json_array_size(jn_log_msg) >= maxcount) {
+        jn_comment = json_sprintf(
+            "%s: the first %lu records: the file can have more, use another maxcount (-1: all) or more filters",
+            gobj_yuno_role_plus_name(),
+            (unsigned long)maxcount
+        );
+    }
     return msg_iev_build_response(
         gobj,
         jn_log_msg? 0:-1,
@@ -656,7 +800,18 @@ PRIVATE json_t *cmd_tail(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         lines = 100;
     }
     json_t *jn_comment = 0;
-    json_t *jn_log_msg = tail_log_message(gobj, lines, &jn_comment);
+    log_filter_t filter;
+    if(read_log_filter(gobj, kw, &filter, &jn_comment) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            jn_comment,
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    json_t *jn_log_msg = tail_log_message(gobj, &filter, lines, &jn_comment);
     return msg_iev_build_response(
         gobj,
         jn_log_msg? 0:-1,
@@ -682,7 +837,8 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("What enable?.\nNow enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+            json_sprintf("%s: What enable?.\nNow enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+                gobj_yuno_role_plus_name(),
                 priv->restart_on_alarm?"YES":"NO",
                 priv->timeout_restart_yuneta,
                 priv->queue_restart_limit
@@ -698,7 +854,8 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
             return msg_iev_build_response(
                 gobj,
                 -1,
-                json_sprintf("timeout_restart_yuneta must be >= 3600 (1 hour).\nNow enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+                json_sprintf("%s: timeout_restart_yuneta must be >= 3600 (1 hour).\nNow enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+                    gobj_yuno_role_plus_name(),
                     priv->restart_on_alarm?"YES":"NO",
                     priv->timeout_restart_yuneta,
                     priv->queue_restart_limit
@@ -715,7 +872,8 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
             return msg_iev_build_response(
                 gobj,
                 -1,
-                json_sprintf("queue_restart_limit must be >= 10000 (1 hour).\nNow enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+                json_sprintf("%s: queue_restart_limit must be >= 10000 records.\nNow enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+                    gobj_yuno_role_plus_name(),
                     priv->restart_on_alarm?"YES":"NO",
                     priv->timeout_restart_yuneta,
                     priv->queue_restart_limit
@@ -743,7 +901,8 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("Enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+        json_sprintf("%s: Enable restart_yuneta_on_queue_alarm: %s, timeout_restart_yuneta: %d seconds, queue_restart_limit: %d",
+             gobj_yuno_role_plus_name(),
              enable?"YES":"NO",
              priv->timeout_restart_yuneta,
              priv->queue_restart_limit
@@ -784,12 +943,23 @@ PRIVATE int reset_counters(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     memset(priority_counter, 0, sizeof(priority_counter));
+    priv->since = time(NULL);
 
-    json_object_clear(priv->global_alerts);
-    json_object_clear(priv->global_criticals);
-    json_object_clear(priv->global_errors);
-    json_object_clear(priv->global_warnings);
-    json_object_clear(priv->global_infos);
+    /*
+     *  New dicts, not cleared ones: previous_summary has these
+     */
+    JSON_DECREF(priv->global_alerts)
+    JSON_DECREF(priv->global_criticals)
+    JSON_DECREF(priv->global_errors)
+    JSON_DECREF(priv->global_warnings)
+    JSON_DECREF(priv->global_infos)
+    priv->global_alerts = json_object();
+    priv->global_criticals = json_object();
+    priv->global_errors = json_object();
+    priv->global_warnings = json_object();
+    priv->global_infos = json_object();
+    json_object_clear(priv->details);
+    json_array_clear(priv->own_records);    // counted before
 
     priv->summary_keys = 0;
     priv->summary_full_said = FALSE;
@@ -980,6 +1150,8 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     json_t *jn_summary = json_object();
 
+    flush_own_records(gobj);
+
     json_t *jn_global_stats = json_pack("{s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I}",
         "Alert",    (json_int_t)priority_counter[LOG_ALERT],
         "Critical", (json_int_t)priority_counter[LOG_CRIT],
@@ -992,6 +1164,8 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors)
         "Lost",     (json_int_t)priv->lost_records
     );
     json_object_set_new(jn_summary, "Global Counters", jn_global_stats);
+    char since[90];
+    json_object_set_new(jn_summary, "Since", json_string(t2timestamp(since, sizeof(since), priv->since, TRUE)));
     json_object_set_new(jn_summary, "Node Owner", json_string(gobj_yuno_node_owner()));
 
     if(show_internal_errors) { // THE same but in different order
@@ -1033,11 +1207,87 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors)
 }
 
 /***************************************************************************
+ *  The details of the summary, the worst level first, each as
+ *      {level, msgset, msg, detail, count, first, last, yunos: {name: count}, example}
+ *  The example is the first record, as json, or as text if it was cut.
+ ***************************************************************************/
+PRIVATE json_t *list_details(hgobj gobj, BOOL with_example)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_list = json_array();
+    for(int priority = LOG_ALERT; priority <= LOG_WARNING; priority++) {
+        const char *level = level_name(priority);
+        const char *key; json_t *jn_entry;
+        json_object_foreach(priv->details, key, jn_entry) {
+            if(strcmp(level, json_string_value(json_object_get(jn_entry, "level")))!=0) {
+                continue;
+            }
+            char first[90];
+            char last[90];
+            t2timestamp(first, sizeof(first), json_integer_value(json_object_get(jn_entry, "first_t")), TRUE);
+            t2timestamp(last, sizeof(last), json_integer_value(json_object_get(jn_entry, "last_t")), TRUE);
+            json_t *jn_row = json_pack("{s:s, s:O, s:O, s:O, s:I, s:s, s:s, s:o}",
+                "level", level,
+                "msgset", json_object_get(jn_entry, "msgset"),
+                "msg", json_object_get(jn_entry, "msg"),
+                "detail", json_object_get(jn_entry, "detail"),
+                "count", json_integer_value(json_object_get(jn_entry, "count")),
+                "first", first,
+                "last", last,
+                "yunos", json_deep_copy(json_object_get(jn_entry, "yunos"))     // its counters go on
+            );
+            json_t *jn_example = json_object_get(jn_entry, "example");
+            if(with_example && jn_example) {
+                json_t *jn_record = json_loads(json_string_value(jn_example), JSON_DECODE_ANY|JSON_ALLOW_NUL, NULL);
+                json_object_set_new(jn_row, "example", jn_record? jn_record : json_incref(jn_example));
+            }
+            json_array_append_new(jn_list, jn_row);
+        }
+    }
+    return jn_list;
+}
+
+/***************************************************************************
+ *  The summary with its first details, with no example: a record can hold
+ *  what is not for an email. `display-summary details=1` shows it.
+ ***************************************************************************/
+PRIVATE json_t *make_summary_for_email(hgobj gobj)
+{
+    json_t *jn_summary = make_summary(gobj, FALSE);
+    json_t *jn_details = list_details(gobj, FALSE);
+    size_t all = json_array_size(jn_details);
+    while(json_array_size(jn_details) > MAX_EMAIL_DETAILS) {
+        json_array_remove(jn_details, json_array_size(jn_details) - 1);
+    }
+    if(all > 0) {
+        json_object_set(jn_summary, "Details", jn_details);
+    }
+    if(all > MAX_EMAIL_DETAILS) {
+        json_object_set_new(jn_summary, "Details not shown", json_integer((json_int_t)(all - MAX_EMAIL_DETAILS)));
+    }
+    JSON_DECREF(jn_details)
+    return jn_summary;
+}
+
+/***************************************************************************
  *  The counters are of one log file: `reset` begins the ones of a new file,
- *  with the summary disabled too
+ *  with the summary disabled too. The old ones stay as the previous summary:
+ *  who reads the summary each few hours sees what came after its last look.
  ***************************************************************************/
 PRIVATE int send_report_email(hgobj gobj, BOOL reset)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(reset) {
+        char until[90];
+        json_t *jn_previous = make_summary(gobj, TRUE);
+        json_object_set_new(jn_previous, "Until", json_string(t2timestamp(until, sizeof(until), time(NULL), TRUE)));
+        json_object_set_new(jn_previous, "Details", list_details(gobj, TRUE));
+        JSON_DECREF(priv->previous_summary)
+        priv->previous_summary = jn_previous;
+    }
+
     if(gobj_read_bool_attr(gobj, "send_summary_disabled")) {
         if(reset) {
             reset_counters(gobj);
@@ -1051,7 +1301,7 @@ PRIVATE int send_report_email(hgobj gobj, BOOL reset)
     char fecha[90];
     current_timestamp(fecha, sizeof(fecha));
 
-    json_t *jn_summary = make_summary(gobj, FALSE);
+    json_t *jn_summary = make_summary_for_email(gobj);
     gbuffer_t *gbuf_summary = gbuffer_create(
         32*1024,
         MIN(1*1024*1024L, gbmem_get_maximum_block())
@@ -1086,8 +1336,13 @@ PRIVATE int send_report_email(hgobj gobj, BOOL reset)
 PRIVATE int cb_newfile(void *user_data, const char *old_filename, const char *new_filename)
 {
     hgobj gobj = user_data;
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     if(!empty_string(old_filename)) {
+        BOOL writing_peer_record = priv->writing_peer_record;
+        priv->writing_peer_record = FALSE;  // what is logged here is of this yuno
         send_report_email(gobj, TRUE);
+        priv->writing_peer_record = writing_peer_record;
     }
     return 0;
 }
@@ -1097,9 +1352,61 @@ PRIVATE int cb_newfile(void *user_data, const char *old_filename, const char *ne
  ***************************************************************************/
 PRIVATE int write2logs(hgobj gobj, int priority, gbuffer_t *gbuf)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     char *bf = gbuffer_cur_rd_pointer(gbuf);
+    priv->writing_peer_record = TRUE;
     _log_bf(priority, 0, bf, strlen(bf));
+    priv->writing_peer_record = FALSE;
     return 0;
+}
+
+/***************************************************************************
+ *  Log handler: a warning, or worse, of this yuno. Its records go straight
+ *  to the file, not by the UDP port, and up to 7.44.5 no counter had them.
+ *  glogger drops what is logged inside a write, so the summary takes the
+ *  record later (flush_own_records()).
+ ***************************************************************************/
+PRIVATE int write_own_record(void *h, int priority, const char *bf, size_t len)
+{
+    hgobj gobj = h;
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->writing_peer_record || priority < 0 || priority >= MAX_PRIORITY_COUNTER) {
+        return 0;
+    }
+    priority_counter[priority]++;
+    if(json_array_size(priv->own_records) < MAX_OWN_RECORDS) {
+        json_array_append_new(priv->own_records, json_pack("{s:i, s:o}",
+            "priority", priority,
+            "record", json_stringn(bf, len)
+        ));
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The own records that wait, in the summary
+ ***************************************************************************/
+PRIVATE void flush_own_records(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_array_size(priv->own_records) == 0) {
+        return;
+    }
+    json_t *jn_records = priv->own_records;
+    priv->own_records = json_array();   // what is logged below waits in this one
+    size_t idx; json_t *jn_own;
+    json_array_foreach(jn_records, idx, jn_own) {
+        const char *record = json_string_value(json_object_get(jn_own, "record"));
+        json_t *jn_record = json_loads(record, JSON_DECODE_ANY|JSON_ALLOW_NUL, NULL);
+        if(jn_record) {     // a trace is not json: only counted
+            do_log_stats(gobj, (int)json_integer_value(json_object_get(jn_own, "priority")), jn_record, record, NULL);
+            JSON_DECREF(jn_record)
+        }
+    }
+    JSON_DECREF(jn_records)
 }
 
 /***************************************************************************
@@ -1373,13 +1680,219 @@ PRIVATE const char *record_str(json_t *jn_record, const char *key, BOOL *bad_fie
 }
 
 /***************************************************************************
+ *  A level by the name that the log file gives it
+ ***************************************************************************/
+PRIVATE const char *level_name(int priority)
+{
+    switch(priority) {
+        case LOG_ALERT:
+            return "ALERT";
+        case LOG_CRIT:
+            return "CRITICAL";
+        case LOG_ERR:
+            return "ERROR";
+        case LOG_WARNING:
+            return "WARNING";
+        default:
+            return "";
+    }
+}
+
+/***************************************************************************
+ *  The levels of EV_LOG_ERRORS: this priority and the worse ones
+ ***************************************************************************/
+PRIVATE int read_told_priority(hgobj gobj)
+{
+    const char *level = gobj_read_str_attr(gobj, "log_errors_level");
+    if(level && strcasecmp(level, "error")==0) {
+        return LOG_ERR;
+    }
+    if(!level || strcasecmp(level, "warning")!=0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONFIGURATION,
+            "msg",          "%s", "log_errors_level is not 'warning' nor 'error': 'warning' used",
+            "log_errors_level", "%s", level? level : "",
+            NULL
+        );
+    }
+    return LOG_WARNING;
+}
+
+/***************************************************************************
+ *  The field of the record that says which one of the same msg it is
+ *  (attribute summary_details), NULL if the msg has none
+ ***************************************************************************/
+PRIVATE const char *detail_of_record(
+    hgobj gobj,
+    const char *msg,
+    json_t *jn_record,
+    char *bf,       // for a number
+    size_t bfsize,
+    BOOL *bad_field
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *beginning; json_t *jn_field;
+    json_object_foreach(priv->summary_details, beginning, jn_field) {
+        const char *field = json_string_value(jn_field);
+        if(empty_string(beginning) || empty_string(field) ||
+                strncmp(msg, beginning, strlen(beginning))!=0) {
+            continue;
+        }
+        json_t *jn_value = json_object_get(jn_record, field);
+        if(json_is_integer(jn_value)) {
+            snprintf(bf, bfsize, "%lld", (long long)json_integer_value(jn_value));
+            return bf;
+        }
+        return record_str(jn_record, field, bad_field);
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  A name of a record, cut to its buffer
+ ***************************************************************************/
+PRIVATE void cut_name(char *bf, size_t bfsize, const char *name)
+{
+    int len = utf8_prefix_len(name, (int)bfsize - 1);
+    memcpy(bf, name? name : "", (size_t)len);
+    bf[len] = 0;
+}
+
+/***************************************************************************
+ *  Who, when and an example of a warning or worse: in the details of the
+ *  summary, one entry by its level and names, and in the rows of the next
+ *  EV_LOG_ERRORS, one for each yuno. Both are bounded: the names are of the
+ *  peers, any process that reaches the UDP port.
+ ***************************************************************************/
+PRIVATE void note_details(
+    hgobj gobj,
+    int priority,
+    const char *msgset,
+    const char *msg,
+    const char *detail,
+    const char *yuno,
+    const char *record  // NULL: no example
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priority > LOG_WARNING) {
+        return;
+    }
+    char yuno_[MAX_DETAIL_WHO];
+    char msgset_[MAX_DETAIL_WHO];
+    char msg_[MAX_DETAIL_NAME];
+    char detail_[MAX_DETAIL_NAME];
+    cut_name(yuno_, sizeof(yuno_), yuno);
+    cut_name(msgset_, sizeof(msgset_), msgset);
+    cut_name(msg_, sizeof(msg_), msg);
+    cut_name(detail_, sizeof(detail_), detail);
+
+    char row_key[2*MAX_DETAIL_WHO + 2*MAX_DETAIL_NAME + 32];
+    snprintf(row_key, sizeof(row_key), "%s\n%d\n%s\n%s\n%s", yuno_, priority, msgset_, msg_, detail_);
+    const char *entry_key = row_key + strlen(yuno_) + 1;    // the same with no yuno
+
+    json_int_t now = (json_int_t)time(NULL);
+    json_t *jn_entry = json_object_get(priv->details, entry_key);
+    if(!jn_entry && json_object_size(priv->details) < MAX_SUMMARY_DETAILS) {
+        jn_entry = json_pack("{s:s, s:s, s:s, s:s, s:I, s:I, s:I, s:{}}",
+            "level", level_name(priority),
+            "msgset", msgset_,
+            "msg", msg_,
+            "detail", detail_,
+            "count", (json_int_t)0,
+            "first_t", now,
+            "last_t", now,
+            "yunos"
+        );
+        if(record) {
+            json_object_set_new(jn_entry, "example",
+                json_stringn(record, (size_t)utf8_prefix_len(record, MAX_DETAIL_EXAMPLE))
+            );
+        }
+        json_object_set_new(priv->details, entry_key, jn_entry);
+    }
+    if(jn_entry) {
+        stats_count(jn_entry, "count");
+        json_object_set_new(jn_entry, "last_t", json_integer(now));
+        json_t *jn_yunos = json_object_get(jn_entry, "yunos");
+        BOOL named = json_object_get(jn_yunos, yuno_) || json_object_size(jn_yunos) < MAX_DETAIL_YUNOS;
+        stats_count(jn_yunos, named? yuno_ : SUMMARY_OTHERS);
+    }
+
+    if(priority > priv->told_priority) {
+        return;
+    }
+    json_t *jn_row = json_object_get(priv->errors_to_tell, row_key);
+    if(!jn_row && json_object_size(priv->errors_to_tell) >= MAX_TOLD_ERRORS) {
+        priv->errors_not_listed++;
+        return;
+    }
+    if(!jn_row) {
+        jn_row = json_pack("{s:s, s:s, s:s, s:s, s:s, s:I, s:I, s:I}",
+            "yuno", yuno_,
+            "level", level_name(priority),
+            "msgset", msgset_,
+            "msg", msg_,
+            "detail", detail_,
+            "count", (json_int_t)0,
+            "first_t", now,
+            "last_t", now
+        );
+        json_object_set_new(priv->errors_to_tell, row_key, jn_row);
+    }
+    stats_count(jn_row, "count");
+    json_object_set_new(jn_row, "last_t", json_integer(now));
+}
+
+/***************************************************************************
+ *  Publish the warnings and errors since the last time, grouped: the first
+ *  one in the next tick, what comes after it one log_errors_period later
+ ***************************************************************************/
+PRIVATE void tell_errors(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_object_size(priv->errors_to_tell) == 0) {
+        return;
+    }
+    if(priv->t_tell_errors != 0 && !test_msectimer(priv->t_tell_errors)) {
+        return;
+    }
+    json_t *jn_errors = json_array();
+    const char *row_key; json_t *jn_row;
+    json_object_foreach(priv->errors_to_tell, row_key, jn_row) {
+        json_array_append(jn_errors, jn_row);
+    }
+    json_t *kw_errors = json_pack("{s:o, s:I}",
+        "errors", jn_errors,
+        "more", priv->errors_not_listed
+    );
+    json_object_clear(priv->errors_to_tell);
+    priv->errors_not_listed = 0;
+    json_int_t period = gobj_read_integer_attr(gobj, "log_errors_period");
+    priv->t_tell_errors = start_msectimer(MAX(period, MIN_LOG_ERRORS_PERIOD));
+
+    gobj_publish_event(gobj, EV_LOG_ERRORS, kw_errors);
+}
+
+/***************************************************************************
  *  Save log
  *  `bad_field` (may be NULL) is set when a field read here has another
- *  type than its own: msgset, msg, the detail of a msg (path, attr, event)
- *  or queue_size. Nothing is logged here for it: the caller knows whose
- *  record it is.
+ *  type than its own: msgset, msg, the detail of a msg (summary_details),
+ *  process or queue_size. Nothing is logged here for it: the caller knows
+ *  whose record it is.
  ***************************************************************************/
-PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
+PRIVATE int do_log_stats(
+    hgobj gobj,
+    int priority,
+    json_t *kw,
+    const char *record, // its text, NULL if it has none
+    BOOL *bad_field
+)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     json_t *jn_dict = summary_of_priority(gobj, priority);
@@ -1403,28 +1916,8 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
         return -1;  // Error already logged
     }
 
-/*
- *  TODO en vez estar hardcoded que esté en config.
-    "msg",          "%s", "path NOT FOUND, default value returned",
-    "path",         "%s", path,
-
-    "msg",          "%s", "GClass Attribute NOT FOUND",
-    "gclass",       "%s", gobj_gclass_name(gobj),
-    "attr",         "%s", attr,
-
-    "msg",          "%s", "Publish event WITHOUT subscribers",
-    "event",        "%s", event,
- */
-    const char *detail = 0;
-    if(strncmp(msg, "path NOT FOUND", strlen("path NOT FOUND"))==0 ||
-        strncmp(msg, "path MUST BE", strlen("path MUST BE"))==0
-    ) {
-        detail = record_str(kw, "path", bad_field);
-    } else if(strcmp(msg, "GClass Attribute NOT FOUND")==0) {
-        detail = record_str(kw, "attr", bad_field);
-    } else if(strcmp(msg, "Publish event WITHOUT subscribers")==0) {
-        detail = record_str(kw, "event", bad_field); // from parameter, not a gobj_event_t
-    }
+    char number[32];
+    const char *detail = detail_of_record(gobj, msg, kw, number, sizeof(number), bad_field);
 
     /*
      *  A msg counted with a detail is a dict of details; one counted
@@ -1450,6 +1943,7 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
     } else {
         stats_count(jn_set, msg_key);
     }
+    note_details(gobj, priority, msgset, msg, detail, record_str(kw, "process", bad_field), record);
 
     if(strcmp(msgset, MSGSET_QUEUE)==0) {
         json_t *jn_queue_size = json_object_get(kw, "queue_size");
@@ -1607,34 +2101,171 @@ PRIVATE BOOL is_record_start(const char *line)
 }
 
 /***************************************************************************
+ *  A time of the filter, as the records write it: "2026-12-30T10:00:00"
+ ***************************************************************************/
+PRIVATE int read_filter_time(
+    hgobj gobj,
+    json_t *kw,
+    const char *key,
+    char *bf,
+    size_t bfsize,
+    json_t **jn_comment
+)
+{
+    const char *date = kw_get_str(gobj, kw, key, "", 0);
+    *bf = 0;
+    if(empty_string(date)) {
+        return 0;
+    }
+    int bad_date = 0;
+    time_t t = (time_t)approxidate_careful(date, &bad_date);
+    struct tm tm;
+    if(bad_date || !localtime_r(&t, &tm)) {
+        *jn_comment = json_sprintf("%s: What %s? It is not a date: '%s'", gobj_yuno_role_plus_name(), key, date);
+        return -1;
+    }
+    strftime(bf, bfsize, "%Y-%m-%dT%H:%M:%S", &tm);
+    return 0;
+}
+
+/***************************************************************************
+ *  The filter of a search or a tail. Its strings are of kw.
+ *  Return -1 with the cause in `jn_comment`
+ ***************************************************************************/
+PRIVATE int read_log_filter(hgobj gobj, json_t *kw, log_filter_t *filter, json_t **jn_comment)
+{
+    memset(filter, 0, sizeof(*filter));
+    filter->text = kw_get_str(gobj, kw, "text", "", 0);
+    filter->yuno = kw_get_str(gobj, kw, "log_yuno", "", 0);
+    filter->msgset = kw_get_str(gobj, kw, "log_msgset", "", 0);
+
+    const char *level = kw_get_str(gobj, kw, "log_level", "", 0);
+    if(!empty_string(level)) {
+        char prefix[sizeof(filter->level) + 2];
+        snprintf(filter->level, sizeof(filter->level), "%s", level);
+        for(char *p = filter->level; *p; p++) {
+            *p = (char)toupper((unsigned char)*p);
+        }
+        snprintf(prefix, sizeof(prefix), "%s: ", filter->level);
+        if(!is_record_start(prefix)) {
+            *jn_comment = json_sprintf(
+                "%s: What log_level? It is not a level: '%s' (ALERT, CRITICAL, ERROR, WARNING, INFO, DEBUG...)",
+                gobj_yuno_role_plus_name(), level
+            );
+            return -1;
+        }
+    }
+    if(read_filter_time(gobj, kw, "since", filter->since, sizeof(filter->since), jn_comment) < 0 ||
+            read_filter_time(gobj, kw, "until", filter->until, sizeof(filter->until), jn_comment) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Is this time of a record in the filter? The two are of the same clock,
+ *  with the same digits, so their order is the one of their texts
+ ***************************************************************************/
+PRIVATE BOOL time_in_filter(const char *timestamp, const log_filter_t *filter)
+{
+    if(!empty_string(filter->since) && strncmp(timestamp, filter->since, strlen(filter->since)) < 0) {
+        return FALSE;
+    }
+    if(!empty_string(filter->until) && strncmp(timestamp, filter->until, strlen(filter->until)) > 0) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Can this block be a record of the filter? Asked before it is parsed.
+ *  In a block with no backslash every string is written as it is read (the
+ *  escapes of json all begin with one), so a value with the text means a
+ *  block with the text: a block with neither is not one.
+ ***************************************************************************/
+PRIVATE BOOL block_may_match(
+    const char *block,
+    const char *start,  // the first '{' of the block
+    const log_filter_t *filter
+)
+{
+    size_t len = strlen(filter->level);
+    if(len > 0 && (strncmp(block, filter->level, len)!=0 || block[len] != ':')) {
+        return FALSE;
+    }
+
+    const char *first_field = start + 1;
+    while(isspace((unsigned char)*first_field)) {
+        first_field++;
+    }
+    const char *mark = "\"timestamp\": \"";
+    if(strncmp(first_field, mark, strlen(mark))==0 && !time_in_filter(first_field + strlen(mark), filter)) {
+        return FALSE;
+    }
+
+    if((empty_string(filter->text) || strstr(start, filter->text)) &&
+            (empty_string(filter->yuno) || strstr(start, filter->yuno)) &&
+            (empty_string(filter->msgset) || strstr(start, filter->msgset))) {
+        return TRUE;
+    }
+    return strchr(start, '\\')? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Is this record of the filter? Its level is in its block, not in it.
+ ***************************************************************************/
+PRIVATE BOOL record_matches(json_t *jn_record, const log_filter_t *filter)
+{
+    if(!empty_string(filter->text) && !text_in_dict(jn_record, filter->text)) {
+        return FALSE;
+    }
+    if(!empty_string(filter->yuno)) {
+        const char *yuno = record_str(jn_record, "process", NULL);
+        size_t len = strlen(filter->yuno);
+        if(!yuno || strncmp(yuno, filter->yuno, len)!=0 || (yuno[len] != 0 && yuno[len] != '^')) {
+            return FALSE;
+        }
+    }
+    if(!empty_string(filter->msgset)) {
+        const char *msgset = record_str(jn_record, "msgset", NULL);
+        if(!msgset || strcmp(msgset, filter->msgset)!=0) {
+            return FALSE;
+        }
+    }
+    if(!empty_string(filter->since) || !empty_string(filter->until)) {
+        const char *timestamp = record_str(jn_record, "timestamp", NULL);
+        if(!timestamp || !time_in_filter(timestamp, filter)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  Collect one accumulated record block. The JSON payload starts at the first
  *  '{' (the "<PRIORITY>: " prefix and any plain-text record without a '{' —
  *  e.g. a stack-trace line — are skipped, as the old splitter did).
- *      text == NULL : tail mode, keep only the last `maxcount` records.
- *      text != NULL : search mode, collect records whose any string value
- *                     contains `text`; stop at `maxcount` (sets *fin).
- *      ring != NULL : tail mode, keep the last records as text, not parsed.
+ *      tail         : keep only the last `maxcount` records of the filter.
+ *      ring != NULL : tail too, keep the last records as text, not parsed.
+ *      else         : search, collect the records of the filter; stop at
+ *                     `maxcount` (sets *fin).
  *  A truncated/corrupt block fails legalstring2json and is silently skipped —
  *  it NEVER aborts.
- *
- *  A search parses only the records that can have the text. In a block with
- *  no backslash every string is written as it is read (the escapes of json
- *  all begin with one), so a value with the text means a block with the
- *  text: a block with neither is skipped without parsing it.
  ***************************************************************************/
 PRIVATE void collect_record(
     hgobj gobj,
     const char *block,
     json_t *jn_list,
     uint32_t maxcount,
-    const char *text,
+    const log_filter_t *filter,
+    BOOL tail,
     int *currcount,
     BOOL *fin,
     tail_ring_t *ring
 )
 {
     const char *start = block? strchr(block, '{') : 0;
-    if(!start) {
+    if(!start || !block_may_match(block, start, filter)) {
         return;
     }
     if(ring) {
@@ -1655,27 +2286,24 @@ PRIVATE void collect_record(
         }
         return;
     }
-    if(text && !strstr(start, text) && !strchr(start, '\\')) {
-        return;
-    }
     json_t *jn_dict = legalstring2json(start, FALSE);
     if(!jn_dict) {
         // Truncated or corrupt record: skip it, never abort.
         return;
     }
-    if(!text) {
+    if(!record_matches(jn_dict, filter)) {
+        json_decref(jn_dict);
+    } else if(tail) {
         if(json_array_size(jn_list) >= maxcount) {
             json_array_remove(jn_list, 0);
         }
         json_array_append_new(jn_list, jn_dict);
-    } else if(text_in_dict(jn_dict, text)) {
+    } else {
         json_array_append_new(jn_list, jn_dict);
         (*currcount)++;
         if((uint32_t)(*currcount) >= maxcount) {
             *fin = TRUE;
         }
-    } else {
-        json_decref(jn_dict);
     }
 }
 
@@ -1694,7 +2322,8 @@ PRIVATE json_t *extrae_json(
     FILE *file,
     uint32_t maxcount,
     json_t *jn_list,
-    const char *text,
+    const log_filter_t *filter,
+    BOOL tail,
     tail_ring_t *ring
 )
 {
@@ -1708,12 +2337,12 @@ PRIVATE json_t *extrae_json(
     char *readbuf = gbmem_malloc(READ_BLOCK_SIZE);
 
     /*
-     *  Tail (text==NULL) only needs the last records: seek to the last window
-     *  instead of scanning a possibly huge (hundreds of MB) log, then drop the
-     *  leading partial line so we start on a record boundary. Search
-     *  (text!=NULL) must scan the whole file from the start.
+     *  A tail only needs the last records: seek to the last window instead of
+     *  scanning a possibly huge (hundreds of MB) log, then drop the leading
+     *  partial line so we start on a record boundary. A search must scan the
+     *  whole file from the start.
      */
-    if(!text) {
+    if(tail) {
         if(fseek(file, 0, SEEK_END)==0) {
             long filesize = ftell(file);
             if(filesize > TAIL_WINDOW_SIZE) {
@@ -1757,7 +2386,7 @@ PRIVATE json_t *extrae_json(
             if(is_record_start(line_str)) {
                 // A new record begins: flush the one accumulated so far.
                 collect_record(gobj, gbuffer_cur_rd_pointer(record), jn_list,
-                    maxcount, text, &currcount, &fin, ring);
+                    maxcount, filter, tail, &currcount, &fin, ring);
                 gbuffer_clear(record);
             }
             /*
@@ -1789,13 +2418,13 @@ PRIVATE json_t *extrae_json(
             char *line_str = gbuffer_cur_rd_pointer(line);
             if(is_record_start(line_str)) {
                 collect_record(gobj, gbuffer_cur_rd_pointer(record), jn_list,
-                    maxcount, text, &currcount, &fin, ring);
+                    maxcount, filter, tail, &currcount, &fin, ring);
                 gbuffer_clear(record);
             }
             gbuffer_append(record, line_str, (int)gbuffer_leftbytes(line));
         }
         collect_record(gobj, gbuffer_cur_rd_pointer(record), jn_list,
-            maxcount, text, &currcount, &fin, ring);
+            maxcount, filter, tail, &currcount, &fin, ring);
     }
 
     if(readbuf) {
@@ -1808,7 +2437,7 @@ PRIVATE json_t *extrae_json(
 }
 
 /***************************************************************************
- *  The last `lines` records of the file. Only the records it answers are
+ *  The last `lines` records of the filter in the file. Only the records it answers are
  *  parsed: the scan keeps the last blocks as text, and they are parsed at
  *  the end, from the newest back, until `lines` of them are json. Up to
  *  7.33.0 every record of the window was parsed, to keep the last ones.
@@ -1818,7 +2447,13 @@ PRIVATE json_t *extrae_json(
  *  and older blocks left the ring, the file is read again parsing every
  *  record, as before.
  ***************************************************************************/
-PRIVATE json_t *tail_records(hgobj gobj, FILE *file, uint32_t lines, json_t *jn_list)
+PRIVATE json_t *tail_records(
+    hgobj gobj,
+    FILE *file,
+    const log_filter_t *filter,
+    uint32_t lines,
+    json_t *jn_list
+)
 {
     if(lines > 0 && lines <= TAIL_DEFER_MAX) {
         tail_ring_t ring = {0};
@@ -1826,14 +2461,16 @@ PRIVATE json_t *tail_records(hgobj gobj, FILE *file, uint32_t lines, json_t *jn_
         json_t **records = gbmem_malloc(lines * sizeof(json_t *));
         if(ring.blocks && records) {
             ring.size = lines + TAIL_SLACK(lines);
-            extrae_json(gobj, file, lines, jn_list, 0, &ring);
+            extrae_json(gobj, file, lines, jn_list, filter, TRUE, &ring);
 
             uint32_t found = 0;
             for(uint32_t i=ring.count; i>0 && found<lines && !ring.failed; i--) {
                 char *block = ring.blocks[(ring.first + i - 1) % ring.size];
                 json_t *jn_dict = legalstring2json(block, FALSE);
-                if(jn_dict) {
+                if(jn_dict && record_matches(jn_dict, filter)) {
                     records[found++] = jn_dict;
+                } else {
+                    JSON_DECREF(jn_dict)
                 }
             }
             for(uint32_t i=0; i<ring.count; i++) {
@@ -1860,7 +2497,7 @@ PRIVATE json_t *tail_records(hgobj gobj, FILE *file, uint32_t lines, json_t *jn_
         }
     }
 
-    return extrae_json(gobj, file, lines, jn_list, 0, 0);
+    return extrae_json(gobj, file, lines, jn_list, filter, TRUE, 0);
 }
 
 /***************************************************************************
@@ -1880,6 +2517,8 @@ PRIVATE FILE *open_log_file_to_read(hgobj gobj, json_t **jn_comment)
         *jn_comment = json_sprintf("%s: No log file", gobj_yuno_role_plus_name());
         return NULL;
     }
+
+    rotatory_flush(priv->global_rotatory);  // the last records too: the yuno flushes each timeout_flush
 
     FILE *file = fopen(path, "r");
     if(!file) {
@@ -1904,12 +2543,12 @@ PRIVATE FILE *open_log_file_to_read(hgobj gobj, json_t **jn_comment)
 }
 
 /***************************************************************************
- *  Search text in log file
+ *  Search the records of the filter in the log file
  *  Return the list of records, or NULL (the cause in `jn_comment`)
  ***************************************************************************/
 PRIVATE json_t *search_log_message(
     hgobj gobj,
-    const char *text,
+    const log_filter_t *filter,
     uint32_t maxcount,
     json_t **jn_comment
 )
@@ -1921,7 +2560,7 @@ PRIVATE json_t *search_log_message(
     }
 
     json_t *jn_logmsgs = json_array();
-    extrae_json(gobj, file, maxcount, jn_logmsgs, text, 0);
+    extrae_json(gobj, file, maxcount, jn_logmsgs, filter, FALSE, 0);
 
     fclose(file);
     return jn_logmsgs;
@@ -1931,7 +2570,12 @@ PRIVATE json_t *search_log_message(
  *  Tail last lines of log file
  *  Return the list of records, or NULL (the cause in `jn_comment`)
  ***************************************************************************/
-PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines, json_t **jn_comment)
+PRIVATE json_t *tail_log_message(
+    hgobj gobj,
+    const log_filter_t *filter,
+    uint32_t lines,
+    json_t **jn_comment
+)
 {
     FILE *file = open_log_file_to_read(gobj, jn_comment);
     if(!file) {
@@ -1940,7 +2584,7 @@ PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines, json_t **jn_comment
     }
 
     json_t *jn_logmsgs = json_array();
-    tail_records(gobj, file, lines, jn_logmsgs);
+    tail_records(gobj, file, filter, lines, jn_logmsgs);
 
     fclose(file);
     return jn_logmsgs;
@@ -1955,7 +2599,8 @@ PRIVATE int send_warn_free_disk(hgobj gobj, int percent, int minimun)
 
     snprintf(bf, sizeof(bf), "Free disk (~%d%%) is TOO LOW (<%d%%)", percent, minimun);
 
-    json_t *jn_value = json_pack("{s:s, s:s, s:s, s:s, s:i}",
+    json_t *jn_value = json_pack("{s:s, s:s, s:s, s:s, s:s, s:i}",
+        "process",      gobj_yuno_role_plus_name(),
         "gobj",         gobj_full_name(gobj),
         "function",     __FUNCTION__,
         "msgset",       MSGSET_SYSTEM,
@@ -1965,7 +2610,7 @@ PRIVATE int send_warn_free_disk(hgobj gobj, int percent, int minimun)
 
     int priority = LOG_ALERT;
     priority_counter[priority]++;
-    do_log_stats(gobj, priority, jn_value, NULL);
+    do_log_stats(gobj, priority, jn_value, NULL, NULL);
     json_decref(jn_value);
     return 0;
 }
@@ -1979,7 +2624,8 @@ PRIVATE int send_warn_free_mem(hgobj gobj, int percent)
 
     snprintf(bf, sizeof(bf), "Free mem (~%d%%) is TOO LOW", percent);
 
-    json_t *jn_value = json_pack("{s:s, s:s, s:s, s:s, s:i}",
+    json_t *jn_value = json_pack("{s:s, s:s, s:s, s:s, s:s, s:i}",
+        "process",      gobj_yuno_role_plus_name(),
         "gobj",         gobj_full_name(gobj),
         "function",     __FUNCTION__,
         "msgset",       MSGSET_SYSTEM,
@@ -1989,9 +2635,46 @@ PRIVATE int send_warn_free_mem(hgobj gobj, int percent)
 
     int priority = LOG_ALERT;
     priority_counter[priority]++;
-    do_log_stats(gobj, priority, jn_value, NULL);
+    do_log_stats(gobj, priority, jn_value, NULL, NULL);
     json_decref(jn_value);
     return 0;
+}
+
+
+/***************************************************************************
+ *  The alert of a node with little memory, on its transitions (list-alerts
+ *  of the agent). It is over 2 points above the limit, so a memory that
+ *  moves around it is said once. The disk has its own in each yuno
+ *  (disk_low, C_YUNO).
+ ***************************************************************************/
+PRIVATE void say_mem_low(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->t_mem_alert != 0 && !test_msectimer(priv->t_mem_alert)) {
+        return;
+    }
+    priv->t_mem_alert = start_msectimer(MEM_ALERT_PERIOD);
+
+    unsigned long total = total_ram_in_kb();
+    if(total == 0) {
+        return; // Error already logged
+    }
+    json_int_t limit = gobj_read_integer_attr(gobj, "mem_alert_percent");
+    json_int_t percent = (json_int_t)((free_ram_in_kb() * 100)/total);
+    BOOL low = limit > 0 && percent < (priv->mem_alert_said? limit + 2 : limit);
+    if(low == priv->mem_alert_said) {
+        return;
+    }
+    priv->mem_alert_said = low;
+    gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:o}",
+        "alert", low,
+        "why", "mem_low",
+        "detail", json_sprintf("less than %d%% of the memory of the node is available, of %lu MB",
+            (int)limit,
+            total/1024
+        )
+    ), gobj);
 }
 
 
@@ -2128,7 +2811,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             note_refused_record(gobj, REFUSED_NOT_JSON, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
         } else {
             BOOL bad_field = FALSE;
-            do_log_stats(gobj, priority, jn_value, &bad_field);
+            do_log_stats(gobj, priority, jn_value, (const char *)bf, &bad_field);
             json_decref(jn_value);
             if(bad_field) {
                 note_refused_record(gobj, REFUSED_BAD_FIELD, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
@@ -2186,6 +2869,10 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(send_report) {
         send_report_email(gobj, FALSE);
     }
+
+    say_mem_low(gobj);
+    flush_own_records(gobj);
+    tell_errors(gobj);
 
     KW_DECREF(kw);
     return 0;
@@ -2290,6 +2977,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_SEND_SUMMARIES,     0},
         {EV_TIMEOUT_PERIODIC,   0},
         {EV_STOPPED,            0},
+        {EV_LOG_ERRORS,         EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {NULL, 0}
     };
 
@@ -2321,5 +3009,13 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
  ***************************************************************************/
 PUBLIC int register_c_logcenter(void)
 {
+    if(gobj_log_register_handler(OWN_RECORDS_HANDLER, 0, write_own_record, 0) < 0) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "No room for the log handler of logcenter: its own errors will not be in the summary",
+            NULL
+        );
+    }
     return create_gclass(C_LOGCENTER);
 }
