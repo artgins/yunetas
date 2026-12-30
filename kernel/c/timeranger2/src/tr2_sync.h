@@ -85,6 +85,20 @@ PUBLIC int tr2_sync_start(
 );
 
 /*
+ *  What the kernel writes to the disk by itself, with no fsync(): the seconds
+ *  after which a write is there, or -1 when it does not write by itself
+ *  (vm.dirty_writeback_centisecs is 0).
+ */
+PUBLIC int tr2_sync_seconds_of_kernel(void);
+
+/*
+ *  Does the filesystem of `path` write the names (new, moved, removed) in the
+ *  order they were made? Then, when the last one is in the disk, all are. TRUE
+ *  for ext4 and XFS, FALSE for any other, or when it cannot be known.
+ */
+PUBLIC BOOL tr2_sync_keeps_order_of_names(const char *path);
+
+/*
  *  Implemented in timeranger2.c, for the files of a tranger that this module
  *  and others write (the blobs and the schema of a treedb): the path, its
  *  directory, or both. Nothing is remembered until the first

@@ -50,7 +50,9 @@
  *         late records. The hole is not a loss. Only the late records whose
  *         content was lost are cut, and none when the last row is of the
  *         compressed part: with no late record, also with a .json shorter
- *         than that part, where an append is refused.
+ *         than that part, where an append is refused. So it is when the md2
+ *         has fewer rows than that part: up to 7.44.5 the record went inside
+ *         it, and was read wrong.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -82,7 +84,7 @@
 
 #define MSG_CUT     "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: the rows were cut"
 #define MSG_LEFT    "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: a replica does not count them, the master cuts them at its open"
-#define MSG_REFUSED "Cannot append record, the content file is shorter than what the rows of its md2 file name: those rows would read the new record as theirs. Repair the file by hand"
+#define MSG_REFUSED "Cannot append record, the content file is shorter than what the rows of its md2 file name, or than its compressed part: the new record would be read wrong. Repair the file by hand"
 #define MSG_ORDER   "md2 file of the key names contents past the end of its content file, and its rows are not in order: not cut, repair it by hand"
 #define MSG_EMPTY   "md2 file of the key with no rows and a content file that is not empty: an append that was never acknowledged, the file is ignored"
 #define MSG_RANGE   "Bad on-disk record: __offset__/__size__ out of range"
@@ -691,7 +693,8 @@ typedef enum {
     LATE_ROW,           // and the row 15 is of zeros too
     HOLE_ONLY,          // no late record reached the disk, the .json is only the hole
     HOLE_ROW,           // and the row 13 is of zeros
-    HOLE_SHORT          // and the .json is shorter than the compressed part
+    HOLE_SHORT,         // and the .json is shorter than the compressed part
+    HOLE_SHORT_ROWS     // that too, and longer than its rows: the md2 lost two of the compressed part
 } compressed_case_t;
 
 PRIVATE int test_compressed(const char *case_name, compressed_case_t what, BOOL cipher)
@@ -743,10 +746,11 @@ PRIVATE int test_compressed(const char *case_name, compressed_case_t what, BOOL 
     case HOLE_ONLY:
     case HOLE_ROW:
     case HOLE_SHORT:
+    case HOLE_SHORT_ROWS:
         {
             char path[PATH_MAX];
-            kept = 12;
-            rows = what == HOLE_ROW? 11: 10;
+            kept = what == HOLE_SHORT_ROWS? 10: 12;
+            rows = what == HOLE_ROW? 11: kept - 2;
             file_of_a(path, sizeof(path), FILE2, "md2");
             if(truncate(path, rows*ROW) < 0) {
                 result += -1;
@@ -754,12 +758,17 @@ PRIVATE int test_compressed(const char *case_name, compressed_case_t what, BOOL 
             if(what == HOLE_ROW) {
                 result += zeros_to_the_end(FILE2, "md2", 10*ROW);
             }
-            result += cut_content(what == HOLE_SHORT? offset - 20: offset, FALSE);
+            uint64_t cut_at = what == HOLE_SHORT? offset - 20: offset;
+            if(what == HOLE_SHORT_ROWS && row_of(FILE2, rows, &offset, &cut_at) < 0) {
+                return -1;
+            }
+            result += cut_content(cut_at, FALSE);
         }
         break;
     }
     result += written_before(FALSE);
     BOOL some_lost = rows != kept - 2;
+    BOOL refused = (what == HOLE_SHORT || what == HOLE_SHORT_ROWS)? TRUE: FALSE;
 
     snprintf(test, sizeof(test), "%s: a replica", case_name);
     set_expected_results(test,
@@ -784,11 +793,11 @@ PRIVATE int test_compressed(const char *case_name, compressed_case_t what, BOOL 
 
     snprintf(test, sizeof(test), "%s: the records", case_name);
     set_expected_results(test,
-        what == HOLE_SHORT? json_pack("[{s:s}]", "msg", MSG_REFUSED): NULL, NULL, NULL, 1);
+        refused? json_pack("[{s:s}]", "msg", MSG_REFUSED): NULL, NULL, NULL, 1);
     result += expect_int("the md2", size_of_a(FILE2, "md2"), (kept - 2)*ROW);
     result += expect(test, load(tranger), numbers(1, kept, ""));
-    result += expect_int("append", append(tranger, 1, 1001), what == HOLE_SHORT? -1: 0);
-    const char *more = what == HOLE_SHORT? "": "1001";
+    result += expect_int("append", append(tranger, 1, 1001), refused? -1: 0);
+    const char *more = refused? "": "1001";
     result += expect(test, load(tranger), numbers(1, kept, more));
     tranger2_shutdown(tranger);
     result += test_json(NULL);
@@ -837,6 +846,7 @@ PRIVATE int do_test(void)
     result += test_compressed("13. only the hole", HOLE_ONLY, FALSE);
     result += test_compressed("13. only the hole, and a row of zeros", HOLE_ROW, FALSE);
     result += test_compressed("13. a short hole", HOLE_SHORT, FALSE);
+    result += test_compressed("13. a short hole, longer than the rows", HOLE_SHORT_ROWS, FALSE);
 
     unlink(path_keys);
     json_t *jn_keys = tranger2_keys_file_create(0, path_keys);

@@ -55,7 +55,6 @@
  ***************************************************************/
 #define COPY_LAST_FILES     200     // a round with these paths, or fewer, is the last one
 #define COPY_MAX_ROUNDS     10      // and so is this one, whatever it has
-#define COPY_RECENT_S       60      // a file written in these seconds may not be in the disk. Linux waits 30 (vm.dirty_expire_centisecs), and 5 more
 
 #define COPY_WALK_LIST      "walk.jsonl"        // only while the copy is made
 
@@ -123,10 +122,13 @@ struct tranger2_copy_s {
     char *line;                 // gbmem, COPY_LINE_SIZE
 
     /*
-     *  What has to be in the disk before `after_sync`. With no loop, or in a
-     *  step with no limit of time, one syncfs() that blocks.
+     *  What has to be in the disk before `after_sync`. With no loop, in a
+     *  step with no limit of time, or with `sync_whole`, one syncfs() that
+     *  blocks.
      */
     yev_loop_h yev_loop;
+    int recent_s;               // a file written in these last seconds may not be in the disk
+    BOOL sync_whole;            // the names of the copy, or its old files, may not be in the disk
     BOOL to_the_end;            // the step in hand has no limit of time
     json_t *to_sync;            // {path: true}
     tr2_sync_t *sync;           // the run that is on
@@ -896,6 +898,8 @@ PRIVATE void begin_walk(tranger2_copy_t *job)
     job->changes = json_object();
     job->removed_dirs = json_object();
     job->to_sync = json_object();
+    job->recent_s = tr2_sync_seconds_of_kernel();
+    job->sync_whole = (job->recent_s < 0 || !tr2_sync_keeps_order_of_names(job->work))? TRUE: FALSE;
     job->noting = TRUE;
     tr2_close_wr_files(job->tranger);
 
@@ -1006,12 +1010,15 @@ PRIVATE void write_copy_line(tranger2_copy_t *job, const char *name, json_int_t 
     }
     job->files++;
     job->bytes += size;
+    if(job->sync_whole) {
+        return;
+    }
     /*
      *  The directories of the copy are not synced one by one, there can be a
      *  million: ext4 and XFS write the names in the order they were made, so
      *  with the manifest, the last one, all of them are in the disk
      */
-    if(mtime/1000000000 >= job->t1 - COPY_RECENT_S) {
+    if(mtime/1000000000 >= job->t1 - job->recent_s) {
         char path[PATH_MAX];
         if(tr2_join_path(path, sizeof(path), job->tree, name) < 0 ||
                 json_object_set_new(job->to_sync, path, json_true()) < 0) {
@@ -1288,7 +1295,7 @@ PRIVATE void end_sync(tranger2_copy_t *job, int result)
  ***************************************************************************/
 PRIVATE BOOL sync_unit(tranger2_copy_t *job)
 {
-    if(!job->yev_loop || job->to_the_end) {
+    if(!job->yev_loop || job->to_the_end || job->sync_whole) {
         /*
          *  One call for all of them: an fsync() for each file takes minutes
          *  in a store of many keys

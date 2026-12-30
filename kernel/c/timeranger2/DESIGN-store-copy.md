@@ -119,11 +119,14 @@ after its time.
    such directories, it goes on in slices, and is not the last one.
 5. **List.** Write `files.jsonl`: the lines of the walk, with the changes of the rounds.
 6. **Sync.** Write `manifest.json`, and wait until the disk has it, the list, and each file of
-   the copy that the store wrote in the last minute. The kernel already wrote the older ones.
+   the copy that the store wrote in the last 72 seconds. The kernel already wrote the older ones: it waits
+   35 seconds (`vm.dirty_expire_centisecs` and `vm.dirty_writeback_centisecs`), and the job takes twice
+   that time from the numbers of the machine.
    The directories inside the copy have no sync of their own. ext4 and XFS write the changes of names
-   in their order, so the disk has all of them when it has the manifest, that is the last one. btrfs does not
-   promise that order.
+   in their order, so the disk has all of them when it has the manifest, that is the last one.
    The event loop of the yuno does it (`tr2_sync.h`), so the job has nothing to do meanwhile.
+   In any other filesystem (btrfs), or if the kernel writes nothing by itself
+   (`vm.dirty_writeback_centisecs` is 0), the job makes one `syncfs()`, that blocks the yuno.
 7. **End.** `rename()` `.new-<t0>` to `<copy_id>`, and wait until the disk has the name.
    Only then the copies that are more than `copies_kept` go to `.old-*`, and *Clean* removes them.
    So a power cut always leaves one good copy.

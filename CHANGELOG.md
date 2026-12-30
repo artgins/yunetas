@@ -67,6 +67,12 @@
   yuno too. So an email of `C_QIOGATE`, `logcenter` or `webstats` that the link did not take while it closed had to wait for the next email,
   up to one day later. Now both stay in the yuno, and the three subscribe only to `EV_ON_OPEN`. It is the same in gobj-js.
 - **`copy-store` and `delete-copy` of `C_TRANGER` refuse when its store is not open.** They cannot tell then which copies are its own.
+- **A copy of a store in btrfs can lose files with a power cut.** `C_TRANGER` syncs the files of a copy one by one, and not its directories.
+  In ext4 and XFS that is enough. In any other filesystem, a power cut after the end of the copy was able to leave a copy with files missing,
+  with the older copy already deleted. Now there it makes one `syncfs()` for all. It is the same with a kernel that writes nothing to the disk by
+  itself. And the files that it syncs are the ones of the time that the kernel waits in that machine, not the ones of the last 60 seconds.
+- **A record went inside the compressed part of a file, and the key had no records to read.** It needs a `.json` that something cut outside of
+  Yuneta, shorter than the compressed part of its file, and a `.md2` with fewer rows than that part. Now the append is refused, with an ERROR.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

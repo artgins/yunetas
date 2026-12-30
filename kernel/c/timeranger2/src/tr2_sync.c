@@ -20,11 +20,20 @@
 #include <unistd.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
 
 #include <gobj.h>
 #include <helpers.h>
 
 #include "tr2_sync.h"
+
+/***************************************************************
+ *              Constants
+ ***************************************************************/
+#ifndef XFS_SUPER_MAGIC
+#define XFS_SUPER_MAGIC 0x58465342      // not in the <linux/magic.h> of every distro
+#endif
 
 /***************************************************************
  *              Structures
@@ -381,4 +390,64 @@ PUBLIC int tr2_sync_start(
         return ret;
     }
     return 1;
+}
+
+/***************************************************************************
+ *  A number of /proc/sys/vm
+ ***************************************************************************/
+PRIVATE long read_vm_number(const char *path, long by_default)
+{
+    long value = -1;
+    FILE *file = fopen(path, "re");
+    if(!file || fscanf(file, "%ld", &value) != 1 || value < 0) {
+        gobj_log_warning(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read a number of the kernel: its default is used",
+            "path",         "%s", path,
+            "default",      "%ld", by_default,
+            NULL
+        );
+        value = by_default;
+    }
+    if(file) {
+        fclose(file);
+    }
+    return value;
+}
+
+/***************************************************************************
+ *  A write waits in memory until it is old (30 seconds), and the kernel looks
+ *  for the old ones from time to time (5 seconds). Twice that, for a disk
+ *  that is slow
+ ***************************************************************************/
+PUBLIC int tr2_sync_seconds_of_kernel(void)
+{
+    long old = read_vm_number("/proc/sys/vm/dirty_expire_centisecs", 3000);
+    long look = read_vm_number("/proc/sys/vm/dirty_writeback_centisecs", 500);
+    if(look == 0) {
+        return -1;
+    }
+    return (int)MIN((old/100 + look/100 + 1) * 2, INT_MAX);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC BOOL tr2_sync_keeps_order_of_names(const char *path)
+{
+    struct statfs st;
+    if(statfs(path, &st) < 0) {
+        gobj_log_warning(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot know the filesystem of a directory",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return FALSE;
+    }
+    return (st.f_type == EXT4_SUPER_MAGIC || st.f_type == XFS_SUPER_MAGIC)? TRUE: FALSE;
 }

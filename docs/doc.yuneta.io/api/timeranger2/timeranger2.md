@@ -494,14 +494,16 @@ shorter than what the rows of its `.md2` name, and the open did not cut those
 rows (see *Rows whose content never reached the disk* under
 [`tranger2_open_iterator()`](#tranger2_open_iterator)), the new content would go
 inside what an old row names, and that row would read the new record as its own.
+It is the same when the `.json` is shorter than the compressed part of the file:
+the key had no records to read after that append.
 So the append writes nothing and returns `-1`. It does not exit the yuno,
 whatever `on_critical_error` says. Appends into the other files of the key go
 on, and once the `.json` is put back the next append goes in, with no restart:
 
 ```text
 ERROR append_content: Cannot append record, the content file is shorter than what the
-      rows of its md2 file name: those rows would read the new record as theirs.
-      Repair the file by hand
+      rows of its md2 file name, or than its compressed part: the new record would
+      be read wrong. Repair the file by hand
       topic=items key=A file_id=2000-01-02 content_size=276 content_expected=460
 ```
 

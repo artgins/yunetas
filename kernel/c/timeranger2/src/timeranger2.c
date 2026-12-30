@@ -20212,22 +20212,27 @@ PRIVATE int check_content_before_append(
     }
     close(fd);
 
+    uint64_t content_expected = last_row.__offset__ + last_row.__size__;
     if(stat_content(content_path, &content_st) == 0 &&
             row_content_is_inside(&last_row, (uint64_t)content_st.st_size)) {
-        json_object_del(file_cell, "content_short");    // repaired by hand
-        return 0;
+        uint64_t compressed_size = size_of_compressed_part(gobj, content_path);
+        if(compressed_size <= (uint64_t)content_st.st_size) {
+            json_object_del(file_cell, "content_short");    // repaired by hand
+            return 0;
+        }
+        content_expected = compressed_size;     // a record there is read from the compressed part
     }
 
     gobj_log_error(gobj, 0,
         "function",         "%s", __FUNCTION__,
         "msgset",           "%s", MSGSET_TRANGER,
-        "msg",              "%s", "Cannot append record, the content file is shorter than what the rows of its md2 file name: those rows would read the new record as theirs. Repair the file by hand",
+        "msg",              "%s", "Cannot append record, the content file is shorter than what the rows of its md2 file name, or than its compressed part: the new record would be read wrong. Repair the file by hand",
         "topic",            "%s", tranger2_topic_name(topic),
         "key",              "%s", key,
         "file_id",          "%s", file_id,
         "path",             "%s", content_path,
         "content_size",     "%ld", (long)content_st.st_size,
-        "content_expected", "%lu", (unsigned long)(last_row.__offset__ + last_row.__size__),
+        "content_expected", "%lu", (unsigned long)content_expected,
         NULL
     );
     return -1;

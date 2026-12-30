@@ -241,8 +241,10 @@ foreach(test ${SRCS})
         # __wrap_test_msectimer(), and the control of the test drops what the
         # store says of its removals in __wrap_tr2_copy_note_replaced().
         # __wrap_syncfs() is a disk that fails, and __wrap_readdir() gives a
-        # name twice
+        # name twice. The two of tr2_sync say what the filesystem and the
+        # kernel of the machine are
         target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=tr2_copy_note_replaced,--wrap=syncfs,--wrap=readdir")
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=tr2_sync_keeps_order_of_names,--wrap=tr2_sync_seconds_of_kernel,--wrap=tr2_sync_touch")
         # It runs the tr2restore of THIS checkout, as test_tr2check (below)
         if(TARGET tr2restore)
             add_dependencies(${binary} tr2restore)

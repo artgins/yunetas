@@ -34,6 +34,12 @@
  *     13. A big topic renamed meanwhile is not the work of one slice. A name
  *         that readdir() gives twice (__wrap_readdir()). A directory with a
  *         name of digits, of somebody else, is not removed.
+ *     14. With an event loop, what goes to the disk depends on the machine
+ *         (__wrap_tr2_sync_keeps_order_of_names(),
+ *         __wrap_tr2_sync_seconds_of_kernel()). The names of the copy may not
+ *         be in the disk, or the kernel writes nothing by itself: one
+ *         syncfs() for all. The kernel waits an hour: a file written ten
+ *         minutes ago is synced too.
  *
  *  Each step of the job is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
@@ -73,7 +79,12 @@ PRIVATE char path_restored[PATH_MAX];
 PRIVATE BOOL one_unit = FALSE;      // each step of the job does one unit
 PRIVATE BOOL drop_removals = FALSE; // the control: the job is not told of them
 PRIVATE int syncfs_to_fail = 0;     // the number of the syncfs() that fails, from now
+PRIVATE int syncfs_calls = 0;
 PRIVATE const char *double_name = NULL;     // readdir() gives this name twice
+PRIVATE BOOL names_in_order = TRUE; // what the filesystem is
+PRIVATE int kernel_seconds = 70;    // what the kernel waits
+PRIVATE const char *old_name = NULL;        // the end of a path whose syncs are counted
+PRIVATE int old_touched = 0;
 
 /***************************************************************
  *              Prototypes
@@ -86,6 +97,32 @@ int __real_syncfs(int fd);
 int __wrap_syncfs(int fd);
 struct dirent *__real_readdir(DIR *dir);
 struct dirent *__wrap_readdir(DIR *dir);
+typedef struct tr2_sync_s tr2_sync_t;       // tr2_sync.h is not installed
+BOOL __real_tr2_sync_keeps_order_of_names(const char *path);
+BOOL __wrap_tr2_sync_keeps_order_of_names(const char *path);
+int __real_tr2_sync_seconds_of_kernel(void);
+int __wrap_tr2_sync_seconds_of_kernel(void);
+void __real_tr2_sync_touch(tr2_sync_t *sync, const char *path);
+void __wrap_tr2_sync_touch(tr2_sync_t *sync, const char *path);
+
+BOOL __wrap_tr2_sync_keeps_order_of_names(const char *path)
+{
+    return names_in_order;
+}
+
+int __wrap_tr2_sync_seconds_of_kernel(void)
+{
+    return kernel_seconds;
+}
+
+void __wrap_tr2_sync_touch(tr2_sync_t *sync, const char *path)
+{
+    size_t ln = strlen(path);
+    if(old_name && ln > strlen(old_name) && strcmp(path + ln - strlen(old_name), old_name) == 0) {
+        old_touched++;
+    }
+    __real_tr2_sync_touch(sync, path);
+}
 
 BOOL __wrap_test_msectimer(uint64_t value)
 {
@@ -101,6 +138,7 @@ void __wrap_tr2_copy_note_replaced(const char *path)
 
 int __wrap_syncfs(int fd)
 {
+    syncfs_calls++;
     if(syncfs_to_fail > 0 && --syncfs_to_fail == 0) {
         errno = EIO;
         return -1;
@@ -606,6 +644,63 @@ PRIVATE int test_disk_fails(void)
 }
 
 /***************************************************************************
+ *  Case 14
+ ***************************************************************************/
+PRIVATE int test_other_machines(void)
+{
+    static const struct {
+        const char *name;
+        BOOL in_order;
+        int seconds;
+        int syncfs_calls;   // of the files, and of the name of the copy
+        int old_touched;
+    } machines[] = {
+        {"14. as ext4 and XFS",                  TRUE,   70,     0, 0},
+        {"14. the names have no order",          FALSE,  70,     2, 0},
+        {"14. the kernel writes nothing itself", TRUE,   -1,     2, 0},
+        {"14. the kernel waits an hour",         TRUE,   3600,   0, 1},
+    };
+    int result = 0;
+    set_expected_results("14. other machines", NULL, NULL, NULL, 1);
+    result += expect_int("14. /proc is not a disk", __real_tr2_sync_keeps_order_of_names("/proc"), FALSE);
+    int seconds = __real_tr2_sync_seconds_of_kernel();
+    result += expect_int("14. what this kernel waits", seconds == -1 || seconds > 0, TRUE);
+    if(yev_loop_create(0, 2024, 10, 0, &yev_loop) < 0) {
+        return fail("14. the loop", "not created");
+    }
+    json_t *tranger = fill_store(FALSE, FALSE);
+    in_root("touch -d '10 minutes ago' store/tracks/topic_desc.json");
+    old_name = "/tracks/topic_desc.json";
+
+    for(size_t i = 0; i < ARRAY_SIZE(machines); i++) {
+        names_in_order = machines[i].in_order;
+        kernel_seconds = machines[i].seconds;
+        syncfs_calls = 0;
+        old_touched = 0;
+        tranger2_copy_t *job = tranger2_open_copy(tranger, path_copies, 1, TRANGER2_COPY);
+        while(job && tranger2_copy_step(job, 5) > 0) {
+            yev_loop_run_once(yev_loop);
+        }
+        json_t *jn_report = tranger2_copy_report(job);
+        tranger2_close_copy(job);
+        result += expect_int(machines[i].name, kw_get_bool(0, jn_report, "failed", TRUE, 0), FALSE);
+        result += expect_int(machines[i].name, syncfs_calls, machines[i].syncfs_calls);
+        result += expect_int(machines[i].name, old_touched, machines[i].old_touched);
+        JSON_DECREF(jn_report)
+    }
+
+    names_in_order = TRUE;
+    kernel_seconds = 70;
+    old_name = NULL;
+    close_store(tranger);
+    yev_loop_run_once(yev_loop);
+    yev_loop_destroy(yev_loop);
+    yev_loop = 0;
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *  Case 11
  ***************************************************************************/
 PRIVATE int test_with_loop(void)
@@ -867,6 +962,7 @@ int main(int argc, char *argv[])
     result += test_program();
     result += test_disk_fails();
     result += test_with_loop();
+    result += test_other_machines();
     result += test_later_changes();
     result += test_walks();
     if(result == 0) {
