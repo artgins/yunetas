@@ -1005,6 +1005,8 @@ PRIVATE int mt_subscription_added(hgobj gobj, json_t *subs)
  *  it. And the errors of the nodes go to who has the permission NOW: a user
  *  can lose the role with its session open. The subscription stays, so the
  *  events come again if the role does.
+ *  It is asked of every subscription, of any event: the ones of another
+ *  event take nothing of this publication.
  *  Return: 0 not published to this subscriber, 1 go on
  ***************************************************************************/
 PRIVATE BOOL mt_publication_pre_filter(hgobj gobj, json_t *subs, gobj_event_t event, json_t *kw)
@@ -1012,7 +1014,9 @@ PRIVATE BOOL mt_publication_pre_filter(hgobj gobj, json_t *subs, gobj_event_t ev
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     hgobj subscriber = (hgobj)(size_t)kw_get_int(gobj, subs, "subscriber", 0, 0);
-    if(!subscriber || !gobj_typeof_gclass(subscriber, C_IEVENT_SRV)) {
+    gobj_event_t subs_event = (gobj_event_t)(size_t)kw_get_int(gobj, subs, "event", 0, 0);
+    if((subs_event && subs_event != event) ||
+            !subscriber || !gobj_typeof_gclass(subscriber, C_IEVENT_SRV)) {
         return TRUE;
     }
 

@@ -674,8 +674,8 @@
   `public_services` go too, and their ports are free. The answer counts them, and says which ones a snap holds: those
   stay, unless `force=1`. Up to 7.44.5 the rows stayed for ever, and each yuno deleted took a port of the range of its
   realm. To free the ports of the yunos deleted before, use `list-public-services` and `delete-public-service id=<id>`.
-- **`delete-yuno` refuses a yuno that was launched and is not connected yet.** Its process went on with no record, and no command of the
-  agent could stop it. Wait for it, or stop it with `kill-yuno`.
+- **`delete-yuno` refuses a yuno that was launched and is not connected yet.** Its process went on with no record, and the agent
+  was not able to stop it. Wait for it, or stop it with `kill-yuno`.
 
 ### JavaScript
 

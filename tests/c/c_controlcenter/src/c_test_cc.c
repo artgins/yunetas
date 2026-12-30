@@ -6402,6 +6402,18 @@ PRIVATE int test_client_of_the_errors(hgobj gobj, hgobj node_channel)
     gobj_start(srv);
     gobj_change_state(srv, ST_SESSION);
     client_opens(gobj, channel);
+
+    /*
+     *  With another event only, it is asked nothing: the user of
+     *  each session would have the WARNING of a permission that it never needed
+     */
+    gobj_write_str_attr(srv, "__username__", "viewer");
+    gobj_subscribe_event(priv->cc, EV_PERMISSIONS_CHANGED, 0, srv);
+    agent_tells_errors(gobj, node_channel, many_errors(1), 0);
+    if(errors_received(wire) != 0 || json_is_true(gobj_read_user_data(channel, "node_errors_refused"))) {
+        ret += fail(gobj, "63: a client with a subscription of another event is asked the permission", "");
+    }
+
     gobj_write_str_attr(srv, "__username__", "operator");
     gobj_subscribe_event(priv->cc, EV_NODE_ERRORS, 0, srv);
 
@@ -6430,6 +6442,7 @@ PRIVATE int test_client_of_the_errors(hgobj gobj, hgobj node_channel)
     }
 
     gobj_unsubscribe_event(priv->cc, EV_NODE_ERRORS, 0, srv);
+    gobj_unsubscribe_event(priv->cc, EV_PERMISSIONS_CHANGED, 0, srv);
     client_closes(gobj, channel);
     gobj_change_state(srv, ST_DISCONNECTED);
     gobj_stop_tree(channel);
