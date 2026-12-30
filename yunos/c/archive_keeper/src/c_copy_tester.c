@@ -715,8 +715,10 @@ PRIVATE int ac_test_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         NULL
     );
     priv->timed_out = TRUE;
-    kill(priv->pid, SIGKILL);
-    set_timeout(priv->timer, UNKILLED_S*1000);
+    if(priv->pid > 0) {     // to kill(-1) is to kill every program of this user
+        kill(priv->pid, SIGKILL);
+        set_timeout(priv->timer, UNKILLED_S*1000);
+    }
 
     KW_DECREF(kw);
     return 0;

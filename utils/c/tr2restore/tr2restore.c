@@ -73,6 +73,7 @@
 
 #define TEST_NAME       ".restore-test"         // in the directory of the tests, and with ".new" while it is restored
 #define TEST_LOCK       ".restore-test.lock"
+#define TEST_LOGS       1000                    // lines of log that a test writes
 #define FREE_PERCENT    10
 #define TEST_IO_SIZE    (256*1024)
 
@@ -210,13 +211,34 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
  *  Logs go to stderr: stdout carries only the json result
  ***************************************************************************/
 PRIVATE char first_error[256];      // the cause: the ones after it come from it
+PRIVATE int test_logs = -1;         // lines of log of a test. -1: it is no test, all are written
+
+/*
+ *  A store with a key that is not here says one line for each key, and the
+ *  stderr of a test can be a file of the memory of who runs it
+ */
+PRIVATE BOOL has_room_for_log(void)
+{
+    if(test_logs < 0) {
+        return TRUE;
+    }
+    if(test_logs < TEST_LOGS) {
+        test_logs++;
+        return TRUE;
+    }
+    if(test_logs == TEST_LOGS) {
+        test_logs++;
+        fprintf(stderr, "%s: more than %d lines of log, the next ones are not written\n", NAME, TEST_LOGS);
+    }
+    return FALSE;
+}
 
 PRIVATE int stderr_write(void *h, int priority, const char *bf, size_t len)
 {
     if(priority <= LOG_ERR && !first_error[0]) {
         snprintf(first_error, sizeof(first_error), "%s", gobj_log_last_message());
     }
-    if(len > 0) {
+    if(len > 0 && has_room_for_log()) {
         fwrite(bf, 1, len, stderr);
         fputc('\n', stderr);
     }
@@ -225,6 +247,9 @@ PRIVATE int stderr_write(void *h, int priority, const char *bf, size_t len)
 
 PRIVATE int stderr_fwrite(void *h, int priority, const char *fmt, ...)
 {
+    if(!has_room_for_log()) {
+        return 0;
+    }
     va_list ap;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
@@ -637,18 +662,43 @@ PRIVATE void test_copy(test_t *test, const char *copy, const char *directory, in
 }
 
 /***************************************************************************
- *  A copy is only read: the directory of the tests cannot be inside it
+ *
  ***************************************************************************/
-PRIVATE BOOL is_inside(const char *directory, const char *copy)
+PRIVATE BOOL is_inside(const char *path, const char *directory)
 {
+    char real_path[PATH_MAX];
     char real_directory[PATH_MAX];
-    char real_copy[PATH_MAX];
-    if(!copy || !realpath(directory, real_directory) || !realpath(copy, real_copy)) {
+    if(!realpath(path, real_path) || !realpath(directory, real_directory)) {
         return FALSE;   // what is not there is said later
     }
-    size_t len = strlen(real_copy);
-    return (strncmp(real_directory, real_copy, len) == 0 &&
-        (real_directory[len] == 0 || real_directory[len] == '/'))? TRUE: FALSE;
+    size_t len = strlen(real_directory);
+    return (strncmp(real_path, real_directory, len) == 0 &&
+        (real_path[len] == 0 || real_path[len] == '/'))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A copy is only read: a test writes nothing inside it, and does not remove
+ *  it as what a test of before left. Return NULL, or why not
+ ***************************************************************************/
+PRIVATE const char *bad_directory(const char *directory, const char *copy)
+{
+    if(!copy) {
+        return NULL;
+    }
+    if(is_inside(directory, copy)) {
+        return "the directory of the tests is inside the copy";
+    }
+    const char *names[] = {TEST_NAME, TEST_NAME ".new", NULL};
+    char path[PATH_MAX];
+    for(int i = 0; names[i]; i++) {
+        if(!build_path(path, sizeof(path), directory, names[i], NULL)) {
+            return "the path of the directory of the tests is too long";    // Error already logged
+        }
+        if(is_inside(copy, path)) {
+            return "the copy is where a test restores one, and it is removed there, in the directory of the tests";
+        }
+    }
+    return NULL;
 }
 
 /***************************************************************************
@@ -668,12 +718,12 @@ PRIVATE int run_test(const char *copy, const char *directory, int free_percent)
     setpriority(PRIO_PROCESS, 0, 10);
     syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0));
 
-    BOOL inside = is_inside(directory, copy);
-    if(!inside && build_path(lock_path, sizeof(lock_path), directory, TEST_LOCK, NULL)) {
+    const char *bad = bad_directory(directory, copy);
+    if(!bad && build_path(lock_path, sizeof(lock_path), directory, TEST_LOCK, NULL)) {
         lock = open(lock_path, O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0660);
     }
-    if(inside) {
-        test_is(&test, "not_done", "the directory of the tests is inside the copy: %s", directory);
+    if(bad) {
+        test_is(&test, "not_done", "%s: %s", bad, directory);
     } else if(lock < 0) {
         test_is(&test, "not_done", "the directory of the tests cannot be written: %s: %s", directory, strerror(errno));
     } else if(flock(lock, LOCK_EX|LOCK_NB) < 0) {
@@ -788,6 +838,7 @@ int main(int argc, char *argv[])
     gobj_log_add_handler("stderr", "stderr", LOG_OPT_UP_WARNING, 0);
 
     if(arguments.test) {
+        test_logs = 0;
         int test_exit_code = run_test(arguments.args[0], arguments.test, arguments.free_percent);
         gobj_end();
         return test_exit_code;

@@ -112,6 +112,9 @@ the one of the node.
 
 - The first copy of the store, with cuts of the link. A new copy with `copies_kept` 1 removes
   the one that goes, and the new one goes.
+- The restore tests: the keeper does them alone and with `test-restore`. A copy that cannot be restored has the alert `restore_failed`
+  until a good test. A test that does not end is killed. A source whose last tests were not done has the alert `restore_late`.
+  A keeper whose directories are not good for the tests does none.
 - The plain directory goes after the copy of its store.
 - A sender that starts again sends nothing, because the keeper has the newest copies.
 - A file damaged by hand in the keeper: `check-copy` finds it, the alert starts, and the next

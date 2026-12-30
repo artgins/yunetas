@@ -1237,6 +1237,15 @@ PRIVATE json_int_t look_at_copies(hgobj gobj, const char *of_node, const char *o
             json_object_set_new(jn_on, id, json_true());
             say_alert(gobj, TRUE, "restore_failed", source, detail);
         }
+        if(!seen && whole && json_is_true(json_object_get(jn_row, "restore_late")) &&
+                strcmp(text_of(json_object_get(jn_source, "restore"), "state"), "not_done") == 0) {
+            json_t *jn_restore = json_object_get(jn_source, "restore");
+            snprintf(id, sizeof(id), "restore_late %s", source);
+            snprintf(detail, sizeof(detail), "no restore test of it could be done in the last %d days: %s, see list-copies",
+                (int)number_of(jn_row, "restore_test_days"), text_of(jn_restore, "error"));
+            json_object_set_new(jn_on, id, json_true());
+            say_alert(gobj, TRUE, "restore_late", source, detail);
+        }
         json_int_t hours = number_of(jn_row, "expected_hours");
         if(hours > 0 && !json_is_true(json_object_get(jn_row, "late"))) {
             json_int_t t = whole? number_of(jn_row, "t"): number_of(jn_source, "first_t");
@@ -1288,6 +1297,26 @@ PRIVATE BOOL can_test(hgobj gobj)
 }
 
 /***************************************************************************
+ *  What is known of the restore tests of a source, not yours. If it had no good
+ *  one, `restore_late` counts from `since_t`, the first time that is asked here
+ ***************************************************************************/
+PRIVATE json_t *restore_of_source(hgobj gobj, json_t *jn_source, json_int_t now)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_restore = json_object_get(jn_source, "restore");
+    if(!json_is_object(jn_restore)) {
+        jn_restore = json_object();
+        json_object_set_new(jn_source, "restore", jn_restore);
+    }
+    if(number_of(jn_restore, "restored_t") <= 0 && number_of(jn_restore, "since_t") <= 0) {
+        json_object_set_new(jn_restore, "since_t", json_integer(now));
+        priv->sources_changed = TRUE;
+    }
+    return jn_restore;
+}
+
+/***************************************************************************
  *  `directory` is a real path. One that is not there has nothing inside
  ***************************************************************************/
 PRIVATE BOOL is_inside(const char *directory, const char *of)
@@ -1298,6 +1327,23 @@ PRIVATE BOOL is_inside(const char *directory, const char *of)
     }
     size_t len = strlen(real);
     return (strncmp(directory, real, len) == 0 && (directory[len] == 0 || directory[len] == '/'))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A test begins with the removal of what the one before left: `tests` is a
+ *  real path, and these names are the ones of `tr2restore --test`
+ ***************************************************************************/
+PRIVATE BOOL is_removed_by_tests(const char *tests, const char *directory)
+{
+    char removed[PATH_MAX];
+    char real[PATH_MAX];
+    if(empty_string(directory) || !realpath(directory, real)) {
+        return FALSE;
+    }
+    if(!build_path(removed, sizeof(removed), tests, ".restore-test", NULL)) {
+        return TRUE;    // Error already logged
+    }
+    return strncmp(real, removed, strlen(removed)) == 0? TRUE: FALSE;
 }
 
 /***************************************************************************
@@ -1318,11 +1364,15 @@ PRIVATE BOOL is_good_for_tests(hgobj gobj, const char *directory)
         refused = "restore_test_directory cannot be read: NO copy is tested";
     } else if(is_inside(tests, priv->copies_directory)) {
         refused = "restore_test_directory is inside copies_directory: NO copy is tested";
+    } else if(is_removed_by_tests(tests, priv->copies_directory)) {
+        refused = "copies_directory is where the tests restore a copy, and they remove it: NO copy is tested";
     } else {
         size_t idx; json_t *jn_other;
         json_array_foreach(gobj_read_json_attr(gobj, "other_directories"), idx, jn_other) {
             if(is_inside(tests, json_string_value(jn_other))) {
                 refused = "restore_test_directory is inside backup_directory or replicas_directory: NO copy is tested";
+            } else if(is_removed_by_tests(tests, json_string_value(jn_other))) {
+                refused = "backup_directory or replicas_directory is where the tests restore a copy, and they remove it: NO copy is tested";
             }
         }
     }
@@ -1371,12 +1421,7 @@ PRIVATE json_int_t look_at_test(hgobj gobj, json_t *jn_row, json_t *jn_source, j
     if(priv->restore_test_days <= 0 || !can_test(gobj)) {
         return LOOK_S;
     }
-    json_t *jn_restore = json_object_get(jn_source, "restore");
-    if(!json_is_object(jn_restore)) {
-        jn_restore = json_pack("{s:I}", "since_t", now);    // its tests begin: until one is good, `restore_late` counts from here
-        json_object_set_new(jn_source, "restore", jn_restore);
-        priv->sources_changed = TRUE;
-    }
+    json_t *jn_restore = restore_of_source(gobj, jn_source, now);
     const char *state = text_of(jn_restore, "state");
     BOOL good = (strcmp(state, "ok") == 0 || strcmp(state, "encrypted") == 0)? TRUE: FALSE;
     json_int_t left = number_of(jn_restore, "tested_t") + (good? priv->restore_test_days*DAY_S: TEST_AGAIN_S) - now;
@@ -2316,12 +2361,8 @@ PRIVATE int ac_copy_tested(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     BOOL good = (strcmp(result, "good") == 0 || strcmp(result, "encrypted") == 0)? TRUE: FALSE;
     json_t *jn_source = json_object_get(priv->jn_sources, source);
     if(jn_source && (good || is_directory(kw_get_str(gobj, kw, "path", "", KW_REQUIRED)))) {
-        json_t *jn_restore = json_object_get(jn_source, "restore");
-        if(!json_is_object(jn_restore)) {
-            jn_restore = json_object();
-            json_object_set_new(jn_source, "restore", jn_restore);
-        }
         json_int_t now = (json_int_t)time_in_seconds();
+        json_t *jn_restore = restore_of_source(gobj, jn_source, now);
         json_object_set_new(jn_restore, "tested_t", json_integer(now));     // tried: again in a day
         /*
          *  A test that was not done says nothing of the copy: what failed

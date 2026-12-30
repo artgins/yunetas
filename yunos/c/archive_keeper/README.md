@@ -405,12 +405,14 @@ If the source is in a test already, the command answers 0 and starts no other te
 - The test runs in another process with a low priority, so the keeper goes on with its work.
 - The disk of `restore_test_directory` needs room for the largest copy, and `min_free_percent` of it must stay free. If there is no room, `restore_state` is `not_done`.
 - `restore_test_directory` must not be inside `copies_directory`, `backup_directory` or `replicas_directory`. The keeper has an ERROR then,
-  and it tests no copy.
+  and it tests no copy. The same is true if one of these three directories is `<restore_test_directory>/.restore-test`, or is inside it, because each test removes that directory.
 - A test that takes more than `restore_test_timeout` seconds is killed, and `restore_state` is `not_done`. The keeper has the ERROR
   *"A test of a copy takes too long: it is killed"*. A disk that does not answer can hold a killed program. The keeper then has another ERROR
   each hour, and it tests no other copy until the program ends.
 - The result is of the source, and all its rows have it. The copy that the test used can go away before the next test.
-- An encrypted store has `encrypted`. Its files are the ones of the copy, but the keeper has no keys to read its records.
+- An encrypted store has `encrypted`. Its files are the ones of the copy, but the keeper has no keys to read its records. So a record that was
+  already damaged in the store when the copy was made is not seen. A store with records of before its encryption has `encrypted` too, and
+  the damage of those records is not always seen.
 - After a test with `failed` or `not_done`, the keeper tries it again the next day.
 - A source with `failed` keeps it, with its alert, until a test is good. A later test that was not done does not change it, and the
   log says why it was not done.
@@ -426,6 +428,7 @@ With `enable_command_authz` in the yuno, these commands need the permission `__e
 | `copy_late` | `<node>/<name>` | The newest copy is older than the hours of `expected_copies`, or none came. If the machine of the node dies, only the keeper can say it |
 | `copy_damaged` | `<node>/<name>/<copy_id>` | A check found damaged files. It is over when the copy goes away |
 | `restore_failed` | `<node>/<name>` | The last [restore test](#archive-keeper-restore-test) of the source found a copy that cannot be restored. It is over with a good test |
+| `restore_late` | `<node>/<name>` | The last restore test of the source was not done, and the source had no good one in the last `restore_test_days` and one day more. For example, the disk of `restore_test_directory` has no room for the copy. It is over with a good test |
 | `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk, or of its inodes, free, or because the disk is full. It is over when a copy of that source is whole, or when the keeper refused none for that in 3 hours |
 
 ### How to restore

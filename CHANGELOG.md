@@ -72,7 +72,8 @@
 - **archive_keeper: it restores its copies in a test.** With `restore_test_days` and `restore_test_directory`, off by default, the keeper
   restores the newest copy of each store and directory apart, compares it, opens the store, reads all its records, and removes it. A copy
   that cannot be restored raises the alert `restore_failed`. The new command `test-restore` does one now, and `list-copies` has the result
-  in the fields `restore_*`: `restore_late` says that a source had no good test for too long. A keeper has no keys: an encrypted store has the result `encrypted`, neither good nor bad. The work is of
+  in the fields `restore_*`: `restore_late` says that a source had no good test for too long. If no test of it was done, that is an
+  alert too. A keeper has no keys: an encrypted store has the result `encrypted`, neither good nor bad. The work is of
   `tr2restore --test`, that you can run by hand too:
 
   ```bash
@@ -641,11 +642,14 @@
   already there is hashed in slices.
 - **timeranger2: a file of a store gives only the fields that are written in it.** `topic_desc.json` and `__timeranger2__.json` also gave
   fields that are of the process that opens the store. The files of a copy or of a replica are of another node, so this is a fix of
-  security. Now any other field is ignored, with the WARNING *"A field that is not of this file: ignored"*. A topic is refused if the
-  `topic_name` of its file is not a name of a directory. A `filename_mask` that gives a `/` makes no file. Test: `test_fields_of_disk`.
+  security. Now any other field, and a field of another type, is ignored, with the WARNING *"Fields that are not of this file, or are of
+  another type: ignored"*. A topic is refused if its file has no `topic_name`, `pkey`, `tkey` or `system_flag`, or if the `topic_name` is
+  not a name of a directory. A `filename_mask` that gives a `/` makes no file. Test: `test_fields_of_disk`.
 - **`tr2restore --test` reads only what it restored.** If a topic of the restored store is of another directory, the copy is `bad`.
 - **`tr2restore --test` says `bad` of an encrypted copy that is damaged.** One record that needed a key was enough for the result
   `encrypted`, also when a file of the store was damaged. A `DIRECTORY` inside the copy is refused with `not_done`.
+- **`tr2restore --test` does not remove a copy.** A copy in `<DIRECTORY>/.restore-test` was removed as what a test of before left. It is
+  refused with `not_done`, and `archive_keeper` tests nothing if one of its directories is there. A test writes 1000 lines of log at most.
 - **`archive_keeper`: a restore test has a time limit**, `restore_test_timeout` (one day). A program that waited for a disk with no end kept the
   source in `testing`, and no other copy was tested, with nothing in the log.
 - **`archive_keeper`: a slow link is not a silent one.** `stale_session_timeout` counted the whole frames, so a link that needs more than that

@@ -48,6 +48,7 @@
  *         encrypted one, one with a record that cannot be read, one with a
  *         file cut; no room, another test in the directory, no directory,
  *         and what a test that was cut left. Nothing stays of any of them.
+ *         A copy that is where a test restores one is not removed.
  *
  *  Each step of the job is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
@@ -658,6 +659,18 @@ PRIVATE int test_restore_test(void)
     in_root("mv tests tests.not");
     result += expect_int("16. no directory", run_restore_test("", "copies/store/[0-9]*", "not_done"), 2);
     in_root("mv tests.not tests");
+
+    in_root("mkdir -p tests/.restore-test tests/.restore-test.new; "
+        "cp -a copies/store/[0-9]* tests/.restore-test/copy; cp -a copies/store/[0-9]* tests/.restore-test.new/copy");
+    const char *names[] = {"tests/.restore-test/copy", "tests/.restore-test.new/copy", NULL};
+    for(int i = 0; names[i]; i++) {
+        char order[256];
+        snprintf(order, sizeof(order), TR2RESTORE_BIN " --test=tests %s >result.json 2>said", names[i]);
+        result += expect_int("16. a copy where a test restores one", in_root(order), 2);
+        snprintf(order, sizeof(order), "test -s %s/manifest.json && grep -q 'it is removed there' result.json", names[i]);
+        result += expect_int("16. it is not removed", in_root(order), 0);
+    }
+    in_root("rm -rf tests/.restore-test tests/.restore-test.new");
 
     in_root("sed -i 's/\"min_read_version\": *\"[^\"]*\"/\"min_read_version\": \"99.0.0\"/' copies/store/[0-9]*/manifest.json");
     result += expect_int("16. a later SDK", run_restore_test("", "copies/store/[0-9]*", "not_done"), 2);

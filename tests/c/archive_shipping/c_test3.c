@@ -31,7 +31,11 @@
  *             alert, until a good test. Nothing stays of them. The rows of
  *             list-copies newest=1. The keeper of 6 has its directory of the
  *             tests inside the one of the copies: it tests nothing. A test
- *             that does not end is killed, and the copy is not failed.
+ *             that does not end is killed, and the copy is not failed. A
+ *             source with no test that could be done for days has the alert
+ *             restore_late, until a good test, and the one with no known
+ *             time begins to count. A keeper with its copies where a test
+ *             restores one, and removes it, tests nothing.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
@@ -318,6 +322,45 @@ PRIVATE BOOL is_restore(hgobj gobj, const char *name, const char *state)
     BOOL is = strcmp(kw_get_str(0, jn_row, "restore_state", "", KW_REQUIRED), state) == 0? TRUE: FALSE;
     JSON_DECREF(jn_row)
     return is;
+}
+
+/***************************************************************************
+ *  With the keeper stopped. `db`: its good test is old, and the last one was
+ *  not done. `files`: no good test, and no time to count from
+ ***************************************************************************/
+PRIVATE void make_tests_old(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char kept[PATH_MAX];
+    build_path(kept, sizeof(kept), priv->base, "kept", NULL);
+    json_t *jn_sources = load_json_from_file(gobj, kept, ".sources.json", 0);
+    json_t *jn_db = json_object_get(json_object_get(jn_sources, "test_node/db"), "restore");
+    json_t *jn_files = json_object_get(json_object_get(jn_sources, "test_node/files"), "restore");
+    check(json_is_object(jn_db) && json_is_object(jn_files), "8. the known tests of the keeper");
+    json_object_set_new(jn_db, "restored_t", json_integer(1));
+    json_object_set_new(jn_db, "state", json_string("not_done"));
+    json_object_set_new(jn_db, "error", json_string("no room"));
+    json_object_del(jn_files, "restored_t");
+    json_object_del(jn_files, "since_t");
+    json_object_set_new(jn_files, "state", json_string("not_done"));
+    check(save_json_to_file(gobj, kept, ".sources.json", 02770, 0660, 0, TRUE, FALSE, jn_sources) == 0, "8. old tests");
+}
+
+/***************************************************************************
+ *  In the file of the keeper
+ ***************************************************************************/
+PRIVATE json_int_t since_of(hgobj gobj, const char *source)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char kept[PATH_MAX];
+    build_path(kept, sizeof(kept), priv->base, "kept", NULL);
+    json_t *jn_sources = load_json_from_file(gobj, kept, ".sources.json", 0);
+    json_int_t since_t = json_integer_value(json_object_get(
+        json_object_get(json_object_get(jn_sources, source), "restore"), "since_t"));
+    JSON_DECREF(jn_sources)
+    return since_t;
 }
 
 /***************************************************************************
@@ -1151,15 +1194,42 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             gobj_pause(priv->sender);
             gobj_pause(priv->keeper);
             gobj_stop(priv->keeper);
-            check(in_base(gobj, "sed -i 's/\"restored_t\": *[0-9]*/\"restored_t\": 1/' kept/.sources.json"), "8. an old good test");
+            {
+                hgobj keeper = create_keeper(gobj, "archive_keeper_tests", "other_node", "__input_full__", "tests/.restore-test/kept", 10);
+                gobj_start(keeper);
+                gobj_stop(keeper);
+                gobj_destroy(keeper);
+                in_base(gobj, "rm -rf tests/.restore-test");
+            }
+            make_tests_old(gobj);
             gobj_start(priv->keeper);
             jn_row = newest_row(gobj, "db");
             check(kw_get_bool(0, jn_row, "restore_late", 0, KW_REQUIRED), "8. a source with no good test for days is not late");
             JSON_DECREF(jn_row)
+            check(!has_alert("restore_late", "test_node/db"), "8. the alert of a keeper that does not play");
+            gobj_play(priv->keeper);
             next_step(gobj);
             break;
 
         case 22:
+            if(!has_alert("restore_late", "test_node/db") || since_of(gobj, "test_node/files") == 0) {
+                break;
+            }
+            check(!has_alert("restore_late", "test_node/files"), "8. the alert of one that begins to count now");
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "db"));
+            next_step(gobj);
+            break;
+
+        case 23:
+            if(!is_restore(gobj, "db", "ok")) {
+                break;
+            }
+            check(!has_alert("restore_late", "test_node/db"), "8. the alert of a source that was restored now");
+            gobj_pause(priv->keeper);
+            next_step(gobj);
+            break;
+
+        case 24:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_archive);
                 gobj_stop(priv->sender_full);
