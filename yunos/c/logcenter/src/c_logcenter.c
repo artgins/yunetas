@@ -32,6 +32,8 @@
 #define REFUSED_WARN_MSEC       60000      /* at most one warning of each refusal cause in this time */
 #define LOST_WARN_MSEC          60000      /* at most one warning of lost records in this time */
 #define MAX_SENDERS             1000       /* senders whose sequence is followed: over it the first one is forgotten */
+#define MAX_LATE_RECORDS        100        /* a record this far behind the last one of its sender came late; farther, it is of another process */
+#define MAX_LOST_RECORDS        1000000    /* a jump in a sequence longer than this is not a loss: it is of another process */
 #define SUMMARY_OTHERS          "(others)" /* the entry of the summary that counts what max_summary_keys leaves out */
 #define TAIL_DEFER_MAX          10000      /* a tail of up to these records parses only the ones it answers */
 #define MAX_SUMMARIES_WAITING   10         /* summary emails that wait for the emailsender: one a day, the oldest is lost */
@@ -229,7 +231,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_refused_warn[REFUSED_CAUSES];        // msectimer of the next warning of each cause, 0 none said yet
     uint64_t refused_since_warn[REFUSED_CAUSES];    // records refused for each cause since its last warning
 
-    json_t *senders;                // the last sequence of each sender, by its peername
+    json_t *senders;                // {last, lost} of each sender, by its peername: see follow_sequence()
     uint64_t lost_records;          // sent and never received, since the counters were reset
     uint64_t lost_since_warn;       // the same, since the last warning
     uint64_t t_lost_warn;           // msectimer of the next warning, 0 none said yet
@@ -792,6 +794,10 @@ PRIVATE int reset_counters(hgobj gobj)
     priv->summary_keys = 0;
     priv->summary_full_said = FALSE;
     priv->lost_records = 0;
+    const char *peername; json_t *jn_sender;
+    json_object_foreach(priv->senders, peername, jn_sender) {
+        json_object_set_new(jn_sender, "lost", json_integer(0));
+    }
 
     return 0;
 }
@@ -1179,6 +1185,11 @@ PRIVATE void note_refused_record(
  *  (log_udp_handler.c), so a jump in its sequence is what is missing. The
  *  records before the first one seen of a sender are not known.
  *
+ *  A record behind the last one of its sender came late, and it was counted
+ *  as lost: it is taken out of what THAT sender lost, never of another. The
+ *  sequence 0, one far behind and one too far ahead are of another process
+ *  with the same port: it is followed from there.
+ *
  *  Said as a refused record is: the first loss, then at most one WARNING
  *  each LOST_WARN_MSEC, with the records lost since the last one.
  ***************************************************************************/
@@ -1190,27 +1201,37 @@ PRIVATE void follow_sequence(hgobj gobj, const char *peername, uint32_t sequence
         return; // no sender to follow
     }
 
-    json_t *jn_last = json_object_get(priv->senders, peername);
-    if(!jn_last) {
+    json_t *jn_sender = json_object_get(priv->senders, peername);
+    if(!jn_sender) {
         if(json_object_size(priv->senders) >= MAX_SENDERS) {
             json_object_del(
                 priv->senders,
                 json_object_iter_key(json_object_iter(priv->senders))
             );
         }
-        json_object_set_new(priv->senders, peername, json_integer(sequence));
+        json_object_set_new(
+            priv->senders,
+            peername,
+            json_pack("{s:I, s:I}", "last", (json_int_t)sequence, "lost", (json_int_t)0)
+        );
         return;
     }
 
-    json_int_t last = json_integer_value(jn_last);
-    if(sequence > last) {
-        json_integer_set(jn_last, sequence);
-        priv->lost_records += (uint64_t)(sequence - last - 1);
-        priv->lost_since_warn += (uint64_t)(sequence - last - 1);
-    } else if(sequence == 0) {
-        json_integer_set(jn_last, 0);   // another process with the same port
-    } else if(priv->lost_records > 0) {
-        priv->lost_records--;           // late, not lost
+    json_int_t last = json_integer_value(json_object_get(jn_sender, "last"));
+    json_int_t lost = json_integer_value(json_object_get(jn_sender, "lost"));
+    json_int_t jump = (json_int_t)sequence - last;
+
+    if(sequence == 0 || jump < -MAX_LATE_RECORDS || jump > MAX_LOST_RECORDS) {
+        json_object_set_new(jn_sender, "last", json_integer(sequence));
+        json_object_set_new(jn_sender, "lost", json_integer(0));
+    } else if(jump > 0) {
+        json_object_set_new(jn_sender, "last", json_integer(sequence));
+        json_object_set_new(jn_sender, "lost", json_integer(lost + jump - 1));
+        priv->lost_records += (uint64_t)(jump - 1);
+        priv->lost_since_warn += (uint64_t)(jump - 1);
+    } else if(lost > 0) {
+        json_object_set_new(jn_sender, "lost", json_integer(lost - 1));
+        priv->lost_records--;
         if(priv->lost_since_warn > 0) {
             priv->lost_since_warn--;
         }

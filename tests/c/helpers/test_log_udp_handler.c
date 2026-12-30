@@ -13,10 +13,14 @@
  *            _udpc_write() had set it to 0: a close(0).
  *          - a record that a udp log handler cannot send gets to the
  *            handlers after it. Up to 7.44.5 they did not get it.
+ *          - the record after one that failed is sent. When there is no room
+ *            to send, the socket is the same, so the receiver sees the gap in
+ *            the sequence. Up to 7.44.5 each failure closed the socket, and
+ *            the next record opened another one and was lost.
  *
  *          The datagrams go to 255.255.255.255:7950 (refused by the kernel:
- *          the socket has no SO_BROADCAST) and to 127.0.0.1:7950 (nobody
- *          listens): the test binds no port.
+ *          the socket has no SO_BROADCAST), to 127.0.0.1:7950 (nobody
+ *          listens) and to a port that the kernel gives to this test.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -25,6 +29,9 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <yunetas.h>
 
 #define APP "test_log_udp_handler"
@@ -136,9 +143,8 @@ PRIVATE void test_failed_send_keeps_fd0(void)
 
     for(int i=0; i<3; i++) {
         /*
-         *  1: the sendto() fails (EACCES, no SO_BROADCAST) and the socket
-         *  is closed; 2: the socket is opened again, the record is not
-         *  sent; 3: the sendto() fails again
+         *  The sendto() fails (EACCES, no SO_BROADCAST) and the socket is
+         *  closed; the next record opens it again
          */
         int ret = udpc_write(udpc, 6, "record", 6);
         check(ret == -1, "a record to the broadcast address: -1");
@@ -171,7 +177,7 @@ PRIVATE void test_failed_send_and_next_handler(void)
     gobj_log_add_handler("refused", "udp", LOG_OPT_ALL, udpc);
     gobj_log_add_handler("count", "count", LOG_OPT_ALL, 0);
 
-    for(int i=0; i<3; i++) {    // sendto() fails, socket opened again, sendto() fails
+    for(int i=0; i<3; i++) {
         gobj_log_info(0, 0,
             "msgset",       "%s", MSGSET_INFO,
             "msg",          "%s", "a record that the udp handler cannot send",
@@ -182,6 +188,116 @@ PRIVATE void test_failed_send_and_next_handler(void)
 
     gobj_log_del_handler("count");
     gobj_log_del_handler("refused");    // it closes the udpc
+}
+
+/***************************************************************************
+ *  A connected TCP socket that takes no byte more: its sendto() gives EAGAIN
+ ***************************************************************************/
+PRIVATE int open_full_socket(int *peer)
+{
+    struct sockaddr_in addr = {0};
+    socklen_t addr_len = sizeof(addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    int fd = -1;
+    *peer = -1;
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    if(listener >= 0 &&
+            bind(listener, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+            listen(listener, 1) == 0 &&
+            getsockname(listener, (struct sockaddr *)&addr, &addr_len) == 0) {
+        fd = socket(AF_INET, SOCK_STREAM|SOCK_NONBLOCK, 0);
+        if(fd >= 0 && connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 && errno != EINPROGRESS) {
+            close(fd);
+            fd = -1;
+        }
+        if(fd >= 0) {
+            *peer = accept(listener, NULL, NULL);
+            char block[4096] = {0};
+            while(send(fd, block, sizeof(block), 0) > 0) {
+                ;
+            }
+        }
+    }
+    if(listener >= 0) {
+        close(listener);
+    }
+    return fd;
+}
+
+/***************************************************************************
+ *  Is there a record with this sequence? `port`: the one it comes from
+ ***************************************************************************/
+PRIVATE BOOL has_record(int fd, const char *sequence, int *port)
+{
+    char bf[256] = {0};
+    struct sockaddr_in from = {0};
+    socklen_t from_len = sizeof(from);
+    if(recvfrom(fd, bf, sizeof(bf) - 1, 0, (struct sockaddr *)&from, &from_len) <= 0) {
+        return FALSE;
+    }
+    *port = ntohs(from.sin_port);
+    return strncmp(bf + 1, sequence, 8) == 0;   // after the priority
+}
+
+/***************************************************************************
+ *  The records after one that failed
+ ***************************************************************************/
+PRIVATE void test_records_after_failed_send(void)
+{
+    struct sockaddr_in addr = {0};
+    socklen_t addr_len = sizeof(addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    int full_peer;
+    int full = open_full_socket(&full_peer);
+    int receiver = socket(AF_INET, SOCK_DGRAM|SOCK_NONBLOCK, 0);
+    if(full < 0 || receiver < 0 ||
+            bind(receiver, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+            getsockname(receiver, (struct sockaddr *)&addr, &addr_len) < 0) {
+        check(FALSE, "cannot open the sockets of the test");
+        return;
+    }
+
+    char url[80];
+    snprintf(url, sizeof(url), "udp://127.0.0.1:%d", (int)ntohs(addr.sin_port));
+
+    int fd = dup(receiver);     // the number that the socket of the handler takes
+    close(fd);
+    udpc_t udpc = udpc_open(url, NULL, NULL, 0, 0, OUTPUT_FORMAT_YUNETA, FALSE);
+    check(udpc != NULL, "open to a port that receives");
+    if(!udpc) {
+        return;
+    }
+
+    int port = 0;
+    int port2 = 0;
+    check(udpc_write(udpc, 6, "record", 6) == 0 && has_record(receiver, "00000000", &port),
+        "the first record goes with the sequence 0");
+
+    int saved = dup(fd);
+    dup2(full, fd);
+    check(udpc_write(udpc, 6, "record", 6) == -1, "no room to send (EAGAIN): -1");
+    check(fcntl(fd, F_GETFD) != -1, "no room to send: the socket is not closed");
+    dup2(saved, fd);
+    close(saved);
+    check(udpc_write(udpc, 6, "record", 6) == 0 && has_record(receiver, "00000002", &port2),
+        "the next one goes with the sequence 2");
+    check(port == port2, "and from the same port: the receiver sees the gap");
+
+    close(fd);
+    check(udpc_write(udpc, 6, "record", 6) == -1, "a socket that is not good (EBADF): -1");
+    check(udpc_write(udpc, 6, "record", 6) == 0 && has_record(receiver, "00000004", &port2),
+        "the next one opens another socket and goes");
+
+    udpc_close(udpc);
+    close(receiver);
+    close(full);
+    if(full_peer >= 0) {
+        close(full_peer);
+    }
 }
 
 /***************************************************************************
@@ -221,6 +337,7 @@ int main(int argc, char *argv[])
     test_open_limits();
     test_failed_send_keeps_fd0();
     test_failed_send_and_next_handler();
+    test_records_after_failed_send();
 
     gobj_end();
 

@@ -357,7 +357,8 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
 
     /*
      *  Of this handler and taken here: a record that does not go out leaves
-     *  a gap, and the receiver knows that it is missing
+     *  a gap, and the receiver knows that it is missing -- while the socket
+     *  is the same: a new one has another port, another sender for it
      */
     uint32_t sequence = uc->counter++;
 
@@ -378,18 +379,19 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
      *  Open or re-open the socket
      */
     if(uc->_s<=0) {
-        if(!uc->disabled) {
-            if(_udpc_socket(uc) < 0) {
-                // Error already logged
-                #ifdef ESP_PLATFORM
-                    ESP_LOGE("YUNETAS", "_udpc_socket(2) FAILED");
-                #endif
-                #ifdef __linux__
-                    syslog(LOG_ERR, "YUNETAS: log_udp_handler: " "_udpc_socket(2) FAILED");
-                #endif
-            }
+        if(uc->disabled) {
+            return -1;
         }
-        return -1;
+        if(_udpc_socket(uc) < 0) {
+            // Error already logged
+            #ifdef ESP_PLATFORM
+                ESP_LOGE("YUNETAS", "_udpc_socket(2) FAILED");
+            #endif
+            #ifdef __linux__
+                syslog(LOG_ERR, "YUNETAS: log_udp_handler: " "_udpc_socket(2) FAILED");
+            #endif
+            return -1;
+        }
     }
 
     /*
@@ -505,9 +507,13 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
         size_t sent = MIN(udp_frame_size, len);
         if(_udpc_write(uc, p, sent)<0) {
             /*
-             *  In linux _udpc_write() has closed the socket already: a
-             *  second close here was a close(0)
+             *  No room now: the socket is good, and the receiver sees the
+             *  gap. But not in the middle of a record: the start of this one
+             *  would be the start of the next one.
              */
+            if(p == uc->buffer && (errno == EAGAIN || errno == ENOBUFS || errno == ENOMEM)) {
+                return -1;
+            }
             if(uc->_s > 0) {
                 close(uc->_s);
             }
@@ -655,9 +661,9 @@ PRIVATE int _udpc_write(udp_client_t *uc, char *bf, size_t len)
 
 #ifdef __linux__
     if(sendto(uc->_s, bf, len, 0, (struct sockaddr *)&uc->si_other, sizeof(uc->si_other))<0) {
-        close(uc->_s);
-        uc->_s = 0;
-        syslog(LOG_ERR, "YUNETAS: log_udp_handler: " "sendto() FAILED, errno %d, serrno %s", errno, strerror(errno));
+        int err = errno;
+        syslog(LOG_ERR, "YUNETAS: log_udp_handler: " "sendto() FAILED, errno %d, serrno %s", err, strerror(err));
+        errno = err;    // the caller reads it
         return -1;
     }
 #endif

@@ -26,6 +26,9 @@
  *          Before anything, the six channel commands of the gate C_IOGATE
  *          are asked with a channel_name that matches no channel: each
  *          answers with no channel (up to 7.25.4 each looped for ever).
+ *          And the commands of the yuno that show the subscriptions:
+ *          list-subscriptions and list-subscribings with `tree`, and
+ *          view-gclass.
  *
  *          C_TEST_SUBS_AUTHZ (service `subscriber`) drives the test through
  *          three C_IEVENT_CLI of the same yuno, connected by websocket over
@@ -120,6 +123,7 @@ PRIVATE int check_subscriptions(
 );
 PRIVATE int check_count(hgobj gobj, const char *what, int expected, int got);
 PRIVATE int check_channel_commands(hgobj gobj, hgobj input_side);
+PRIVATE int check_yuno_commands(hgobj gobj);
 PRIVATE json_t *kw_treedb_service(void);
 PRIVATE json_t *kw_tranger_service(void);
 PRIVATE int check_peer_subscription(hgobj gobj, hgobj publisher);
@@ -484,6 +488,62 @@ PRIVATE int check_channel_commands(hgobj gobj, hgobj input_side)
 }
 
 /***************************************************************************
+ *  How a person sees the subscriptions of a yuno that runs. With `tree` the
+ *  two lists are of the gobj asked and what is below it. Up to 7.44.5 they
+ *  were of the whole yuno, and view-gclass did not say the flags
+ *  EVF_AUTHZ_INJECT and EVF_AUTHZ_SUBSCRIBE of an event.
+ ***************************************************************************/
+PRIVATE int check_yuno_commands(hgobj gobj)
+{
+    int ret = 0;
+    const struct {
+        const char *command;
+        const char *side;       // the end of the subscription that is of the tree
+        const char *below;      // one below the gate
+        const char *outside;    // one that is not
+    } lists[] = {
+        {"list-subscriptions", "publisher",  "C_CHANNEL^input-1", "C_IEVENT_CLI^cli_off"},
+        {"list-subscribings",  "subscriber", "C_CHANNEL^input-1", "C_CHANNEL^cli_off"},
+        {0, 0, 0, 0}
+    };
+
+    for(int i=0; lists[i].command; i++) {
+        json_t *jn_resp = gobj_command(
+            gobj_yuno(),
+            lists[i].command,
+            json_pack("{s:s, s:b}", "gobj", "__input_side__", "tree", 1),
+            gobj
+        );
+        json_t *jn_data = kw_get_list(gobj, jn_resp, "data", 0, 0);
+        int below = 0;
+        int outside = 0;
+        size_t idx; json_t *jn_subs;
+        json_array_foreach(jn_data, idx, jn_subs) {
+            const char *name = kw_get_str(gobj, jn_subs, lists[i].side, "", 0);
+            if(strcmp(name, lists[i].below)==0) {
+                below++;
+            }
+            if(strcmp(name, lists[i].outside)==0) {
+                outside++;
+            }
+        }
+        ret += check_count(gobj, lists[i].command, 1, below > 0? 1:0);
+        ret += check_count(gobj, lists[i].command, 0, outside);
+        JSON_DECREF(jn_resp)
+    }
+
+    json_t *jn_resp = gobj_command(
+        gobj_yuno(), "view-gclass", json_pack("{s:s}", "gclass_name", "C_NODE"), gobj
+    );
+    char *s = json2uglystr(kw_get_dict(gobj, jn_resp, "data", 0, 0));
+    ret += check_count(gobj, "view-gclass", 1, s && strstr(s, "\"EVF_AUTHZ_SUBSCRIBE\"")? 1:0);
+    GBMEM_FREE(s)
+    JSON_DECREF(jn_resp)
+
+    return ret;
+}
+
+/***************************************************************************
  *  The one subscription of `publisher` to EV_TEST_FEED, made by a peer that
  *  asked internal options: only __first_shot__ is kept, it is not hard, it
  *  does not stop the publish loop, and the event keeps its name.
@@ -665,6 +725,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     switch(priv->step++) {
         case 0:
             check_channel_commands(gobj, gobj_find_service("__input_side__", TRUE));
+            check_yuno_commands(gobj);
 
             check_subscriptions(gobj, priv->publisher, EV_TEST_FEED, "nobody");
             check_subscriptions(gobj, priv->treedb, EV_TREEDB_NODE_UPDATED, "nobody");

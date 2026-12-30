@@ -454,6 +454,8 @@ PUBLIC const char *event_flag_names[] = { // Strings of event_flag_t type
     "EVF_OUTPUT_EVENT",
     "EVF_SYSTEM_EVENT",
     "EVF_PUBLIC_EVENT",
+    "EVF_AUTHZ_INJECT",
+    "EVF_AUTHZ_SUBSCRIBE",
     0
 };
 

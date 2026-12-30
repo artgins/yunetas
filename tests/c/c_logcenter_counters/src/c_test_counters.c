@@ -302,7 +302,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
         }
 
-        const uint32_t sequences[] = {5, 6, 9, 8, 12, 0, 1};
+        const uint32_t sequences[] = {5, 6, 9, 8, 12, 0, 1, 2000002, 7, 7, 9};
         for(size_t i=0; i<ARRAY_SIZE(sequences); i++) {
             char body[80];
             snprintf(body, sizeof(body), "{\"msgset\":\"Test\",\"msg\":\"s%d\"}", (int)sequences[i]);
@@ -314,10 +314,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
 
-    int info = priv->phase == 0? 13:1;
-    int lost = priv->phase == 0? 3:0;
+    int info = priv->phase == 0? 17:1;
+    int lost = priv->phase == 0? 4:0;
     const char *infos = priv->phase == 0?
-        "{'Test': {'h1': 3, 'h2': 3, 's5': 1, 's6': 1, 's9': 1, 's8': 1, 's12': 1, 's0': 1, 's1': 1}}":
+        "{'Test': {'h1': 3, 'h2': 3, 's5': 1, 's6': 1, 's9': 2, 's8': 1, 's12': 1, "
+        "'s0': 1, 's1': 1, 's2000002': 1, 's7': 2}}":
         "{'Test': {'a new file': 1}}";
 
     BOOL last_poll = ++priv->polls >= MAX_POLLS;

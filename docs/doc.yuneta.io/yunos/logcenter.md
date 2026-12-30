@@ -112,8 +112,12 @@ the records lost since the one before (`records`):
 {"msgset": "Protocol", "msg": "Log records lost on their way to logcenter", "peername": "127.0.0.1:40112", "sequence": 9, "last_sequence": 6, "records": 2, "next_warning_in_ms": 60000}
 ```
 
-- A record that arrives late is taken out of the count.
-- The sequence 0 is a new process with the same port, not a loss.
+- A record that arrives late is taken out of the count of its sender.
+- The sequence 0 is a new process with the same port, not a loss. The same goes for
+  a sequence more than 100 behind the last one, and for a jump of more than a million.
+- A yuno that cannot send a record keeps its port when there is no room to send. With
+  another error it opens a new socket, so for `logcenter` it is a new sender, and the
+  records lost there are not counted.
 - `logcenter` does not know the records that a sender lost before the first one
   that arrived. So it does not count the records sent while `logcenter` was
   stopped. It counts the ones sent while it was paused.

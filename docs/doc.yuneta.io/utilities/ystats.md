@@ -1,9 +1,9 @@
 (util-ystats)=
 # `ystats`
 
-`ystats` subscribes to the **live statistics** of a running yuno and redraws
-them on a fixed interval. Where [`ycommand`](ycommand.md) sends one request and
-prints one response, `ystats` keeps an open subscription and refreshes — use it
+`ystats` asks a running yuno for its **live statistics** again and again, on a
+fixed interval, and redraws them. Where [`ycommand`](ycommand.md) sends one request
+and prints one response, `ystats` keeps the connection open and refreshes — use it
 to watch counters move (throughput, queue depth, connection counts) while a
 system is under load.
 

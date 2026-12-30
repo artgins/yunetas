@@ -24,6 +24,20 @@ Make sure of the version that you use before you report. In a node with the
 package, a binary says it with `--version`. In a node with the source, the
 file `YUNETA_VERSION` says it.
 
+## Know what changed in another yuno
+
+Do not ask again and again with a timer: subscribe. Three rules cover almost all:
+
+- A service subscribes to a service. A view or a child gobj is not one.
+- Put `__service__` (who publishes) and `__filter__` (what you want) in the `kw`.
+- Subscribe first, and then ask for the state with a command. Do it again when the
+  link opens.
+
+`docs/doc.yuneta.io/guide/guide_subscriptions.md` has the public events of each
+yuno of the SDK, the examples in C and in JavaScript, and how to see the
+subscriptions of a yuno that runs. If the event that you need does not exist, ask
+for it as below.
+
 ## Report a defect
 
 Find the real error first. A yuno writes it in its log, and `--verbose` shows

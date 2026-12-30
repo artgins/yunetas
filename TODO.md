@@ -242,7 +242,10 @@ application's gate (one application).
   2400 entries need two blocks of 256 KB in contiguous memory. When there is none, the kernel asks for the pages one by one with
   `alloc_pages_bulk()`. That function gives one page only when the memory is accounted to a cgroup, which is always so with systemd. A
   daemon starts again with its watcher, so it is seen as a yuno that aborts some times. Proposal: after the five tries, try with half the
-  entries, and again with half, down to 256, with one WARNING. A smaller ring is slower with thousands of connections, and it loses nothing.
+  entries, and again with half, down to 256, with one WARNING. The kernel looks for free memory with force only up to 32 KB, which are 512
+  entries: so the last steps are the ones that help. The ring of the answers must keep its size (`IORING_SETUP_CQSIZE`) while it can: a small
+  one overflows before, and an answer that the kernel cannot keep ends the yuno (`EBADR`). The other way is a ring on memory of the yuno
+  (`IORING_SETUP_NO_MMAP`, kernel 6.5). It must be tried in the old kernels of the nodes.
 
 - **liburing 2.16** (2026-12-29) goes in the next full release. It came out on the day of 7.44.5, which changes the agent only, and a new
   library means a rebuild of every yuno. It has no security advisory. Its fixes are in the checks of its sanitizer, the setup of a

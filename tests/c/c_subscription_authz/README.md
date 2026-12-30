@@ -18,6 +18,9 @@ authentication parser. It checks:
   event loop), and a matching one still selects its channels.
 - Gate off: `nobody` subscribes a flagged event, of `publisher` and
   `EV_TREEDB_NODE_UPDATED` of the `C_NODE`, as up to 7.25.4.
+- `list-subscriptions` and `list-subscribings` with `tree=1` give the
+  subscriptions of the gobj asked and of what is below it (up to 7.44.5, of
+  the whole yuno). `view-gclass` says which events are `EVF_AUTHZ_SUBSCRIBE`.
 - Gate on: `nobody` is refused all three, the tranger's realtime feed
   `EV_TRANGER_RECORD_ADDED` too (open to any user up to 7.25.4). The refusal is
   logged and the channel stays open. An

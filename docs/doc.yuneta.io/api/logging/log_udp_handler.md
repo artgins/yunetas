@@ -211,8 +211,8 @@ Returns `0` on success, or `-1` if an error occurs.
 
 If the message length exceeds the buffer size, the function returns an error.
 The function makes sure that the message is properly formatted based on the selected `output_format_t`.
-If the UDP socket is not open, [`udpc_write()`](#udpc_write) attempts to reopen it before sending the message.
+If the UDP socket is not open, [`udpc_write()`](#udpc_write) opens it again and sends the message.
 Messages are sent in chunks of `udp_frame_size` if they exceed the frame size.
-A `sendto()` that fails closes the socket and returns `-1`. The next call opens it again (and returns `-1` too, without sending). Up to 7.33.0 the failed call also closed the descriptor 0 of the process.
+A `sendto()` that fails returns `-1`. When there is no room to send now (`EAGAIN`, `ENOBUFS`, `ENOMEM`), the socket stays open: the next message goes from the same port, and the receiver sees the gap in the sequence. With another error the socket is closed, and the next call opens another one. Up to 7.44.5 each error closed the socket, and the next message was lost too. Up to 7.33.0 the failed call also closed the descriptor 0 of the process.
 
 ---

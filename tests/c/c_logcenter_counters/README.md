@@ -19,8 +19,12 @@ records that never arrived, and the records of one log file.
    | 8 | It was late, not lost |
    | 12 | Two more are lost, inside the minute of the WARNING: not said |
    | 0, 1 | Another process with the same port |
+   | 2000002 | A jump of more than a million: another process, not a loss |
+   | 7 | Far behind the last one: another process, and its first records did not arrive |
+   | 7 | The same datagram again. This process lost nothing, so the count stays |
+   | 9 | One record is lost |
 
-   The stats and `display-summary` must say `Lost` 3 and `Info` 13.
+   The stats and `display-summary` must say `Lost` 4 and `Info` 17.
 2. The test makes the log file longer than its maximum, so the next record begins
    a new file. The counters begin with it: `Info` 1, `Lost` 0, and the summary has
    only that record.

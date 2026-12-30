@@ -102,6 +102,7 @@ project:
         - file: guide/guide_parser_command.md
         - file: guide/guide_parser_stats.md
         - file: guide/guide_settings.md
+        - file: guide/guide_subscriptions.md
         - file: guide/guide_authz.md
         - file: guide/guide_timeranger2.md
         - file: guide/guide_encrypt_store.md

@@ -20,6 +20,8 @@ event loop, and TLS.
 - [Command Parser](guide_parser_command.md) — exposing commands to the control plane.
 - [Stats Parser](guide_parser_stats.md) — exposing statistics.
 - [Settings](guide_settings.md) — configuration merging and overrides.
+- [Subscriptions](guide_subscriptions.md) — the events that each yuno publishes, and
+  how to subscribe to them.
 - [Authorization](guide_authz.md) — [`C_AUTHZ`](#gclass-c-authz), roles, and permissions.
 - [Timeranger2](guide_timeranger2.md) — the append-only time-series store.
 - [Encrypting and Compressing a Store](guide_encrypt_store.md) — the keys of a

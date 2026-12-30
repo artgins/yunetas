@@ -123,6 +123,14 @@
   waited for something that did not come was able to pass. Now it returns -1. `msg_interchange/test_mqtt_qos0` was such a test.
 - **The ERROR of a completion that io_uring lost says it.** `io_uring_wait_cqe()` answers `EBADR` when the kernel had no memory to keep a
   completion. The yuno ends as before.
+- **`list-subscriptions` and `list-subscribings` with `tree=1` gave the subscriptions of the whole yuno.** They give now the ones of
+  the gobj that you ask for, and of what is below it. And `view-gclass` says the flags `EVF_AUTHZ_INJECT` and `EVF_AUTHZ_SUBSCRIBE`
+  of an event, so you see which subscription asks a permission.
+
+- **A log record was lost after another one that did not go out.** The udp log handler opened its socket again, and did not send the
+  record that it had in its hands. Now it sends it. And when there is only no room to send, the handler keeps its socket, so `logcenter`
+  counts the record that is missing.
+
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

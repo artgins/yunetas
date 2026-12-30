@@ -251,6 +251,7 @@ configuration dict that accepts these keys:
 | `__global__`              | Keys added to the kw THIS subscriber gets (its own twin, §3.3)    |
 | `__local__`               | Keys removed from the kw THIS subscriber gets (its own twin, §3.3) |
 | `__filter__`              | Publish only if the published kw matches this selector            |
+| `__service__`             | With a `C_IEVENT_CLI` as the publisher: the service of the remote yuno that publishes. Without it, the service of the identity card |
 
 Unknown keys at the top level produce a warning ([`gobj.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/gobj-c/src/gobj.c)).
 
@@ -882,19 +883,18 @@ TLS exists.
 
 In each yuno's config ([`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_yuno.c)):
 
-- **`public_services`**: array of service names this yuno exposes to
-  outside clients. Anything listed here is reachable via `gobj_find_service`
-  on incoming ievents and is what `C_IEVENT_SRV`'s identity-card
-  validation accepts as a `dst_service`.
+- **`public_services`**: array of service names that other yunos of the node
+  can require. The agent gives a port to each one (`list-public-services`).
 - **`required_services`**: array of service names this yuno **depends on**
   (`<service>` or `<service>.<yuno_name>`). At the launch, the agent
   writes a client connector for each one, with the url of that public
   service ([REALMS.md §7.7](#realms-ports-two-realms-one-node)). It does not
   order the start of the yunos: `start_priority` does that.
 
-A service not in `public_services` is invisible to remote callers, even
-if it exists locally. This is the simplest enforcement against accidental
-exposure.
+`public_services` protects nothing. A service that is not in it can be reached too:
+`C_IEVENT_SRV` accepts any service of the yuno as the `dst_service` of an
+identity card. What decides is the user: `C_AUTHZ` opens the session only when
+the user has a role in that service, or is root.
 
 ---
 
@@ -1056,8 +1056,8 @@ unsubscribe in `mt_stop` or `mt_destroy`.
 ### 9.3 Subscribe to events from a remote yuno
 
 In the local yuno, create a `C_IEVENT_CLI` pointing at the remote yuno
-(`url`, `wanted_yuno_role`, `wanted_yuno_name`, `wanted_yuno_service`,
-`jwt`). After the identity card ACK, call:
+(`remote_yuno_role`, `remote_yuno_name`, `remote_yuno_service`, `jwt`, and the
+`url` in its `C_TCP`). Then call this, with the link open or not:
 
 ```c
 gobj_subscribe_event(c_ievent_cli, EV_MY_THING, NULL, my_local_service);
@@ -1065,7 +1065,11 @@ gobj_subscribe_event(c_ievent_cli, EV_MY_THING, NULL, my_local_service);
 
 The framework will forward the `__subscribing__` ievent and re-deliver
 remote publications as local events on `my_local_service`. Identical
-syntax to local — only the source gobj differs.
+syntax to local — only the source gobj differs. `my_local_service` is a service,
+and it declares `EV_MY_THING` with `EVF_PUBLIC_EVENT`.
+
+The whole guide, with the public events of each yuno of the SDK, is
+[Subscribing to the events of a yuno](#guide-subscriptions).
 
 (ipc-command-remote-yuno)=
 ### 9.4 Call a command on a remote yuno
@@ -1151,8 +1155,9 @@ If the command restarts the yuno that sends it, read
 
 2. Write `cmd_my_cmd()` returning a `msg_iev_build_response`.
 
-   3. Register the service publicly. Make sure that the service name is in the
-   `public_services` array of the yuno.
+3. Make sure that the user of the SPA has a role in the service, and that the
+   service is in the `required_services` of the SPA, if it is not the service of
+   its identity card.
 
 4. From the SPA:
 

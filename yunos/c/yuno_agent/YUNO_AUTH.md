@@ -1207,7 +1207,7 @@ asks. When the gclass names none, the global `__subscribe_event__` is asked.
 The check calls `gobj_user_has_authz(publisher, permission, kw_authz, channel)`
 with `kw_authz = {"event": …, "__username__": …, "kw": <subscription kw>}`.
 
-A refusal is logged as an error (`MSGSET_AUTH`, *"No permission to subscribe
+A refusal is logged as a WARNING (`MSGSET_AUTH`, *"No permission to subscribe
 event"*, with `service`, `event`, `permission` and `username`). The
 subscription is not made and **the channel stays open**: the peer keeps its
 session and its other subscriptions, and it gets no events of the refused one.
@@ -1265,6 +1265,8 @@ and why it has the flag or not:
 |---|---|---|---|
 | `C_NODE` | `EV_TREEDB_NODE_CREATED`, `_UPDATED`, `_DELETED`, `_LINKED`, `_UNLINKED` | yes, `read` | The nodes of a treedb: the data that `nodes` and `node` guard with `read`. |
 | `C_TRANGER` | `EV_TRANGER_RECORD_ADDED` | yes, `read` (since 7.25.5) | The records of a topic: the data that `open-rt` and `open-list` guard with `read`. |
+| `C_TASK_MANAGER` | `EV_TASK_CHANGED` | yes, the global `__subscribe_event__` | The whole record of a task, with its parameters. Its gclass names no permission with the alias. |
+| `C_CONTROLCENTER` | `EV_PERMISSIONS_CHANGED` | no | It carries nothing: the client asks `my-permissions` again. |
 | `C_PTY` | `EV_TTY_OPEN`, `EV_TTY_DATA`, `EV_TTY_CLOSE` | no | A console of the agent is a service named after the console, and a channel reaches it only when that name is in its `authorized_services` (a root role in practice). `C_PTY` has no permission of its own to ask. |
 | `C_AGENT`, `C_AGENT22` | `EV_PLAY_YUNO_ACK`, `EV_PAUSE_YUNO_ACK` | no | The acknowledgement of a play or pause, the yuno's identity and state, no data. The agent's service is reached only by its operators. |
 | `C_AGENT`, `C_AGENT22` | `EV_MT_COMMAND_ANSWER`, `EV_MT_STATS_ANSWER` | no | Declared public output, but never published: an answer is sent straight to the gobj that asked. |

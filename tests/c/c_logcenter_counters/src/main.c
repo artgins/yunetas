@@ -125,7 +125,7 @@ static int register_yuno_and_more(void)
         "h1", "h2", "h1", "h2", "h1", "h2",     // two handlers of one process
         "s5", "s6",
         "Log records lost on their way to logcenter",
-        "s9", "s8", "s12", "s0", "s1",
+        "s9", "s8", "s12", "s0", "s1", "s2000002", "s7", "s7", "s9",
         "TEST: the lost records are counted",
         "a new file",
         "TEST: the counters are of the new file",
