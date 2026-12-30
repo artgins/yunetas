@@ -52,6 +52,10 @@
 #   said runtime_from (here "source": the sandbox holds kernel/ and .git in
 #   /yuneta/development/yunetas) and development_machine.
 #
+#   And agent22 starts once more with an empty node_owner: it says it with an
+#   ERROR, and it goes on with no link to a control center, as the main agent
+#   does. Up to 7.44.5 it ended (exit 0), and the node had no second agent.
+#
 #   Usage: run_test.sh <yuneta_agent22 binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
 #
@@ -268,6 +272,24 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
     fi
     wait \$APID
     echo \"agent exit code \$?\" >> '$WORK/cc.out'
+
+    sed -i 's/\"node_owner\": \"sandbox\"/\"node_owner\": \"\"/' /yuneta/agent/yuneta_agent22.json
+    ($VMEM_LIMIT exec ./yuneta_agent22 --config-file=/yuneta/agent/yuneta_agent22.json) > '$WORK/noowner.log' 2>&1 &
+    APID=\$!
+    for i in \$(seq 1 100); do
+        grep -aq 'node_owner EMPTY' '$WORK/noowner.log' && break
+        sleep 0.1
+    done
+    sleep 2
+    kill -0 \$APID 2>/dev/null && echo 'alive with no owner' >> '$WORK/cc.out'
+    kill -INT \$APID 2>/dev/null
+    for i in \$(seq 1 150); do
+        kill -0 \$APID 2>/dev/null || break
+        sleep 0.1
+    done
+    kill -9 \$APID 2>/dev/null
+    wait \$APID
+    echo \"no owner exit code \$?\" >> '$WORK/cc.out'
 "
 
 #
@@ -275,6 +297,19 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
 #
 cat "$WORK/cc.out" 2>/dev/null
 failed=0
+if ! grep -q "^alive with no owner$" "$WORK/cc.out" || ! grep -q "^no owner exit code 0$" "$WORK/cc.out"; then
+    echo "TEST FAILED: agent22 with an empty node_owner did not go on, or did not end in order"
+    failed=1
+fi
+n=$(grep -ac '"msg": "yuneta_agent22: node_owner EMPTY, setting none"' "$WORK/noowner.log")
+if [ "$n" != "1" ]; then
+    echo "TEST FAILED: $n ERRORs of an empty node_owner, expected 1"
+    failed=1
+fi
+if grep -aq "system memory not free" "$WORK/noowner.log"; then
+    echo "TEST FAILED: agent22 with an empty node_owner ended with memory not free"
+    failed=1
+fi
 if ! grep -q "^CARD runtime_from None$" "$WORK/cc.out" ||
         ! grep -q "^CARD development_machine null$" "$WORK/cc.out"; then
     echo "TEST FAILED: the identity card still says runtime_from or development_machine"

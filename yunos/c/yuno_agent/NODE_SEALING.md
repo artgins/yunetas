@@ -40,7 +40,7 @@ chosen for OVH-hosted nodes — see [§6](#6-break-glass-the-provider-console-is
 | Dual-homing (agent `:1988` / agent22 `:1989`, `.com`/`.ovh`, and `:1994`/`:1995` before 7.30.4) | **Exists** | both `main.c` `__output_url__` |
 | `node_owner != "none"` gates the CC link | **Exists** | [`c_agent.c`](src/c_agent.c) `mt_start`, [`c_agent22.c`](../yuno_agent22/src/c_agent22.c) `mt_play` |
 | Long-lived controlcenter JWT + cert auto-sync | **Exists** | agent config `controlcenter.jwt`, `cert_sync_*` (see [`YUNO_AUTH.md`](YUNO_AUTH.md)) |
-| **agent22 survives an empty `node_owner`** | **Proposed** (Hardening #0) | today it `exit(0)`s — [§5.1](#51-hardening-0-agent22-must-never-suicide) |
+| agent22 survives an empty `node_owner` | **Exists** (7.44.6+) | Hardening #0 — [§5.1](#51-hardening-0-agent22-must-never-suicide) |
 | **agent22 → agent CC-connection heartbeat** | **Proposed** | [§5.2](#52-the-agent22agent-heartbeat) |
 | **`seal-node` / `unseal-node` / `node-seal-status`** | **Proposed** | [§3](#3-command-surface), [§4](#4-the-seal-is-self-proving-and-self-validating) |
 | **`/yuneta/bin/yuneta-unseal-local`** (console break-glass) | **Proposed** | [§6](#6-break-glass-the-provider-console-is-the-contract) |
@@ -182,16 +182,13 @@ through the door that replaces it.
 
 ### 5.1 Hardening #0: agent22 must never suicide
 
-Today [`c_agent22.c`](../yuno_agent22/src/c_agent22.c) `mt_create` does
-`exit(0)` when `node_owner` is empty. The primary agent in the same situation
-writes `"none"` and **keeps running** ([`c_agent.c`](src/c_agent.c) `mt_start`).
-For a black box this asymmetry is dangerous: if a provisioning mistake clears
-`node_owner`, the escape hatch kills itself **exactly when you need it most**.
+Done (7.44.6+). When `node_owner` is empty, both agents say it with an ERROR,
+write `"none"` and go on with no link to the control center (`mt_create` of
+[`c_agent.c`](src/c_agent.c) and of [`c_agent22.c`](../yuno_agent22/src/c_agent22.c)).
 
-**Fix:** agent22 must behave like the primary. It must return to standalone
-`"none"` mode (quiet, no controlcenter) and **stay alive**. The escape hatch
-never exits on a config value it can default. This is self-contained and
-low-risk, and it is the prerequisite for everything else here.
+Up to 7.44.5 agent22 did `exit(0)`. For a black box this was dangerous: if a
+provisioning mistake cleared `node_owner`, the second agent ended at the time
+when the node needed it.
 
 ### 5.2 The agent22↔agent heartbeat
 
@@ -908,7 +905,7 @@ by design, not by discipline.
 ## 9. Build order
 
 0. **Keep the SSH-dependency ledger current** ([§5.4](#54-the-ssh-dependency-ledger)) — continuous, not a step: it is the readiness gate for every node. Work agent-first and record each new SSH-only need as it appears.
-1. **Hardening #0** — agent22 stops suiciding on empty `node_owner` ([§5.1](#51-hardening-0-agent22-must-never-suicide)). Self-contained, unblocks the rest.
+1. **Hardening #0** — done: agent22 goes on with an empty `node_owner` ([§5.1](#51-hardening-0-agent22-must-never-suicide)).
 2. **agent22↔agent heartbeat** ([§5.2](#52-the-agent22agent-heartbeat)) — the gate's precondition #4.
 3. **`seal-node` / `unseal-node` / `node-seal-status`** ([§3](#3-command-surface)) — the three OS-persistent steps + the gate ([§4](#4-the-seal-is-self-proving-and-self-validating)).
 4. **`yuneta-unseal-local`** + the OVH break-glass runbook ([§6](#6-break-glass-the-provider-console-is-the-contract)).

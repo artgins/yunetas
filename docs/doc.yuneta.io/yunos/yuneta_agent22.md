@@ -22,6 +22,10 @@ owner, but on its **own** endpoint — `__output_url__` defaults to
 tcps://<machine>.<node_owner>.yunetacontrol.ovh:1989
 ```
 
+When `node_owner` is empty or is not in the configuration, `agent22` says it
+with an ERROR, takes `none` and goes on with no link, as the primary agent does.
+Up to 7.44.5 it ended, and the node had no second agent.
+
 It trusts only the control center's own certificate, as the primary agent does
 (see [`controlcenter`](controlcenter.md)). Up to 7.30.3 the port was **1995**.
 

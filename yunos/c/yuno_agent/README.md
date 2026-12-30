@@ -138,8 +138,8 @@ build flow (`yunetas init`, `yunetas build`), see the top-level
       even if the agent is dead.
     - The self-proving + self-validating `seal-node` gate.
     - The one piece of new plumbing that it needs: the agent22↔agent
-      CC-connection heartbeat. Also Hardening #0: agent22 must never
-      `exit(0)` on an empty `node_owner`.
+      CC-connection heartbeat. Hardening #0 is done: agent22 goes on with
+      an empty `node_owner`.
     - The long-lived-credentials rule: a sealed box with a short JWT/cert is
       a guaranteed brick.
     - The provider-console break-glass contract (OVH rescue mode). There is

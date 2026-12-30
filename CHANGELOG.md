@@ -426,6 +426,8 @@
   snap when nobody confirms it. Each start of the agent gave at least 60 seconds more. So an agent or a machine that fell again and again kept
   the bad release. Now two starts can give more time, and the next one goes back at once, with a WARNING. `restart_confirm` counts them in
   `extended`. See [A restart that goes back by itself](https://doc.yuneta.io/yuneta-agent#yuneta-agent-confirm-restart).
+- **agent22 goes on with an empty `node_owner`.** It ended at once (exit 0), so a node with a wrong configuration lost its second agent when it was
+  necessary. Now it says it with an ERROR, takes `none` and goes on with no link to a control center, as the main agent does.
 
 ### JavaScript
 
