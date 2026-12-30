@@ -166,6 +166,7 @@ PRIVATE BOOL verify_token(
     const char **status
 );
 
+PRIVATE const char *login_token_client_refusal(hgobj gobj, json_t *jwt_payload);
 PRIVATE const char *login_token_age_refusal(
     hgobj gobj,
     json_t *jwt_payload,
@@ -527,6 +528,13 @@ SDATA (DTP_INTEGER, "max_assertion_lifetime",SDF_RD,        "300",  "Seconds an 
 SDATA (DTP_INTEGER, "assertion_time_leeway",SDF_RD,         "0",    "Seconds this yuno's clock may be off the signer's when an operator assertion's exp/nbf is checked: a box whose clock drifts (no NTP) must not refuse every assertion. Its audience, not its time, is what binds an assertion"),
 SDATA (DTP_INTEGER, "max_token_age",        SDF_RD,         "0",    "Seconds a login token may have lived (now - its iat) to open a session; 0 no limit. Yuneta's own limit, whatever the IdP lets the token live: a session already open stays open, a token with no iat is refused. Not checked for the users of token_age_exempt_users"),
 SDATA (DTP_LIST,    "token_age_exempt_users",SDF_RD,        "[]",   "Users (the email of the token) whose login token max_token_age does not check: a token that cannot be renewed, as the one the agents of old share"),
+/*
+ *  Any client of the realm gets tokens with the same issuer, so the token
+ *  that a user gave to another application of the realm logs in here. The
+ *  roles of the user decide what the session can do; this decides which
+ *  applications can bring the user.
+ */
+SDATA (DTP_LIST,    "accepted_clients",     SDF_RD,         "[]",       "Clients of the identity provider (the azp of a token, the client that asked for it) whose login tokens open a session here. Empty: any client of an issuer of jwks. With a list, a token with no azp is refused. Set in the config only"),
 SDATA (DTP_JSON,    "initial_load",         SDF_RD,         "{}",       "Initial data for treedb"),
 SDATA (DTP_BOOLEAN, "with_link_events", SDF_RD,     "1",        "Copied to the C_NODE of treedb_authzs: a link/unlink publishes EV_TREEDB_NODE_LINKED/UNLINKED, 0 the parent's EV_TREEDB_NODE_UPDATED (what the v1 SPAs read). Set in the config only"),
 
@@ -1370,6 +1378,32 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
             json_t *jn_resp = json_pack("{s:i, s:s, s:s, s:s}",
                 "result", -1,
                 "comment", "Username must be an email address",
+                "username", username,
+                "service", dst_service
+            );
+            JSON_DECREF(jwt_payload);
+            KW_DECREF(kw)
+            return jn_resp;
+        }
+
+        const char *client_refused = login_token_client_refusal(gobj, jwt_payload);
+        if(client_refused) {
+            const char *azp = json_string_value(json_object_get(jwt_payload, "azp"));
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "Authentication failed: token of a client not accepted here",
+                "refusal",      "%s", client_refused,
+                "azp",          "%.128s", azp? azp : "",
+                "username",     "%s", username,
+                "service",      "%s", dst_service,
+                "peername",     "%s", peername,
+                "sockname",     "%s", sockname,
+                NULL
+            );
+            json_t *jn_resp = json_pack("{s:i, s:s, s:s, s:s}",
+                "result", -1,
+                "comment", client_refused,
                 "username", username,
                 "service", dst_service
             );
@@ -2340,15 +2374,59 @@ PRIVATE json_t *refuse_without_authz(
 }
 
 /***************************************************************************
+ *  A role written to a user REPLACES the ones it has, so it asks `update` of
+ *  each role that the user loses too, as an update-node with `autolink`: who
+ *  may give `viewer` does not take `admin` away.
+ ***************************************************************************/
+PRIVATE BOOL user_may_replace_roles(
+    hgobj gobj,
+    const char *username,   // whose roles; one with no record has none
+    const char *role_id,    // the one it gets
+    json_t *kw,             // NOT owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(username)) {
+        return TRUE;
+    }
+    json_t *user = gobj_get_node(
+        priv->gobj_treedb,
+        "users",
+        json_pack("{s:s}", "id", username),
+        json_pack("{s:b}", "fkey_only_id", 1),
+        gobj
+    );
+
+    BOOL may = TRUE;
+    size_t idx; json_t *jn_role;
+    json_array_foreach(json_object_get(user, "roles"), idx, jn_role) {
+        const char *id = json_string_value(jn_role);
+        if(empty_string(id) || strcmp(id, role_id)==0) {
+            continue;
+        }
+        if(!user_may_in_treedb(gobj, "update", "roles", id, kw, src)) {
+            may = FALSE;
+            break;
+        }
+    }
+    JSON_DECREF(user)
+    return may;
+}
+
+/***************************************************************************
  *  The role of create-user and update-user is a link, an update of its two
- *  ends, as link-nodes: of the user, and of the ROLE. A permission scoped to
- *  a user does not give that user a role.
+ *  ends, as link-nodes: of the user, and of the ROLE (and of the roles it
+ *  replaces). A permission scoped to a user does not give that user a role.
  *  `roles^ROLE^users`: a ref of another shape is refused later, with its
  *  cause; here it names no role, so only a permission on the whole topic
  *  holds.
  ***************************************************************************/
 PRIVATE json_t *refuse_role_without_authz(hgobj gobj, const char *username, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     const char *role = kw_get_str(gobj, kw, "role", "", 0);
     if(empty_string(role)) {
         return NULL;
@@ -2369,7 +2447,29 @@ PRIVATE json_t *refuse_role_without_authz(hgobj gobj, const char *username, json
     if(refused) {
         return refused;
     }
-    return refuse_without_authz(gobj, "update", "roles", role_id, kw, src);
+    refused = refuse_without_authz(gobj, "update", "roles", role_id, kw, src);
+    if(refused) {
+        return refused;
+    }
+
+    if(empty_string(kw_get_str(gobj, kw, "__username__", NULL, 0)) || src == gobj) {
+        return NULL;    // internal call
+    }
+    if(!user_may_replace_roles(gobj, username, role_id, kw, src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: no permission to 'update' in service '%s' the roles that '%s' has: a role replaces them",
+                gobj_yuno_role_plus_name(),
+                gobj_name(priv->gobj_treedb),
+                username
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    return NULL;
 }
 
 /***************************************************************************
@@ -6167,7 +6267,8 @@ PRIVATE int ac_user_deleted(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
  *  copies it from its own command); without one the call is internal and
  *  may. Up to 7.25.21 register-idp-user checked only that the role existed,
  *  so a holder of register-idp-user gave any role, root included, to an
- *  email of their own.
+ *  email of their own. `user` in the kw is who gets the role: the roles it
+ *  has here already are asked too, because the role replaces them.
  ***************************************************************************/
 PRIVATE json_t *lmt_has_role(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
 {
@@ -6184,7 +6285,9 @@ PRIVATE json_t *lmt_has_role(hgobj gobj, const char *lmethod, json_t *kw, hgobj 
          */
         may_link = (priv->gobj_treedb &&
             user_may_in_treedb(gobj, "update", "users", NULL, kw, src) &&
-            user_may_in_treedb(gobj, "update", "roles", role, kw, src))? TRUE : FALSE;
+            user_may_in_treedb(gobj, "update", "roles", role, kw, src) &&
+            user_may_replace_roles(gobj, kw_get_str(gobj, kw, "user", "", 0), role, kw, src)
+        )? TRUE : FALSE;
     }
 
     if(!priv->gobj_treedb) {
@@ -6204,6 +6307,35 @@ PRIVATE json_t *lmt_has_role(hgobj gobj, const char *lmethod, json_t *kw, hgobj 
 
     KW_DECREF(kw)
     return json_pack("{s:b, s:b}", "found", found? 1 : 0, "may_link", may_link? 1 : 0);
+}
+
+/***************************************************************************
+ *  Why a login token comes from a client that this yuno does not accept, or
+ *  NULL when it does. The client is the azp, the one the token was issued
+ *  to; the aud is who it is for, and an access token of Keycloak does not
+ *  name there the client that asked for it.
+ ***************************************************************************/
+PRIVATE const char *login_token_client_refusal(
+    hgobj gobj,
+    json_t *jwt_payload     // not owned
+)
+{
+    json_t *accepted = gobj_read_json_attr(gobj, "accepted_clients");
+    if(json_array_size(accepted) == 0) {
+        return NULL;
+    }
+
+    const char *azp = json_string_value(json_object_get(jwt_payload, "azp"));
+    if(empty_string(azp)) {
+        return "The token does not say its client (azp)";
+    }
+    size_t idx; json_t *jn_client;
+    json_array_foreach(accepted, idx, jn_client) {
+        if(json_is_string(jn_client) && strcmp(json_string_value(jn_client), azp)==0) {
+            return NULL;
+        }
+    }
+    return "The token is of a client not accepted here";
 }
 
 /***************************************************************************
@@ -6348,8 +6480,11 @@ PRIVATE json_t *lmt_verify_jwt(hgobj gobj, const char *lmethod, json_t *kw, hgob
         } else if(!strchr(username, '@')) {
             refusal = "Username must be an email address";
         } else {
-            json_int_t token_age = 0;
-            refusal = login_token_age_refusal(gobj, jwt_payload, username, &token_age);
+            refusal = login_token_client_refusal(gobj, jwt_payload);
+            if(!refusal) {
+                json_int_t token_age = 0;
+                refusal = login_token_age_refusal(gobj, jwt_payload, username, &token_age);
+            }
         }
     }
 
@@ -6428,7 +6563,12 @@ PRIVATE int ac_idp_user_created(hgobj gobj, gobj_event_t event, json_t *kw, hgob
      *  with no permission for ever and nobody would see why. */
     if(empty_string(role)) {
         const char *default_role = gobj_read_str_attr(gobj, "default_role");
-        if(!empty_string(default_role)) {
+        json_t *known = empty_string(default_role) || !priv->gobj_treedb? NULL :
+            gobj_get_node(priv->gobj_treedb, "users",
+                json_pack("{s:s}", "id", username), 0, gobj);
+        BOOL has_record = known? TRUE : FALSE;  // it keeps its roles: a role replaces them
+        JSON_DECREF(known)
+        if(!empty_string(default_role) && !has_record) {
             json_t *r = priv->gobj_treedb?
                 gobj_get_node(priv->gobj_treedb, "roles",
                     json_pack("{s:s}", "id", default_role), 0, gobj) : NULL;

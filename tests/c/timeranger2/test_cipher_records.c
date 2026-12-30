@@ -1007,7 +1007,11 @@ PRIVATE int test_known_keys_file(void)
         json_pack("[{s:s, s:s}]",
             "msg", MSG_OTHER_KEYS, "known_by", "__timeranger2__.known_keys"
         ), NULL, NULL, 1);
-    snprintf(command, sizeof(command), "ls -laR --time-style=full-iso '%s' | cksum > '%s/../8c.before'",
+    /*
+     *  With find, not `ls -a`: it lists `..` too, the directory of every
+     *  test, and one that runs at the same time changes its time
+     */
+    snprintf(command, sizeof(command), "find '%s' -printf '%%p %%s %%m %%i %%T@ %%C@\\n' | sort | cksum > '%s/../8c.before'",
         path_database, path_database);
     result += expect_int("8c. the files of before", system(command), 0);
     json_t *replica = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
@@ -1020,7 +1024,7 @@ PRIVATE int test_known_keys_file(void)
     tranger2_open_topic(replica, TOPIC_NAME, FALSE);
     result += check_list(replica, "8c. the list of the replica", "A@1 A@2");
     tranger2_shutdown(replica);
-    snprintf(command, sizeof(command), "ls -laR --time-style=full-iso '%s' | cksum | cmp -s - '%s/../8c.before'",
+    snprintf(command, sizeof(command), "find '%s' -printf '%%p %%s %%m %%i %%T@ %%C@\\n' | sort | cksum | cmp -s - '%s/../8c.before'",
         path_database, path_database);
     result += expect_int("8c. it wrote nothing", system(command), 0);
     snprintf(command, sizeof(command), "%s/../8c.before", path_database);

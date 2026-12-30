@@ -278,8 +278,8 @@
 - **`ycli` crashed when it had no terminal, and gave the same name to two windows.** After the close of one window of three, the next one took
   the name of the last one. And `add-shortkey` leaked memory, and saved all the attributes and not only its own.
 - **A permission scoped by a role is asked on what the command acts on.** The services of the runtime (`C_NODE`, `C_TRANGER`, `C_TREEDB` and
-  `C_AUTHZ`) now build the scope themselves, and nothing else in the request counts for it. A link asks `update` on its two ends, and
-  `children` and `jtree` ask `read` on each topic that they show. A role with no `parameters` works as before. A role with `parameters` on one
+  `C_AUTHZ`) now build the scope themselves, and nothing else in the request counts for it. A link asks `update` on its two ends, a
+  `role` that replaces the roles of a user asks it on each of them, and `children` and `jtree` ask `read` on each topic that they show. A role with no `parameters` works as before. A role with `parameters` on one
   of these services can see now a refusal that is right: look at its scope after the update. New C function
   [`gobj_user_has_authz_on()`](https://doc.yuneta.io/authz#gobj_user_has_authz_on) for the services of the applications. See
   [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).
@@ -297,6 +297,11 @@
   file. See [TLS](https://doc.yuneta.io/guide-tls).
 - **A saved trace level that is not a text turned on all the traces.** Now the yuno says it with an ERROR and leaves it out. And a `/yuneta`
   in a file system with no blocks does not stop the yuno.
+- **A yuno can say which applications of the identity provider can log in to it.** New attribute `accepted_clients` of `C_AUTHZ`, a list of
+  the `azp` of the tokens that it takes. It is empty by default, and then any client of the realm logs in, as before. The guide said that the
+  `azp` was checked, and it was not. See [The client of a login token](https://doc.yuneta.io/auth#gclass-c-authz).
+- **`default_role` of `C_AUTHZ` is only for a user with no record.** `register-idp-user` with no `role`, for an email that already had a record
+  in the yuno, replaced the roles of that user with the default one. Now the user keeps its roles.
 
 ### JavaScript
 

@@ -1605,6 +1605,17 @@ cannot be renewed, so their user is exempt:
 `ycommand` logs in with a new token on each run. The agent console refreshes
 its token and connects again when the control center refuses an old one.
 
+By default, a control center takes the login token of any client of its
+identity provider. With `Authz.accepted_clients` it takes only the ones of
+your list ([details](#gclass-c-authz)). The agents log in here too, so the
+list must have the client of their token:
+
+```json
+"global": {
+    "Authz.accepted_clients": ["agent-console", "agents", "ycommand"]
+}
+```
+
 Key attributes of `C_CONTROLCENTER`:
 
 | Attribute | Purpose |

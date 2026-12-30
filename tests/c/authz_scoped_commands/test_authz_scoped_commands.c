@@ -22,7 +22,11 @@
  *               links as they are asks nothing of the parents
  *            3. children and jtree ask `read` of the topics they answer
  *            4. C_AUTHZ: the same, in its own commands (create-user with a
- *               role, set-user-pwd, users, roles, user-authzs, add-jwk)
+ *               role, set-user-pwd, users, roles, user-authzs, add-jwk).
+ *               A role replaces the ones of the user, so it asks `update` of
+ *               those too (update-user, and has_role for
+ *               register-idp-user); and default_role is only for a user
+ *               with no record
  *            5. C_TRANGER: a role on a topic reads that topic, by the
  *               handle too, and not the whole tranger
  *            6. C_TREEDB: a role on a treedb does not list them all
@@ -480,6 +484,22 @@ PRIVATE int size_of_list(hgobj gobj, const char *service, const char *command)
     return size;
 }
 
+/*
+ *  May `who` give the role `viewer` to `user`, as register-idp-user asks it
+ */
+PRIVATE int may_link(hgobj gobj, const char *who, const char *user)
+{
+    json_t *answer = gobj_local_method(
+        gobj_find_service("authz", TRUE),
+        "has_role",
+        json_pack("{s:s, s:s, s:s}", "role", "viewer", "user", user, "__username__", who),
+        gobj
+    );
+    int may = kw_get_bool(gobj, answer, "may_link", 0, 0)? 1 : 0;
+    JSON_DECREF(answer)
+    return may;
+}
+
 /***************************************************************
  *              The checks
  ***************************************************************/
@@ -577,6 +597,28 @@ PRIVATE void check_users(hgobj gobj)
     check_command(gobj, "the role of its scope", "authz", "giver", "update-user",
         json_pack("{s:s, s:s}", "username", "carol", "role", "roles^viewer^users"), 0);
     check_int("carol has a role", roles_of(gobj, "carol"), 1);
+
+    /*  4b  */
+    check_command(gobj, "a role more", "treedb_authzs", "admin", "link-nodes", link_of("admin", "carol"), 0);
+    check_int("carol has two roles", roles_of(gobj, "carol"), 2);
+    check_command(gobj, "the role of its scope, that replaces another", "authz", "giver", "update-user",
+        json_pack("{s:s, s:s}", "username", "carol", "role", "roles^viewer^users"), REFUSED);
+    check_int("carol has two roles", roles_of(gobj, "carol"), 2);
+    check_int("has_role: giver may not replace the roles of carol", may_link(gobj, "giver", "carol"), 0);
+    check_int("has_role: giver may give a role to a new user", may_link(gobj, "giver", "nobody"), 1);
+    check_int("has_role: admin may replace the roles of carol", may_link(gobj, "admin", "carol"), 1);
+
+    hgobj authz = gobj_find_service("authz", TRUE);
+    gobj_write_str_attr(authz, "default_role", "viewer");
+    gobj_send_event(authz, EV_IDP_USER_CREATED, json_pack("{s:s}", "username", "carol"), gobj);
+    check_int("default_role: carol keeps her two roles", roles_of(gobj, "carol"), 2);
+    gobj_send_event(authz, EV_IDP_USER_CREATED, json_pack("{s:s}", "username", "newcomer"), gobj);
+    check_int("default_role: a new user has it", roles_of(gobj, "newcomer"), 1);
+    gobj_write_str_attr(authz, "default_role", "");
+
+    check_command(gobj, "a role in the place of two", "authz", "admin", "update-user",
+        json_pack("{s:s, s:s}", "username", "carol", "role", "roles^viewer^users"), 0);
+    check_int("carol has one role", roles_of(gobj, "carol"), 1);
 
     check_command(gobj, "another, with the scope added", "authz", "bob_op", "set-user-pwd",
         with_scope(json_pack("{s:s, s:s}", "username", "alice", "password", "x"), "users", "bob"), REFUSED);

@@ -597,6 +597,44 @@ A scoped deny (`parameters`) applies as before: unless the kw of the check
 carries a key of its scope with a value out of it.
 `tests/c/authz_scoped_permissions`.
 
+### The client of a login token (`accepted_clients`)
+
+New after 7.44.5. All the clients of a realm get tokens with the same issuer.
+So the token that a user gave to one application of the realm also logs in to
+the yunos of the others. The roles of the user in each yuno decide what that
+session can do. `accepted_clients` decides which applications can bring the
+user.
+
+| Attribute | Default | Meaning |
+|-----------|---------|---------|
+| `accepted_clients` | `[]` | Clients of the identity provider whose login tokens open a session. The client of a token is its `azp`. Empty: any client of an issuer of `jwks`. |
+
+Example: the SPA, and the client that `ycommand` uses (`-Z`):
+
+```json
+"global": {
+    "Authz.accepted_clients": ["app.example.com", "cli.example.com"]
+}
+```
+
+What the list does:
+
+- A token of another client is refused. So is a token with no `azp`. The `aud`
+  of the token is not asked: it says who the token is for, not who asked for
+  it.
+- A refusal is a WARNING *"Authentication failed: token of a client not
+  accepted here"*, with the `azp` and the user, never the token. The client
+  gets the comment *"The token is of a client not accepted here"* or *"The
+  token does not say its client (azp)"*.
+- The local method `verify_jwt` without an `audience` (a login token) refuses
+  the same tokens, without a log.
+- Only the login is checked. A login by password or by the address has no
+  token, so the list does not apply to it.
+
+Before you set it, find every client that logs in to the yuno: the SPA, the
+CLI tools, and other yunos with a token. If you forget one, its users cannot
+log in, and the WARNING says its `azp`.
+
 ### The age of a login token (`max_token_age`, 7.30.14+)
 
 The identity provider decides how long its tokens live. A Keycloak access
@@ -697,7 +735,7 @@ A good assertion has these properties:
 
 A user of this yuno that is disabled is refused. Without an `audience`,
 `verify_jwt` checks a login token instead: a token of an issuer of `jwks`,
-for a verified email, not older than `max_token_age`. The client side is
+for a verified email, of a client of `accepted_clients`, not older than `max_token_age`. The client side is
 [`C_IEVENT_CLI`'s `verify_operator`](#gclass-c-ievent-cli). The signer is the
 [controlcenter](../../yunos/controlcenter.md).
 

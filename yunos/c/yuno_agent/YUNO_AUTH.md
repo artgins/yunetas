@@ -72,7 +72,8 @@ The same flow in text:
    C_AUTHZ
         │
         │  4. libjwt verifies signature (JWKS)
-        │     + checks claims (issuer, azp/client_id, exp)
+        │     + checks claims (issuer, exp, and azp with
+        │       accepted_clients)
         │  5. extracts username → writes __username__ to the source gobj
         │
         ▼
@@ -250,7 +251,7 @@ Logout clears both with `Max-Age=0`, with a refresh_token cookie (whatever the I
 | `issuers`              | failover            | Issuer URLs of the same realm on two or more IdPs, in order of preference. Replaces `issuer`. See §2.7. |
 | `token_endpoint`       | explicit override   | Bypass discovery. force the token URL.               |
 | `end_session_endpoint` | explicit override   | Same, for logout.                                    |
-| `client_id`            | required            | OAuth2 client id. Also the value the JWT's `azp` claim must match. |
+| `client_id`            | required            | OAuth2 client id. The tokens that the BFF gets carry it as their `azp`, and the `accepted_clients` of a yuno can ask for it (see §3.4). |
 | `client_secret`        | optional            | Empty for public clients with PKCE.                  |
 | `redirect_uri`         | per-request         | From the callback request body.                      |
 | `allowed_origin`       | recommended         | The SPA's origin (`https://app.example.com`): the CORS origin, and the only `Origin` served (see §2.2). It is what pins the scheme. Empty: no CORS, and the `Origin` must be the BFF's own (`https://` and the `Host`, or `http://` and it on a connection that is not TLS). `/auth/token` is refused. |
@@ -704,22 +705,31 @@ abstraction used by TCP.
 
 ### 3.4 Claim validation: the `azp` → `client_id` migration
 
-The JWT's `azp` (authorized party) claim must match the configured
-`client_id`. Per [`c_task_authenticate.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_task_authenticate.c):
+`C_AUTHZ` validates these claims of a login token: `iss` (the issuer of one
+of its `jwks`), `exp` (expiry), and `nbf` if present. The token must also
+have an `email` that is verified.
 
+**The client of the token (`accepted_clients`, new after 7.44.5).** The `azp`
+(authorized party) of a token is the client that asked for it: the
+`client_id` of a BFF, or the one of a CLI tool. All the clients of a realm
+have the same `iss`. Without a list, the token that a user gave to one
+application of the realm also opens a session in the yunos of the others,
+with the roles that the user has there. With `accepted_clients`, a yuno takes
+only the tokens of the clients in its list:
+
+```json
+"global": {
+    "Authz.accepted_clients": ["app.example.com", "cli.example.com"]
+}
 ```
-"OAuth2 client_id (Keycloak/Auth0/Azure AD/...).
- Sent verbatim as the client_id form parameter on /token and /logout.
- Also matches the JWT 'azp' claim"
-```
 
-Before the 2026-04-30 migration the check string was hard-coded as
-`"azp"`. After the migration the BFF reads the configured `client_id`
-and validates against it. New deployments must use the configured
-attribute, not the literal `azp` name.
+Put in the list each client that logs in to that yuno: the SPA, and the
+client of the CLI tools. If you forget one, its users cannot log in. By
+default the list is empty, and any client of the issuer is taken. Details in
+the [`C_AUTHZ` reference](#gclass-c-authz).
 
-Other validated claims: `iss` (must match `issuer`), `exp` (expiry),
-`nbf` if present.
+In the versions of the BFF before 2026-04-30, the attribute `client_id` had
+the name `azp`. New configurations must use `client_id`.
 
 **The age of the token (`max_token_age`, 7.30.14+).** `exp` is what the
 identity provider decides, and a Keycloak access token can live 20 days.
@@ -928,13 +938,16 @@ The runtime services build these keys (after 7.44.5):
 | `C_TREEDB` | `create-delete`, `write`, `read` | `treedb_name` |
 | `C_AUTHZ` (its users) | `create`, `read`, `update`, `delete` | those of the treedb of the users: `users` and the `username`, `roles` and the role |
 
-Four rules follow from this:
+Five rules follow from this:
 
 - A command that acts on a whole topic (a list, a snap) has no `id` to give,
   so a permission scoped to some ids does not let it run.
 - A link changes its two ends. `link-nodes`, `unlink-nodes`, the links inside
   an `update-node` with `autolink`, and the `role` of `create-user` and
   `update-user` ask `update` on the parent and on the child.
+- A `role` replaces the roles that the user has. So it also asks `update` on
+  each role that the user loses. `register-idp-user` with a `role` does the
+  same for an email that has a record here.
 - `children` and `jtree` show nodes of other topics, so they ask `read` on
   each topic that they show.
 - A `C_TRANGER` command that names an open list or an iterator is asked on the
@@ -1435,6 +1448,7 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 | `Authz.authz_yuno_role`   | **`SDF_DEPRECATED`**  | Legacy alias for `Authz.authz_service`. Fallback at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_authz.c) — only read if `authz_service` is empty. New configs must use `Authz.authz_service`. |
 | `Authz.tranger_path`      | optional              | External tranger storage path (when sharing the authz treedb across instances).          |
 | `Authz.max_token_age`     | int, default `0`      | The maximum age, in seconds (`now - iat`), of a login token that opens a session. `0`: no limit (7.30.14+). |
+| `Authz.accepted_clients`  | list, default `[]`    | Clients of the identity provider (the token's `azp`) whose login tokens open a session. Empty: any. New after 7.44.5. See §3.4. |
 | `Authz.token_age_exempt_users` | list, default `[]` | Users (the token's `email`) whose token `max_token_age` does not check (7.30.14+). |
 | `Authz.trust_peer_ip`     | bool, default `true`  | A peer with no token and no password logs in by its address (`127.0.0.*` as `yuneta`, or `allowed_ips`). `false` in a yuno behind a proxy on the same host (7.30.15+). See [§4.2](#yuno-auth-login-by-address). |
 | `Authz.allow_anonymous_in_localhost` | bool, default `false` | With it `true`, a peer logged in by its address can name ANY user, with no password. Leave it `false`. See [§4.2](#yuno-auth-login-by-address). |
@@ -2412,7 +2426,8 @@ ycommand -c 'command-yuno id=<yuno> service=idp command=send-idp-user-actions us
 `C_AUTHZ` has the attr `default_role`, set in the config. When it reacts to
 `EV_IDP_USER_CREATED` and the event carries no role, it links this one. Empty
 is the default, and then the user enters and can do nothing, which is visible
-and safe.
+and safe. A user that already has a record in the yuno does not get it, and
+keeps its roles.
 
 No role can be hardcoded, because the roles are defined in the `initial_load` of
 each realm and none is guaranteed to exist. For the same reason the attr is

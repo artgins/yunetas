@@ -555,7 +555,7 @@ PRIVATE json_t *cmd_register_idp_user(hgobj gobj, const char *cmd, json_t *kw, h
          *  caller may link it to a user (the peer, by its __username__)
          */
         hgobj gobj_authz = gobj_find_service_by_gclass(C_AUTHZ, FALSE);
-        json_t *kw_role = json_pack("{s:s}", "role", role);
+        json_t *kw_role = json_pack("{s:s, s:s}", "role", role, "user", email);
         const char *username = kw_get_str(gobj, kw, "__username__", NULL, 0);
         if(!empty_string(username)) {
             json_object_set_new(kw_role, "__username__", json_string(username));
