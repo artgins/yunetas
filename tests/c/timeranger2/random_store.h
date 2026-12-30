@@ -251,10 +251,17 @@ PRIVATE void import_file(json_t *tranger)
 }
 
 /***************************************************************************
- *  The files of the key were written long ago: they can be compressed
+ *  The files of the key were written long ago: they can be compressed.
+ *
+ *  Each file gets a time of its own, one time. Two contents of a file that
+ *  have the same size and the same time are the same file for a copy and for
+ *  the base of a replica. No store makes two of them, but this function did,
+ *  when every file got the same time: a file that went on after a compressed
+ *  one, and that file expanded.
  ***************************************************************************/
 PRIVATE void age_key(const char *key)
 {
+    static long aged = 0;
     static const char *extensions[] = {"json", "zjson", "md2"};
     struct timespec times[2] = {{.tv_sec = DAY1 + 365*ONE_DAY}, {.tv_sec = DAY1 + 365*ONE_DAY}};
     for(int day = 0; day < N_DAYS; day++) {
@@ -263,7 +270,12 @@ PRIVATE void age_key(const char *key)
             char path[PATH_MAX];
             snprintf(name, sizeof(name), "2000-01-%02d.%s", day + 1, extensions[i]);
             build_path(path, sizeof(path), path_store, "tracks", "keys", key, name, NULL);
-            utimensat(AT_FDCWD, path, times, 0);    // not every day has a file
+            struct stat st;
+            if(stat(path, &st) < 0 || st.st_mtim.tv_sec == times[1].tv_sec) {
+                continue;   // not every day has a file, and this one is old already
+            }
+            times[0].tv_nsec = times[1].tv_nsec = ++aged;
+            utimensat(AT_FDCWD, path, times, 0);
         }
     }
 }
