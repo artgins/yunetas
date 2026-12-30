@@ -2475,6 +2475,7 @@ PRIVATE int test_missing_file(void)
     tranger2_file_replaced(path);
     append(world.tranger, "tracks", "K000", DAY1);
     tranger2_journal_round(world.journal);
+    take_picture(&world);
     build_path(path, sizeof(path), path_store, "tracks", "keys", "K000", "2000-01-01.json", NULL);
     result += expect_int("5. the other one is missing", rename(path, path_kept()), 0);
     result += expect_answer("5. it begins", next_cmd(&world), "replica-begin");
@@ -3817,6 +3818,9 @@ int main(int argc, char *argv[])
         result += argc == 2? test_check(): 0;
     } else if(argc > 1 && strcmp(argv[1], "window") == 0) {
         result += test_slow_keeper();
+    } else if(argc > 1 && strcmp(argv[1], "sender") == 0) {
+        result += test_sender();
+        result += test_missing_file();
     } else if(argc > 1 && strcmp(argv[1], "frames") == 0) {
         result += test_check_frames();
     } else if(only_directed) {

@@ -45,6 +45,12 @@
  *     11. The two together, and with the records encrypted.
  *     12. The last record deleted, with its content zeroed: it is not one of
  *         those, nothing is cut.
+ *     13. A file with its content compressed that took late records: its
+ *         .json is a hole of the size of the compressed part, and then the
+ *         late records. The hole is not a loss. Only the late records whose
+ *         content was lost are cut, and none when the last row is of the
+ *         compressed part: with no late record, also with a .json shorter
+ *         than that part, where an append is refused.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -90,6 +96,7 @@ PRIVATE char path_root[PATH_MAX];
 PRIVATE char path_database[PATH_MAX];
 PRIVATE char path_keys[PATH_MAX];   // the file of keys of case 7
 PRIVATE char got[4096];
+PRIVATE const char *text = "";      // a field of each record: long enough to compress, in case 13
 
 /***************************************************************
  *              Helpers
@@ -135,7 +142,9 @@ PRIVATE int append(json_t *tranger, int day, int v)
 {
     md2_record_ex_t md = {0};
     return tranger2_append_record(tranger, TOPIC_NAME, (uint64_t)(DAY1 + day*DAY + v), 0, &md,
-        json_pack("{s:s, s:I, s:i}", "id", "A", "tm", (json_int_t)(DAY1 + day*DAY + v), "v", v)
+        json_pack("{s:s, s:I, s:s, s:i}",
+            "id", "A", "tm", (json_int_t)(DAY1 + day*DAY + v), "text", text, "v", v
+        )
     );
 }
 
@@ -673,6 +682,130 @@ PRIVATE int test_last_deleted(const char *case_name, BOOL cipher)
 }
 
 /***************************************************************************
+ *  13: the second file is compressed with its rows 3..12, and then it takes
+ *  the late records 13..15
+ ***************************************************************************/
+typedef enum {
+    LATE_ZEROS = 0,     // the contents of 14 and 15 are zeros
+    LATE_CUT,           // they are past the end of the .json
+    LATE_ROW,           // and the row 15 is of zeros too
+    HOLE_ONLY,          // no late record reached the disk, the .json is only the hole
+    HOLE_ROW,           // and the row 13 is of zeros
+    HOLE_SHORT          // and the .json is shorter than the compressed part
+} compressed_case_t;
+
+PRIVATE int test_compressed(const char *case_name, compressed_case_t what, BOOL cipher)
+{
+    int result = 0;
+    char test[128];
+    char long_text[1024];
+    memset(long_text, 'x', sizeof(long_text) - 1);
+    long_text[sizeof(long_text) - 1] = 0;
+    text = long_text;
+    int built = build_store(12, cipher);
+    text = "";
+    if(built < 0) {
+        return -1;
+    }
+    set_expected_results("compressed: setup", NULL, NULL, NULL, 0);
+    json_t *setup = startup(TRUE, cipher);
+    open_topic(setup);
+    result += written_before(TRUE);     // a file written a moment ago is not compressed
+    json_t *jn_report = tranger2_compress_key_files(setup, TOPIC_NAME, "A", (uint64_t)time(NULL));
+    JSON_DECREF(jn_report)
+    result += expect_int("the .json is gone, the content is compressed", size_of_a(FILE2, "json"), -1);
+    for(int v = 13; v <= 15; v++) {
+        result += expect_int("a late record", append(setup, 1, v), 0);
+    }
+    tranger2_shutdown(setup);
+    discard_expected_results();
+
+    /*
+     *  `kept` is the last record kept, `rows` the rows of the md2 at the open
+     */
+    int kept = 13;
+    int rows = 13;
+    uint64_t offset, end, offset_late, end_late;
+    if(row_of(FILE2, 11, &offset, &end) < 0 || row_of(FILE2, 12, &offset_late, &end_late) < 0) {
+        return -1;
+    }
+    switch(what) {
+    case LATE_ZEROS:
+        result += zeros_to_the_end(FILE2, "json", offset_late + 5);
+        break;
+    case LATE_CUT:
+        result += cut_content(offset_late + 5, FALSE);
+        break;
+    case LATE_ROW:
+        result += zeros_to_the_end(FILE2, "json", offset_late);
+        result += zeros_to_the_end(FILE2, "md2", 12*ROW);
+        break;
+    case HOLE_ONLY:
+    case HOLE_ROW:
+    case HOLE_SHORT:
+        {
+            char path[PATH_MAX];
+            kept = 12;
+            rows = what == HOLE_ROW? 11: 10;
+            file_of_a(path, sizeof(path), FILE2, "md2");
+            if(truncate(path, rows*ROW) < 0) {
+                result += -1;
+            }
+            if(what == HOLE_ROW) {
+                result += zeros_to_the_end(FILE2, "md2", 10*ROW);
+            }
+            result += cut_content(what == HOLE_SHORT? offset - 20: offset, FALSE);
+        }
+        break;
+    }
+    result += written_before(FALSE);
+    BOOL some_lost = rows != kept - 2;
+
+    snprintf(test, sizeof(test), "%s: a replica", case_name);
+    set_expected_results(test,
+        some_lost? json_pack("[{s:s}]", "msg", MSG_LEFT): NULL, NULL, NULL, 1);
+    json_t *tranger = startup(FALSE, cipher);
+    open_topic(tranger);
+    result += expect(test, load(tranger), numbers(1, kept, ""));
+    result += expect_int("the md2 is not touched", size_of_a(FILE2, "md2"), rows*ROW);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    snprintf(test, sizeof(test), "%s: the master", case_name);
+    set_expected_results(test,
+        some_lost? json_pack("[{s:s, s:i, s:i}]",
+            "msg", MSG_CUT,
+            "rows_lost", rows - (kept - 2),
+            "rows_kept", kept - 2
+        ): NULL, NULL, NULL, 1);
+    tranger = startup(TRUE, cipher);
+    open_topic(tranger);
+    result += test_json(NULL);
+
+    snprintf(test, sizeof(test), "%s: the records", case_name);
+    set_expected_results(test,
+        what == HOLE_SHORT? json_pack("[{s:s}]", "msg", MSG_REFUSED): NULL, NULL, NULL, 1);
+    result += expect_int("the md2", size_of_a(FILE2, "md2"), (kept - 2)*ROW);
+    result += expect(test, load(tranger), numbers(1, kept, ""));
+    result += expect_int("append", append(tranger, 1, 1001), what == HOLE_SHORT? -1: 0);
+    const char *more = what == HOLE_SHORT? "": "1001";
+    result += expect(test, load(tranger), numbers(1, kept, more));
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    result += written_before(FALSE);
+    snprintf(test, sizeof(test), "%s: after a restart", case_name);
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    tranger = startup(TRUE, cipher);
+    open_topic(tranger);
+    result += expect(test, load(tranger), numbers(1, kept, more));
+    result += expect(test, pages(tranger), numbers(1, kept, more));
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -698,6 +831,12 @@ PRIVATE int do_test(void)
     result += test_zeros("10. contents of zeros", 0, 10, FALSE, FALSE);
     result += test_zeros("11. rows and contents of zeros", 3, 4, FALSE, FALSE);
     result += test_last_deleted("12. the last record deleted", FALSE);
+    result += test_compressed("13. late contents of zeros", LATE_ZEROS, FALSE);
+    result += test_compressed("13. late contents cut", LATE_CUT, FALSE);
+    result += test_compressed("13. a late row of zeros", LATE_ROW, FALSE);
+    result += test_compressed("13. only the hole", HOLE_ONLY, FALSE);
+    result += test_compressed("13. only the hole, and a row of zeros", HOLE_ROW, FALSE);
+    result += test_compressed("13. a short hole", HOLE_SHORT, FALSE);
 
     unlink(path_keys);
     json_t *jn_keys = tranger2_keys_file_create(0, path_keys);
@@ -710,6 +849,8 @@ PRIVATE int do_test(void)
         result += test_zeros("11. a row of zeros, encrypted", 1, 0, FALSE, TRUE);
         result += test_zeros("11. rows and contents of zeros, encrypted", 3, 4, FALSE, TRUE);
         result += test_last_deleted("12. the last record deleted, encrypted", TRUE);
+        result += test_compressed("13. late contents of zeros, encrypted", LATE_ZEROS, TRUE);
+        result += test_compressed("13. only the hole, encrypted", HOLE_ONLY, TRUE);
     }
     unlink(path_keys);
 

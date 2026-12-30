@@ -20,8 +20,8 @@
 - **A key whose file ends in zeros after a power cut loads again.** ext4 can write the size of a file and not its last bytes. Then the last
   row of the md2 file is zeros, or its content is. A row of zeros counted as good, so each load of that key failed. Now the open of the master
   cuts such rows, with the ERROR *"Records lost in a power cut, ..."*, and a replica does not count them. The first open also repairs the files
-  that an earlier power cut left. It costs nothing in the open of a store. The exception is a file with no new record since the machine
-  started: two reads more. Each yuno takes the fix with its next build. See
+  that an earlier power cut left. In a file with a compressed content, only the late records can be cut. It costs nothing in the open of a
+  store. The exception is a file with no new record since the machine started: two reads more. Each yuno takes the fix with its next build. See
   [Rows whose content never reached the disk](https://doc.yuneta.io/timeranger2#tranger2-open-iterator).
 - **The first copy of a live replica does not put a large file whole in the memory of `archive_sender`.** The keeper asks for a whole file. On a
   link slower than the disk, the file waited in the memory of the sender. With a file of some GB the yuno died, and the next try died in the same

@@ -3587,7 +3587,20 @@ because a cut removes the good rows after them too. Repair that file by hand.
 
 The open reads a content only in the case of the second line of the table. It is
 two reads for each file. In the open of 10 000 keys they are 20 ms, only until
-the key has a new record.
+the key has a new record. To read a content cuts nothing: only one of zeros is
+cut. These files are read too, because their time does not say enough:
+
+- A file written in the first hour after the start of the machine, or with a
+  time in the future. A machine with no battery for its clock starts with an old
+  time.
+- An old file, when the process saw no newer one yet. The newest time that the
+  process saw says when the machine stopped. So the first files of an open can be
+  read for nothing.
+
+**A file with a compressed content** has a `.json` only when it took late records
+(see [`tranger2_compress_key_files()`](#tranger2_compress_key_files)). That
+`.json` starts with a hole, zeros of the size of the compressed part. The hole is
+not a loss: only the late records can be cut.
 
 A REPLICA writes nothing: it does not count those rows, and logs a WARNING
 (*"...: a replica does not count them, the master cuts them at its open"*).

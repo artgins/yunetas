@@ -19662,12 +19662,44 @@ PRIVATE int open_content_to_look(hgobj gobj, const char *content_path)
 }
 
 /***************************************************************************
+ *  The size of the part of a content file that is compressed, 0: it has none.
+ *  The .json that goes on after that part has a hole in its place
+ *  (open_tail_of_compressed()), and no power cut reaches it: it was on the
+ *  disk before the .zjson had its name. When it cannot be read (logged), the
+ *  answer is that all of it is compressed: no row is cut for that.
+ ***************************************************************************/
+PRIVATE uint64_t size_of_compressed_part(hgobj gobj, const char *content_path)
+{
+    char zjson_path[PATH_MAX + 8];
+    uint64_t compressed_size = 0;
+    snprintf(zjson_path, sizeof(zjson_path), "%.*s%s",
+        (int)(strlen(content_path) - strlen("json")), content_path, TR2_ZIP_EXT);
+    if(tr2_zip_content_size(zjson_path, &compressed_size) == 0) {
+        return compressed_size;
+    }
+    if(errno == ENOENT) {
+        return 0;
+    }
+    gobj_log_critical(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "Cannot look for a content that a power cut lost, the compressed content cannot be read: taken as written",
+        "path",         "%s", zjson_path,
+        "errno",        "%d", errno,
+        "serrno",       "%s", strerror(errno),
+        NULL
+    );
+    return UINT64_MAX;
+}
+
+/***************************************************************************
  *  Is the content of `row`, that is inside the content file, one that was
  *  never written? The size of the file reached the disk and these bytes did
  *  not: they are zeros, all of them, or the ones at its start or at its end.
  *  A plain content has one zero, its last byte, and a frame (tr2_cipher.h)
  *  starts with its version and ends with its tag.
- *  A deleted record can have its content zeroed: it was written.
+ *  A deleted record can have its content zeroed: it was written. And one of
+ *  the compressed part is a hole here: see size_of_compressed_part().
  ***************************************************************************/
 PRIVATE BOOL content_is_zeros(
     hgobj gobj,
@@ -19762,7 +19794,7 @@ PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)
     }
     BOOL zeros = content_is_zeros(0, content_fd, content_path, &row, get_system_flag(&row));
     close(content_fd);
-    return zeros? 1: 0;
+    return (zeros && row.__offset__ >= size_of_compressed_part(0, content_path))? 1: 0;
 }
 
 /***************************************************************************
@@ -19785,6 +19817,7 @@ PRIVATE off_t find_last_row_with_content(
     int content_fd,             // or -1, see open_content_to_look()
     const char *content_path,
     uint64_t content_size,
+    uint64_t compressed_size,   // see size_of_compressed_part()
     md2_record_t *first_lost,
     md2_record_t *last_lost
 )
@@ -19827,8 +19860,9 @@ PRIVATE off_t find_last_row_with_content(
                     row.__size__ > first_lost->__offset__ - row.__offset__)) {
                 return -2;  // it ends after the start of the next one
             }
-            if(row_content_is_inside(&row, content_size) && (content_fd < 0 ||
-                    !content_is_zeros(gobj, content_fd, content_path, &row, system_flag))) {
+            if(row.__offset__ < compressed_size ||
+                    (row_content_is_inside(&row, content_size) && (content_fd < 0 ||
+                    !content_is_zeros(gobj, content_fd, content_path, &row, system_flag)))) {
                 return end - want + (off_t)(i + 1) * row_size;
             }
             if(!some_lost) {
@@ -19869,7 +19903,8 @@ PRIVATE off_t find_last_row_with_content(
  *    - a row of 32 zeros, that says nothing of its record, and
  *    - a good row whose content is zeros (content_is_zeros()). The content
  *      is read only when a power cut can have reached the file
- *      (can_be_of_a_power_cut()).
+ *      (can_be_of_a_power_cut()). In a file with a compressed part, only
+ *      the rows after that part.
  *
  *  They are cut only when they have the shape a power cut leaves:
  *    - they are the last rows of the file, each one after the content of
@@ -19962,6 +19997,16 @@ PRIVATE off_t size_of_rows_with_content(
         return size;
     }
 
+    uint64_t compressed_size = size_of_compressed_part(gobj, content_path);
+    BOOL is_tail_short = compressed_size > content_size? TRUE: FALSE;   // an append would go inside the compressed part
+    if(!is_row_of_zeros(md_last_record) && md_last_record->__offset__ < compressed_size) {
+        *pcontent_short = is_tail_short;
+        if(content_fd >= 0) {
+            close(content_fd);
+        }
+        return size;    // no record goes after the compressed part
+    }
+
     if(!zeros && (content_st.st_mtim.tv_sec > md2_st.st_mtim.tv_sec ||
             (content_st.st_mtim.tv_sec == md2_st.st_mtim.tv_sec &&
              content_st.st_mtim.tv_nsec > md2_st.st_mtim.tv_nsec))) {
@@ -19975,7 +20020,7 @@ PRIVATE off_t size_of_rows_with_content(
     md2_record_t first_lost = {0};
     md2_record_t last_lost = {0};
     off_t with_content = find_last_row_with_content(
-        gobj, fd, md2_path, size, content_fd, content_path, content_size, &first_lost, &last_lost
+        gobj, fd, md2_path, size, content_fd, content_path, content_size, compressed_size, &first_lost, &last_lost
     );
     if(content_fd >= 0) {
         close(content_fd);
@@ -19983,6 +20028,7 @@ PRIVATE off_t size_of_rows_with_content(
     if(with_content == -1) {
         return -1;  // Error already logged
     }
+    *pcontent_short = is_tail_short;
 
     const char *topic_name = strrchr(topic_directory, '/');
     topic_name = topic_name? topic_name + 1: topic_directory;
