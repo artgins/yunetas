@@ -36,6 +36,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "c_test5.h"
+#include "c_archive_sender.h"
 #include "c_archive_keeper.h"
 #include "c_replica_keeper.h"
 #include "c_replica_sender.h"
@@ -107,6 +108,7 @@ typedef struct _PRIVATE_DATA {
     json_t *jn_answers;             // to the raw links, "<link> <cmd> <msg>"
     json_t *jn_begin;               // a frame of a real sender
     BOOL promoted;                  // what the keeper written by hand says
+    BOOL is_old;                    // or that it does not know the replicas
     int step;
     int polls;                      // of this step
     uint64_t step_timeout;
@@ -645,6 +647,8 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 "{\"cmd\":\"replica-refused\",\"replica\":\"db1\",\"try\":%lld,\"msg\":\"it is the store now\",\"promoted\":true}",
                 (long long)kw_get_int(0, jn_frame, "try", 0, KW_REQUIRED));
             send_text(gobj, src, text);
+        } else if(priv->is_old && strcmp(cmd, "replica-begin") == 0) {
+            send_text(gobj, src, "{\"cmd\":\"refused\",\"batch\":\"\",\"msg\":\"cmd unknown\"}");
         }
     } else {
         if(strcmp(cmd, "replica-begin") == 0 && !priv->jn_begin) {
@@ -937,15 +941,18 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 char journals2[PATH_MAX];
                 char journals3[PATH_MAX];
                 char later[PATH_MAX];
+                char too_long[2*NAME_MAX];
+                snprintf(too_long, sizeof(too_long), "/%0*d", NAME_MAX, 0);
                 build_path(journals2, sizeof(journals2), priv->base, "journals2", NULL);
                 build_path(journals3, sizeof(journals3), priv->base, "journals3", NULL);
                 build_path(later, sizeof(later), priv->base, "later", NULL);
                 priv->sender_hand = gobj_create_service("replica_sender_hand", C_REPLICA_SENDER,
-                    json_pack("{s:[s, s, s, {s:s, s:s}, s], s:s, s:s, s:i, s:i, s:i}",
+                    json_pack("{s:[s, s, s, s, {s:s, s:s}, s], s:s, s:s, s:i, s:i, s:i}",
                         "journal_directories",
                             journals3,
                             journals2,
                             "relative/path",
+                            too_long,
                             "path", journals2,
                             "prefix", "../x",
                             later,
@@ -958,6 +965,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             gobj_start(priv->sender_hand);
             gobj_play(priv->sender_hand);
+            {
+                hgobj sender_batches = gobj_create_service("archive_sender", C_ARCHIVE_SENDER, json_object(), gobj_yuno());
+                gobj_start(sender_batches);
+                check(gobj_play(sender_batches) == 0, "7. a sender with no archive_directory, beside one of replicas");
+                gobj_pause(sender_batches);
+                gobj_stop(sender_batches);
+                gobj_destroy(sender_batches);
+            }
             next_step(gobj);
             break;
 
@@ -969,13 +984,24 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     break;
                 }
             }
+            if(priv->is_old) {
+                jn_row = row_of(command(priv->sender_hand, "list-replicated", json_object(), NULL),
+                    "name", "db1", "cause", "the archive_keeper is of an SDK that does not take replicas: update it");
+                if(!jn_row) {
+                    break;
+                }
+                JSON_DECREF(jn_row)
+                priv->is_old = FALSE;
+                priv->promoted = TRUE;
+                next_step(gobj);
+                break;
+            }
             jn_row = row_of(command(priv->sender_hand, "list-replicated", json_object(), NULL),
                 "name", "db1", "cause", "the keeper does not answer");
             check(jn_row && strcmp(kw_get_str(0, jn_row, "state", "", 0), "failed") == 0 &&
                 kw_get_int(0, jn_row, "since_t", 0, 0) > 0, "7. the row of a keeper that does not answer");
             JSON_DECREF(jn_row)
-            priv->promoted = TRUE;
-            next_step(gobj);
+            priv->is_old = TRUE;
             break;
 
         case 14:

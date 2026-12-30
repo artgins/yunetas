@@ -44,6 +44,8 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/xattr.h>
 #include <sys/stat.h>
 #include "c_test4.h"
 #include "c_archive_keeper.h"
@@ -69,6 +71,7 @@
 PRIVATE uint64_t ms_ahead = 0;          // of the monotonic clock
 PRIVATE BOOL short_answer = FALSE;      // the next wait for an answer is SHORT_MS
 PRIVATE BOOL disk_is_full = FALSE;      // no directory can be made
+PRIVATE const char *dir_not_read = NULL;    // the end of its path: the process has too many open files
 
 int __real_mkdir(const char *path, mode_t mode);
 int __wrap_mkdir(const char *path, mode_t mode);
@@ -79,6 +82,18 @@ int __wrap_mkdir(const char *path, mode_t mode)
         return -1;
     }
     return __real_mkdir(path, mode);
+}
+
+DIR *__real_opendir(const char *path);
+DIR *__wrap_opendir(const char *path);
+DIR *__wrap_opendir(const char *path)
+{
+    size_t len = strlen(path);
+    if(dir_not_read && len >= strlen(dir_not_read) && strcmp(path + len - strlen(dir_not_read), dir_not_read) == 0) {
+        errno = EMFILE;
+        return NULL;
+    }
+    return __real_opendir(path);
 }
 
 uint64_t __real_time_in_milliseconds_monotonic(void);
@@ -137,6 +152,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t step_timeout;
     json_int_t try_number;          // of the first try of one.db
     int copies_failed;
+    BOOL is_old;                    // the keeper said that it does not know the copies
     char base[PATH_MAX];
 } PRIVATE_DATA;
 
@@ -540,6 +556,8 @@ PRIVATE void create_sender(hgobj gobj)
     char files[PATH_MAX];
     char files_b[PATH_MAX];
     char lists[PATH_MAX];
+    char too_long[2*NAME_MAX];
+    snprintf(too_long, sizeof(too_long), "/%0*d", NAME_MAX, 0);
     build_path(one, sizeof(one), priv->base, "copies1", NULL);
     build_path(two, sizeof(two), priv->base, "copies2", NULL);
     build_path(three, sizeof(three), priv->base, "copies3", NULL);
@@ -549,11 +567,12 @@ PRIVATE void create_sender(hgobj gobj)
     build_path(files_b, sizeof(files_b), priv->base, "files_b", NULL);
     build_path(lists, sizeof(lists), priv->base, "lists", NULL);
     priv->sender = gobj_create_service("copy_sender", C_COPY_SENDER, json_pack(
-        "{s:[s, s, {s:s, s:s}, {s:s, s:s}, {s:s, s:s}, s, s], s:[{s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}], "
+        "{s:[s, s, s, {s:s, s:s}, {s:s, s:s}, {s:s, s:s}, s, s], s:[{s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}], "
         "s:s, s:s, s:i, s:i, s:i, s:i}",
         "copy_directories",
             later,
             "relative/copies",
+            too_long,
             "path", one, "prefix", "a/b",
             "path", one, "prefix", "one",
             "path", two, "prefix", "two",
@@ -825,6 +844,19 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
         case 7:
             if(!last_frame(priv->out, "copy-begin")) {
+                break;
+            }
+            if(!priv->is_old) {
+                priv->is_old = TRUE;
+                char name[NAME_MAX];
+                snprintf(name, sizeof(name), "%s", kw_get_str(0, last_frame(priv->out, "copy-begin"), "copy", "", 0));
+                *strrchr(name, '/') = 0;
+                comes(priv->out, gobj_name(priv->out),
+                    json_pack("{s:s, s:s, s:s}", "cmd", "refused", "batch", "", "msg", "cmd unknown"), NULL);
+                check(is_source(gobj, name, "failed", "", "the archive_keeper is of an SDK that does not take copies: update it"),
+                    "5. a keeper that does not know the copies");
+                forget_frames(priv->out);
+                rescan(gobj);
                 break;
             }
             {
@@ -1140,12 +1172,54 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             }
             check(in_base(gobj, "cmp kept/.sources.json sources_before"), "11. an older one is not the newest one");
+            {
+                /*
+                 *  A directory that cannot be read is not one with nothing: the root, the one of the
+                 *  node, and the one of the source
+                 */
+                const char *directories[] = {"/kept", "/kept/n", "/kept/n/b"};
+                for(size_t i = 0; i < ARRAY_SIZE(directories); i++) {
+                    dir_not_read = directories[i];
+                    gobj_pause(priv->keeper);
+                    gobj_play(priv->keeper);
+                    json_t *jn_resp = gobj_command(priv->keeper, "list-copies", json_object(), priv->keeper);
+                    check(kw_get_int(0, jn_resp, "result", 0, KW_REQUIRED) == -1, "12. a list with nothing");
+                    JSON_DECREF(jn_resp)
+                    dir_not_read = NULL;
+                    check(has_alert("copy_damaged", "n/b/1600") && has_alert("copy_damaged", "n/b/1500"),
+                        "12. the alerts of copies that cannot be read");
+                    check(!has_alert("copy_late", "n/a"), "12. an alert for a directory that cannot be read");
+                    check(in_base(gobj, "cmp kept/.sources.json sources_before"), "12. what is known of the sources");
+                }
+                check(is_check(gobj, "1500", "damaged"), "12. they are read again");
+
+                /*
+                 *  A copy with the name of one that is here
+                 */
+                char path[PATH_MAX];
+                build_path(path, sizeof(path), priv->base, "kept/n/b/1600/files.jsonl", NULL);
+                check(setxattr(path, "user.sha256", SHA_OF_LIST, strlen(SHA_OF_LIST), 0) == 0, "13. the sha256 of its list");
+                forget_frames(priv->in);
+                json_t *jn_begin = begin_of("b/1600", 12);
+                json_object_set_new(json_object_get(jn_begin, "manifest"), "directory", json_string("/stores/b"));
+                comes(priv->in, "c1", json_deep_copy(jn_begin), NULL);
+                check(is_last(priv->in, "copy-refused", "msg", "another copy with its name is here"), "13. another list");
+                json_object_set_new(jn_begin, "list_sha256", json_string(SHA_OF_LIST));
+                comes(priv->in, "c1", jn_begin, NULL);
+            }
+            next_step(gobj);
+            break;
+
+        case 24:
+            if(!is_last(priv->in, "copy-stored", "copy", "b/1600")) {
+                break;      // the same list: it is here already
+            }
             gobj_pause(priv->keeper);
             gobj_stop(priv->keeper);
             next_step(gobj);
             break;
 
-        case 24:
+        case 25:
             if(priv->polls >= 20) {
                 clear_timeout0(priv->timer);
                 set_yuno_must_die();

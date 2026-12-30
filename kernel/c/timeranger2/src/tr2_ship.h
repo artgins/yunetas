@@ -193,7 +193,8 @@ PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving);
 /*
  *  The copies of a node: a list (yours) with a row for each copy, whole or
  *  arriving, with the fields of its manifest that a list needs. `name`: only
- *  the ones with that name. NULL: all
+ *  the ones with that name. NULL: all. Return NULL if a directory of them
+ *  cannot be read (logged): it is not that there are no copies
  */
 PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, const char *name);
 

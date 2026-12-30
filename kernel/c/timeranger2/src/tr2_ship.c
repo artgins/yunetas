@@ -306,6 +306,23 @@ PRIVATE BOOL read_sha256(const char *path, char sha256[SHA256_HEX_LEN + 1])
 }
 
 /***************************************************************************
+ *  Is the whole copy `copy_id` the one of that list? Its name is a second, and two
+ *  copies of one second can be of different files (a clock that was set back). The tree
+ *  of a replica, and a copy put there by hand, have no sha256 of their list: they are
+ ***************************************************************************/
+PRIVATE BOOL is_kept_with_list(const char *base, const char *copy_id, const char *list_sha256)
+{
+    char copy_path[PATH_MAX];
+    char path[PATH_MAX];
+    char sha256[SHA256_HEX_LEN + 1];
+    if(tr2_join_path(copy_path, sizeof(copy_path), base, copy_id) < 0 ||
+            tr2_join_path(path, sizeof(path), copy_path, COPY_LIST) < 0 || !read_sha256(path, sha256)) {
+        return TRUE;
+    }
+    return strcmp(sha256, list_sha256) == 0? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The hash of the bytes until now: the context goes on
  ***************************************************************************/
 PRIVATE void sha256_so_far(const sha256_ctx_t *ctx, char hex[SHA256_HEX_LEN + 1])
@@ -1458,8 +1475,14 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     } else if(tr2_own_kept_directory(arriving->base,
             json_string_value(json_object_get(jn_manifest, "directory")), why, own_fault, no_space) == 0) {
         if(tr2_is_copy(arriving->base, copy_id)) {
-            arriving->state = ARRIVE_DONE;
-            return arriving;
+            if(is_kept_with_list(arriving->base, copy_id, list_sha256)) {
+                arriving->state = ARRIVE_DONE;
+                return arriving;
+            }
+            *own_fault = FALSE;
+            tr2_say_why(why, "another copy with its name is here: two copies of the same second, with another content");
+            tr2_close_arriving(arriving);
+            return NULL;
         }
         json_t *jn_names = tr2_list_copy_names(arriving->base);
         const char *newest = json_string_value(json_array_get(jn_names, json_array_size(jn_names) - 1));
@@ -2588,6 +2611,24 @@ PRIVATE json_t *kept_copy_row(const char *path, const char *name, const char *co
 }
 
 /***************************************************************************
+ *  The rows of the copies cannot be known. Return NULL
+ ***************************************************************************/
+PRIVATE json_t *copies_not_read(hgobj gobj, json_t *jn_rows, const char *path, int err)     // jn_rows owned
+{
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "Cannot read a directory of the copies of a node",
+        "path",         "%s", path,
+        "errno",        "%d", err,
+        "serrno",       "%s", strerror(err),
+        NULL
+    );
+    JSON_DECREF(jn_rows)
+    return NULL;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, const char *name)
@@ -2595,30 +2636,28 @@ PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, cons
     json_t *jn_rows = json_array();
     DIR *dir = opendir(node_directory);
     if(!dir) {
-        if(errno != ENOENT) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot read the directory of the copies of a node",
-                "path",         "%s", node_directory,
-                "errno",        "%d", errno,
-                "serrno",       "%s", strerror(errno),
-                NULL
-            );
-        }
-        return jn_rows;
+        return errno == ENOENT? jn_rows: copies_not_read(gobj, jn_rows, node_directory, errno);
     }
     struct dirent *entry;
-    while((entry = readdir(dir)) != NULL) {
+    while((errno = 0, entry = readdir(dir)) != NULL) {
         char base[PATH_MAX];
         char path[PATH_MAX];
         struct stat st;
         if(!tr2_is_plain_name(entry->d_name) || (!empty_string(name) && strcmp(entry->d_name, name) != 0) ||
                 tr2_join_path(base, sizeof(base), node_directory, entry->d_name) < 0 ||
-                tr2_join_path(path, sizeof(path), base, COPY_OWNER) < 0 || lstat(path, &st) < 0) {
+                tr2_join_path(path, sizeof(path), base, COPY_OWNER) < 0) {
             continue;   // of somebody else
         }
+        if(lstat(path, &st) < 0) {
+            if(errno == ENOENT || errno == ENOTDIR) {
+                continue;   // of somebody else
+            }
+            int err = errno;
+            closedir(dir);
+            return copies_not_read(gobj, jn_rows, path, err);
+        }
         json_t *jn_names = tr2_list_copy_names(base);
+        int err = errno;
         size_t idx; json_t *jn_name;
         json_array_foreach(jn_names, idx, jn_name) {
             const char *copy_id = json_string_value(jn_name);
@@ -2629,6 +2668,7 @@ PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, cons
         JSON_DECREF(jn_names)
 
         DIR *dir_base = opendir(base);
+        err = dir_base? err: errno;
         struct dirent *part;
         while(dir_base && (part = readdir(dir_base)) != NULL) {
             const char *copy_id = part->d_name + strlen(PART_PREFIX);
@@ -2640,9 +2680,14 @@ PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, cons
         if(dir_base) {
             closedir(dir_base);
         }
+        if(err != 0 && err != ENOENT) {
+            closedir(dir);
+            return copies_not_read(gobj, jn_rows, base, err);
+        }
     }
+    int err = errno;
     closedir(dir);
-    return jn_rows;
+    return err == 0? jn_rows: copies_not_read(gobj, jn_rows, node_directory, err);
 }
 
 /***************************************************************************

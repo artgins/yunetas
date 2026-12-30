@@ -133,8 +133,9 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "A directory of copies is not there: its copies are NOT sent until it is",
+        "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of the configuration is not good: it is NOT sent",
@@ -146,6 +147,7 @@ static int register_yuno_and_more(void)
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped two.db
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped db
         "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper does not answer
+        "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper does not know the copies
         "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper refused it: a long text
         "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper refused it: no
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped other
@@ -153,6 +155,7 @@ static int register_yuno_and_more(void)
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped files
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped other
         "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper does not answer
+        "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of the configuration is not good: it is NOT sent",
@@ -172,7 +175,16 @@ static int register_yuno_and_more(void)
         "msg", "Alert: somebody has to look at it",     // copy_damaged n/b/1600
         "msg", "A file of a kept copy is damaged",
         "msg", "A file of a kept copy is damaged",
-        "msg", "Alert: somebody has to look at it"     // copy_damaged n/b/1500
+        "msg", "Alert: somebody has to look at it",     // copy_damaged n/b/1500
+        "msg", "Cannot read a directory of the copies",
+        "msg", "Cannot read a directory of the copies",
+        "msg", "Cannot read a directory of the copies",
+        "msg", "Cannot read a directory of the copies",
+        "msg", "Cannot read a directory of the copies of a node",
+        "msg", "Cannot read a directory of the copies of a node",
+        "msg", "Cannot read a directory of the copies of a node",
+        "msg", "Cannot read a directory of the copies of a node",
+        "msg", "Copy refused"      // another copy with its name is here
     );
 
     set_expected_results( // Check that no logs happen

@@ -336,8 +336,9 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy cop
 - A check that this machine cannot do, for example with too many open files, has an ERROR and
   no result. The keeper tries it again.
 - `delete-copy` removes one copy, also one that arrives. The other copies keep their
-  files. If the node still has that copy as its newest one, it sends the copy again when
-  its yuno starts.
+  files. If the node still has that copy as its newest one, the copy comes again: when its yuno
+  starts, or some minutes later if it was arriving. So after a wipe of sensitive data, delete the copy
+  in the node first, and then here.
 
 With `enable_command_authz` in the yuno, the three commands need the permission `__execute_command__`.
 

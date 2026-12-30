@@ -614,6 +614,9 @@ PRIVATE const char *bad_copy_directory(json_t *jn_directory)    // its cause, NU
     if(path_of_copies(jn_directory)[0] != '/') {
         return "its path is not absolute";
     }
+    if(strlen(path_of_copies(jn_directory)) > NAME_MAX) {   // it is the name of its watcher, a gobj
+        return "its path is longer than 255 bytes";
+    }
     json_t *jn_prefix = json_object_get(jn_directory, "prefix");
     if(jn_prefix && !is_plain_name(json_string_value(jn_prefix))) {
         return "its prefix is not one plain name";
@@ -694,7 +697,9 @@ PRIVATE int find_lists_directory(hgobj gobj)
 
     const char *lists_directory = gobj_read_str_attr(gobj, "lists_directory");
     if(!empty_string(lists_directory)) {
-        snprintf(priv->lists_directory, sizeof(priv->lists_directory), "%s", lists_directory);
+        if(!build_path(priv->lists_directory, sizeof(priv->lists_directory), lists_directory, NULL)) {
+            return -1;  // Error already logged
+        }
     } else {
         yuneta_realm_dir(priv->lists_directory, sizeof(priv->lists_directory), "copy_lists", TRUE);
     }
@@ -1889,6 +1894,16 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A keeper of up to 7.40 answers to a cmd that it does not know with the
+ *  refusal of a batch with no name
+ ***************************************************************************/
+PRIVATE BOOL is_of_old_keeper(json_t *jn_msg)
+{
+    return (strcmp(text_of(jn_msg, "cmd"), "refused") == 0 && !json_object_get(jn_msg, "copy") &&
+        !text_of(jn_msg, "batch")[0])? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  A frame of the archive_keeper: json, the bytes of a peer
  ***************************************************************************/
 PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -1924,6 +1939,8 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(priv->phase == SEND_FILES && strcmp(text_of(jn_msg, "copy"), priv->copy) == 0 &&
             number_of(jn_msg, "try") == priv->try_number) {
         on_keeper_answer(gobj, jn_msg);     // Error already logged
+    } else if(priv->phase == SEND_FILES && is_of_old_keeper(jn_msg)) {
+        shipping_failed(gobj, "the archive_keeper is of an SDK that does not take copies: update it");
     } else if(gobj_trace_level(gobj) & TRACE_COPIES) {
         // the answers that were on their way when this side left a copy
         gobj_trace_msg(gobj, "answer about a copy, or a try of it, that is not in hand: %s", text_of(jn_msg, "copy"));

@@ -150,7 +150,7 @@ it before it happens.
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `archive_directory` | — | Absolute. The `archive_directory` given to `tranger2_archive_key_files()`. Empty, in a yuno that has a `C_COPY_SENDER`: the yuno sends only copies |
+| `archive_directory` | — | Absolute. The `archive_directory` given to `tranger2_archive_key_files()`. Empty, in a yuno that has a `C_COPY_SENDER` or a `C_REPLICA_SENDER`: the yuno sends no batches |
 | `transport` | `native` | `native` or `rsync` |
 | `node_name` | the host name | The first directory of the batches of this node in the backup. native: the `cn` (or a DNS name) of the client certificate of the node |
 | `output_service` | `__output_side__` | native: the `C_IOGATE` to the keeper |
@@ -446,7 +446,9 @@ You can change `copy_alert_after` and `answer_timeout` while the yuno runs, and 
 **A keeper that does not answer.** If the keeper says nothing for `answer_timeout` seconds (30 minutes by
 default) while a copy goes, the sender leaves that copy, with the cause *"the keeper does not
 answer"*. The other sources go, and the sender tries that one again later. Each try has a number, `try`, and
-the sender ignores the answers of a try that is over.
+the sender ignores the answers of a try that is over. A keeper of an SDK before 7.41 does not know the copies
+(before 7.42, the replicas). The cause then is *"the archive_keeper is of an SDK that does not take copies: update it"*,
+with no wait.
 
 A directory of `copy_directories` that is not there has an ERROR at the start. The sender takes it
 when it appears.
@@ -481,7 +483,7 @@ With `enable_command_authz` in the yuno, the two commands need the permission
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `copy_directories` | `[]` | The `copy_directory` of the `C_TRANGER` of the node, absolute. Each one is a path, or `{"path", "prefix"}` |
+| `copy_directories` | `[]` | The `copy_directory` of the `C_TRANGER` of the node, absolute and of 255 bytes at most. Each one is a path, or `{"path", "prefix"}` |
 | `stores` | `[]` | Only for a store that another store names: `[{"name", "after"}]` |
 | `directories` | `[]` | `[{"name", "path", "after" or "at", "exclude"}]`. `after` is the name of a store, and not of another directory |
 | `lists_directory` | `copy_lists` of the realm | Where the lists of `directories` are |
@@ -608,7 +610,7 @@ failure, up to 10 minutes. The other ones go on.
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `journal_directories` | `[]` | The `journal_directory` of the `C_TRANGER` of the node, absolute. Each one is a path, or `{"path", "prefix"}` |
+| `journal_directories` | `[]` | The `journal_directory` of the `C_TRANGER` of the node, absolute and of 255 bytes at most. Each one is a path, or `{"path", "prefix"}` |
 | `node_name` | the host name | As in `C_ARCHIVE_SENDER`: a name of the client certificate |
 | `output_service` | `__replica_side__` | The `C_IOGATE` to the keeper. It must be only for the replicas |
 | `chunk_size` | 262144 | Bytes in one frame |

@@ -68,6 +68,7 @@
 
 #include "c_archive_sender.h"
 #include "c_copy_sender.h"
+#include "c_replica_sender.h"
 
 /***************************************************************************
  *              Constants
@@ -144,7 +145,7 @@ SDATA_END()
  *---------------------------------------------*/
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
-SDATA (DTP_STRING,  "archive_directory",SDF_RD,             "",         "Absolute directory of the archive: the archive_directory given to tranger2_archive_key_files(). Empty: only in a yuno that sends copies, with a C_COPY_SENDER"),
+SDATA (DTP_STRING,  "archive_directory",SDF_RD,             "",         "Absolute directory of the archive: the archive_directory given to tranger2_archive_key_files(). Empty: only in a yuno that sends copies or replicas, with a C_COPY_SENDER or a C_REPLICA_SENDER"),
 SDATA (DTP_STRING,  "transport",        SDF_RD,             "native",   "How the batches travel: 'native' (to an archive_keeper, over output_service) or 'rsync'"),
 SDATA (DTP_STRING,  "node_name",        SDF_RD,             "",         "Name of this node in the backup: the first directory of its batches there. Empty: the host name"),
 SDATA (DTP_STRING,  "output_service",   SDF_RD,             "__output_side__", "native: the C_IOGATE service whose channel goes to the archive_keeper"),
@@ -323,12 +324,13 @@ PRIVATE int mt_start(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *archive_directory = gobj_read_str_attr(gobj, "archive_directory");
-    if(empty_string(archive_directory) &&
-            gobj_find_child(gobj_yuno(), json_pack("{s:s}", "__gclass_name__", C_COPY_SENDER))) {
+    if(empty_string(archive_directory) && (
+            gobj_find_child(gobj_yuno(), json_pack("{s:s}", "__gclass_name__", C_COPY_SENDER)) ||
+            gobj_find_child(gobj_yuno(), json_pack("{s:s}", "__gclass_name__", C_REPLICA_SENDER)))) {
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,
-            "msg",          "%s", "No archive_directory: this yuno sends only copies",
+            "msg",          "%s", "No archive_directory: this yuno sends no batches, only copies or replicas",
             NULL
         );
         return 0;
@@ -634,7 +636,7 @@ PRIVATE json_t *cmd_rescan(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("%s: no archive_directory, this yuno sends only copies", gobj_yuno_role_plus_name()),
+            json_sprintf("%s: no archive_directory, this yuno sends no batches, only copies or replicas", gobj_yuno_role_plus_name()),
             0,
             0,
             kw  // owned

@@ -46,6 +46,15 @@
 - **The history of the statistics forgets a group with no more readings.** If a yuno was deleted while the writes of its history failed, the
   other groups waited more, until the next start. It is forgotten after one hour and three units. And a group with too many variables
   and one with a name too long have one WARNING each, not one for the two. The agent changes, and each yuno that writes a history.
+- **`archive_keeper` took a directory of copies that was not readable for one with no copies.** With an error of the disk, `list-copies`
+  answered an empty list, and the alerts of the copies ended or started with no reason. Now the command answers with the error, the alerts stay
+  as they are, and the yuno looks again later. Changes `archive_keeper` and the library `timeranger2`.
+- **`archive_keeper` refuses a copy that has the name of another one that it holds, with another content.** Two copies of the same second have
+  the same name when the clock of the node was set back. The keeper said that the second one was stored, and it was not.
+- **`archive_sender` says that its `archive_keeper` is of an SDK that does not take copies or live replicas.** Before, it waited for the
+  whole `answer_timeout`, tried again, and the cause said only that the keeper did not answer.
+- **`archive_sender` with only live replicas needs no `archive_directory`.** It logged an ERROR when it started. And a directory of copies or of
+  journals with more than 255 bytes in its path is refused with its cause, because no watch can start on it.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

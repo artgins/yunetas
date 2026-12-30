@@ -31,7 +31,8 @@ The copy is the store at one instant, `T1`, between two events of the yuno.
 - **A wipe of sensitive data (`zero_payload`) does not reach the copies.** A copy has what
   the store had, also a file that the store compressed, expanded or removed later. In
   some cases the wiped file is the same in the two, but nobody can count on it. After a wipe,
-  delete the copies that are older than it (`delete-copy`), in each machine that has them.
+  delete the copies that are older than it (`delete-copy`), in each machine that has them. Begin with the
+  machine of the store: a copy that is there can go again to the others.
 - The copy of an encrypted store is encrypted with the same keys. **It has no key.**
   The manifest says `encrypted`, and who restores needs the file of keys
   (`export-store-key` of the agent).
@@ -307,6 +308,9 @@ again has the same name, so an answer that comes late is as one of now.
 
 - `fsync()` goes through the event loop (`yev_create_fsync_event()`), some at a time, so a disk that is
   slow does not stop the other channels.
+- **A copy with the name of one that is whole here** is `copy-stored` with no transfer, if its list has the same
+  sha256. With another list it is refused: they are two copies of the same second (a clock that was set back). The
+  next copy has another name.
 - **A `.part-` stays when its channel closes**, not as the one of a batch. The next copy
   of the store that is whole removes it. There are 3 of them at most, besides the one that arrives: a node
   that begins copies and does not end them must not fill the disk. `delete-copy` of the keeper reaches it too: a wipe of sensitive
@@ -513,8 +517,9 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
 - A damaged file raises the alert `copy_damaged`, and loses its `user.sha256`. So the next copy does
   not link it: it asks for the file again. The result stays in `check.json`, next to the manifest.
 - **`delete-copy copy_node=<node> copy_name=<name> copy_id=<id>`** takes a copy out, also one that is
-  arriving (§7.4). If it is the newest one of its origin, it comes again when the sender starts again: delete it
-  there too.
+  arriving (§7.4). If it is the newest one of its origin, it comes again: one that was arriving, about a minute
+  later, and a whole one when the sender starts again. So after a wipe (§2), delete it first in the machine of the
+  store, and then here.
 - The names of the parameters have `copy_` because `command-yuno` takes a parameter with the name of a field
   of the yuno as a filter.
 

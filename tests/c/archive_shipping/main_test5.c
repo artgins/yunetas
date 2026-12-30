@@ -324,7 +324,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Alert: somebody has to look at it",     // replica_late, the one that never came
         "msg", "Alert: somebody has to look at it",     // replica_late
         "msg", "Replica refused",       // the directory of its logs
@@ -345,11 +345,13 @@ static int register_yuno_and_more(void)
         "msg", "Replica refused",       // written by hand
         "msg", "A directory of journals of the configuration is not good: its stores have NO replica",
         "msg", "A directory of journals of the configuration is not good: its stores have NO replica",
+        "msg", "A directory of journals of the configuration is not good: its stores have NO replica",
         "msg", "A directory of journals is not there: its stores have NO replica until it is",
         "msg", "Two stores with the same name: the second one has NO replica. A prefix in journal_directories makes them different",
         "msg", "The replica of a store cannot go on: it is tried again later",      // no answer
         "msg", "Alert: somebody has to look at it",     // replica_behind
         "msg", "Alert: somebody has to look at it",     // replica_behind, the second one of the name
+        "msg", "The replica of a store cannot go on: it is tried again later",      // the keeper does not know the replicas
         "msg", "Alert: somebody has to look at it",     // replica_promoted
         "msg", "The replica of a store cannot go on: it is tried again later",
         "msg", "The name of a store is not good for the keeper: it has NO replica",

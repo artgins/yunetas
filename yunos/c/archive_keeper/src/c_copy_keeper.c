@@ -470,6 +470,16 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *node = kw_get_str(gobj, kw, "copy_node", "", 0);
     const char *name = kw_get_str(gobj, kw, "copy_name", "", 0);
     json_t *jn_rows = list_rows(gobj, node, name);
+    if(!jn_rows) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: a directory of the copies cannot be read, see the log", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
     int late = 0;
     int damaged = 0;
     char last_source[2*NAME_MAX + 2] = "";
@@ -496,7 +506,8 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 }
 
 /***************************************************************************
- *  The row of a copy, yours. With no copy_id, the newest one that is whole
+ *  The row of a copy, yours. With no copy_id, the newest one that is whole.
+ *  NULL: there is none, or the copies cannot be read (logged)
  ***************************************************************************/
 PRIVATE json_t *find_row(hgobj gobj, const char *node, const char *name, const char *copy_id)
 {
@@ -618,11 +629,11 @@ PRIVATE BOOL is_plain_name(const char *name)
 }
 
 /***************************************************************************
- *  The directories in one, with a name that is not hidden: yours
+ *  The directories in one, with a name that is not hidden: yours. NULL: it
+ *  cannot be read (logged), and that is not that there are none
  ***************************************************************************/
 PRIVATE json_t *subdirectories(hgobj gobj, const char *directory)
 {
-    json_t *jn_names = json_array();
     char path[PATH_MAX];
     DIR *dir = opendir(directory);
     if(!dir) {
@@ -635,8 +646,9 @@ PRIVATE json_t *subdirectories(hgobj gobj, const char *directory)
             "serrno",       "%s", strerror(errno),
             NULL
         );
-        return jn_names;
+        return NULL;
     }
+    json_t *jn_names = json_array();
     struct dirent *entry;
     while((entry = readdir(dir)) != NULL) {
         if(is_plain_name(entry->d_name) && strcmp(entry->d_name, "lost+found") != 0 &&
@@ -747,7 +759,8 @@ PRIVATE BOOL is_checking(hgobj gobj, const char *path)
 }
 
 /***************************************************************************
- *  The rows of list-copies, yours. Of a node and of a name, "" all of them
+ *  The rows of list-copies, yours. Of a node and of a name, "" all of them.
+ *  NULL: some directory of them cannot be read (logged)
  ***************************************************************************/
 PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name)
 {
@@ -760,6 +773,7 @@ PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name)
     json_t *jn_newest = json_object();      // source -> the time of its newest copy that is whole
     json_t *jn_there = json_object();       // the sources with something
     json_t *jn_nodes = of_node[0]? json_array(): subdirectories(gobj, priv->copies_directory);
+    BOOL not_read = jn_nodes? FALSE: TRUE;  // Error already logged
     if(is_plain_name(of_node)) {
         json_array_append_new(jn_nodes, json_string(of_node));
     }
@@ -770,6 +784,10 @@ PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name)
             continue;   // Error already logged
         }
         json_t *jn_kept = tr2_list_kept_copies(gobj, node_directory, of_name);
+        if(!jn_kept) {
+            not_read = TRUE;    // Error already logged
+            break;
+        }
         size_t idx2; json_t *jn_row;
         json_array_foreach(jn_kept, idx2, jn_row) {
             const char *name = text_of(jn_row, "name");
@@ -797,6 +815,12 @@ PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name)
         JSON_DECREF(jn_kept)
     }
     JSON_DECREF(jn_nodes)
+    if(not_read) {
+        JSON_DECREF(jn_newest)
+        JSON_DECREF(jn_there)
+        JSON_DECREF(jn_rows)
+        return NULL;
+    }
 
     const char *node; json_t *jn_names;
     json_object_foreach(gobj_read_json_attr(gobj, "expected_copies"), node, jn_names) {
@@ -925,11 +949,21 @@ PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name
     char detail[4*NAME_MAX];
     json_int_t now = (json_int_t)time_in_seconds();
     json_int_t next = LOOK_S;
+    json_t *jn_rows = list_rows(gobj, of_node, of_name);
+    if(!jn_rows) {
+        /*
+         *  Not known: what is known of the sources and their alerts stay
+         */
+        if(!looked[0]) {
+            priv->t_look = start_msectimer(LOOK_S*1000);
+            set_timeout(priv->timer, LOOK_S*1000);
+        }
+        return;     // Error already logged
+    }
     json_t *jn_known = json_object();       // the sources of now
     json_t *jn_on = json_object();          // the alerts of now
     BOOL changed = FALSE;
 
-    json_t *jn_rows = list_rows(gobj, of_node, of_name);
     size_t idx; json_t *jn_row;
     json_array_foreach(jn_rows, idx, jn_row) {
         const char *node = text_of(jn_row, "node");

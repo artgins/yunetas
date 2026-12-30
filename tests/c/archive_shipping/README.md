@@ -135,8 +135,8 @@ what it gives.
 
 `C_COPY_SENDER`, with a keeper that fails:
 
-- A bad configuration: a path that is not absolute, a prefix that is not one plain name, and a directory after
-  another directory. A name that is not UTF-8, and directories that have no copies of a store.
+- A bad configuration: a path that is not absolute, one longer than 255 bytes, a prefix that is not one plain
+  name, and a directory after another directory. A name that is not UTF-8, and directories that have no copies of a store.
 - Two plain directories with the same name: the second one has a row and an alert.
 - Two stores with the same name: the second one has an alert with its directory, and it goes when the first one
   is not there any more. A directory of copies with a prefix.
@@ -147,6 +147,7 @@ what it gives.
 - A keeper that does not answer (`answer_timeout`), and answers when the next copy goes. That answer counts for
   nothing.
 - A link that closes inside the send of a `copy-begin` and of a `copy-data`.
+- A keeper of an old SDK, that does not know the copies: the cause says it, with no wait.
 - A keeper that refuses with a text that is longer than the limit, with the limit in the middle of a letter.
 - The newest copy of a store is deleted in the node. A copy that the keeper refused is not there now, and its cause
   goes with it.
@@ -159,6 +160,10 @@ what it gives.
 - Two of its directories are the same one, written in two ways, also when it is not there yet. A directory that is not absolute.
 - A name that is too long, and a part of a copy with no name.
 - One source more than `max_sources_per_node`.
+- A directory of the copies that cannot be read (`--wrap=opendir`): `list-copies` answers with an error, and no
+  alert starts or ends.
+- A copy with the name of one that is whole here: with the same list it is stored with no transfer, and with
+  another list it is refused.
 - The number `try` of the node, in what the keeper asks for and in what it refuses.
 - `.sources.json` with times that have not come.
 - The alert `copies_disk_low` is over after some hours with no refusal (`--wrap=start_msectimer`). A disk that is
@@ -183,8 +188,10 @@ compares each replica with its store (`diff -r`).
 - Two raw links, with frames written by hand: a node that is not allowed, names that are not good, a replica that
   another link brings, a second machine with the name of a node that is connected, and a silent link that loses its replica.
 - A keeper written by hand (port 7910) that does not answer (`answer_timeout`), and later says that the store was promoted.
-- A bad configuration of the sender: two stores with the same name, a path that is not absolute, a name
-  that is not UTF-8, and a directory that appears later.
+- A keeper of an old SDK, that does not know the replicas: the cause says it, with no wait.
+- A bad configuration of the sender: two stores with the same name, a path that is not absolute, one longer
+  than 255 bytes, a name that is not UTF-8, and a directory that appears later.
+- An `archive_sender` with live replicas and no `archive_directory`.
 - The directory of the marks (`.ready`) is deleted while the sender runs, and then a watch of it that does not run: the
   rounds go to the keeper again, the second time with `rescan`.
 

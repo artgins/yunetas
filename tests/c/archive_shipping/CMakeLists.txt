@@ -201,7 +201,7 @@ target_link_libraries(${binary4}
     ${DEBUG_LIBS}
 )
 # the clocks and the long waits of the two gclasses are the ones of the test, and a disk that is full
-target_link_options(${binary4} PRIVATE "-Wl,--wrap=time_in_milliseconds_monotonic,--wrap=start_msectimer,--wrap=mkdir")
+target_link_options(${binary4} PRIVATE "-Wl,--wrap=time_in_milliseconds_monotonic,--wrap=start_msectimer,--wrap=mkdir,--wrap=opendir")
 add_test("${current_directory_name}/test4" ${binary4})
 
 ##############################################

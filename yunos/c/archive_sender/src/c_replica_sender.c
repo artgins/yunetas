@@ -565,6 +565,9 @@ PRIVATE const char *bad_journal_directory(json_t *jn_directory)     // its cause
     if(path_of_journals(jn_directory)[0] != '/') {
         return "its path is not absolute";
     }
+    if(strlen(path_of_journals(jn_directory)) > NAME_MAX) {     // it is the name of its watcher, a gobj
+        return "its path is longer than 255 bytes";
+    }
     json_t *jn_prefix = json_object_get(jn_directory, "prefix");
     if(jn_prefix && !is_plain_name(json_string_value(jn_prefix))) {
         return "its prefix is not one plain name";
@@ -1269,10 +1272,22 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A keeper of up to 7.41 answers to a cmd that it does not know with the
+ *  refusal of a batch with no name
+ ***************************************************************************/
+PRIVATE BOOL is_of_old_keeper(json_t *jn_msg)
+{
+    return (strcmp(text_of(jn_msg, "cmd"), "refused") == 0 && !json_object_get(jn_msg, "replica") &&
+        !text_of(jn_msg, "batch")[0])? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  A frame of the archive_keeper: json, the bytes of a peer
  ***************************************************************************/
 PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     gbuffer_t *gbuf = (gbuffer_t *)(size_t)kw_get_int(gobj, kw, "gbuffer", 0, 0);
     if(!gbuf) {
         gobj_log_warning(gobj, 0,
@@ -1309,6 +1324,13 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             look_at_promoted(gobj, replica);
             replica->ready = TRUE;
+        }
+        look_at_times(gobj);
+    } else if(is_of_old_keeper(jn_msg)) {
+        for(replica = dl_first(&priv->dl_replicas); replica; replica = dl_next(replica)) {
+            if(replica->sender && replica->t_answer) {
+                replica_failed(gobj, replica, "the archive_keeper is of an SDK that does not take replicas: update it");
+            }
         }
         look_at_times(gobj);
     } else if(gobj_trace_level(gobj) & TRACE_REPLICAS) {
