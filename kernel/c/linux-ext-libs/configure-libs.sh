@@ -468,14 +468,38 @@
 #       enter, and its failure says what to do and does not stop the script.
 #       The libraries are the same as in 1.39.
 
-VERSION="1.41"
+#   version 1.42
+#       upgrade to liburing-2.16 (was liburing-2.15): fixes in the setup of a
+#       ring on memory of the application and in the registered waits, and
+#       nothing of security.
+#       every library, and nginx, is built with the exploit mitigations that
+#       the SDK asks for its own code (tools/cmake/project.cmake): a canary
+#       in the functions with arrays (-fstack-protector-strong) and the
+#       checked calls of the libc (_FORTIFY_SOURCE). nginx is linked with
+#       relro, now and noexecstack, as a yuno is. The compilers of Ubuntu add
+#       the two first by themselves, and the ones of Debian and RHEL do not,
+#       so the packages had none in the libraries. The cost was measured: no
+#       difference in 66 pairs of runs of the performance programs.
+#       Every yuno must be rebuilt and relinked. Every node that builds from
+#       source must run `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.42"
 
 
 source ./repos2clone.sh
 PATCHES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches"
 REQUIREMENTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/requirements"
-export CFLAGS="-Wno-error=char-subscripts -O3 -g -DNDEBUG" # let each library to be, or not
 export CC=cc
+export CFLAGS="-Wno-error=char-subscripts -O3 -g -DNDEBUG" # let each library to be, or not
+
+#  The exploit mitigations of tools/cmake/project.cmake. _FORTIFY_SOURCE is
+#  left alone when the compiler defines it by itself: a -D would LOWER the 3
+#  of Ubuntu to 2.
+CFLAGS="$CFLAGS -fstack-protector-strong"
+if ! $CC -O2 -dM -E -x c /dev/null | grep -q "#define _FORTIFY_SOURCE "; then
+    CFLAGS="$CFLAGS -D_FORTIFY_SOURCE=2"
+fi
+HARDENING_LDFLAGS="-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack"
 export MAKEFLAGS="-j$(nproc)"
 
 [ -f "./VERSION_INSTALLED.txt" ] && rm "./VERSION_INSTALLED.txt"
@@ -815,7 +839,8 @@ checkout_pinned nginx "$TAG_NGINX" "$COMMIT_NGINX" || exit 1
     --with-stream_ssl_module \
     --with-threads \
     --with-file-aio \
-    --with-pcre-jit
+    --with-pcre-jit \
+    --with-ld-opt="$HARDENING_LDFLAGS"
 make
 install_nginx
 cd ../..

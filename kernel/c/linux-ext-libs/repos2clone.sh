@@ -11,7 +11,7 @@ declare -A REPOS
 # series on master, pinned by its annotated tag (see HACKS.md)
 # -yuneta.2: no -Wstringop-overflow at -O3 in stream_get() (same code paths)
 TAG_JANSSON="2.15.1-yuneta.2"
-TAG_LIBURING="liburing-2.15"
+TAG_LIBURING="liburing-2.16"
 TAG_MBEDTLS="v4.3.0"
 TAG_OPENSSL="openssl-3.6.5"
 TAG_PCRE2="pcre2-10.50"
@@ -35,7 +35,7 @@ TAG_NGINX="release-1.31.11" # CVE-2026-141128, TLSv1.3 keepalive segfault (was r
 # (`scripts/release_pins.sh --write untagged` moves it to upstream's HEAD).
 #--------------------------------------------------------------------------
 COMMIT_JANSSON="2d74f63f7a884e730cdd5bacef0a055fac0b3243"
-COMMIT_LIBURING="d41bf9220ec39277ff235379e9089d9e0fd6c2a5"
+COMMIT_LIBURING="f81af56ac61c5466c7bbc5afed849420dda82ee9"
 COMMIT_MBEDTLS="eafb4a72592addfd5ba1326caad2f3e9adef49ad"
 COMMIT_OPENSSL="c8bd5a57108599ac650bbae77fcabe3109dab2e8"
 COMMIT_PCRE2="0553d50c83f3862d5100518110f83ff7f7fe3e49"

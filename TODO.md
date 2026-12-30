@@ -136,10 +136,6 @@ application's gate (one application).
   spawning yunos, `/var/crash`). An OCI image as the build environment is the
   portable form of the matrix option. Not urgent while every node is ours.
 
-- **liburing 2.16** (2026-12-29) goes in the next full release. It came out on the day of 7.44.5, which changes the agent only, and a new
-  library means a rebuild of every yuno. It has no security advisory. Its fixes are in the checks of its sanitizer, the setup of a
-  ring on memory of the application, and the registered waits.
-
 - **The node uuid** (`yuneta-node-uuid`, after 7.29.1; since 7.31.3 a
   function of the machine: the chip, or the DMI uuid + the lowest on-board
   MAC). The cases left as they are:
@@ -228,11 +224,7 @@ application's gate (one application).
   delivered** (2,853 M of the 6,943 M instructions of `perf_c_tcps` with
   mbedTLS). Reading into a scratch, as OpenSSL does since 7.28.0, was
   declined then for mbedTLS.
-- **The external libraries are built without the hardening flags** the SDK
-  asks for after 7.33.0 (stack protector, `_FORTIFY_SOURCE`, relro, now),
-  and so is nginx. No `static-pie`. A patch for
-  `configure-libs.sh` exists and was not applied: it bumps the ext-libs
-  `VERSION`, so every node that builds from source runs the round again.
+- **The executables are not `static-pie`**: their code is at a fixed address.
 - **The release workflow does not check what it downloads against the pins**
   the ext-libs round now records (`COMMIT_<LIB>`, the hashed mbedtls lock
   files, `scripts/release_pins.sh`). Not touched in the audit, by decision.

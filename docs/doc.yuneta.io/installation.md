@@ -1977,6 +1977,10 @@ these flags and some do not (Debian, RHEL). Thus the flags are in the build,
 and the same sources give the same protection on every machine. They work in
 a fully static binary, with GCC and with Clang.
 
+The external libraries and nginx have the same mitigations (round 1.42 of
+`configure-libs.sh`, 7.45.0+). `liburing` is the exception. It is built without
+the libc, and the two first flags need the libc.
+
 To see what an archive or a binary has:
 
 ```bash
@@ -1984,6 +1988,8 @@ To see what an archive or a binary has:
 nm outputs/lib/libyunetas-gobj.a | grep -c 'U __stack_chk_fail'
 # fortified libc calls of the SDK (0 = built without _FORTIFY_SOURCE)
 nm outputs/lib/libyunetas-gobj.a | grep -cE 'U __[a-z0-9_]+_chk$'
+# the same in an external library
+nm outputs_ext/lib/libssl.a | grep -c 'U __stack_chk_fail'
 # the stack of a yuno must be RW, never RWE
 readelf -lW outputs/yunos/mqtt_broker | grep -E 'GNU_STACK|GNU_RELRO'
 ```

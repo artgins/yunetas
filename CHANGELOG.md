@@ -622,6 +622,12 @@
 - **`archive_keeper` no longer stops while it looks at its copies, or while it compares a batch.** The look at all the copies, each hour and
   at the start, does one node in each turn of the loop. With hundreds of nodes and a cold disk it was more than one minute. A batch that is
   already there is hashed in slices.
+- **The external libraries and nginx have the exploit mitigations of the SDK** (round 1.42). The stack protector and `_FORTIFY_SOURCE` are in
+  each library, and nginx is linked with `relro`, `now` and `noexecstack`. The compiler of Ubuntu adds the first two, and the ones of
+  Debian and RHEL do not, so the libraries of the packages had none. There was no difference of speed in 66 pairs of runs. `liburing` is
+  the exception: it is built without the libc, so it cannot have them.
+- **liburing 2.16** (it was 2.15). It has no fix of security. **A node that builds from source must run
+  `./extrae.sh && ./configure-libs.sh` again in `kernel/c/linux-ext-libs`, then `yunetas clean` and `yunetas build`.**
 
 ### JavaScript
 

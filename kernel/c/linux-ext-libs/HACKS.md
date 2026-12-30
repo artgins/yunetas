@@ -23,6 +23,25 @@ to produce a clean `libcrypto.a` for fully static GCC/Clang binaries.
   otherwise-static binary.
 
 
+## Exploit mitigations in every library (configure-libs.sh 1.42)
+
+`configure-libs.sh` puts `-fstack-protector-strong` in the `CFLAGS` of all the
+libraries, and `-D_FORTIFY_SOURCE=2` if the compiler does not define it by
+itself. These are the flags of `tools/cmake/project.cmake` for the code of the
+SDK. nginx also gets `-z relro -z now -z noexecstack`, with `--with-ld-opt`.
+The other libraries are archives, so the link of each yuno gives them.
+
+`liburing` has none of the two. It is built without the libc
+(`-ffreestanding`), and the canary and the checked calls are functions of the
+libc.
+
+To see it, count the calls to `__stack_chk_fail` in an archive:
+
+```bash
+nm outputs_ext/lib/libssl.a | grep -c 'U __stack_chk_fail'
+```
+
+
 ## CMake install layout — force `lib`, never `lib64` (cross-distro)
 
 The CMake-based libs (jansson, mbedtls, pcre2, argp-standalone) are built
