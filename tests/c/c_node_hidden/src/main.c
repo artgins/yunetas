@@ -147,6 +147,17 @@ static int register_yuno_and_more(void)
             json_pack("{s:s}", "msg", "filter on a hidden column, refused"));
     }
     const char *last[] = {
+        "Node already exists",      // import-db with overwrite: the five of the fixture
+        "Node already exists",
+        "Node already exists",
+        "Node already exists",
+        "Node already exists",
+        "Node already exists",      // and of the file of export-db: them and the one imported
+        "Node already exists",
+        "Node already exists",
+        "Node already exists",
+        "Node already exists",
+        "Node already exists",
         "All c_node hidden tests PASSED",
         "Exit to die",
         "Exit to die",

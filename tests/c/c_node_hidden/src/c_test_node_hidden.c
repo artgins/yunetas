@@ -41,10 +41,22 @@
  *              - treedb_filter_hidden_col() names the key that reads a
  *                hidden column, as columns and as paths;
  *              - the treedb publishes its writes, and no event carries a
- *                hidden value.
+ *                hidden value;
+ *              - a record that was read comes back whole, with its nulls
+ *                (update-node, with and without autolink, and import-db
+ *                with `overwrite`): the hidden columns keep their values.
+ *                Up to 7.44.5 they were written as null: an export and
+ *                its import left every user of a store without password.
+ *                An empty value of the type does empty the column, and an
+ *                import of a new record takes the null as no value;
+ *              - a column that is neither persistent nor writable (`live`)
+ *                is the yuno's: what create-node, update-node (its option
+ *                `volatil` too) and import-db say of it is left out, and a
+ *                C caller writes it. One that is writable (`note`) takes
+ *                what they say.
  *
- *          Not covered: export-db (it writes a file where a test yuno has
- *          no place for it); its nodes are views built in C.
+ *              - export-db says the hidden columns it did not write, and its
+ *                file, imported over the same treedb, loses nothing.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -170,6 +182,18 @@ PRIVATE char schema_hidden_test[] = "\
                     'fillspace': 20,                                \n\
                     'type': 'blob',                                 \n\
                     'flag': ['hidden','persistent']                 \n\
+                },                                                  \n\
+                'live': {                                           \n\
+                    'header': 'Live',                               \n\
+                    'fillspace': 10,                                \n\
+                    'type': 'integer',                              \n\
+                    'flag': []                                      \n\
+                },                                                  \n\
+                'note': {                                           \n\
+                    'header': 'Note',                               \n\
+                    'fillspace': 10,                                \n\
+                    'type': 'string',                               \n\
+                    'flag': ['writable']                            \n\
                 },                                                  \n\
                 'children': {                                       \n\
                     'header': 'Children',                           \n\
@@ -388,6 +412,200 @@ PRIVATE int expect(
     GBMEM_FREE(data)
     JSON_DECREF(resp)
     return failed;
+}
+
+/***************************************************************************
+ *  What the node holds, as a C caller reads it
+ ***************************************************************************/
+PRIVATE int expect_node(
+    hgobj gobj,
+    const char *what,
+    const char *id,
+    const char *secret,
+    const char *email,
+    json_int_t live,
+    const char *note
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *node = gobj_get_node(priv->gobj_node, "accounts",
+        json_pack("{s:s}", "id", id), json_pack("{s:b}", "show_hidden", 1), gobj);
+    json_t *payload = json_object_get(node, "payload");
+    json_t *jn_email = json_object_get(payload, "email");
+    json_t *jn_secret = json_object_get(node, "secret");
+    json_t *jn_note = json_object_get(node, "note");
+    int failed = 0;
+    if(!json_is_string(jn_secret) || strcmp(json_string_value(jn_secret), secret)!=0 ||
+            strcmp(json_is_string(jn_email)? json_string_value(jn_email) : "", email)!=0 ||
+            json_integer_value(json_object_get(node, "live")) != live ||
+            strcmp(json_is_string(jn_note)? json_string_value(jn_note) : "", note)!=0) {
+        gobj_trace_json(gobj, node, "%s", what);
+        failed = fail(gobj, what, "", id, 0);
+    }
+    JSON_DECREF(node)
+    return failed;
+}
+
+/***************************************************************************
+ *  The records that a reader got from `nodes`, sent back by import-db
+ ***************************************************************************/
+PRIVATE int import_what_was_read(hgobj gobj, const char *new_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *resp = gobj_command(priv->gobj_node, "nodes",
+        json_pack("{s:s, s:s}", "__username__", "reader", "topic_name", "accounts"), gobj);
+    json_t *records = json_deep_copy(json_object_get(resp, "data"));
+    JSON_DECREF(resp)
+    int idx; json_t *record;
+    json_array_foreach(records, idx, record) {
+        json_object_set_new(record, "live", json_integer(666));
+    }
+    if(new_id) {
+        json_t *new_record = json_deep_copy(json_array_get(records, 0));
+        json_object_set_new(new_record, "id", json_string(new_id));
+        json_array_append_new(records, new_record);
+    }
+    json_t *jn_db = json_pack("{s:o}", "accounts", records);
+    char *content = json_dumps(jn_db, JSON_COMPACT);
+    JSON_DECREF(jn_db)
+    gbuffer_t *gbuf_content64 = gbuffer_binary_to_base64(content, strlen(content));
+    GBMEM_FREE(content)
+
+    resp = gobj_command(priv->gobj_node, "import-db",
+        json_pack("{s:s, s:s, s:s}",
+            "__username__", "owner",
+            "content64", (char *)gbuffer_cur_rd_pointer(gbuf_content64),
+            "if-resource-exists", "overwrite"), gobj);
+    GBUFFER_DECREF(gbuf_content64)
+    int ret = (int)kw_get_int(gobj, resp, "result", -99, 0);
+    int failed = 0;
+    if(ret != 0) {
+        gobj_trace_json(gobj, resp, "import-db of what was read");
+        failed = fail(gobj, "import-db of what was read", "owner", "import-db", ret);
+    }
+    JSON_DECREF(resp)
+    return failed;
+}
+
+/***************************************************************************
+ *  export-db: what it says, and its file imported over the same treedb
+ ***************************************************************************/
+PRIVATE int export_and_import(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int result = 0;
+
+    char root[PATH_MAX];
+    build_path(root, sizeof(root), getenv("HOME"), "tests_yuneta", NULL);
+    char realm[PATH_MAX];
+    build_path(realm, sizeof(realm), root, "c_node_hidden_realm", NULL);
+    rmrdir(realm);
+    register_yuneta_environment(root, "c_node_hidden_realm", 02770, 0660);
+
+    json_t *resp = gobj_command(priv->gobj_node, "export-db",
+        json_pack("{s:s, s:s}", "__username__", "owner", "filename", "hidden"), gobj);
+    json_t *expected = json_pack("{s:[s,s]}", "accounts", "secret", "payload");
+    if(kw_get_int(gobj, resp, "result", -99, 0) != 0 ||
+            !strstr(kw_get_str(gobj, resp, "comment", "", 0), "without the values of its hidden columns") ||
+            !json_equal(kw_get_dict(gobj, resp, "data`hidden_columns", 0, 0), expected)) {
+        gobj_trace_json(gobj, resp, "export-db");
+        result += fail(gobj, "export-db does not say its hidden columns", "owner", "export-db", 0);
+    }
+    JSON_DECREF(expected)
+    JSON_DECREF(resp)
+
+    char path[PATH_MAX];
+    yuneta_realm_file(path, sizeof(path), "temp", "hidden.trdb.json", FALSE);
+    gbuffer_t *gbuf_content64 = gbuffer_file2base64(path);
+    if(!gbuf_content64) {
+        return result + fail(gobj, "the file of export-db cannot be read", "owner", "export-db", 0);
+    }
+    resp = gobj_command(priv->gobj_node, "import-db",
+        json_pack("{s:s, s:s, s:s}",
+            "__username__", "owner",
+            "content64", (char *)gbuffer_cur_rd_pointer(gbuf_content64),
+            "if-resource-exists", "overwrite"), gobj);
+    GBUFFER_DECREF(gbuf_content64)
+    if(kw_get_int(gobj, resp, "result", -99, 0) != 0) {
+        gobj_trace_json(gobj, resp, "import-db of the file of export-db");
+        result += fail(gobj, "import-db of the file of export-db", "owner", "import-db", 0);
+    }
+    JSON_DECREF(resp)
+    rmrdir(realm);
+    return result;
+}
+
+/***************************************************************************
+ *  A null of a hidden column is no value, and a column of the yuno is not
+ *  the peer's to write
+ ***************************************************************************/
+PRIVATE int test_records_that_come_back(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int result = 0;
+
+    /*  The yuno writes its own column: a C caller  */
+    json_decref(gobj_update_node(priv->gobj_node, "accounts",
+        json_pack("{s:s, s:i}", "id", "acc00", "live", 7), 0, gobj));
+    result += expect_node(gobj, "a C caller writes a column of the yuno",
+        "acc00", SECRET_MARK "-00", SECRET_MARK "@00", 7, "");
+
+    /*  A record that was read, edited and sent whole  */
+    const char *whole =
+        "'record':{'id':'acc00', 'name':'Account 00', 'version':'1', 'secret':null, 'payload':null,"
+        " 'live':666, 'note':'seen', 'parent_id':''}";
+    char kw[512];
+    snprintf(kw, sizeof(kw), "{'topic_name':'accounts', %s}", whole);
+    result += expect(gobj, "owner", "update-node", kw, MASKED, "acc00");
+    result += expect_node(gobj, "update-node of a record that was read",
+        "acc00", SECRET_MARK "-00", SECRET_MARK "@00", 7, "seen");
+
+    snprintf(kw, sizeof(kw), "{'topic_name':'accounts', %s, 'options':{'autolink':1}}", whole);
+    result += expect(gobj, "owner", "update-node", kw, MASKED, "acc00");
+    result += expect_node(gobj, "update-node with autolink of a record that was read",
+        "acc00", SECRET_MARK "-00", SECRET_MARK "@00", 7, "seen");
+
+    /*  The option that writes the columns in memory only  */
+    result += expect(gobj, "owner", "update-node",
+        "{'topic_name':'accounts', 'record':{'id':'acc00', 'live':666, 'note':'told'},"
+        " 'options':{'volatil':1}}", MASKED, "acc00");
+    result += expect_node(gobj, "update-node with volatil",
+        "acc00", SECRET_MARK "-00", SECRET_MARK "@00", 7, "told");
+
+    /*  What export-db writes, imported over the same treedb  */
+    result += import_what_was_read(gobj, "acc77");
+    result += expect_node(gobj, "import-db of what was read",
+        "acc00", SECRET_MARK "-00", SECRET_MARK "@00", 7, "told");
+    result += expect_node(gobj, "import-db of what was read, its child",
+        "acc01", SECRET_MARK "-01", SECRET_MARK "@01", 0, "");
+    json_t *acc01 = treedb_get_node(priv->tranger, TREEDB_NAME, "accounts", "acc01");
+    if(strcmp(kw_get_str(gobj, acc01, "secret", "", 0), SECRET_MARK "-01")!=0) {
+        result += fail(gobj, "import-db lost a hidden value in the treedb", "", "acc01", 0);
+    }
+
+    result += export_and_import(gobj);
+    result += expect_node(gobj, "import-db of the file of export-db",
+        "acc00", SECRET_MARK "-00", SECRET_MARK "@00", 7, "told");
+
+    /*  A new record: its nulls are no value  */
+    result += expect_node(gobj, "import-db of a new record", "acc77", "", "", 0, "told");
+    result += expect(gobj, "owner", "create-node",
+        "{'topic_name':'accounts', 'record':{'id':'acc78', 'version':'1', 'secret':null, 'live':666}}",
+        MASKED, "acc78");
+    result += expect_node(gobj, "create-node with a null and a column of the yuno",
+        "acc78", "", "", 0, "");
+
+    /*  An empty value does empty the column, a new one replaces it  */
+    result += expect(gobj, "owner", "update-node",
+        "{'topic_name':'accounts', 'record':{'id':'acc01', 'secret':'', 'payload':{}}}", MASKED, "acc01");
+    result += expect_node(gobj, "update-node that empties the hidden columns", "acc01", "", "", 0, "");
+    result += expect(gobj, "owner", "update-node",
+        "{'topic_name':'accounts', 'record':{'id':'acc01', 'secret':'other'}}", MASKED, "acc01");
+    result += expect_node(gobj, "update-node with a new hidden value", "acc01", "other", "", 0, "");
+
+    return result;
 }
 
 /***************************************************************************
@@ -661,6 +879,11 @@ PRIVATE int run_tests(hgobj gobj)
         result += fail(gobj, "a filter nested too deep was not refused", "", "treedb_filter_hidden_col", 0);
     }
     JSON_DECREF(jn_deep)
+
+    /*-----------------------------------------------*
+     *  The records that come back
+     *-----------------------------------------------*/
+    result += test_records_that_come_back(gobj);
 
     /*-----------------------------------------------*
      *  The writes above were published (each event

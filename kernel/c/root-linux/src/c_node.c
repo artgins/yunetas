@@ -84,6 +84,7 @@ PRIVATE json_t *kw_of_its_own(
     json_t *kw  // owned
 );
 
+PRIVATE json_t *hidden_columns(hgobj gobj, hgobj src);
 PRIVATE int export_treedb(
     hgobj gobj,
     const char *path,
@@ -6307,12 +6308,18 @@ PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 
     int ret = export_treedb(gobj, path, with_metadata, without_rowid, src);
 
+    json_t *jn_hidden = hidden_columns(gobj, src);
+    BOOL with_hidden = json_object_size(jn_hidden) > 0;
+    json_object_set_new(jn_data, "hidden_columns", jn_hidden);
+
     /*
      *  Inform
      */
     return msg_iev_build_response(gobj,
         ret,
-        json_sprintf("%s: Treedb exported %s", gobj_yuno_role_plus_name(), ret==0?"ok":"failed"),
+        json_sprintf("%s: Treedb exported %s%s", gobj_yuno_role_plus_name(), ret==0?"ok":"failed",
+            (ret==0 && with_hidden)?
+                ", without the values of its hidden columns (see hidden_columns)" : ""),
         0,
         jn_data, // owned
         kw  // owned
@@ -8104,6 +8111,39 @@ PRIVATE BOOL split_child_ref(
     snprintf(topic_name, topic_name_size, "%.*s", (int)topic_len, child_ref);
     snprintf(id, id_size, "%s", child_id);
     return TRUE;
+}
+
+/***************************************************************************
+ *  The columns flagged `hidden` of the topics that export-db writes,
+ *  {"topic": ["col", ...]}: the export has a null in each one, because its
+ *  nodes are views
+ ***************************************************************************/
+PRIVATE json_t *hidden_columns(hgobj gobj, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_hidden = json_object();
+    json_t *topics_list = gobj_treedb_topics(gobj, priv->treedb_name, 0, src);
+    int idx; json_t *jn_topic_name;
+    json_array_foreach(topics_list, idx, jn_topic_name) {
+        const char *topic_name = json_string_value(jn_topic_name);
+        json_t *cols = tranger2_dict_topic_desc_cols(priv->tranger, topic_name);
+        json_t *jn_cols = json_array();
+        const char *col_name; json_t *col;
+        json_object_foreach(cols, col_name, col) {
+            if(kw_has_word(gobj, json_object_get(col, "flag"), "hidden", 0)) {
+                json_array_append_new(jn_cols, json_string(col_name));
+            }
+        }
+        JSON_DECREF(cols)
+        if(json_array_size(jn_cols) > 0) {
+            json_object_set_new(jn_hidden, topic_name, jn_cols);
+        } else {
+            JSON_DECREF(jn_cols)
+        }
+    }
+    JSON_DECREF(topics_list)
+    return jn_hidden;
 }
 
 /***************************************************************************

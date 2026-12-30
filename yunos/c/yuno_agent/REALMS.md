@@ -154,8 +154,9 @@ that the agent gives to the public services of the realm (7.34.45+, §7.7).
 
 Flow:
 
-1. Validate that none of the four `realm_*` fields is empty, and that a
-   `range_ports` given is a range of ports.
+1. Validate that none of the four `realm_*` fields is empty, that each one
+   and the `id` are one file name, and that a `range_ports` given is a range
+   of ports.
 2. Check if a row with the same four fields already exists. If
    yes, return *"Realm already exists"*.
 3. `gobj_create_node()` — write the row. It refuses an `id` that is empty, or
@@ -163,6 +164,23 @@ Flow:
 
 No on-disk directory is created. No bootstrap of a "default" realm exists
 (see §10.4).
+
+(realm-names)=
+**The names build directories (7.44.6+).** The four fields of a realm, and the
+`id` and the `yuno_name` of a yuno, are parts of the paths that the agent
+writes. So each one is one file name: not `.` nor `..`, with no `/`, `\`,
+quotes, `` ` ``, `$` nor control characters. `create-realm` and `create-yuno`
+refuse any other:
+
+```bash
+ycommand -c 'create-realm id=x.prod.test realm_owner=../x realm_role=prod realm_name=x realm_env=test'
+# -> -1 yuneta_agent^<host>: wrong realm_owner '../x': it names a directory or a file, so no '/', ...
+```
+
+Up to 7.44.5 they took it, and the files of the yuno were written outside the
+directory of the realm. If a record of an older agent has such a name, its
+yunos do not start, and the log of the agent has the ERROR *"A name of a realm
+is not a directory name"*.
 
 ### 5.2 `update-realm`
 

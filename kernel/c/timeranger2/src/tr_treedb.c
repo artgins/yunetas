@@ -137,6 +137,7 @@ typedef struct {
 #define COLF_ROWID      0x00000800
 #define COLF_HIDDEN     0x00001000
 #define COLF_E2E        0x00002000
+#define COLF_WRITABLE   0x00004000
 
 typedef struct {
     const char *name;   // its key in the cols
@@ -367,6 +368,7 @@ PRIVATE const topic_col_t *topic_col_by_name(const topic_cols_t *tc, const char 
 PRIVATE void topic_cols_sweep(BOOL all);
 PRIVATE void topic_cols_forget(json_t *key);
 PRIVATE uint32_t col_flags(json_t *desc_flag);
+PRIVATE BOOL is_col_of_the_yuno(uint32_t flags);
 #define TREEDB_FILES_DEFAULT_MAX_SIZE   (128LL*1024*1024)
 /*
  *  The body of treedb_delete_node(). `snaps_walked` is "I have already
@@ -458,6 +460,7 @@ PRIVATE const struct {
     {"rowid",       COLF_ROWID},
     {"hidden",      COLF_HIDDEN},
     {"e2e",         COLF_E2E},
+    {"writable",    COLF_WRITABLE},
     {0, 0}
 };
 PRIVATE BOOL treedb_trace = 0;
@@ -5310,6 +5313,9 @@ PUBLIC int set_volatil_values(
         if((is_persistent || is_hook || is_fkey)) {
             continue;
         }
+        if(__peer_data__ && is_col_of_the_yuno(col_flags(desc_flag))) {
+            continue;
+        }
 
         set_mem_field_value(
             topic_name,
@@ -5752,6 +5758,37 @@ PRIVATE BOOL link_col_type_is_valid(hgobj gobj, const char *col_name, json_t *co
 }
 
 /***************************************************************************
+ *  Does a column live in memory only, for the yuno alone to write? One that
+ *  is neither persistent nor writable (nor required: the caller gives that
+ *  one), and no link: `yuno_running` of the yunos of an agent, `connected`
+ *  of a device, and the pointers that a yuno keeps in a node
+ *  (`_channel_gobj`), which it dereferences.
+ ***************************************************************************/
+PRIVATE BOOL is_col_of_the_yuno(uint32_t flags)
+{
+    return (flags & (
+        COLF_PERSISTENT|COLF_WRITABLE|COLF_HOOK|COLF_FKEY|COLF_FILE|COLF_REQUIRED|COLF_ROWID
+    ))? FALSE : TRUE;
+}
+
+/***************************************************************************
+ *  A value of a kw that a write leaves out, as if the kw did not have it:
+ *    - the null of a `hidden` column: a view answers each one with a null,
+ *      so a record that was read and comes back whole (a row edited in a
+ *      table, export-db and import-db) has it, and it says nothing of the
+ *      value. An empty value of its type is what empties the column.
+ *    - what a peer says of a column of the yuno (is_col_of_the_yuno()): it
+ *      comes back in a record that was read too, old by then.
+ ***************************************************************************/
+PRIVATE BOOL is_value_left_out(uint32_t flags, json_t *value)
+{
+    if((flags & COLF_HIDDEN) && json_is_null(value)) {
+        return TRUE;
+    }
+    return (__peer_data__ && is_col_of_the_yuno(flags))? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  Create pure treedb record
  ***************************************************************************/
 PRIVATE json_t *create_pure_record(
@@ -5777,6 +5814,9 @@ PRIVATE json_t *create_pure_record(
     for(size_t i=0; i<tc->n; i++) {
         const topic_col_t *c = &tc->col[i];
         json_t *value = kw_get_dict_value(gobj, kw, c->name, 0, 0);
+        if(value && is_value_left_out(c->flags, value)) {
+            value = NULL;
+        }
         if(!value) {
             value = kw_get_dict_value(gobj, c->col, "default", 0, 0);
         }
@@ -11729,6 +11769,12 @@ PRIVATE json_t *prepare_node_update(
         BOOL is_hook = (c->flags & COLF_HOOK)?TRUE:FALSE;
         if(!(is_fkey || is_hook)) {
             json_t *new_value = kw_get_dict_value(gobj, kw, col_name, 0, 0);
+            /*
+             *  A replica (save FALSE) takes the record as the disk has it
+             */
+            if(save && new_value && is_value_left_out(c->flags, new_value)) {
+                new_value = NULL;
+            }
             /*
              *  A `now` column is stamped by the clock, not by the caller:
              *  normalize_node_field_value() ignores the value it is handed.

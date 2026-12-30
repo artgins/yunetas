@@ -376,6 +376,19 @@
 - **A command that needs a permission, in a yuno with no `C_AUTHZ`, leaves one WARNING.** It was refused, and it is refused now. But the log
   had two ERRORs, a stack and the list of the services. Now the WARNING *"No gclass authz found: this yuno has no C_AUTHZ, permission denied"*
   says the user, the service and the permission.
+- **A record that a client read and sent back no longer loses its hidden columns.** A read answers `null` in a column flagged `hidden`, for
+  example the credentials of a user. If the client sent the whole record back (`update-node`, or `export-db` and then `import-db` with
+  `if-resource-exists=overwrite`), the `null` was saved and the value was lost. Now that `null` is no value, and the column keeps what it has.
+  An empty value (`{}`, `""`) still empties it. `export-db` answers in `hidden_columns` the columns that its file does not have. If you
+  imported an export over its own store with an earlier version, look at the passwords of its users. See
+  [a null in a hidden column](https://doc.yuneta.io/data#c-node-hidden-null).
+- **A client does not write the columns that only the yuno writes.** A column that is neither saved nor `writable` holds what the yuno knows
+  now, for example if a yuno runs, or its sessions. `create-node`, `update-node`, `import-db` and the `create-yuno` of the agent took the
+  value of the client. Now it is left out. If your application has a client that writes such a column, flag it `writable`. See
+  [a column that only the yuno writes](https://doc.yuneta.io/data#c-node-yuno-columns).
+- **`create-realm` and `create-yuno` refuse a name that is not one file name.** The names of a realm and of a yuno build the directories where
+  the agent writes. Now they have no `/`, quotes, `\`, `` ` ``, `$` nor control characters, and they are not `.` nor `..`. See
+  [the names of a realm](https://doc.yuneta.io/realms#realm-names).
 
 ### JavaScript
 

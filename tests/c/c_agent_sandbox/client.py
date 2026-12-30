@@ -102,7 +102,7 @@
 #      agent-read grants the commands of the binary again, and the range
 #      was kept on disk. Up to 7.34.45 neither one came back. The same
 #      with agent-deploy-configs-store, a child role that names commands.
-#  20-22. See the comment of each one in main().
+#  20-23. See the comment of each one in main().
 #
 #   kill-yuno answers when the yuno left the agent, and its watcher ends
 #   right after: until then a run-yuno is refused ("alive but not
@@ -1206,6 +1206,9 @@ async def main():
     r = await ask(ws, "list-yunos-instances", {"id": nid})
     check("22. the yuno is gone", not (r.get("data") or []))
 
+    #   23. The names that build a path, and the columns of the agent.
+    await names_and_columns_of_the_agent(ws)
+
     #   19. What a role of a leaf grants follows the binary (7.34.46+). The
     #       seeds create a role that is missing and never rewrite one that
     #       is present, so the stored agent-read is cut down here to `help`
@@ -1235,6 +1238,53 @@ async def main():
     await ws.close()
 
 
+async def names_and_columns_of_the_agent(ws):
+    """A name of a realm, and the id and the name of a yuno, are ONE name of
+    a file: create-realm and create-yuno refuse any other. Up to 7.44.5 they
+    took it, and the agent wrote the files of the yuno outside of the
+    directory of its realm. A create-yuno that says a column the agent keeps
+    in memory (yuno_running, yuno_pid, _channel_gobj) changes none: up to
+    7.44.5 the yuno had what the peer said"""
+    realm = {"id": "n.prod.test", "realm_owner": "t", "realm_role": "prod",
+        "realm_name": "n", "realm_env": "test", "bind_ip": "127.0.0.1"}
+    for key, value in (
+        ("realm_owner", "../../t"), ("realm_owner", ".."), ("realm_role", "a/b"),
+        ("realm_name", 'n"x'), ("realm_env", "te`st"), ("id", "$(n)"), ("realm_name", "n\nx"),
+    ):
+        r = await ask(ws, "create-realm", dict(realm, **{key: value}))
+        check("23. create-realm %s=%r: refused, naming it: %s" % (key, value, r.get("comment")),
+            r.get("result") == -1 and ("wrong %s" % key) in (r.get("comment") or ""))
+    r = await ask(ws, "list-realms", {})
+    ids = [x.get("id") for x in r.get("data") or []]
+    check("23. no realm of a wrong name was created: %s" % ids,
+        "n.prod.test" not in ids and "$(n)" not in ids)
+
+    yuno = {"id": "sandbox_p", "realm_id": "w.prod.test", "yuno_role": "logcenter",
+        "yuno_name": "p", "yuno_disabled": True}
+    config = base64.b64encode(json.dumps(
+        {"__version__": "1", "__description__": "sandbox"}).encode()).decode()
+    for name in ("p", "p'q"):
+        r = await ask(ws, "create-config", {"id": "logcenter.%s" % name, "content64": config})
+        check("23. create-config logcenter.%s: %s" % (name, r.get("comment")), r.get("result") == 0)
+    for key, value in (("id", "../../p"), ("id", ".."), ("yuno_name", "../../p"), ("yuno_name", "p'q")):
+        r = await ask(ws, "create-yuno", dict(yuno, **{key: value}))
+        check("23. create-yuno %s=%r: refused, naming it: %s" % (key, value, r.get("comment")),
+            r.get("result") == -1 and ("wrong %s" % key) in (r.get("comment") or ""))
+
+    r = await ask(ws, "create-yuno", dict(yuno, yuno_running=True, yuno_playing=True, yuno_pid=1,
+        watcher_pid=1, _channel_gobj=4096, yuno_multiple=True))
+    check("23. create-yuno that says columns of the agent: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "list-yunos", {"id": "sandbox_p"})
+    rows = r.get("data") or []
+    said = {k: rows[0].get(k) for k in
+        ("yuno_running", "yuno_playing", "yuno_pid", "watcher_pid", "yuno_multiple")} if rows else {}
+    check("23. the columns of the agent are its own, one that is saved is taken: %s" % said,
+        said == {"yuno_running": False, "yuno_playing": False, "yuno_pid": 0, "watcher_pid": 0,
+            "yuno_multiple": True})
+    r = await ask(ws, "delete-yuno", {"id": "sandbox_p", "whole": True})
+    check("23. delete-yuno sandbox_p: %s" % r.get("comment"), r.get("result") == 0)
+
+
 async def delete_realm_and_directory(ws):
     """delete-realm removes /yuneta/realms/<owner>/<realm>, with what the
     yunos deleted before left there, and says it. A link in it is removed as
@@ -1243,8 +1293,13 @@ async def delete_realm_and_directory(ws):
     does a realm whose owner is not a directory name. Up to 7.42.3 the
     directory always stayed"""
     async def realm(name, owner="t"):
-        r = await ask(ws, "create-realm", {"id": name + ".prod.test", "realm_owner": owner,
-            "realm_role": "prod", "realm_name": name, "realm_env": "test"})
+        record = {"id": name + ".prod.test", "realm_owner": owner,
+            "realm_role": "prod", "realm_name": name, "realm_env": "test"}
+        if owner == "t":
+            r = await ask(ws, "create-realm", record)
+        else:   # create-realm refuses it (23): the record of an old agent
+            r = await ask(ws, "command-agent service=treedb_yuneta_agent command=create-node "
+                "topic_name=realms", {"record": record})
         check("21. create-realm %s.prod.test of the owner %s: %s" % (name, owner, r.get("comment")),
             r.get("result") == 0)
         return "/yuneta/realms/%s/%s.prod.test" % (owner, name)

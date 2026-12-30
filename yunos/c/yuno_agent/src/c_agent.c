@@ -122,6 +122,13 @@ typedef enum {
  ***************************************************************************/
 PRIVATE const char *sequence_name(hgobj gobj);
 PRIVATE const char *last_failure_cause(void);
+PRIVATE json_t *create_node_of_a_command(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *kw,         // owned
+    json_t *jn_options, // owned
+    hgobj src
+);
 PRIVATE int delete_node_of_a_command(
     hgobj gobj,
     const char *topic_name,
@@ -158,6 +165,8 @@ PRIVATE char *yuneta_repos_yuno_file(
     BOOL create
 );
 PRIVATE BOOL is_safe_binary_name(hgobj gobj, const char *what, const char *name);
+PRIVATE BOOL is_file_name(const char *name);
+PRIVATE json_t *refuse_wrong_names(hgobj gobj, json_t *kw, const char **names);
 PRIVATE char *store_key_path(
     hgobj gobj,
     const char *name,
@@ -4106,7 +4115,12 @@ PRIVATE json_t *cmd_create_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             kw  // owned
         );
     }
-    json_t *refused = refuse_bad_range_ports(gobj, kw);
+    static const char *names[] = {"id", "realm_owner", "realm_role", "realm_name", "realm_env", 0};
+    json_t *refused = refuse_wrong_names(gobj, kw, names);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_bad_range_ports(gobj, kw);
     if(refused) {
         return refused;
     }
@@ -4146,12 +4160,11 @@ PRIVATE json_t *cmd_create_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     /*
      *  Add to database
      */
-    KW_INCREF(kw);
     gobj_log_set_last_message("%s", "");    // the cause answered is this create's
-    json_t *node = gobj_create_node(
-        priv->resource,
+    json_t *node = create_node_of_a_command(
+        gobj,
         resource,
-        kw,
+        kw_incref(kw),
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
         src
     );
@@ -7231,6 +7244,12 @@ PRIVATE json_t *cmd_create_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *role_version = kw_get_str(gobj, kw, "role_version", "", 0);
     const char *name_version = kw_get_str(gobj, kw, "name_version", "", 0);
 
+    static const char *names[] = {"id", "yuno_role", "yuno_name", 0};
+    json_t *refused = refuse_wrong_names(gobj, kw, names);
+    if(refused) {
+        return refused;
+    }
+
     /*---------------------------------------------*
      *      Check Realm
      *---------------------------------------------*/
@@ -7467,8 +7486,8 @@ PRIVATE json_t *cmd_create_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
 
     gobj_log_set_last_message("%s", "");    // the cause answered is of this create and its links
-    json_t *yuno = gobj_create_node(
-        priv->resource,
+    json_t *yuno = create_node_of_a_command(
+        gobj,
         resource,
         kw_incref(kw),
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
@@ -16419,6 +16438,29 @@ PRIVATE const char *last_failure_cause(void)
 }
 
 /***************************************************************************
+ *  The create of a node with the kw of a command, whole: what it says is the
+ *  peer's. Inside the treedb's window of a peer's data, what it says of a
+ *  column of the agent (`yuno_running`, or `_channel_gobj`, a pointer) is
+ *  left out: up to 7.44.5 the record of a create-yuno had it. A field that
+ *  is wrong is a WARNING, and its cause is in the log.
+ ***************************************************************************/
+PRIVATE json_t *create_node_of_a_command(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *kw,         // owned
+    json_t *jn_options, // owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL peer_data = treedb_set_peer_data(TRUE);
+    json_t *node = gobj_create_node(priv->resource, topic_name, kw, jn_options, src);
+    treedb_set_peer_data(peer_data);
+    return node;
+}
+
+/***************************************************************************
  *  The delete of a node that a command asked for: the node, and what can
  *  stop its delete, are the peer's to know. Inside the treedb's window of a
  *  peer's data, the refusal the operator can expect (a snapshot still holds
@@ -18387,6 +18429,22 @@ PRIVATE int build_role_plus_name(hgobj gobj, char *bf, int bf_len, json_t *yuno)
     const char *yuno_role = kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED);
     const char *yuno_name = kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED);
 
+    if(!is_file_name(yuno_role) || (!empty_string(yuno_name) && !is_file_name(yuno_name))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "role or name of a yuno is not a file name",
+            "yuno_id",      "%s", SDATA_GET_ID(yuno),
+            "yuno_role",    "%s", yuno_role,
+            "yuno_name",    "%s", yuno_name,
+            NULL
+        );
+        if(bf_len > 0) {
+            *bf = 0;
+        }
+        return -1;
+    }
+
     int n;
     if(empty_string(yuno_name)) {
         n = snprintf(bf, bf_len, "%s",
@@ -18424,6 +18482,21 @@ PRIVATE int build_role_plus_id(hgobj gobj, char *bf, int bf_len, json_t *yuno)
     const char *yuno_name = kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED);
     const char *yuno_id = kw_get_str(gobj, yuno, "id", yuno_name, KW_REQUIRED);
 
+    if(!is_file_name(yuno_role) || (!empty_string(yuno_id) && !is_file_name(yuno_id))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "role or id of a yuno is not a directory name",
+            "yuno_role",    "%s", yuno_role,
+            "yuno_id",      "%s", yuno_id,
+            NULL
+        );
+        if(bf_len > 0) {
+            *bf = 0;
+        }
+        return -1;
+    }
+
     int n;
     if(empty_string(yuno_id)) {
         n = snprintf(bf, bf_len, "%s",
@@ -18450,6 +18523,65 @@ PRIVATE int build_role_plus_id(hgobj gobj, char *bf, int bf_len, json_t *yuno)
         return -1;
     }
     return 0;
+}
+
+/***************************************************************************
+ *  Is it ONE name of a file or a directory, safe inside the run script and
+ *  the --config-file of a yuno? Not empty, not "." nor "..", with no '/',
+ *  quote, '\\', '`', '$' nor control character. The names of a realm and the
+ *  id and the name of a yuno build the paths that the agent writes, and up
+ *  to 7.44.5 create-realm and create-yuno took any text: "../x" wrote
+ *  outside of the directory of the realm.
+ ***************************************************************************/
+PRIVATE BOOL is_file_name(const char *name)
+{
+    if(empty_string(name) || strcmp(name, ".")==0 || strcmp(name, "..")==0) {
+        return FALSE;
+    }
+    for(const char *p = name; *p; p++) {
+        if((unsigned char)*p < 0x20 || *p == 0x7f || strchr("/\\\"'`$", *p)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The answer to a command whose kw has a name that is not a file name (see
+ *  is_file_name()), or NULL (kw untouched). A name that the kw does not
+ *  have, or an empty one, is of the command to judge.
+ ***************************************************************************/
+PRIVATE json_t *refuse_wrong_names(
+    hgobj gobj,
+    json_t *kw,         // owned only when refused
+    const char **names  // the keys of the kw, up to a NULL
+)
+{
+    for(int i=0; names[i]; i++) {
+        const char *name = kw_get_str(gobj, kw, names[i], "", 0);
+        if(empty_string(name) || is_file_name(name)) {
+            continue;
+        }
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Name refused: it is not one file name",
+            "what",         "%s", names[i],
+            "name",         "%.128s", name,
+            NULL
+        );
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: wrong %s '%.128s': it names a directory or a file, so no '/', quotes, "
+                "'\\', '`', '$' nor control characters, and not '.' nor '..'",
+                gobj_yuno_role_plus_name(), names[i], name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    return NULL;
 }
 
 /***************************************************************************
@@ -18682,6 +18814,23 @@ PRIVATE char *build_realm_domain(
     const char *realm_name = kw_get_str(gobj, realm, "realm_name", 0, KW_REQUIRED);
     const char *realm_env = kw_get_str(gobj, realm, "realm_env", 0, KW_REQUIRED);
 
+    if(!is_file_name(realm_owner) || !is_file_name(realm_role) ||
+            !is_file_name(realm_name) || !is_file_name(realm_env)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "A name of a realm is not a directory name",
+            "realm_id",     "%s", SDATA_GET_ID(realm),
+            "realm_owner",  "%s", realm_owner? realm_owner : "",
+            "realm_role",   "%s", realm_role? realm_role : "",
+            "realm_name",   "%s", realm_name? realm_name : "",
+            "realm_env",    "%s", realm_env? realm_env : "",
+            NULL
+        );
+        *bf = 0;
+        return 0;
+    }
+
     char url[NAME_MAX];
     int n = snprintf(url, sizeof(url), "%s.%s.%s", realm_name, realm_role, realm_env);
     if(n < 0 || n >= (int)sizeof(url)) {
@@ -18770,13 +18919,14 @@ PRIVATE int remove_realm_dir(
 )
 {
     /*
-     *  create-realm takes any name. One that is not ONE directory name
-     *  ("..", "a/b") would name a directory of others
+     *  Up to 7.44.5 create-realm took any name, and a record written through
+     *  the treedb can have one. One that is not ONE directory name ("..",
+     *  "a/b") would name a directory of others
      */
     const char *names[] = {"realm_owner", "realm_name", "realm_role", "realm_env"};
     for(size_t i=0; i<ARRAY_SIZE(names); i++) {
         const char *name = kw_get_str(gobj, realm, names[i], "", KW_REQUIRED);
-        if(empty_string(name) || strchr(name, '/') || strcmp(name, ".")==0 || strcmp(name, "..")==0) {
+        if(!is_file_name(name)) {
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,

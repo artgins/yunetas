@@ -1589,7 +1589,7 @@ events for each change that it hears. See
 | `shoot-snap` / `activate-snap` / `deactivate-snap` | Snapshot management. `deactivate-snap` answers `-1` when the save of the active snap fails: the snap is still ACTIVE on disk and the next start loads it (after 7.25.3, and before it answered *"Snap deactivated"*). Its success is `<role^name>: Snap deactivated, treedb '<treedb>'`. `activate-snap` answers a snap that does not exist itself, `-1 <role^name>: snap not found: 's9'`, and any other failure as `cannot activate snap 's9' (see the log)` (new after 7.25.4, and 7.25.4 quoted the process-wide last error message, whoever wrote it). When the new snap cannot be saved active, the old one is saved active again (*"Cannot activate snap, the one active before is active again"*). |
 | `snaps` / `snap-content` | Inspect snapshots. `snap-content name=<tag>` (or `id=<n>`) says WHICH records the snap tags, one row per record with its `key`, its `instance` (the values of the pkey2s of its topic, joined with `^`) and its metadata, not its content. `with_file=1` adds the path of the file of each record, where `offset` and `size` are. `snap-content name=<tag> topic_name=users` gives the content of one topic. Only the topics of ITS treedb: a topic of the tranger that is not a topic of the treedb (another treedb's, or a plain topic) is refused, `-1` *"\<role^name>: Topic not found in treedb 'treedb_x': 'other_topic'"*, and the overview does not count it (a snap id is the treedb's: another treedb tags its records with the same numbers). In 7.25.4 and before it read any topic of the tranger. See [YUNO_LIFECYCLE.md](../../../../yunos/c/yuno_agent/YUNO_LIFECYCLE.md) §6.7. |
 | `remove-snap` | `remove-snap name=<tag>` removes a snap: it cannot be activated any more, and what it held can be deleted. Its records stay on disk with their tag, which nothing honours, and no disk is freed. A snap id is never reused. Refused while the snap is active or the treedb is loaded from it. |
-| `import-db` / `export-db` | Bulk import/export. `import-db content64=<base64 of {"topic": [record, ...], ...}> if-resource-exists=abort\|skip\|overwrite` creates each record, then links them all (`update-node` with `autolink`). Its `data` counts what happened: `{"added": 1, "ignored": 2, "overwrite": 0, "failure": 0, "abort": 0, "link failure": 0, "errores": {"node exists": 2}}`. **`errores` counts the refused creates by their cause** (new after 7.25.4): `"node exists"`, or `"cannot create the node (see the log)"`. A create refused for another cause than an existing node is a `failure` in every mode, and stops the import in `abort` mode. 7.25.4 keyed `errores` on the process-wide last error message, which names the id (one key per record) or an older, unrelated error. **A link it cannot make is a `link failure`**: the record names a parent that does not exist, the record is saved without that link, and the treedb logs the cause (*"fkey reference: parent node not found"*). In 7.25.4 the update answered the node and it was counted a success. **An import that aborts, or has a `failure` or a `link failure`, answers `-1`**: `-1 <role^name>: import-db incomplete: 1 added, 0 overwritten, 0 ignored, 0 failed, 1 link failure(s) (see the log)`, or `import-db ABORTED: ...`. A clean one answers `0 <role^name>: import-db: 1 added, 0 overwritten, 2 ignored` (`ignored` records, in `skip` mode, are no failure). In 7.25.4 every import answered `0` with no comment. **A `content64` that is not json** is the peer's doing: `-1` *"\<role^name>: Bad json in content64"*, and ONE WARNING that names the peer the command came from, with the parser's error and at most 256 bytes of it, for example `{"msgset": "Protocol", "msg": "frame is not json", "peername": "10.0.0.7:52144", "error": "unexpected token near end of file", "position": 18, "len": 18}` (in 7.25.4 and before an ERROR with a stack trace and a dump of the whole buffer, naming no peer). `export-db` with no `filename` writes `<treedb>-<schema_version>-<YYYY-MM-DD>.trdb.json` under the realm's `temp/`, for example `treedb_x-3-2026-09-24.trdb.json` (the version is read as a number, and read as a string an integer `schema_version` logged an ERROR and was left out of the name), and answers `-1` when the file cannot be written (it answered `0`). A `filename` gets `.trdb.json` after it, and one that does not fit in a file name with it (245 bytes or more) is refused, `-1` *"\<role^name>: Filename too long: with '.trdb.json' it is longer than 254 bytes"*: up to 7.33.0 the name was cut at 254 bytes and the file written under it. `export-db filename=backup1` writes `backup1.trdb.json`. |
+| `import-db` / `export-db` | Bulk import/export. `import-db content64=<base64 of {"topic": [record, ...], ...}> if-resource-exists=abort\|skip\|overwrite` creates each record, then links them all (`update-node` with `autolink`). Its `data` counts what happened: `{"added": 1, "ignored": 2, "overwrite": 0, "failure": 0, "abort": 0, "link failure": 0, "errores": {"node exists": 2}}`. **`errores` counts the refused creates by their cause** (new after 7.25.4): `"node exists"`, or `"cannot create the node (see the log)"`. A create refused for another cause than an existing node is a `failure` in every mode, and stops the import in `abort` mode. 7.25.4 keyed `errores` on the process-wide last error message, which names the id (one key per record) or an older, unrelated error. **A link it cannot make is a `link failure`**: the record names a parent that does not exist, the record is saved without that link, and the treedb logs the cause (*"fkey reference: parent node not found"*). In 7.25.4 the update answered the node and it was counted a success. **An import that aborts, or has a `failure` or a `link failure`, answers `-1`**: `-1 <role^name>: import-db incomplete: 1 added, 0 overwritten, 0 ignored, 0 failed, 1 link failure(s) (see the log)`, or `import-db ABORTED: ...`. A clean one answers `0 <role^name>: import-db: 1 added, 0 overwritten, 2 ignored` (`ignored` records, in `skip` mode, are no failure). In 7.25.4 every import answered `0` with no comment. **A `content64` that is not json** is the peer's doing: `-1` *"\<role^name>: Bad json in content64"*, and ONE WARNING that names the peer the command came from, with the parser's error and at most 256 bytes of it, for example `{"msgset": "Protocol", "msg": "frame is not json", "peername": "10.0.0.7:52144", "error": "unexpected token near end of file", "position": 18, "len": 18}` (in 7.25.4 and before an ERROR with a stack trace and a dump of the whole buffer, naming no peer). `export-db` with no `filename` writes `<treedb>-<schema_version>-<YYYY-MM-DD>.trdb.json` under the realm's `temp/`, for example `treedb_x-3-2026-09-24.trdb.json` (the version is read as a number, and read as a string an integer `schema_version` logged an ERROR and was left out of the name), and answers `-1` when the file cannot be written (it answered `0`). A `filename` gets `.trdb.json` after it, and one that does not fit in a file name with it (245 bytes or more) is refused, `-1` *"\<role^name>: Filename too long: with '.trdb.json' it is longer than 254 bytes"*: up to 7.33.0 the name was cut at 254 bytes and the file written under it. `export-db filename=backup1` writes `backup1.trdb.json`. The file has no value of a column flagged `hidden`, and the answer names them in `hidden_columns` ([a null in a hidden column](<#c-node-hidden-null>)). |
 | `treedbs` / `topics` | List the treedbs of the tranger / the topics of a treedb. |
 | `desc` / `descs` | Describe one topic's schema / every topic's. |
 | `set-link-events` | Show (no `set`) or change (`set=1` / `set=0`, and `set` is `DTP_JSON` since 7.27.0, a parameter the handler reads in more than one shape: a number, a boolean or their text -- `set=1`, `set=true`, `{"set": "0"}` from a SPA -- and `""` or no `set` shows) which events a link and an unlink publish, on the open treedb and at once: `1` publishes `EV_TREEDB_NODE_LINKED` / `UNLINKED` with the relationship (`hook_name`, `parent_topic_name`, `parent_id`, `child_topic_name`, `child_id`), `0` the parent's `EV_TREEDB_NODE_UPDATED` (what the v1 SPAs read). Either/or for every subscriber of the treedb. Needs the permission `update`. Not persistent: the next start takes the configured `with_link_events` again. Example: `ycommand -c 'command-yuno id=<id> service=<treedb> command=set-link-events set=1'`. |
@@ -1653,6 +1653,59 @@ stored: `read` read every hidden column. C code is not asked
 (`gobj_get_node()` with `show_hidden` answers them). `export-db` and the
 `EV_TREEDB_NODE_*` events carry views: hidden columns are `null` there.
 Test: `tests/c/c_node_hidden`.
+
+(c-node-hidden-null)=
+**A `null` in a hidden column is no value (7.44.6+).** A client that reads a
+record gets `null` in its hidden columns. If it sends the whole record back, the
+`null` changes nothing: the column keeps its value. This is true for
+`update-node`, with and without `autolink`, and for `import-db` with
+`if-resource-exists=overwrite`. In a create the `null` is as an absent field.
+Up to 7.44.5 the `null` was saved: an export of `treedb_authzs` imported over
+the same store left its users with no password. To empty a hidden column, send
+an empty value of its type:
+
+```bash
+update-node topic_name=users record={"id":"alice","credentials":null}   # keeps the credentials
+update-node topic_name=users record={"id":"alice","credentials":{}}     # removes them
+```
+
+An export is not a full copy of a treedb with hidden columns. `export-db`
+answers which values its file does not have:
+
+```json
+{
+    "comment": "db_accounts^main: Treedb exported ok, without the values of its hidden columns (see hidden_columns)",
+    "data": {"hidden_columns": {"accounts": ["secret", "payload"]}}
+}
+```
+
+An import of that file in an empty store creates the records with no value in
+those columns.
+
+(c-node-yuno-columns)=
+**A column that only the yuno writes (7.44.6+).** Some columns are neither
+saved nor for a client to write: their flags have no `persistent`, `writable`,
+`required`, `hook`, `fkey`, `file` nor `rowid`. The yuno keeps in them what it
+knows of the node now, for example the `yuno_running` of a yuno of the agent or
+the `__sessions` of a user of `treedb_authzs`. What a client says of such a
+column in `create-node`, `update-node` (its option `volatil` too) or `import-db`
+is left out, with no error. C code writes it with
+[`gobj_update_node()`](<#gobj_update_node>). Up to 7.44.5 the client's value
+was taken. If a client must write a column that is not saved, flag it
+`writable`:
+
+```c
+'live': {                       /*  only the yuno writes it  */
+    'header': 'Live',
+    'type': 'integer',
+    'flag': []
+},
+'note': {                       /*  in memory only, a client writes it  */
+    'header': 'Note',
+    'type': 'string',
+    'flag': ['writable']
+}
+```
 
 **`__snaps__` is written by the snap commands only.** A row of `__snaps__`
 is the state of the treedb, not data: its `id` is the tag of the records

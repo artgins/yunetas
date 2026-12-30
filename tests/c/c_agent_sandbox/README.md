@@ -213,6 +213,16 @@ has no `websockets`.
 20. `can-execute` with the gate of the commands off (7.42.3+): the answer
     says that the gate is off, `true` for `kill-yuno` and `known: false`
     for a command that the agent has not.
+21. `delete-realm` removes the directory of the realm (7.42.4+), and keeps
+    one that another realm has or that is not in `/yuneta/realms`.
+22. A delete of a record made after a snap, with the snap active, is refused
+    and the answer names the snap.
+23. The names and the columns of the agent (7.44.6+). `create-realm` and
+    `create-yuno` refuse a name that is not one file name: `../../t`, `..`,
+    `a/b`, a quote, a line break. A `create-yuno` that says `yuno_running`,
+    `yuno_playing`, `yuno_pid`, `watcher_pid` and `_channel_gobj` creates the
+    yuno with none of them. Up to 7.44.5 the realms were created, and
+    `list-yunos` answered what the client had said.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with

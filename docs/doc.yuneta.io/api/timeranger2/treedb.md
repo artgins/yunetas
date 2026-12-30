@@ -3926,6 +3926,12 @@ and an ERROR per mistake is noise that any user with the permission can make.
 delete, link, unlink, import-db), since SDK 7.27.0 -- see
 [what a command names is the peer's data](#c-node-peer-data).
 
+A create and a saved update of a peer do not write the columns that only the
+yuno writes (since SDK 7.44.6): see
+[a column that only the yuno writes](#c-node-yuno-columns). So a service that
+passes the `kw` of a command to [`treedb_create_node()`](<#treedb_create_node>)
+does it inside this window, as the agent does in `create-yuno`.
+
 The flag is process-wide, so the treedb turns it OFF wherever code that is
 not the treedb's runs inside its calls: while it publishes a change, and
 while it appends a record, whose rt lists ([`tranger2_open_rt_mem()`](<#tranger2_open_rt_mem>),
@@ -4443,6 +4449,15 @@ json_t *n = treedb_update_node(tranger, node, json_pack("{s:s}", "name", "x"), T
 /*  tranger opened with "master": false  */
 json_t *n = treedb_update_node(tranger, node, json_pack("{s:s}", "name", "x"), TRUE);
 /*  n == NULL, one error logged, node unchanged  */
+```
+
+**A `null` in a column flagged `hidden` is no value** (since SDK 7.44.6). A view
+answers `null` for it, so a saved update leaves the column as it is, and a
+create takes it as an absent field. An empty value of the type empties it:
+
+```C
+treedb_update_node(tranger, user, json_pack("{s:n}", "credentials"), TRUE);     // the credentials stay
+treedb_update_node(tranger, user, json_pack("{s:{}}", "credentials"), TRUE);    // removed
 ```
 
 An update whose `id`, or the value of a pkey2, holds a NUL is refused before

@@ -780,7 +780,9 @@ Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https:
 | `e2e`      | The column holds a value that only its end user reads. The CLIENT encrypts it (`e2e_encrypt()` of gobj-js) and the treedb keeps the text it is given, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no key. A plain value is refused at the create and at the update (*"Value of an 'e2e' column is not encrypted by the client..."*), so a client with a fault never leaves in clear what its owner wanted encrypted. Only on a plain `string`: with `hook`, `fkey`, `enum`, `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or with a `default`, the topic is refused. It is not a secondary key nor the `tkey` either: a topic that names it in its `pkey2s` or its `tkey` is refused (*"Topic refused: its tkey or a pkey2 is an 'e2e' column"*). The client writes another text at each update of the same value, and that text is not a time. A msg2db leaves out a topic that has it. The server cannot filter, sort nor check the value. A schema with this flag opens only on an SDK that has it (since 7.36.0). Example: `'secret': {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. The flag encrypts nothing by itself: on a column that already has values they stay in clear until the client writes them encrypted, and each open of the treedb says it with a WARNING (how many nodes). |
 
 Absence of `persistent` + absence of `hook`/`fkey` means **volatile** —
-in-memory only.
+in-memory only. A client writes such a column only if it is `writable` too.
+Without `writable` it belongs to the yuno, and what a client says of it is left
+out (7.44.6+, [`C_NODE`](#c-node-yuno-columns)).
 
 The whole vocabulary a column can carry is the `enum` of the `flag` column of
 `treedb_system_schema.c`, and a flag outside it is refused: `persistent`,

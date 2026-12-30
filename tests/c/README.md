@@ -124,7 +124,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_assets` | `C_ASSETS`: the bytes a treedb node owns |
 | `c_node_paged_nodes` | Paging of `C_NODE`'s `nodes` |
 | `c_node_authz` | The permission every `C_NODE` command asks for |
-| `c_node_hidden` | Who reads the columns flagged `hidden` through `C_NODE` |
+| `c_node_hidden` | Who reads the columns flagged `hidden` through `C_NODE`, a record that was read and is sent again (its nulls), and the columns that only the yuno writes |
 | `c_node_snaps` | `__snaps__` is written by the snap commands of `C_NODE` only |
 | `c_tranger_hidden` | `C_TRANGER` answers no column flagged `hidden`: lists, pages, feeds and `print-tranger` of the tranger of a treedb |
 | `c_agent_find_new_yunos` | The rows of the agent's `find-new-yunos` against a real `C_NODE` with the agent's schema: a yuno already registered at the new release is marked, not listed as new |

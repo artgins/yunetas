@@ -384,8 +384,11 @@ PUBLIC int treedb_set_trace(BOOL set);
  *  the schema of a NEW topic, or of the schema a peer hands (the columns,
  *  the pkey2s, the hooks: treedb_check_new_topic(), parse_schema()); a store
  *  that does not open is an ERROR always. The subscribers the treedb publishes to, and the rt lists
- *  its appends feed, run OUTSIDE it: their own calls are a C caller's. Return
- *  the previous value: put it back after the calls.
+ *  its appends feed, run OUTSIDE it: their own calls are a C caller's.
+ *  And a create or an update leaves out what the data says of a column that
+ *  is neither `persistent` nor `writable` (nor a link): it lives in memory
+ *  and it is the yuno's to write (`yuno_running`, the pointer of a channel).
+ *  Return the previous value: put it back after the calls.
  */
 PUBLIC BOOL treedb_set_peer_data(BOOL peer_data);
 PUBLIC BOOL treedb_peer_data(void);  // TRUE while the data in course is a peer's
