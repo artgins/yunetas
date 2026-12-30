@@ -569,7 +569,7 @@ json_t *json_config(
 | `print_final_config` | `BOOL` | If `TRUE`, prints the final merged configuration and exits. |
 | `fixed_config` | `const char *` | A fixed JSON configuration string that cannot be modified. |
 | `variable_config` | `const char *` | A JSON configuration string that can be modified. |
-| `config_json_file` | `const char *` | A file path containing JSON configuration data. |
+| `config_json_file` | `const char *` | The path of a file with a JSON configuration, or a JSON list of paths. A pipe is good too. |
 | `parameter_config` | `const char *` | A JSON string containing additional configuration parameters. |
 | `quit` | `pe_flag_t` | Determines the behavior on error, such as exiting or continuing execution. |
 
@@ -691,7 +691,7 @@ int json_print_refcounts(
 
 **Returns**
 
-Returns 0 on success.
+Returns 0 on success, or -1 with an ERROR when `jn` is NULL.
 
 **Notes**
 

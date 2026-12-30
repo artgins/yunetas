@@ -7454,7 +7454,11 @@ PRIVATE int ac_tty_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     json_t *jn_console = named_dict(gobj, priv->list_consoles, gobj_name(src), TRUE);
     if(jn_console) {
-        json_t *jn_routes = kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED);
+        /*
+         *  Walk a copy: a send can close the channel of the route on the
+         *  spot, and its ac_on_close takes the route, or the console, away.
+         */
+        json_t *jn_routes = json_copy(kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED));
 
         const char *route_name; json_t *jn_route;
         json_object_foreach(jn_routes, route_name, jn_route) {
@@ -7490,6 +7494,7 @@ PRIVATE int ac_tty_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 gobj
             );
         }
+        JSON_DECREF(jn_routes)
     }
 
     KW_DECREF(kw);
@@ -7592,10 +7597,18 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     json_int_t max_tx_bytes = gobj_read_integer_attr(gobj, "console_max_tx_bytes");
     json_int_t pause_tx_bytes = gobj_read_integer_attr(gobj, "console_pause_tx_bytes");
     BOOL close_it = FALSE;
-    json_t *jn_routes = kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED);
+    /*
+     *  Walk a copy: a send can close the channel of the route on the spot,
+     *  and its ac_on_close takes the route, or the whole console, away.
+     */
+    json_incref(jn_console);
+    json_t *jn_routes = json_copy(kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED));
 
     const char *route_name; json_t *jn_route;
     json_object_foreach(jn_routes, route_name, jn_route) {
+        if(named_dict(gobj, priv->list_consoles, name, FALSE) != jn_console) {
+            break;      // closed by the send to the route that opened it
+        }
         hgobj gobj_input_gate = console_route_gate(gobj, jn_route);
         if(!gobj_input_gate) {
             continue;   // Error already logged, or its service is gone
@@ -7664,6 +7677,8 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(close_it) {
         gobj_post_event(gobj, EV_CLOSE_CONSOLE, json_pack("{s:s}", "name", name), gobj);
     }
+    JSON_DECREF(jn_routes)
+    JSON_DECREF(jn_console)
 
     KW_DECREF(kw);
     return 0;

@@ -105,6 +105,7 @@ typedef struct _PRIVATE_DATA {
 
     yev_event_h yev_reading;
     BOOL rx_paused;
+    BOOL publishing_data;   // inside the EV_TTY_DATA of a read: a stop ends after it
 
     int master_fd;    // file descriptor of pseudoterminal
     int pid;    // child pid
@@ -496,7 +497,14 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                      */
                     int ret = 0;
 
+                    priv->publishing_data = TRUE;
                     ret = on_read_cb(gobj, yev_get_gbuf(yev_event));
+                    priv->publishing_data = FALSE;
+
+                    if(gobj_current_state(gobj) == ST_WAIT_STOPPED) {
+                        try_to_stop_yevents(gobj);  // a volatil gobj is gone
+                        break;
+                    }
 
                     /*
                      *  Clear buffer, re-arm read
@@ -644,7 +652,7 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
         priv->uv_out = -1;
     }
 
-    if(priv->tx_in_progress > 0) {
+    if(priv->tx_in_progress > 0 || priv->publishing_data) {
         to_wait_stopped = TRUE;
     }
 

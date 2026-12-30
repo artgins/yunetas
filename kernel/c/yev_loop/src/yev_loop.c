@@ -2508,7 +2508,7 @@ PUBLIC int yev_start_event(
                         "yev_state",    "%s", yev_get_state_name(yev_event),
                         "p",            "%p", yev_event,
                         "sock_info",    "%d", yev_event->sock_info?1:0,
-                        "addrlen",      "%d", (int)yev_event->sock_info->addrlen,
+                        "addrlen",      "%d", yev_event->sock_info? (int)yev_event->sock_info->addrlen:0,
                         NULL
                     );
                     return -1;

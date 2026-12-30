@@ -6426,6 +6426,7 @@ PUBLIC int json_print_refcounts(
             "msg",          "%s", "jn NULL",
             NULL
         );
+        return -1;
     }
 
     int i = level*4;

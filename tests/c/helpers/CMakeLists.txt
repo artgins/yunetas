@@ -65,6 +65,7 @@ set(SRCS
     test_store_path
     test_yuno_config_file
     test_json_scan
+    test_json_config_file
     test_date_text
     test_spawn_copy
     test_replace_string

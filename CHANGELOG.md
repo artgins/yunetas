@@ -194,6 +194,16 @@
   connection can close at the moment of its drop, for example the one that sent the command. Its logout deletes the entry of the session, and the
   drop went on with the key of that entry. In practice nothing failed, because the key was no longer in the list. AddressSanitizer found it with
   `test_authz_replica`. Each yuno with a C_AUTHZ takes the fix with its next build.
+- **A yuno reads its configuration from a pipe.** `--config-file=<(...)` ended the yuno at once with *"buffer overflow detected"*, because a pipe
+  has no size. Now the file is read to its end, whatever it is. Each yuno takes the fix with its next build.
+- **`json_print_refcounts()` of a NULL logs its ERROR and answers `-1`.** It logged the ERROR and then crashed.
+- **A `C_PTY` that is stopped inside its `EV_TTY_DATA` ends after that event.** It ended at once. A volatil one destroyed itself under its own
+  publication, with the ERROR *"Destroying a gobj while its tree is publishing"*, and then read freed memory. Now its `EV_TTY_CLOSE` and its
+  `EV_STOPPED` come after the event. The agents did not do it: they close a console later. An application that stops its terminal when it reads
+  some text did.
+- **The two agents do not read a console that its own send closed.** If the send of the output of a console fails, the link can close in that
+  moment. Its close takes the console away, and the loop of the routes went on with freed memory. Nobody saw it, because it needs a failure of
+  TLS or of memory. The sends of `watch-yuno-stats` had it right.
 
 ### JavaScript
 

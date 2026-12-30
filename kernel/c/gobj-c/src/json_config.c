@@ -22,6 +22,7 @@ extern void jsonp_free(void *ptr);
 /***************************************************************************
  *              Constants
  ***************************************************************************/
+#define LOAD_JSON_BLOCK     (16*1024)
 
 /***************************************************************************
  *              Structures
@@ -307,23 +308,32 @@ PRIVATE json_t *load_json_file(const char *path, pe_flag_t quit)
         return NULL;
     }
 
-    fseek(file, 0, SEEK_END);
-    size_t len = ftell(file);
-    fseek(file, 0, SEEK_SET);
+    /*
+     *  Read to the end, in pieces: a pipe has no size to ask for
+     */
+    char *buf = NULL;
+    size_t size = 0;
+    size_t len = 0;
+    do {
+        if(size - len < 2) {
+            size += LOAD_JSON_BLOCK;
+            char *new_buf = realloc(buf, size);
+            if(!new_buf) {
+                print_error(
+                    quit,
+                    "No memory for: %zu bytes\n",
+                    size
+                );
+                free(buf);
+                fclose(file);
+                return NULL;
+            }
+            buf = new_buf;
+        }
+        len += fread(buf + len, 1, size - len - 1, file);
+    } while(!feof(file) && !ferror(file));
 
-    char *buf = malloc(len + 1);
-    if(!buf) {
-        print_error(
-            quit,
-            "No memory for: %zu bytes\n",
-            len
-        );
-        fclose(file);
-        return NULL;
-    }
-
-    size_t ret = fread(buf, 1, len, file);
-    if (ret != len) {
+    if(ferror(file)) {
         print_error(
             quit,
             "Cannot read '%s' file.\n",

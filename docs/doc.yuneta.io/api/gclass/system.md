@@ -513,6 +513,10 @@ to send, with the same contract as `C_TCP`'s `rx_paused`:
 - Written `FALSE`: the read held by the pause starts again. A resume while a
   read is still in flight starts nothing.
 - A stop while paused ends at once (`EV_TTY_CLOSE`, the process killed).
+- A stop inside its `EV_TTY_DATA` ends after that event: `EV_TTY_CLOSE` and
+  `EV_STOPPED` come later, and a volatile one destroys itself then. So a host
+  can stop its terminal when it reads some text. Up to 7.44.5 it ended at once,
+  and a volatile one read freed memory.
 - Created with `rx_paused` `TRUE`, it reads nothing until it is resumed.
 
 ```c

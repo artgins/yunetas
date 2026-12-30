@@ -527,6 +527,13 @@ variable of a configuration, is text of the command, alone and beside a
 `a^^b`, a `(^^name` with no end, an empty name and a file that does not exist
 are refused with a comment that says why.
 
+`test_json_config_file` covers the files of `json_config()`, the
+`--config-file` of every yuno. A file of any size (around the 16 KB of a block
+of the reader, and 100 KB) and a pipe (`--config-file=<(...)`) are read whole.
+A directory is an error that is said, not a crash. Up to 7.44.5 a pipe ended
+the yuno with *"buffer overflow detected"*: its size was the `-1` of `ftell()`.
+It also checks that `json_print_refcounts()` of a NULL answers `-1`.
+
 `test_sha256` covers the sha256 of gobj-c: `sha256_digest()` / `sha256_hex()`
 and the incremental `sha256_init()` / `sha256_update()` / `sha256_final()` /
 `sha256_final_hex()`. The vectors of FIPS 180-4, whole and a byte at a time,

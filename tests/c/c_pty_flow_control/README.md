@@ -16,6 +16,11 @@ A `C_PTY` running `bash` (`C_TEST_PTY` drives it, `src/c_test_pty.c`) prints
    `EV_STOPPED` come at once, and it is destroyed.
 5. A `C_PTY` created with `rx_paused` `TRUE` and sent `echo HELLO`: no
    `EV_TTY_DATA` in 500 ms. Once resumed, its output comes.
+6. Stopped INSIDE its `EV_TTY_DATA`: its `EV_TTY_CLOSE` and its `EV_STOPPED`
+   come after that event, not inside it.
+7. The same with a volatil `C_PTY`: it destroys itself after its event. Up to
+   7.44.5 it was under it: an ERROR *"Destroying a gobj while its tree is
+   publishing"*, and the read went on with freed memory.
 
 A failure is an ERROR *"TEST FAIL"*, which the strict FIFO of expected logs
 (`main.c`) does not hold. Up to 7.30.26 `C_PTY` had no `rx_paused` (the

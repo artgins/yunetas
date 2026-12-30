@@ -16798,6 +16798,14 @@ PRIVATE int remove_console_route(
         return -1;  // Error already logged
     }
     if(gate) {
+        /*
+         *  Before the send, which can close the channel of the gate on the
+         *  spot: its ac_on_close takes the consoles that are still there
+         */
+        json_t *consoles = gobj_kw_get_user_data(gate, "consoles", 0, 0);
+        if(consoles) {
+            json_object_del(consoles, name);
+        }
         if(tell && console_route_listening(gobj, name, jn_route, gate, EV_TTY_CLOSE)) {
             send_console_event(gobj,
                 EV_TTY_CLOSE,
@@ -16805,10 +16813,6 @@ PRIVATE int remove_console_route(
                 jn_route,
                 gate
             );
-        }
-        json_t *consoles = gobj_kw_get_user_data(gate, "consoles", 0, 0);
-        if(consoles) {
-            json_object_del(consoles, name);
         }
     }
     BOOL held = json_object_get(jn_route, "pause")? TRUE : FALSE;
@@ -17053,9 +17057,16 @@ PRIVATE int console_pause_deadline(hgobj gobj)
     json_int_t now = (json_int_t)start_msectimer(0);
     json_int_t timeout = gobj_read_integer_attr(gobj, "console_pause_timeout");
 
-    const char *name; json_t *jn_console; void *n;
-    json_object_foreach_safe(priv->list_consoles, n, name, jn_console) {
-        char *name_ = gbmem_strdup(name);   // the key goes if the console is closed
+    /*
+     *  Walk a copy: a send can close the channel of the route on the spot,
+     *  and its ac_on_close closes the consoles which that channel opened.
+     */
+    json_t *jn_consoles = json_copy(priv->list_consoles);
+    const char *name; json_t *jn_console;
+    json_object_foreach(jn_consoles, name, jn_console) {
+        if(named_dict(gobj, priv->list_consoles, name, FALSE) != jn_console) {
+            continue;   // closed by an earlier send
+        }
         BOOL close_it = FALSE;
         json_t *jn_routes = kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED);
         const char *route_name; json_t *jn_route; void *nr;
@@ -17083,7 +17094,7 @@ PRIVATE int console_pause_deadline(hgobj gobj)
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PROTOCOL,
                 "msg",          "%s", "console output not taken by its session, console closed for it",
-                "console",      "%s", name_,
+                "console",      "%s", name,
                 "route",        "%s", route_name,
                 "peername",     "%s", transport? gobj_read_str_attr(transport, "peername") : "",
                 "opener",       "%s", is_opener? "yes, the console is closed" : "no",
@@ -17097,14 +17108,14 @@ PRIVATE int console_pause_deadline(hgobj gobj)
                 close_it = TRUE;
             }
             char *route_ = gbmem_strdup(route_name);
-            remove_console_route(gobj, name_, jn_console, route_, gate, TRUE);
+            remove_console_route(gobj, name, jn_console, route_, gate, TRUE);
             GBMEM_FREE(route_);
         }
         if(close_it) {
-            delete_console(gobj, name_, NULL);
+            delete_console(gobj, name, NULL);
         }
-        GBMEM_FREE(name_);
     }
+    JSON_DECREF(jn_consoles)
 
     console_arm_pause_timer(gobj);
     return 0;
@@ -17303,6 +17314,10 @@ PRIVATE int delete_console(hgobj gobj, const char *name, hgobj gate_gone)
         if(!gobj_input_gate) {
             continue;   // Error already logged, or its service is gone
         }
+        json_t *consoles = gobj_kw_get_user_data(gobj_input_gate, "consoles", 0, 0);
+        if(consoles) {
+            json_object_del(consoles, name);
+        }
         if(tell && gobj_input_gate != gate_gone &&
                 console_route_of_its_session(jn_route, gobj_input_gate) &&
                 console_route_listening(gobj, name, jn_route, gobj_input_gate, EV_TTY_CLOSE)) {
@@ -17312,10 +17327,6 @@ PRIVATE int delete_console(hgobj gobj, const char *name, hgobj gate_gone)
                 jn_route,
                 gobj_input_gate
             );
-        }
-        json_t *consoles = gobj_kw_get_user_data(gobj_input_gate, "consoles", 0, 0);
-        if(consoles) {
-            json_object_del(consoles, name);
         }
     }
 
@@ -26156,7 +26167,11 @@ PRIVATE int ac_tty_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     const char *name = gobj_name(src);
     json_t *jn_console = named_dict(gobj, priv->list_consoles, name, TRUE);
     if(jn_console) {
-        json_t *jn_routes = kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED);
+        /*
+         *  Walk a copy: a send can close the channel of the route on the
+         *  spot, and its ac_on_close takes the route, or the console, away.
+         */
+        json_t *jn_routes = json_copy(kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED));
 
         const char *route_name; json_t *jn_route;
         json_object_foreach(jn_routes, route_name, jn_route) {
@@ -26170,6 +26185,7 @@ PRIVATE int ac_tty_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             send_console_event(gobj, EV_TTY_OPEN, json_incref(kw), jn_route, gobj_input_gate);
         }
+        JSON_DECREF(jn_routes)
     }
 
     KW_DECREF(kw);
@@ -26273,10 +26289,18 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     json_int_t pause_tx_bytes = gobj_read_integer_attr(gobj, "console_pause_tx_bytes");
     const char *opener = kw_get_str(gobj, jn_console, "opener", "", 0);
     BOOL opener_off = FALSE;
-    json_t *jn_routes = kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED);
+    /*
+     *  Walk a copy: a send can close the channel of the route on the spot,
+     *  and its ac_on_close takes the route, or the whole console, away.
+     */
+    json_incref(jn_console);
+    json_t *jn_routes = json_copy(kw_get_dict(gobj, jn_console, "routes", 0, KW_REQUIRED));
 
-    const char *route_name; json_t *jn_route; void *n;
-    json_object_foreach_safe(jn_routes, n, route_name, jn_route) {
+    const char *route_name; json_t *jn_route;
+    json_object_foreach(jn_routes, route_name, jn_route) {
+        if(named_dict(gobj, priv->list_consoles, name, FALSE) != jn_console) {
+            break;      // closed by the send to the route that opened it
+        }
         hgobj gobj_input_gate = console_route_gate(gobj, jn_route);
         if(!gobj_input_gate) {
             continue;   // Error already logged, or its service is gone
@@ -26290,9 +26314,7 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 "route",        "%s", route_name,
                 NULL
             );
-            char *route_ = gbmem_strdup(route_name);
-            remove_console_route(gobj, name, jn_console, route_, gobj_input_gate, FALSE);
-            GBMEM_FREE(route_);
+            remove_console_route(gobj, name, jn_console, route_name, gobj_input_gate, FALSE);
             continue;
         }
         if(!console_route_listening(gobj, name, jn_route, gobj_input_gate, event)) {
@@ -26332,9 +26354,7 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 if(is_opener) {
                     opener_off = TRUE;
                 }
-                char *route_ = gbmem_strdup(route_name);
-                remove_console_route(gobj, name, jn_console, route_, gobj_input_gate, TRUE);
-                GBMEM_FREE(route_);
+                remove_console_route(gobj, name, jn_console, route_name, gobj_input_gate, TRUE);
                 continue;
             }
         }
@@ -26344,6 +26364,8 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(opener_off) {
         gobj_post_event(gobj, EV_CLOSE_CONSOLE, json_pack("{s:s}", "name", name), gobj);
     }
+    JSON_DECREF(jn_routes)
+    JSON_DECREF(jn_console)
 
     KW_DECREF(kw);
     return 0;

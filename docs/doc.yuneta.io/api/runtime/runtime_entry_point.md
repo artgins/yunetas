@@ -136,7 +136,7 @@ citizen yunos, the test binaries:
 |---|---|
 | `-S, --start` | Run as a daemon: double fork plus the `ydaemon` watcher that relaunches the yuno on abnormal exit. Without it, the yuno runs in the foreground. |
 | `-K, --stop` | Stop the daemon of the same process name and exit. |
-| `-f, --config-file=FILE` | Load settings from a JSON config file, or from a JSON list of files merged in order. |
+| `-f, --config-file=FILE` | Load settings from a JSON config file, or from a JSON list of files merged in order. A pipe is good too: `--config-file=<(jq . my_yuno.json)`. |
 | `-p, --print-config` | Print the final merged configuration and exit. |
 | `-P, --print-verbose-config` | Print the configuration with every default expanded, and exit. |
 | `-r, --print-role` | Print the yuno's identity (role, name, version, tags…) and [how it was built](#yuneta_build_facts), and exit. |

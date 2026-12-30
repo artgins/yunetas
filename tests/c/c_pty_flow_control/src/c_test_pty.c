@@ -16,6 +16,12 @@
  *             paused: its EV_TTY_CLOSE and EV_STOPPED come at once.
  *          5. A C_PTY created paused reads nothing (not even the prompt)
  *             until it is resumed.
+ *          6. Stopped INSIDE its EV_TTY_DATA: neither its EV_TTY_CLOSE nor
+ *             its EV_STOPPED come inside it, both come after it.
+ *          7. The same with a volatil C_PTY, which destroys itself when it
+ *             stops: after its publication, not under it (an ERROR
+ *             "Destroying a gobj while its tree is publishing", and the
+ *             read that published it went on with freed memory).
  *
  *          A failure is an ERROR "TEST FAIL", which the strict FIFO of
  *          expected logs (main.c) does not hold.
@@ -42,6 +48,7 @@
 PRIVATE int fail(hgobj gobj, const char *what, json_int_t value);
 PRIVATE void write_line(hgobj pty, const char *line);
 PRIVATE void parse_output(hgobj gobj, const char *data, size_t len);
+PRIVATE void stop_inside(hgobj gobj, hgobj pty, int next_phase);
 GOBJ_DECLARE_EVENT(EV_PAUSE_OUTSIDE);
 
 /***************************************************************************
@@ -79,6 +86,10 @@ typedef enum {
     PHASE_STOPPING,             // 4: stopped, waiting its close
     PHASE_CREATED_PAUSED,       // 5
     PHASE_CREATED_RESUMED,      // 5
+    PHASE_STOP_INSIDE,          // 6
+    PHASE_STOPPED_INSIDE,       // 6: stopped, waiting its close
+    PHASE_VOLATIL_STOP_INSIDE,  // 7
+    PHASE_VOLATIL_STOPPED,      // 7: stopped, waiting its close
     PHASE_DONE,
 } phase_t;
 
@@ -271,6 +282,25 @@ PRIVATE void parse_output(hgobj gobj, const char *data, size_t len)
 }
 
 
+/***************************************************************************
+ *  Stop the C_PTY inside its EV_TTY_DATA: it must not end under it
+ ***************************************************************************/
+PRIVATE void stop_inside(hgobj gobj, hgobj pty, int next_phase)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->tty_closed = FALSE;
+    priv->pty_stopped = FALSE;
+    priv->phase = next_phase;
+    gobj_stop(pty);
+    if(priv->tty_closed || priv->pty_stopped) {
+        fail(gobj, "a C_PTY stopped inside its EV_TTY_DATA ended inside it (closed, stopped)",
+            priv->tty_closed*10 + priv->pty_stopped);
+    }
+    set_timeout(priv->timer, 500);
+}
+
+
 
 
                     /***************************
@@ -342,6 +372,16 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             break;
         case PHASE_CREATED_PAUSED:
             fail(gobj, "a C_PTY created paused read its terminal", priv->data_in_window);
+            break;
+        case PHASE_STOP_INSIDE:
+            stop_inside(gobj, src, PHASE_STOPPED_INSIDE);
+            break;
+        case PHASE_VOLATIL_STOP_INSIDE:
+            stop_inside(gobj, src, PHASE_VOLATIL_STOPPED);
+            break;
+        case PHASE_STOPPED_INSIDE:
+        case PHASE_VOLATIL_STOPPED:
+            fail(gobj, "EV_TTY_DATA of a C_PTY already stopped", priv->phase);
             break;
         default:
             break;
@@ -489,7 +529,43 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(priv->data_in_window == 0) {
                 fail(gobj, "a C_PTY created paused read nothing once resumed", 0);
             }
+            /*
+             *  6. Stopped inside its publication
+             */
+            priv->phase = PHASE_STOP_INSIDE;
+            write_line(priv->pty, "echo HELLO\n");
+            set_timeout(priv->timer, 10000);    // a failure if it fires
+            break;
+
+        case PHASE_STOPPED_INSIDE:
+            if(!priv->tty_closed || !priv->pty_stopped) {
+                fail(gobj, "a C_PTY stopped inside its EV_TTY_DATA did not end (closed, stopped)",
+                    priv->tty_closed*10 + priv->pty_stopped);
+            }
+            gobj_destroy(priv->pty);
+            /*
+             *  7. A volatil one, which destroys itself: not kept
+             */
+            priv->pty = NULL;
+            priv->phase = PHASE_VOLATIL_STOP_INSIDE;
+            gobj_start(gobj_create_volatil("pty3", C_PTY,
+                json_pack("{s:s, s:s}", "process", "bash", "cwd", "/tmp"),
+                gobj
+            ));
+            set_timeout(priv->timer, 10000);    // a failure if it fires
+            break;
+
+        case PHASE_VOLATIL_STOPPED:
+            if(!priv->tty_closed || gobj_child_by_name(gobj, "pty3")) {
+                fail(gobj, "a volatil C_PTY stopped inside its EV_TTY_DATA is not gone", priv->tty_closed);
+            }
             priv->phase = PHASE_DONE;
+            set_yuno_must_die();
+            break;
+
+        case PHASE_STOP_INSIDE:
+        case PHASE_VOLATIL_STOP_INSIDE:
+            fail(gobj, "no output to stop inside of", priv->phase);
             set_yuno_must_die();
             break;
 
