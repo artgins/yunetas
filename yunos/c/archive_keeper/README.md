@@ -314,6 +314,10 @@ never came:
 | `check`, `checked_t` | `""`: never read again. `checking`, `ok` or `damaged`, and when |
 | `damaged_files`, `damaged` | How many files are damaged, and the paths of the first 20 |
 
+If the copies of a node cannot be read (a directory with other permissions, a disk with errors), the node has no rows. The
+comment says how many nodes are not there, and the log says which path and why. The alerts of that node stay as they are until it can
+be read. If no node can be read, the command fails. The keeper does not look at a directory with the name `lost+found`.
+
 ### `check-copy` and `delete-copy`
 
 ```bash

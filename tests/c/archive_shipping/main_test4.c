@@ -8,6 +8,7 @@
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <unistd.h>
 #include <yunetas.h>
 #include "c_test4.h"
 #include "c_archive_sender.h"
@@ -133,7 +134,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "A directory of copies is not there: its copies are NOT sent until it is",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
@@ -184,8 +185,25 @@ static int register_yuno_and_more(void)
         "msg", "Cannot read a directory of the copies of a node",
         "msg", "Cannot read a directory of the copies of a node",
         "msg", "Cannot read a directory of the copies of a node",
+        "msg", "Alert: somebody has to look at it",     // copy_damaged m/c/1600
+        "msg", "Cannot read a directory of the copies",
+        "msg", "Cannot read a directory of the copies of a node",
+        "msg", "Cannot read a directory of the copies of a node",
         "msg", "Copy refused"      // another copy with its name is here
     );
+    if(geteuid() != 0) {
+        /*
+         *  Files that this user cannot read: root reads any file
+         */
+        static const char *not_read[] = {
+            "Alert: somebody has to look at it",        // copy_damaged m/c/1600
+            "Cannot read a directory of the copies of a node",
+            "Cannot read a directory of the copies of a node"
+        };
+        for(size_t i = 0; i < ARRAY_SIZE(not_read); i++) {
+            json_array_insert_new(errors_list, json_array_size(errors_list) - 1, json_pack("{s:s}", "msg", not_read[i]));
+        }
+    }
 
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name

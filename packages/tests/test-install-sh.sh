@@ -18,6 +18,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_SH="${HERE}/../../install.sh"
 FAILED=0
 
+if [ "$(id -u)" = "0" ]; then
+    echo "FAIL - run it as a normal user: a line of install.sh with no stub would change this machine" >&2
+    exit 1
+fi
 for tool in curl python3 openssl; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "skip - no $tool on this machine: download() of install.sh is not checked"

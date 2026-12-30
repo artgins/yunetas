@@ -91,7 +91,9 @@ path of a directory ends in `/`:
 - **Only a directory with a manifest of its own name is a copy.** Something else in the
   directory of the copies, also with a name of digits, is not counted and never removed.
 - **`store.json`** has the directory of the store. Two stores can have a database of the same
-  name. The second one is refused, because `copies_kept` removes the oldest copies of the directory.
+  name. The second one is refused, because its copies are not to be mixed with the ones of the first. If `store.json` is lost or
+  damaged, the store that makes the next copy takes the directory. If it is there and cannot be read, the copy is refused.
+  In any case `copies_kept` counts and removes only the copies whose manifest has the directory of this store.
 - The list is on the disk and not in `manifest.json`, because a store can have a
   million files, and the yuno must not have them all in memory.
 - **Do not open `store/`.** It goes on growing with the store. `tranger2_startup()` refuses a
@@ -315,7 +317,8 @@ again has the same name, so an answer that comes late is as one of now.
 - `fsync()` goes through the event loop (`yev_create_fsync_event()`), some at a time, so a disk that is
   slow does not stop the other channels.
 - **A copy with the name of one that is whole here** is `copy-stored` with no transfer, if its list has the same
-  sha256. With another list it is refused: they are two copies of the same second (a clock that was set back). The
+  sha256, or if the one here has no `user.sha256` in its list. That is a copy put there by hand, or one whose list a check found damaged. Its
+  alert `copy_damaged` stays until the next copy. With another list it is refused: they are two copies of the same second (a clock that was set back). The
   next copy has another name.
 - **A `.part-` stays when its channel closes**, not as the one of a batch. The next copy
   of the store that is whole removes it. There are 3 of them at most, besides the one that arrives: a node
@@ -331,6 +334,9 @@ again has the same name, so an answer that comes late is as one of now.
   copy, if the filesystem has no clones: then keep few copies.
 - The flags of a record that changed after `T1` (§2) change the `mtime` of the file at the
   sender, not the one in the list. The next copy has the new `mtime`, so it brings the file again.
+  One case is out: the `mtime` moves in steps of some milliseconds, the ticks of the kernel. A flag that is written in the
+  same tick as the `T1` and as the last append of its file leaves the file as the list says it. The next copies take the old flag, until
+  somebody writes in that file again.
 
 ### 7.5 What a peer can do
 

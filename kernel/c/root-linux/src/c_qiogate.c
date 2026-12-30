@@ -784,6 +784,8 @@ PRIVATE int send_alert(hgobj gobj, const char *subject, const char *message)
             NULL
         );
         priv->waiting_alert_email = json_object();
+    }
+    if(!priv->gobj_waited_emailsender) {
         if(gobj_subscribe_event(gobj_emailsender, EV_ON_OPEN, NULL, gobj)) {
             priv->gobj_waited_emailsender = gobj_emailsender;
         } // else Error already logged: the next alert tries again

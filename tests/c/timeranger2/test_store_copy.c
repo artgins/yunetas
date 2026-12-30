@@ -41,6 +41,10 @@
  *         syncfs() for all. The kernel waits an hour: a file written ten
  *         minutes ago is synced too.
  *
+ *     15. The file that says of which store are the copies cannot be read: the
+ *         copy is refused. It is damaged, or not there: the directory is of
+ *         the store that asks, and the copies of another one stay.
+ *
  *  Each step of the job is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
  *
@@ -924,6 +928,55 @@ PRIVATE int test_walks(void)
 }
 
 /***************************************************************************
+ *  Case 15
+ ***************************************************************************/
+PRIVATE int test_owner(void)
+{
+    int result = 0;
+    set_expected_results("15. a directory that does not say its store", geteuid() == 0? NULL: json_pack("[{s:s}]",
+        "msg", "Cannot copy the store, the file that says of which store are the copies cannot be read"
+    ), NULL, NULL, 1);
+    json_t *tranger = fill_store(FALSE, FALSE);
+    in_root("rm -rf copies/*");
+    json_decref(run_copy(tranger, 1, TRANGER2_COPY));
+    char path[PATH_MAX];
+    in_root("mkdir -p other");
+    build_path(path, sizeof(path), path_test, "other", NULL);
+    json_t *other = open_store(path, "store", TRUE, FALSE);
+    create_topic(other, "tracks");
+    append(other, "tracks", "K000", DAY1);
+
+    if(geteuid() != 0) {    // root reads any file
+        in_root("chmod 0 copies/store/store.json");
+        tranger2_copy_t *job = tranger2_open_copy(other, path_copies, 1, TRANGER2_COPY);
+        result += expect_int("15. it cannot be read", job? 1: 0, 0);
+        if(job) {
+            tranger2_close_copy(job);
+        }
+        in_root("chmod 660 copies/store/store.json");
+        result += expect_int("15. it says the same store", in_root("! grep -q /other/ copies/store/store.json"), 0);
+    }
+
+    static const char *lost[] = {"echo '{' > copies/store/store.json", "rm copies/store/store.json"};
+    for(size_t i = 0; i < ARRAY_SIZE(lost); i++) {
+        in_root(lost[i]);
+        for(int n = 0; n < 2; n++) {
+            json_t *jn_report = run_copy(other, 1, TRANGER2_COPY);
+            result += expect_int(lost[i], kw_get_bool(0, jn_report, "failed", 0, 0), FALSE);
+            JSON_DECREF(jn_report)
+        }
+        result += expect_int("15. the copy of the first store, and the newest one of the other", in_root(
+            "test $(ls copies/store/*/manifest.json | wc -l) = 2 && "
+            "test $(grep -l /other/ copies/store/*/manifest.json | wc -l) = 1"), 0);
+    }
+    tranger2_shutdown(other);
+    in_root("rm -rf other");
+    close_store(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -965,6 +1018,7 @@ int main(int argc, char *argv[])
     result += test_other_machines();
     result += test_later_changes();
     result += test_walks();
+    result += test_owner();
     if(result == 0) {
         rmrdir(path_test);
     }

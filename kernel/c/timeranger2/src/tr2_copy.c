@@ -419,22 +419,39 @@ PUBLIC BOOL tr2_is_copy_id(const char *name)
 }
 
 /***************************************************************************
- *  A name of digits is not enough: the directory can have things of others,
- *  and a copy that is not one of ours is never removed
+ *  The manifest of a copy, yours. NULL: it is not a copy, with errno 0 if it
+ *  was read
  ***************************************************************************/
-PUBLIC BOOL tr2_is_copy(const char *base, const char *name)
+PRIVATE json_t *manifest_of_copy(const char *base, const char *name)
 {
     char dir[PATH_MAX];
     char path[PATH_MAX];
+    errno = 0;
     if(!tr2_is_copy_id(name) || tr2_join_path(dir, sizeof(dir), base, name) < 0 ||
             tr2_join_path(path, sizeof(path), dir, COPY_MANIFEST) < 0) {
-        return FALSE;
+        return NULL;
     }
     json_t *jn_manifest = tr2_read_json_file(path);
     const char *copy_id = json_string_value(json_object_get(jn_manifest, "copy_id"));
-    BOOL yes = (copy_id && strcmp(copy_id, name) == 0)? TRUE: FALSE;
+    if(jn_manifest && (!copy_id || strcmp(copy_id, name) != 0)) {
+        JSON_DECREF(jn_manifest)
+        errno = 0;
+    }
+    return jn_manifest;
+}
+
+/***************************************************************************
+ *  A name of digits is not enough: the directory can have things of others,
+ *  and a copy that is not one of ours is never removed. FALSE has its errno
+ ***************************************************************************/
+PUBLIC BOOL tr2_is_copy(const char *base, const char *name)
+{
+    json_t *jn_manifest = manifest_of_copy(base, name);
+    if(!jn_manifest) {
+        return FALSE;
+    }
     JSON_DECREF(jn_manifest)
-    return yes;
+    return TRUE;
 }
 
 /***************************************************************************
@@ -1184,6 +1201,18 @@ PRIVATE void name_copy(tranger2_copy_t *job)
 }
 
 /***************************************************************************
+ *  Is it a copy of this store? Its directory can have the ones of another store
+ ***************************************************************************/
+PRIVATE BOOL is_own_copy(const tranger2_copy_t *job, const char *name)
+{
+    json_t *jn_manifest = manifest_of_copy(job->base, name);
+    const char *directory = json_string_value(json_object_get(jn_manifest, "directory"));
+    BOOL own = (directory && strcmp(directory, job->store) == 0)? TRUE: FALSE;
+    JSON_DECREF(jn_manifest)
+    return own;
+}
+
+/***************************************************************************
  *  The copies too many go: the newest ones are counted first, and one name is
  *  looked at in each call
  ***************************************************************************/
@@ -1197,7 +1226,7 @@ PRIVATE void retire_copies(tranger2_copy_t *job)
     }
     if(job->names_left > 0) {
         const char *name = json_string_value(json_array_get(job->names, --job->names_left));
-        if(!tr2_is_copy(job->base, name) || ++job->copies_seen <= job->copies_kept ||
+        if(!is_own_copy(job, name) || ++job->copies_seen <= job->copies_kept ||
                 tr2_retire_copy(job->gobj, job->base, name) == 0) {
             return;
         }
@@ -1592,6 +1621,18 @@ PRIVATE int own_copies_directory(hgobj gobj, json_t *tranger, const char *base, 
         return -1;
     }
     json_t *jn_owner = tr2_read_json_file(path);
+    if(!jn_owner && errno != ENOENT && errno != EBADMSG) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot copy the store, the file that says of which store are the copies cannot be read",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
     const char *owner = json_string_value(json_object_get(jn_owner, "directory"));
     if(owner) {
         int ret = 0;

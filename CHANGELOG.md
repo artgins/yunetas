@@ -80,6 +80,16 @@
 - **A sender of a live replica that refuses the question of a check says why.** It said that the question came at a wrong moment.
 - **The history of statistics forgot groups that failed while it was stopped.** With many groups that fail and the store stopped for more than an
   hour, a group with readings was taken for a group that is gone. Later there was no INFO *"A group of the statistics is written again"*.
+- **A store was able to delete the copies of another store.** It needs two stores with the same database name and the same `copy_directory`, and a
+  `store.json` in it that is lost, damaged, or that nobody can read. The second store took the directory, and `copies_kept` removed the copies
+  of the first one. Now a `store.json` that is there and cannot be read refuses the copy, and `copies_kept` counts and removes only the
+  copies of its own store. `delete-copy` says when the directory has copies of another store.
+- **`list-copies` of `archive_keeper` gives the nodes that can be read.** One directory with no permission to read it, as the `lost+found` of a disk
+  mounted in the directory of a node, left the list with no answer, and stopped the alerts of all the nodes. Now a `lost+found` is not looked at. The other nodes
+  go on, the alerts of the node that cannot be read stay as they are, and the answer says how many nodes are not in it.
+- **A kept copy whose manifest or check cannot be read is not a copy that is gone.** With an error of the disk in those files,
+  `archive_keeper` ended its alert `copy_damaged`.
+- **`C_QIOGATE` waits again for an `emailsender` that did not take its subscription.** The next alert tries it again. Before, it did not.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

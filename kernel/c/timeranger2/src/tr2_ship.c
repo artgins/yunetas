@@ -307,8 +307,8 @@ PRIVATE BOOL read_sha256(const char *path, char sha256[SHA256_HEX_LEN + 1])
 
 /***************************************************************************
  *  Is the whole copy `copy_id` the one of that list? Its name is a second, and two
- *  copies of one second can be of different files (a clock that was set back). The tree
- *  of a replica, and a copy put there by hand, have no sha256 of their list: they are
+ *  copies of one second can be of different files (a clock that was set back). A copy with
+ *  no sha256 of its list is: one put there by hand, or one whose list a check found damaged
  ***************************************************************************/
 PRIVATE BOOL is_kept_with_list(const char *base, const char *copy_id, const char *list_sha256)
 {
@@ -2546,8 +2546,17 @@ PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *d
 
 
 /***************************************************************************
+ *  A file that is not there, or that is no json, has nothing to say. With any other
+ *  errno nobody knows what it says
+ ***************************************************************************/
+PRIVATE BOOL is_not_read(int err)
+{
+    return (err != 0 && err != ENOENT && err != ENOTDIR && err != EBADMSG)? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  A row of the list of the copies. The fields of a manifest that is not here:
- *  empty
+ *  empty. NULL: the result of its check cannot be read, with errno
  ***************************************************************************/
 PRIVATE json_t *kept_copy_row(const char *path, const char *name, const char *copy_id, const char *state)
 {
@@ -2569,6 +2578,14 @@ PRIVATE json_t *kept_copy_row(const char *path, const char *name, const char *co
     }
     if(tr2_join_path(file_path, sizeof(file_path), path, CHECK_FILE) == 0) {
         jn_check = tr2_read_json_file(file_path);
+        if(!jn_check && is_not_read(errno)) {
+            int err = errno;
+            JSON_DECREF(jn_manifest)
+            JSON_DECREF(jn_arrival)
+            JSON_DECREF(jn_arriving)
+            errno = err;
+            return NULL;
+        }
     }
     if(!jn_manifest && tr2_join_path(file_path, sizeof(file_path), path, "../" COPY_OWNER) == 0) {
         jn_owner = tr2_read_json_file(file_path);
@@ -2629,6 +2646,59 @@ PRIVATE json_t *copies_not_read(hgobj gobj, json_t *jn_rows, const char *path, i
 }
 
 /***************************************************************************
+ *  The rows of the copies of a source, whole and arriving. Return 0, or the errno of
+ *  what cannot be read, that is in `path`
+ ***************************************************************************/
+PRIVATE int add_kept_rows(const char *base, const char *name, json_t *jn_rows, char *path, size_t path_size)
+{
+    snprintf(path, path_size, "%s", base);
+    json_t *jn_names = tr2_list_copy_names(base);
+    int err = is_not_read(errno)? errno: 0;
+    size_t idx; json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        const char *copy_id = json_string_value(jn_name);
+        if(err != 0 || tr2_join_path(path, path_size, base, copy_id) < 0) {
+            break;
+        }
+        json_t *jn_row = tr2_is_copy(base, copy_id)? kept_copy_row(path, name, copy_id, "whole"): NULL;
+        if(jn_row) {
+            json_array_append_new(jn_rows, jn_row);
+        } else {
+            err = is_not_read(errno)? errno: 0;
+        }
+    }
+    JSON_DECREF(jn_names)
+    if(err != 0) {
+        return err;
+    }
+
+    snprintf(path, path_size, "%s", base);
+    DIR *dir = opendir(base);
+    if(!dir) {
+        return is_not_read(errno)? errno: 0;
+    }
+    struct dirent *entry;
+    while(err == 0 && (errno = 0, entry = readdir(dir)) != NULL) {
+        const char *copy_id = entry->d_name + strlen(PART_PREFIX);
+        if(strncmp(entry->d_name, PART_PREFIX, strlen(PART_PREFIX)) != 0 || !tr2_is_copy_id(copy_id) ||
+                tr2_join_path(path, path_size, base, entry->d_name) < 0) {
+            continue;
+        }
+        json_t *jn_row = kept_copy_row(path, name, copy_id, "arriving");
+        if(jn_row) {
+            json_array_append_new(jn_rows, jn_row);
+        } else {
+            err = errno;
+        }
+    }
+    if(err == 0) {
+        err = errno;
+    }
+    closedir(dir);
+    return err;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, const char *name)
@@ -2644,45 +2714,23 @@ PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, cons
         char path[PATH_MAX];
         struct stat st;
         if(!tr2_is_plain_name(entry->d_name) || (!empty_string(name) && strcmp(entry->d_name, name) != 0) ||
+                strcmp(entry->d_name, "lost+found") == 0 ||     // of root, in the root of a disk
                 tr2_join_path(base, sizeof(base), node_directory, entry->d_name) < 0 ||
                 tr2_join_path(path, sizeof(path), base, COPY_OWNER) < 0) {
             continue;   // of somebody else
         }
         if(lstat(path, &st) < 0) {
-            if(errno == ENOENT || errno == ENOTDIR) {
+            if(!is_not_read(errno)) {
                 continue;   // of somebody else
             }
             int err = errno;
             closedir(dir);
             return copies_not_read(gobj, jn_rows, path, err);
         }
-        json_t *jn_names = tr2_list_copy_names(base);
-        int err = errno;
-        size_t idx; json_t *jn_name;
-        json_array_foreach(jn_names, idx, jn_name) {
-            const char *copy_id = json_string_value(jn_name);
-            if(tr2_is_copy(base, copy_id) && tr2_join_path(path, sizeof(path), base, copy_id) == 0) {
-                json_array_append_new(jn_rows, kept_copy_row(path, entry->d_name, copy_id, "whole"));
-            }
-        }
-        JSON_DECREF(jn_names)
-
-        DIR *dir_base = opendir(base);
-        err = dir_base? err: errno;
-        struct dirent *part;
-        while(dir_base && (part = readdir(dir_base)) != NULL) {
-            const char *copy_id = part->d_name + strlen(PART_PREFIX);
-            if(strncmp(part->d_name, PART_PREFIX, strlen(PART_PREFIX)) == 0 && tr2_is_copy_id(copy_id) &&
-                    tr2_join_path(path, sizeof(path), base, part->d_name) == 0) {
-                json_array_append_new(jn_rows, kept_copy_row(path, entry->d_name, copy_id, "arriving"));
-            }
-        }
-        if(dir_base) {
-            closedir(dir_base);
-        }
-        if(err != 0 && err != ENOENT) {
+        int err = add_kept_rows(base, entry->d_name, jn_rows, path, sizeof(path));
+        if(err != 0) {
             closedir(dir);
-            return copies_not_read(gobj, jn_rows, base, err);
+            return copies_not_read(gobj, jn_rows, path, err);
         }
     }
     int err = errno;

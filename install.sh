@@ -506,6 +506,8 @@ fi
 # Ask the node, not the exit code. With nothing broken, `apt-get install -f`
 # ends well although `dpkg -i` failed (a preinst that refuses, a full disk), and
 # dnf ends well when the node has a newer version: the old one goes on.
+# The same version again is "installed" too: the node has it, but its files did
+# not have to come again.
 WANTED=$(version_of_file "$PKG") || WANTED=""
 HAVE=$(installed_version) || HAVE=""
 if [ -z "$WANTED" ] || [ "$HAVE" != "$WANTED" ]; then

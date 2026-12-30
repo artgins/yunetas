@@ -5216,8 +5216,11 @@ PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     JSON_DECREF(jn_copies)
     if(!found) {
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: Copy not found: '%.*s'",
-                gobj_yuno_role_plus_name(), utf8_prefix_len(copy_id, 64), copy_id),
+            of_others > 0?
+                json_sprintf("%s: Copy not found: '%.*s'. In copy_directory there are %d copies of another store too",
+                    gobj_yuno_role_plus_name(), utf8_prefix_len(copy_id, 64), copy_id, of_others):
+                json_sprintf("%s: Copy not found: '%.*s'",
+                    gobj_yuno_role_plus_name(), utf8_prefix_len(copy_id, 64), copy_id),
             0, 0, kw
         );
     }

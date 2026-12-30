@@ -35,6 +35,13 @@
  *         11. A damaged copy that is read again is damaged until the check
  *             ends. The check of an older copy does not delay the next one.
  *
+ *         12. A directory that cannot be read is not one with nothing: the
+ *             alerts and what is known of its sources stay.
+ *         13. A copy with the name of one that is here: with its list, or not.
+ *         14. A node whose copies cannot be read does not stop the others, nor
+ *             does the lost+found of a disk that has the copies of one node.
+ *             A result of a check that cannot be read does not end its alert.
+ *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
  *          Copyright (c) 2026, ArtGins.
@@ -1192,6 +1199,40 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     check(in_base(gobj, "cmp kept/.sources.json sources_before"), "12. what is known of the sources");
                 }
                 check(is_check(gobj, "1500", "damaged"), "12. they are read again");
+
+                /*
+                 *  Another node, that can be read
+                 */
+                #define LOOK_AGAIN() gobj_pause(priv->keeper); gobj_play(priv->keeper)
+                make_copy(gobj, "kept/m/c", "1600");
+                in_base(gobj, "echo '{\"directory\": \"/stores/c\"}' >kept/m/c/store.json && mkdir -m 0 kept/n/lost+found && "
+                    "echo '{\"check\": \"damaged\", \"checked_t\": 1700, \"damaged_files\": 1}' >kept/m/c/1600/check.json");
+                LOOK_AGAIN();
+                check(has_alert("copy_damaged", "m/c/1600") && has_alert("copy_damaged", "n/b/1600"), "14. with a lost+found");
+                dir_not_read = "/kept/n";
+                in_base(gobj, "mv kept/m/c/1600/check.json damaged.json");
+                LOOK_AGAIN();
+                json_t *jn_partial = gobj_command(priv->keeper, "list-copies", json_object(), priv->keeper);
+                check(kw_get_int(0, jn_partial, "result", -1, KW_REQUIRED) == 0 &&
+                    json_array_size(kw_get_list(0, jn_partial, "data", 0, KW_REQUIRED)) == 1, "14. the rows of the other node");
+                check(strstr(kw_get_str(0, jn_partial, "comment", "", KW_REQUIRED), "of 1 nodes cannot be read") != NULL,
+                    "14. it says that a node is not there");
+                JSON_DECREF(jn_partial)
+                dir_not_read = NULL;
+                check(!has_alert("copy_damaged", "m/c/1600"), "14. the alerts of the other node go on");
+                check(has_alert("copy_damaged", "n/b/1600"), "14. and the ones of this one stay");
+                if(geteuid() != 0) {    // root reads any file
+                    in_base(gobj, "mv damaged.json kept/m/c/1600/check.json");
+                    LOOK_AGAIN();
+                    in_base(gobj, "chmod 0 kept/m/c/1600/check.json");
+                    LOOK_AGAIN();
+                    check(has_alert("copy_damaged", "m/c/1600"), "14. a result that cannot be read");
+                    in_base(gobj, "chmod 660 kept/m/c/1600/check.json; chmod 0 kept/m/c/1600/manifest.json");
+                    LOOK_AGAIN();
+                    check(has_alert("copy_damaged", "m/c/1600"), "14. a manifest that cannot be read");
+                }
+                in_base(gobj, "rm -rf kept/m; rmdir kept/n/lost+found");
+                LOOK_AGAIN();
 
                 /*
                  *  A copy with the name of one that is here
