@@ -5267,22 +5267,62 @@ PRIVATE BOOL scope_key_is_a_value(json_t *jn_param)
 }
 
 /***************************************************************************
- *  Can the value that a scope gives to a key be equal to the one of a
- *  check? A value is, and a list of values. A null, a dict or a list with
- *  one of them inside is equal to nothing.
+ *  Is a json of the type that the permission declares for the key? A real
+ *  takes an integer too.
  ***************************************************************************/
-PRIVATE BOOL scope_value_is_a_value(json_t *allowed)
+PRIVATE BOOL is_of_declared_type(json_t *value, json_t *jn_param)
+{
+    const char *type = json_string_value(json_object_get(jn_param, "type"));
+    if(!type) {
+        return FALSE;
+    }
+    if(strcmp(type, "string")==0) {
+        return json_is_string(value);
+    }
+    if(strcmp(type, "integer")==0) {
+        return json_is_integer(value);
+    }
+    if(strcmp(type, "real")==0) {
+        return json_is_number(value);
+    }
+    if(strcmp(type, "boolean")==0) {
+        return json_is_boolean(value);
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  Can the value that a scope gives to a key be equal to the one of a
+ *  check? One of the declared type can, and a list of them. A null, a
+ *  dict, an empty list, or the integer 1 for a key that is a string is
+ *  equal to nothing: a deny on it would never apply.
+ ***************************************************************************/
+PRIVATE BOOL scope_value_is_a_value(json_t *allowed, json_t *jn_param)
 {
     if(!json_is_array(allowed)) {
-        return !json_is_null(allowed) && !json_is_object(allowed);
+        return is_of_declared_type(allowed, jn_param);
+    }
+    if(json_array_size(allowed)==0) {
+        return FALSE;
     }
     size_t idx; json_t *one;
     json_array_foreach(allowed, idx, one) {
-        if(json_is_null(one) || json_is_object(one) || json_is_array(one)) {
+        if(!is_of_declared_type(one, jn_param)) {
             return FALSE;
         }
     }
     return TRUE;
+}
+
+/***************************************************************************
+ *  As json, but the integer 1 and the real 1.0 of a real key are the same
+ ***************************************************************************/
+PRIVATE BOOL scope_value_equal(json_t *one, json_t *value)
+{
+    if(json_is_number(one) && json_is_number(value) && json_typeof(one) != json_typeof(value)) {
+        return json_number_value(one) == json_number_value(value);
+    }
+    return json_equal(one, value)? TRUE : FALSE;
 }
 
 /***************************************************************************
@@ -5292,9 +5332,9 @@ PRIVATE BOOL scope_value_is_a_value(json_t *allowed)
  *  never as a path.
  *  Both fail CLOSED: a grant needs every key of its scope in the kw, with
  *  a value of the scope; a DENY applies unless the kw carries a key of
- *  its scope with a value out of it -- a check that does not say the key
- *  is denied. A scope that is not a dict, or with a value that can be equal
- *  to none, grants nothing and denies all.
+ *  its scope with a value out of it -- a check that does not say the key,
+ *  or says it with another type, is denied. A scope that is not a dict, or
+ *  with a value that can be equal to none, grants nothing and denies all.
  ***************************************************************************/
 PRIVATE BOOL kw_in_scope(
     hgobj gobj,
@@ -5350,13 +5390,13 @@ PRIVATE BOOL kw_in_scope(
             );
             return deny;
         }
-        if(!scope_value_is_a_value(allowed)) {
+        if(!scope_value_is_a_value(allowed, jn_declared)) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
                 "msg",          "%s", deny?
-                    "a role scopes a permission with something that is not a value or a list of them: its deny applies to all" :
-                    "a role scopes a permission with something that is not a value or a list of them: its grant is left out",
+                    "a role scopes a permission with something that is not a value of the type of the key, or a list of them: its deny applies to all" :
+                    "a role scopes a permission with something that is not a value of the type of the key, or a list of them: its grant is left out",
                 "role",         "%s", kw_get_str(gobj, role, "id", "", 0),
                 "key",          "%s", key,
                 NULL
@@ -5364,7 +5404,7 @@ PRIVATE BOOL kw_in_scope(
             return deny;
         }
         json_t *value = json_is_object(kw)? json_object_get(kw, key) : NULL;
-        if(json_absent(value)) {
+        if(json_absent(value) || !is_of_declared_type(value, jn_declared)) {
             if(deny) {
                 continue;
             }
@@ -5374,7 +5414,7 @@ PRIVATE BOOL kw_in_scope(
             BOOL found = FALSE;
             size_t i; json_t *one;
             json_array_foreach(allowed, i, one) {
-                if(json_equal(one, value)) {
+                if(scope_value_equal(one, value)) {
                     found = TRUE;
                     break;
                 }
@@ -5382,7 +5422,7 @@ PRIVATE BOOL kw_in_scope(
             if(!found) {
                 return FALSE;
             }
-        } else if(!json_equal(allowed, value)) {
+        } else if(!scope_value_equal(allowed, value)) {
             return FALSE;
         }
     }
@@ -6820,16 +6860,24 @@ PUBLIC int register_c_authz(void)
  ***************************************************************************/
 PUBLIC BOOL authz_checker(hgobj gobj_to_check, const char *authz, json_t *kw, hgobj src)
 {
-    hgobj gobj = gobj_find_service_by_gclass(C_AUTHZ, TRUE);
+    hgobj gobj = gobj_find_service_by_gclass(C_AUTHZ, FALSE);
     if(!gobj) {
         /*
          *  HACK if this function is called is because the authz system is configured in setup.
-         *  If the service is not found then deny all.
+         *  If the service is not found then deny all. A yuno with no C_AUTHZ is
+         *  not a fault, and a peer gets here with any command that asks one.
          */
-        gobj_log_error(gobj, 0,
+        const char *username = kw_get_str(gobj_to_check, kw, "__username__", "", 0);
+        if(empty_string(username) && src && gobj_has_attr(src, "__username__")) {
+            username = gobj_read_str_attr(src, "__username__");
+        }
+        gobj_log_warning(gobj_to_check, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "No gclass authz found",
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "No gclass authz found: this yuno has no C_AUTHZ, permission denied",
+            "username",     "%s", username? username : "",
+            "service",      "%s", gobj_short_name(gobj_to_check),
+            "authz",        "%s", authz,
             NULL
         );
         KW_DECREF(kw)

@@ -368,6 +368,14 @@
   run"*. The copy of the certificates has a limit too (`cert_sync_copy_timeout`, 60 seconds), and `timeout_startup_command` can give one to the
   command that runs at the start of the agent (no limit by default). New C function `run_process2_timeout()`. See
   [run_process2_timeout()](https://doc.yuneta.io/run-command#run_process2_timeout).
+- **A deny whose scope can match nothing applies to all.** A role can deny a permission only for some values of a key. If the value in the role
+  was an empty list, or had another type than the key (`{"scenario_id": 1}` for a key that is a string), the deny never applied, and nothing
+  said it. Now such a deny applies to all, and a grant with such a scope is left out, with an ERROR. A check that says the key with another
+  type does not pass a deny. Look at the roles with `parameters` and `deny` before the update. See
+  [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).
+- **A command that needs a permission, in a yuno with no `C_AUTHZ`, leaves one WARNING.** It was refused, and it is refused now. But the log
+  had two ERRORs, a stack and the list of the services. Now the WARNING *"No gclass authz found: this yuno has no C_AUTHZ, permission denied"*
+  says the user, the service and the permission.
 
 ### JavaScript
 

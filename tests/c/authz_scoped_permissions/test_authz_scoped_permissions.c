@@ -41,6 +41,16 @@
  *                        deny applies to all, with an error. Up to 7.29.1
  *                        the grant held when the client sent exactly that
  *                        kw, and the deny never applied to another one
+ *            -  typed_reader, typed_denier, empty_denier, null_denier  a
+ *                        scope whose value can be equal to none (the
+ *                        integer 1 for a key that is a string, an empty
+ *                        list, a null): the grant is left out and the deny
+ *                        applies to all, with an error. Before, a deny of
+ *                        the first two never applied
+ *            -  level_denier, weight_denier  a key that is an integer, or
+ *                        a real (2 is 2.0): the deny applies to its value,
+ *                        not to another one, and to a check that says the
+ *                        key with another type
  *           10. what a deny is worth against a grant of the same user, in
  *               the two binaries of this file:
  *                 - test_authz_scoped_permissions, `deny_wins` false (the
@@ -286,6 +296,88 @@ PRIVATE char variable_config[]= "\
                             'permission': 'run-scenarios'           \n\
                         },                                          \n\
                         {                                           \n\
+                            'id': 'typed_reader',                   \n\
+                            'description': 'a scope of another type',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'read-scenarios', \n\
+                                    'parameters': {'scenario_id': [1]}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'typed_denier',                   \n\
+                            'description': 'a deny of another type',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'scenario_id': 1}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'empty_denier',                   \n\
+                            'description': 'a deny of an empty list',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'scenario_id': []}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'null_denier',                    \n\
+                            'description': 'a deny of a null',      \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'scenario_id': null}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'level_denier',                   \n\
+                            'description': 'denies the levels 3',   \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'level-scenarios',        \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'level-scenarios',\n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'level': [3]}    \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'weight_denier',                  \n\
+                            'description': 'denies the weight 2',   \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'weigh-scenarios',        \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'weigh-scenarios',\n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'weight': 2}     \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
                             'id': 'broken',                         \n\
                             'description': 'a scope not a dict',    \n\
                             'realm_id': '*',                        \n\
@@ -310,6 +402,12 @@ PRIVATE char variable_config[]= "\
                         {'id': 'star_denier', 'roles': ['roles^star_denier^users']}, \n\
                         {'id': 'late_grant', 'roles': ['roles^late_grant^users']}, \n\
                         {'id': 'two_roles', 'roles': ['roles^no_run^users', 'roles^runner^users']}, \n\
+                        {'id': 'typed_reader', 'roles': ['roles^typed_reader^users']}, \n\
+                        {'id': 'typed_denier', 'roles': ['roles^typed_denier^users']}, \n\
+                        {'id': 'empty_denier', 'roles': ['roles^empty_denier^users']}, \n\
+                        {'id': 'null_denier', 'roles': ['roles^null_denier^users']}, \n\
+                        {'id': 'level_denier', 'roles': ['roles^level_denier^users']}, \n\
+                        {'id': 'weight_denier', 'roles': ['roles^weight_denier^users']}, \n\
                         {'id': 'broken', 'roles': ['roles^broken^users']}  \n\
                     ]                                               \n\
                 }                                                   \n\
@@ -372,6 +470,25 @@ PRIVATE void check_may(
     char name[NAME_MAX];
     snprintf(name, sizeof(name), "%s %s %s", username, permission,
         empty_string(scenario_id)? "(none)" : scenario_id);
+    check_int(name, gobj_user_has_authz(gobj, permission, kw, gobj)? 1 : 0, expected);
+}
+
+PRIVATE void check_value(
+    hgobj gobj,
+    const char *username,
+    const char *permission,
+    const char *key,
+    json_t *value,  // owned
+    int expected
+)
+{
+    char name[NAME_MAX];
+    char *said = json_dumps(value, JSON_ENCODE_ANY);
+    snprintf(name, sizeof(name), "%s %s %s=%s", username, permission, key, said? said : "");
+    if(said) {
+        gbmem_free(said);
+    }
+    json_t *kw = json_pack("{s:s, s:o}", "__username__", username, key, value);
     check_int(name, gobj_user_has_authz(gobj, permission, kw, gobj)? 1 : 0, expected);
 }
 
@@ -454,6 +571,24 @@ PRIVATE void run_checks(hgobj gobj)
     check_int("kw_denier __execute_command__, a kw out of its deny",
         gobj_user_has_authz(gobj, "__execute_command__", kw, gobj)? 1 : 0, 0);
     check_int("a deny on the json kw logs one error", s_errors - errors0, 1);
+
+    /*  A value that can be equal to none  */
+    errors0 = s_errors;
+    check_may(gobj, "typed_reader", "read-scenarios", "1", 0);
+    check_may(gobj, "typed_denier", "run-scenarios", "1", 0);
+    check_may(gobj, "empty_denier", "run-scenarios", "s1", 0);
+    check_may(gobj, "null_denier", "run-scenarios", "s1", 0);
+    check_int("a scope with a value equal to none logs one error", s_errors - errors0, 4);
+
+    /*  A key that is not a string  */
+    errors0 = s_errors;
+    check_value(gobj, "level_denier", "level-scenarios", "level", json_integer(3), 0);
+    check_value(gobj, "level_denier", "level-scenarios", "level", json_integer(4), 1);
+    check_value(gobj, "level_denier", "level-scenarios", "level", json_string("4"), 0);
+    check_value(gobj, "weight_denier", "weigh-scenarios", "weight", json_real(2.0), 0);
+    check_value(gobj, "weight_denier", "weigh-scenarios", "weight", json_integer(2), 0);
+    check_value(gobj, "weight_denier", "weigh-scenarios", "weight", json_real(2.5), 1);
+    check_int("a scope on a number logs no error", s_errors - errors0, 0);
 
     /*  1 to 9 name no deny that a grant hides  */
     check_int("no deny not applied in 1 to 9", s_shadowed, 0);
@@ -552,10 +687,24 @@ SDATAPM (DTP_STRING,    "scenario_id",  0,              0,          "Scenario th
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_authz_level[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "level",        0,              0,          "Level the permission is asked for"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_authz_weight[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_REAL,      "weight",       0,              0,          "Weight the permission is asked for"),
+SDATA_END()
+};
+
 PRIVATE sdata_desc_t authz_table[] = {
 /*-AUTHZ-- type---------name----------------flag----alias---items---------------description--*/
 SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario,  "Read scenarios"),
 SDATAAUTHZ (DTP_SCHEMA, "run-scenarios",    0,      0,      pm_authz_scenario,  "Run scenarios"),
+SDATAAUTHZ (DTP_SCHEMA, "level-scenarios",  0,      0,      pm_authz_level,     "Scenarios of a level"),
+SDATAAUTHZ (DTP_SCHEMA, "weigh-scenarios",  0,      0,      pm_authz_weight,    "Scenarios of a weight"),
 SDATAAUTHZ (DTP_SCHEMA, "command-agent",    0,      0,      0,                  "Command an agent"),
 SDATA_END()
 };

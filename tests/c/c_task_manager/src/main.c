@@ -144,13 +144,12 @@ static int register_yuno_and_more(void)
         APP_NAME, // test name
         json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
                   " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
-                  " {s:s}, {s:s}, {s:s}]", // errors_list
+                  " {s:s}, {s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
             "msg", "Creating __timeranger2__.json",     // the store of the tasks, new
             "msg", "Creating topic",
-            "msg", "service NOT FOUND",         // add-task-kind from outside: no C_AUTHZ, refused
-            "msg", "No gclass authz found",
+            "msg", "No gclass authz found: this yuno has no C_AUTHZ, permission denied",   // add-task-kind from outside
             "msg", "case A ok",
             "msg", "case B ok",
             "msg", "case C ok",

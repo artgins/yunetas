@@ -278,7 +278,11 @@ gobj that asks (`src`), as with the store.
 
 A yuno that creates no `C_AUTHZ` (`logcenter`, `auth_bff`, `sgateway`) is
 not in this mode: it has no authz at all. A permission question there is
-answered *"No gclass authz found"* (an ERROR) and refused, to `yuneta` too.
+refused, to `yuneta` too, with one WARNING that says who asked for what:
+
+```text
+WARNING: {..., "msgset": "Auth", "msg": "No gclass authz found: this yuno has no C_AUTHZ, permission denied", "username": "pepe@example.com", "service": "C_YUNO^webstats", "authz": "read"}
+```
 
 For example, the question a `C_TREEDB` command asks, from inside the yuno and
 from a peer:
