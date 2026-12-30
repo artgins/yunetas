@@ -581,9 +581,10 @@ PRIVATE int test_instance_held_by_a_snap(
     time_measure_t time_measure;
     set_expected_results(
         test,
-        json_pack("[{s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "cannot delete instance, a snapshot still holds it",
             "msg", "cannot delete instance, a snapshot still holds it", // the peer's: a WARNING
+            "msg", "cannot delete instance, a snapshot still holds it", // the one with no version
             "msg", "cannot delete instance, a snapshot still holds it"
         ),
         NULL, NULL, 1
@@ -593,6 +594,10 @@ PRIVATE int test_instance_held_by_a_snap(
     treedb_create_node(
         tranger, treedb_name, TOPIC_NAME,
         json_pack("{s:s, s:s, s:s}", "id", "item-9", "version", "v9", "payload", "shot")
+    );
+    treedb_create_node(
+        tranger, treedb_name, TOPIC_NAME,
+        json_pack("{s:s, s:s}", "id", "item-10", "payload", "shot, no version")
     );
 
     if(treedb_shoot_snap(tranger, treedb_name, "S", "")<0) {
@@ -663,6 +668,29 @@ PRIVATE int test_instance_held_by_a_snap(
     );
     if(treedb_delete_instance(tranger, free_inst, PKEY2_NAME, NULL) != 0) {
         printf("%s  FAIL: an instance no snap holds was refused%s\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*
+     *  With no value of the pkey2 it is the instance "", told from the others
+     *  of its key as any other one: held when the snap has it, and free when
+     *  not. Every one was refused with "cannot tell".
+     */
+    json_t *none = treedb_get_instance(tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "item-10", "");
+    treedb_update_node(tranger, none, json_pack("{s:s}", "payload", "after"), TRUE);
+    if(treedb_delete_instance(tranger, none, PKEY2_NAME, NULL) == 0) {
+        printf("%s  FAIL: the instance with no version that a snap froze was deleted%s\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    treedb_create_node(
+        tranger, treedb_name, TOPIC_NAME,
+        json_pack("{s:s, s:s}", "id", "item-9", "payload", "free, no version")
+    );
+    none = treedb_get_instance(tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "item-9", "");
+    if(treedb_delete_instance(tranger, none, PKEY2_NAME, NULL) != 0) {
+        printf("%s  FAIL: the instance with no version that no snap holds was refused%s\n",
             On_Red BWhite, Color_Off);
         result += -1;
     }

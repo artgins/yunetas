@@ -392,6 +392,7 @@ PUBLIC json_t *msg2db_open_db(
         if(!topic) {
             continue;   // Error already logged
         }
+        json_object_set_new(topic, "schema_owner", json_string("msg2db"));  // as treedb_create_topic()
 
         parse_schema_cols(
             topic_cols_desc,

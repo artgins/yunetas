@@ -1017,11 +1017,13 @@ PUBLIC json_t *treedb_list_snaps( // Return MUST be decref, list of snaps
  *  Where the old files of a key of a history can be cut. A topic with
  *  'history': true in its schema lets its old files go
  *  (tranger2_delete_key_files(), keep_periods of C_TRANGER), but not the
- *  ones with a record that a snapshot holds. The files go from the oldest
- *  one, in order, so the ones after a file that stays wait with it.
+ *  ones with a record that a snapshot holds, nor the one with the record of
+ *  the node: a clock that went back for a while leaves it in an old file.
+ *  The files go from the oldest one, in order, so the ones after a file that
+ *  stays wait with it.
  *  `cut`, in the unit of t of the topic, is where the caller wants to cut.
- *  Return the same one, or the time of the first record before it that a
- *  snapshot holds, or -1 (logged) when that cannot be told: delete nothing.
+ *  Return the same one, or the time of the first of those records before it,
+ *  or -1 (logged) when that cannot be told: delete nothing.
  *      json_int_t cut = treedb_history_cut(tranger, "users_accesses", "ana@x.es", before);
  *      if(cut > 0) {
  *          tranger2_delete_key_files(tranger, "users_accesses", "ana@x.es", (uint64_t)cut);

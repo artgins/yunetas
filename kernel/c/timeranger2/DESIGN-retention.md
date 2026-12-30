@@ -733,7 +733,9 @@ periods of the `filename_mask`: `{"invoices": 5}` keeps the last five and the cu
 1. **Periods of time and not a count of files.** A key that was silent for a year has no
    file of that year. A count of files keeps such a key for longer than the rule asks.
 2. **The cut is `tranger2_period_start()`.** The last field of the mask is the period, and it
-   begins in UTC, as the ids of the files. The rest of the work is the one of §14.
+   begins in UTC, as the ids of the files. The rest of the work is the one of §14, with the rule
+   of the gap (§14.4) too. A key with files of 2010 to 2015, silent until 2026, keeps the one of
+   2015 while the gap is where the cut falls: with 5 periods, until 2032.
 3. **One of the two for each topic.** A topic in `keep_days` and in `keep_periods` keeps its
    files, with an ERROR at the start. The yuno does not choose between two rules of deletion.
 
@@ -753,10 +755,14 @@ with `'history': true` on the topic:
    `treedb_history_cut()` reads the metadata before the cut, and stops at the first record with
    the tag of a snapshot that exists. The files go from the oldest one, in order, so the
    ones after it wait too. When it cannot read the snapshots or the records, it says so and
-   nothing is deleted.
+   nothing is deleted. The same function holds the record that is the node now. A clock that goes back
+   for a while leaves it in an old file: the last file by its name is not the last one that was written.
 8. **The mark is in memory**, stamped at each open from the schema, as `main_topic`. So a
    schema that loses the mark ends the retention at the next open.
-9. **Off by default**, also for the logins. Nothing in the SDK deletes a history if the
+9. **A treedb that closes leaves its topics open in the tranger**, and then nobody can say which
+   records are its nodes, nor which snapshots hold them. The topic keeps the mark `schema_owner`
+   (`treedb` or `msg2db`), also in memory, and every purge refuses it until its owner opens it again.
+10. **Off by default**, also for the logins. Nothing in the SDK deletes a history if the
    configuration does not ask for it. The last year of a user that left stays: a maximum is
    not in this design.
 

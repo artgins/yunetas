@@ -1805,7 +1805,8 @@ tranger2_delete_key_files(K, before_t = 2000-01-02T00:00:00)   -> 3
   open on the tranger (its keys are their nodes), but not a topic of a treedb with the
   mark of a [history](#treedb-history-topic) (7.45.0+). Of a history, a cut that takes
   every file of the key (*"Cannot delete all the files of a key of a topic of a treedb:
-  its last record is the node"*). A key flagged `unlisted`, or
+  its last record is the node"*). A topic whose treedb or msg2db was closed and that stays
+  open in the tranger (7.45.0+): nobody can say what is of a node or of a snapshot. A key flagged `unlisted`, or
   with a file flagged unreadable in the period cut (its rows are in no cell,
   and otherwise the base misses them). A key not in the cache. A replica.
 - **An append into a purged period is refused** afterwards (*"Cannot append

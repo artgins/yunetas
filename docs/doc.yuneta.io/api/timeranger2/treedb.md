@@ -2304,8 +2304,10 @@ The function provides insight into the schema of a topic by identifying its fore
 
 The `treedb_history_cut()` function says where the old files of a key can be cut, in a
 topic that is a [history](#treedb-history-topic). A file with a record that a snapshot
-holds must stay. [`tranger2_delete_key_files()`](#tranger2_delete_key_files) does not look
-at the snapshots, so ask this function first.
+holds must stay, and so must the file with the record that is the node now. A clock that went
+back for a while leaves that record in an old file.
+[`tranger2_delete_key_files()`](#tranger2_delete_key_files) does not look at the snapshots
+nor at the nodes, so ask this function first.
 
 ```C
 json_int_t treedb_history_cut(
@@ -2327,9 +2329,9 @@ json_int_t treedb_history_cut(
 
 **Returns**
 
-- The same `cut`, when no snapshot holds a record before it.
-- The time of the first record before `cut` that a snapshot holds. The files go from the
-  oldest one, in order, so the ones after a file that stays wait with it.
+- The same `cut`, when no record before it must stay.
+- The time of the first record before `cut` that a snapshot holds, or that is the node. The
+  files go from the oldest one, in order, so the ones after a file that stays wait with it.
 - `-1` (logged), when the snapshots or the records cannot be read. Then delete nothing.
 
 **Example**

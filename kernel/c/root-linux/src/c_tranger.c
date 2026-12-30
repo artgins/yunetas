@@ -3708,6 +3708,8 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
         json_is_true(json_object_get(topic, "history"));    // as tranger2_delete_key_files()
     if(owner && !history) {
         why = "it is a topic of a treedb or a msg2db, and its schema does not say that it is a history: its keys are its nodes";
+    } else if(!owner && json_object_get(topic, "schema_owner")) {
+        why = "its treedb or msg2db is closed: nobody can say what it has in them";
     } else if(!tranger2_mask_sorts_as_time(filename_mask)) {
         why = "the names of its files do not sort as time";
     }
@@ -3830,6 +3832,10 @@ PRIVATE BOOL purge_retention_slice(hgobj gobj)
         );
         if(!topic) {
             work->stopped = "the topic was closed";
+            return FALSE;
+        }
+        if(work->history && !schema_owner_of_topic(priv->tranger, work->topic_name)) {
+            work->stopped = "its treedb was closed";
             return FALSE;
         }
         size_t idx = (work->first_key + work->keys_seen) % keys;

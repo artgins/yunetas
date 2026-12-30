@@ -101,7 +101,8 @@
 - **The old logins can go: `keep_periods` of `C_TRANGER` and of `C_AUTHZ`.** It is the retention of `keep_days`, counted in periods of the
   files: with files of a year, `5` keeps the last five years and the current one. It also takes a topic of a treedb whose schema says
   `'history': true`, a new mark. Up to now the old files of a topic of a treedb stayed for ever, and the logins (`users_accesses`) grew with no limit.
-  The last file of each node stays, and so does a file that a snapshot holds. It is off by default. The new functions of C are
+  The last file of each node stays, and so does a file with the record that is the node now, or that a snapshot holds. If the treedb of the
+  topic is closed, nothing goes. It is off by default. The new functions of C are
   `tranger2_period_start()` and `treedb_history_cut()`. See [`keep_periods`](https://doc.yuneta.io/data#c-tranger-keep-periods) and
   [the logins](https://doc.yuneta.io/auth#authz-keep-periods).
 
@@ -688,6 +689,11 @@
   realm. To free the ports of the yunos deleted before, use `list-public-services` and `delete-public-service id=<id>`.
 - **`delete-yuno` refuses a yuno that was launched and is not connected yet.** Its process went on with no record, and the agent
   was not able to stop it. Wait for it, or stop it with `kill-yuno`.
+- **`delete-instance`: an instance with no value of its `pkey2` can be deleted when there is a snapshot.** It was refused with an ERROR, *"instance
+  without pkey2 value"*, also when no snapshot held it. Now it is one more instance: only a snapshot that has it holds it.
+- **The old files of a topic stay while its treedb is closed.** A treedb that closes leaves its topics open in the tranger. Then `keep_days`,
+  `delete-key-files` and `archive-key-files` took them for plain topics, and deleted files with the records of its nodes and its
+  snapshots. Now the purge is refused until the treedb, or the msg2db, opens again.
 
 ### JavaScript
 

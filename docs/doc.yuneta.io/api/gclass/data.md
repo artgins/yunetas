@@ -542,7 +542,7 @@ days leave four whole years and part of another one on the last day of a year.
 - **A topic goes in one of the two**, `keep_days` or `keep_periods`. A topic in both is an
   ERROR at the start, and its files stay.
 - All the rest is as in [`keep_days`](#c-tranger-keep-days): the last file of a key always
-  stays, the pass is each hour, `archive_directory` archives, and `retention-info` shows
+  stays, and so does the file before a silence longer than the periods. The pass is each hour, `archive_directory` archives, and `retention-info` shows
   the work.
 
 **A history of a treedb.** The two attributes take a topic of a treedb if its schema
@@ -551,8 +551,12 @@ different there:
 
 - **A file with a record that a snapshot holds stays**, and so do the files after it.
   When you remove the snapshot (`remove-snap`), the next pass takes them.
-- **The last record of a key is the node**, and the last file of a key always stays. So
-  every node is there after a pass, also after a restart.
+- **The last record of a key is the node**, and its file always stays. So every node is
+  there after a pass, also after a restart. After a clock that went back for a while, that
+  file can be an old one.
+
+If the treedb of a topic is closed and its tranger goes on, no file of the topic goes, with
+the mark or without it. `retention-info` has the cause in `refused`.
 
 The first history of the SDK is the logins, `users_accesses`, in the store of `C_AUTHZ`. See
 [how to bound them](#authz-keep-periods).

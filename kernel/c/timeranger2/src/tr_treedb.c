@@ -1722,6 +1722,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
     );
     if(snaps_topic) {
         json_object_set_new(snaps_topic, "system_topic", json_true());
+        json_object_set_new(snaps_topic, "schema_owner", json_string("treedb"));
     }
 
     if(parse_schema_cols(
@@ -1811,6 +1812,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
     );
     if(graphs_topic) {
         json_object_set_new(graphs_topic, "system_topic", json_true());
+        json_object_set_new(graphs_topic, "schema_owner", json_string("treedb"));
     }
 
     if(parse_schema_cols(
@@ -3448,6 +3450,8 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
     if(system_topic && topic) {
         json_object_set_new(topic, "system_topic", json_true());
     }
+    // it stays when the treedb closes: a purge of a topic with no owner open asks for it
+    json_object_set_new(topic, "schema_owner", json_string("treedb"));
 
     if(parse_schema_cols(
         topic_cols_desc,
@@ -21266,6 +21270,19 @@ PUBLIC json_int_t treedb_history_cut(
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
 
+    /*
+     *  The record that is the node now. It is not in the last file when the
+     *  clock of the machine went back for a while and the node was saved then.
+     */
+    const char *treedb_name; json_t *treedb;
+    json_object_foreach(json_object_get(tranger, "treedbs"), treedb_name, treedb) {
+        json_t *node = json_object_get(treedb_get_id_index(tranger, treedb_name, topic_name), key);
+        json_int_t node_t = json_integer_value(json_object_get(json_object_get(node, "__md_treedb__"), "t"));
+        if(node_t > 0) {
+            cut = MIN(cut, node_t);
+        }
+    }
+
     json_t *snaps = existing_snap_tags(gobj, tranger);
     if(!snaps) {
         return -1;  // Error already logged: who cannot tell deletes nothing
@@ -21410,26 +21427,7 @@ PRIVATE int instance_held_by_a_snap(
 
     const char *topic_name = kw_get_str(gobj, node, "__md_treedb__`topic_name", "", KW_REQUIRED);
     const char *id = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
-    const char *pkey2_value = get_key2_value(tranger, topic_name, pkey2_name, node);
-    if(empty_string(pkey2_value)) {
-        /*
-         *  Without its pkey2 value the instance cannot be told from the
-         *  others of the key: "cannot tell", which refuses, never "not
-         *  held", which let the delete go on.
-         */
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TREEDB,
-            "msg",          "%s", "instance without pkey2 value",
-            "treedb_name",  "%s", treedb_name,
-            "topic_name",   "%s", topic_name,
-            "id",           "%s", id,
-            "pkey2_name",   "%s", pkey2_name,
-            NULL
-        );
-        JSON_DECREF(snaps)
-        return -1;
-    }
+    const char *pkey2_value = get_key2_value(tranger, topic_name, pkey2_name, node);   // "" is one more
 
     json_t *match_cond = json_pack("{s:b, s:I}",
         "backward", 0,

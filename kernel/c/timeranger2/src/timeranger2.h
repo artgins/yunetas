@@ -1544,6 +1544,8 @@ PUBLIC int tranger2_delete_key(
         mark `history` in its schema is taken, all but the last file of a
         key: its last record is the node. The snaps are not looked at here:
         cut where treedb_history_cut() says;
+      - a topic whose treedb or msg2db was closed, and it stays open in the
+        tranger: nobody can say what is of a node or of a snap;
       - a key flagged unlisted, or with an unreadable file in the period:
         its rows are in no cell, and the base would miss them.
 

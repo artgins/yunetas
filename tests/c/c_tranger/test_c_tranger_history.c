@@ -16,10 +16,14 @@
  *         so does a topic in keep_days and keep_periods (said).
  *      4. A replica with the same treedb open follows the purge.
  *      5. Nobody can say which snaps there are: nothing is deleted.
- *      6. Without the snap its files go.
+ *      6. Without the snap its files go. A node that was saved while the
+ *         clock was in the past keeps its record, until its next save.
  *      7. tranger2_delete_key_files() never takes the last file of a key of
  *         a treedb.
- *      8. The next open of the treedb has the same nodes.
+ *      8. With its treedb closed, and its topics still open in the tranger,
+ *         none of them is taken: nobody can say which are its nodes, nor
+ *         which snaps hold them.
+ *      9. The next open of the treedb has the same nodes.
  *
  *  The clock of the test (__wrap_time_in_seconds()) goes from 2020 to 2026.
  *
@@ -469,6 +473,15 @@ PRIVATE void do_test(hgobj yuno)
     run_pass(store);
     check_int("6. 2 years and this one", files_of("logins", "ana"), KEEP + 1);
     check_int("6. no key fails", last_int(store, "logins", "keys_failed"), 0);
+    write_node(tranger, "logins", "back", 2025);
+    write_node(tranger, "logins", "back", LAST_YEAR);
+    write_node(tranger, "logins", "back", 2023);    // the clock went back
+    now = in_year(LAST_YEAR);
+    run_pass(store);
+    check_int("6. the record of the node stays", files_of("logins", "back"), 3);
+    write_node(tranger, "logins", "back", LAST_YEAR);
+    run_pass(store);
+    check_int("6. it is saved again: the old file goes", files_of("logins", "back"), 2);
 
     /*----------------------------------*/
     check_int("7. all the files of a key", tranger2_delete_key_files(tranger, "logins", "ana",
@@ -480,6 +493,13 @@ PRIVATE void do_test(hgobj yuno)
         (uint64_t)in_year(LAST_YEAR)), -1);
     check_int("7. they are there", files_of("logins", "ana"), KEEP + 1);
     treedb_close_db(tranger, TREEDB_NAME);
+    run_pass(store);        // the file of 2024 is old now
+    check_int("8. a closed treedb, a history", files_of("logins", "ana"), KEEP + 1);
+    check_int("8. a closed treedb, a topic with no mark", files_of("users", "ana"), 7);
+    check_int("8. a plain topic goes on", files_of("tracks", "k"), KEEP);
+    check_int("8. the function", tranger2_delete_key_files(tranger, "users", "ana",
+        (uint64_t)in_year(LAST_YEAR)), -1);
+    check_int("8. nothing is deleted", files_of("users", "ana"), 7);
     remove_store(store);
 
     /*----------------------------------*/
@@ -487,10 +507,10 @@ PRIVATE void do_test(hgobj yuno)
     tranger = gobj_read_pointer_attr(store, "tranger");
     open_treedb(tranger);
     gobj_start(store);
-    check_int("8. the node", node_int(tranger, "logins", "ana", "year"), LAST_YEAR);
-    check_int("8. its record", node_int(tranger, "logins", "ana", "__md_treedb__`g_rowid"), 8);
-    check_int("8. the other one", node_int(tranger, "logins", "new", "year"), LAST_YEAR);
-    check_int("8. and the silent one", node_int(tranger, "logins", "gone", "year"), LAST_YEAR);
+    check_int("9. the node", node_int(tranger, "logins", "ana", "year"), LAST_YEAR);
+    check_int("9. its record", node_int(tranger, "logins", "ana", "__md_treedb__`g_rowid"), 8);
+    check_int("9. the other one", node_int(tranger, "logins", "new", "year"), LAST_YEAR);
+    check_int("9. and the silent one", node_int(tranger, "logins", "gone", "year"), LAST_YEAR);
     treedb_close_db(tranger, TREEDB_NAME);
     remove_store(store);
     rmrdir(path_database);
@@ -524,6 +544,8 @@ PRIVATE int run(void)
         "Cannot delete the old files of a key, the cut is in the future: the file being written would go",
         "Cannot delete all the files of a key of a topic of a treedb: its last record is the node",
         "Cannot delete the old files of a key of a topic of a treedb or a msg2db: its keys are its nodes, written through it",
+        "keep_periods names a topic whose old files cannot be taken: they stay",    // logins, its treedb is closed
+        "Cannot delete the old files of a key of a topic whose treedb or msg2db is closed: open it before",
         with_pkey2s,
         NULL
     };

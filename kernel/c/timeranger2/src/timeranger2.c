@@ -10761,6 +10761,9 @@ PUBLIC json_int_t tranger2_period_start(
         tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
         break;
     case 'V':   // a week begins on Monday
+        if(periods_ago > INT_MAX/7 - 1) {
+            return 0;   // before 1970
+        }
         tm.tm_mday -= (tm.tm_wday + 6) % 7 + 7*periods_ago;
         tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
         break;
@@ -10933,6 +10936,18 @@ PRIVATE json_int_t purge_key_files(
             "topic",        "%s", topic_name,
             "key",          "%s", key,
             "owner",        "%s", owner,
+            NULL
+        );
+        return -1;
+    }
+    if(!owner && json_object_get(topic, "schema_owner")) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot delete the old files of a key of a topic whose treedb or msg2db is closed: open it before",
+            "topic",        "%s", topic_name,
+            "key",          "%s", key,
+            "owner",        "%s", json_string_value(json_object_get(topic, "schema_owner")),
             NULL
         );
         return -1;
