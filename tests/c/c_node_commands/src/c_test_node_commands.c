@@ -24,6 +24,8 @@
  ***************************************************************************/
 #define DATABASE    "c_node_commands"
 #define TREEDB      "treedb_cmds_test"
+#define DATABASE_OTHER  "c_node_commands_other"     // a second tranger, with a treedb of its own
+#define TREEDB_OTHER    "treedb_cmds_other"
 
 /***************************************************************************
  *              Structures
@@ -609,6 +611,132 @@ PRIVATE int export_and_import(hgobj gobj)
 }
 
 /***************************************************************************
+ *  export-db over an export that is there: it is written aside
+ *  (`.export-db.<pid>.new`) and takes the name when it is whole. With the
+ *  name of the file aside taken by a directory the write fails, and the
+ *  export that was there stays: up to 7.44.5 `overwrite` wrote over it.
+ ***************************************************************************/
+PRIVATE int export_aside(hgobj gobj)
+{
+    int result = 0;
+
+    char root[PATH_MAX];
+    build_path(root, sizeof(root), getenv("HOME"), "tests_yuneta", NULL);
+    char realm[PATH_MAX];
+    build_path(realm, sizeof(realm), root, "c_node_commands_aside", NULL);
+    rmrdir(realm);
+    register_yuneta_environment(root, "c_node_commands_aside", 02770, 0660);
+
+    char path[PATH_MAX];
+    char aside[PATH_MAX];
+    char name_aside[NAME_MAX];
+    yuneta_realm_file(path, sizeof(path), "temp", "aside.trdb.json", TRUE);
+    snprintf(name_aside, sizeof(name_aside), ".export-db.%d.new", (int)getpid());
+    yuneta_realm_file(aside, sizeof(aside), "temp", name_aside, TRUE);
+
+    json_t *resp = ask(gobj, "export-db", json_pack("{s:s}", "filename", "aside"));
+    JSON_DECREF(resp)
+    struct stat st;
+    if(stat(path, &st) < 0 || st.st_size == 0) {
+        result += fail(gobj, "export-db: not written", NULL);
+    }
+    off_t size = st.st_size;
+
+    resp = ask(gobj, "export-db", json_pack("{s:s, s:b}", "filename", "aside", "overwrite", 1));
+    JSON_DECREF(resp)
+    if(stat(path, &st) < 0 || st.st_size != size || (st.st_mode & 07777) != 0660) {
+        result += fail(gobj, "export-db overwrite: not the same export, or not 0660", NULL);
+    }
+    if(access(aside, F_OK) == 0) {
+        result += fail(gobj, "export-db: the file aside stays", NULL);
+    }
+
+    ino_t inode = st.st_ino;
+    if(mkdir(aside, 0770) < 0) {
+        result += fail(gobj, "cannot make the directory with the name of the file aside", NULL);
+    }
+    resp = ask(gobj, "export-db", json_pack("{s:s, s:b}", "filename", "aside", "overwrite", 1));
+    if(kw_get_int(gobj, resp, "result", 0, 0) != -1) {
+        result += fail(gobj, "export-db that cannot be written: it must answer -1", resp);
+    }
+    JSON_DECREF(resp)
+    if(stat(path, &st) < 0 || st.st_size != size || st.st_ino != inode) {
+        result += fail(gobj, "export-db that cannot be written: the export that was there is gone", NULL);
+    }
+
+    register_yuneta_environment(NULL, NULL, 02775, 0664);
+    rmrdir(realm);
+    return result;
+}
+
+/***************************************************************************
+ *  treedb-info and topics of a treedb of ANOTHER tranger, asked to this
+ *  C_NODE: its schema version, its master and its topics are those of its own
+ *  tranger. Up to 7.44.5 they were looked for in this one: version 0, no
+ *  topics and an ERROR for each command.
+ ***************************************************************************/
+PRIVATE int info_of_another_tranger(hgobj gobj)
+{
+    int result = 0;
+    char path_root[PATH_MAX];
+    build_path(path_root, sizeof(path_root), getenv("HOME"), "tests_yuneta", NULL);
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, DATABASE_OTHER, NULL);
+    rmrdir(path_database);
+
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root,
+        "database", DATABASE_OTHER,
+        "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK
+    ), 0);
+    json_t *jn_schema = json_pack("{s:i, s:[{s:s, s:s, s:s, s:{s:{s:s, s:s, s:[s,s]}}}]}",
+        "schema_version", 7,
+        "topics",
+            "topic_name", "sites",
+            "pkey", "id",
+            "system_flag", "sf_string_key",
+            "cols",
+                "id",
+                    "header", "Id",
+                    "type", "string",
+                    "flag", "persistent", "required"
+    );
+    hgobj gobj_other = gobj_create_service(TREEDB_OTHER, C_NODE,
+        json_pack("{s:I, s:s, s:o, s:i}",
+            "tranger", (json_int_t)(uintptr_t)tranger,
+            "treedb_name", TREEDB_OTHER,
+            "treedb_schema", jn_schema,
+            "exit_on_error", LOG_OPT_TRACE_STACK
+        ),
+        gobj
+    );
+    gobj_start(gobj_other);
+
+    json_t *resp = ask(gobj, "treedb-info", json_pack("{s:s}", "treedb_name", TREEDB_OTHER));
+    json_t *data = kw_get_dict_value(gobj, resp, "data", 0, 0);
+    char topics[256];
+    ids_of(kw_get_list(gobj, data, "topics", 0, 0), topics, sizeof(topics));
+    if(kw_get_int(gobj, data, "schema_version", 0, 0) != 7 || !strstr(topics, "sites")) {
+        result += fail(gobj, "treedb-info of another tranger: its version and its topics", resp);
+    }
+    JSON_DECREF(resp)
+
+    resp = ask(gobj, "topics", json_pack("{s:s}", "treedb_name", TREEDB_OTHER));
+    ids_of(kw_get_list(gobj, resp, "data", 0, 0), topics, sizeof(topics));
+    if(kw_get_int(gobj, resp, "result", -1, 0) != 0 || !strstr(topics, "sites")) {
+        result += fail(gobj, "topics of another tranger", resp);
+    }
+    JSON_DECREF(resp)
+
+    gobj_stop(gobj_other);
+    gobj_destroy(gobj_other);
+    tranger2_shutdown(tranger);
+    rmrdir(path_database);
+    return result;
+}
+
+/***************************************************************************
  *  What an rt list of `departments` sees of the peer's
  *  window. It is fed inside the treedb's append, and its callback is a
  *  subscriber like those of the publication.
@@ -984,6 +1112,16 @@ PRIVATE int run_tests(hgobj gobj)
         "", "")
 
     /*
+     *  An option that is a dict or a list is left out, with ONE warning for
+     *  the command: up to 7.44.5 each node of the answer logged an ERROR
+     *  with a stack for it
+     */
+    CHECK(expect_ids, "children: options of a wrong type", "children",
+        json_pack("{s:s, s:s, s:s, s:{s:{}, s:[]}}", "topic_name", "departments", "node_id", "top",
+            "hook", "departments", "options", "only_id", "refs"),
+        "", "dev ops")
+
+    /*
      *  hooks and links of a topic
      */
     CHECK(expect_list, "hooks: of departments", "hooks",
@@ -1092,6 +1230,8 @@ PRIVATE int run_tests(hgobj gobj)
         json_pack("{s:s, s:s}", "topic_name", "departments", "node_id", "dev"), "name", "Dev 2")
 
     result += export_and_import(gobj);
+    result += export_aside(gobj);
+    result += info_of_another_tranger(gobj);
 
     /*
      *  The node API releases its kw as its method does, also where the

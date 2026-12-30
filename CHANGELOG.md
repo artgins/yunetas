@@ -476,6 +476,22 @@
   scope, the deny did not apply. Now it applies to all, as with the keys in the other order.
 - **The configuration of a yuno with a long name is found.** With a role and a name of 80 bytes or more together, the agent did not find the
   configuration when it launched the yuno. It launched it with the values of its program.
+- **`export-db` with `overwrite` keeps the old export when it fails**
+  (`C_NODE`). The export is written in a file of its own, which takes the name
+  when it is whole. Before, a full disk left half an export in the place of the
+  good one. And a topic that cannot be listed makes the command answer `-1`:
+  the export was written without it, with no error
+  ([`C_NODE`](https://doc.yuneta.io/data#gclass-c-node)).
+- **`treedb-info` and `topics` of a treedb of another tranger answer what that
+  treedb has.** They answered version `0` and no topics, with an ERROR.
+- **A create whose id is too long stores no file.** The id was refused after
+  the bytes of its `file` column were on disk, with their row in `__assets__`.
+- **Values of a peer with another type are a WARNING**: a key of a
+  manifest of `__files__` (`"content64": 5`, and the file is refused), and an
+  option of a command of `C_NODE` that is a dict or a list (it is left out, one
+  WARNING for the command). Each one was an ERROR with a stack.
+- **`EV_TREEDB_NODE_CREATED` comes when the node is in every index of its
+  topic.** It came before the indexes of its `pkey2s`.
 
 ### JavaScript
 

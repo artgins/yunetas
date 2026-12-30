@@ -2219,6 +2219,22 @@ treedb_get_node(tranger, "db", "binaries", "logcenter");    // 7.34.0: its recor
 
 The test `tests/c/tr_treedb_update_instance` checks these four answers.
 
+**Give a topic only one secondary key.** `pkey2s` takes a list, and each name
+of it has its own index. But the treedb does not keep two of them in step:
+
+- A create whose value of the second key exists already does not put the new
+  instance in that index. The reload does.
+- A delete of an instance by one of the keys deletes every record with that
+  value of the key, also the ones that differ in the other key.
+- The deleted instance stays in the index of the other key until the reload.
+
+When two columns identify an instance, make one column of both:
+
+```C
+/*  not 'pkey2s': ['version', 'platform']  */
+'pkey2s': 'release',        // "7.45.0-debian13"
+```
+
 ---
 
 (treedb_get_topic_hooks)=
@@ -3752,6 +3768,12 @@ Returns `0` on success, or a negative error code on failure.
 
 The callback function must follow the `treedb_callback_t` signature and will receive parameters such as `tranger`, `treedb_name`, `topic_name`, `operation`, and `node`. The callback is triggered on events like `EV_TREEDB_NODE_CREATED`, `EV_TREEDB_NODE_UPDATED`, and `EV_TREEDB_NODE_DELETED`.
 
+`EV_TREEDB_NODE_CREATED` comes once for each create, when the node is in every
+index of its topic, the ones of its `pkey2s` too (up to 7.44.5 it came before
+them). The links of the create come after it. If the link of a `file` column
+fails, the create is taken back, and the callback gets
+`EV_TREEDB_NODE_CREATED` and then `EV_TREEDB_NODE_DELETED`.
+
 **Do not delete the node of the event inside the event.** The function that
 publishes it (`treedb_create_node()`, `treedb_save_node()`, a link) goes on
 with that node, and returns it to its caller. The same is true for a
@@ -4146,7 +4168,7 @@ The manifest has two doors, one per transport. The second one slices the kw's si
 
 **Returns**
 
-`0`, or `-1` with the cause in `gobj_log_last_message()` (a `file` column not flagged `fkey`, bytes that do not match the declared type, a type outside the allowlist, a file over the ceiling).
+`0`, or `-1` with the cause in `gobj_log_last_message()` (a `file` column not flagged `fkey`, a key of the manifest of another type, bytes that do not match the declared type, a type outside the allowlist, a file over the ceiling). The manifest is data of a peer, so a key of another type (`"content64": 5`) is one WARNING, *"File REFUSED: a key of its manifest has another type"* (up to 7.44.5: an ERROR with a stack, and a last message that said "no bytes").
 
 **Example**
 

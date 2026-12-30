@@ -56,6 +56,15 @@ hook `departments`), users under departments (`users`), items with a pkey2
   `filename` does not fit in a file name with its `.trdb.json` (254 bytes)
   is refused, *"Filename too long"*, and writes no file (it wrote one under
   the name cut at 254 bytes, with no extension).
+- `export-db` over an export that is there. The file is written aside
+  (`.export-db.<pid>.new`) and takes the name when it is whole. A directory
+  with the name of the file aside makes the write fail: the answer is `-1`,
+  and the old export stays with its inode and its size.
+- `treedb-info` and `topics` with the `treedb_name` of a treedb of another
+  tranger, which has its own `C_NODE` service: its `schema_version` (7) and
+  its topic.
+- `children` with `options: {"only_id": {}, "refs": []}`: the children as with
+  no options, and one WARNING for the command.
   The file is `0660`, because the nodes can hold credentials. Up to 7.34.57 it
   was `0666`.
 

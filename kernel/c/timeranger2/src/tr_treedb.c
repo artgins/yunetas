@@ -9306,6 +9306,20 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
         JSON_DECREF(kw)
         return 0;
     }
+    if(strlen(id) > NAME_MAX) {
+        // before the bytes of a 'file' column are stored: the append refuses it too
+        log_data_fault(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Invalid 'id': too long to be the name of a directory",
+            "topic_name",   "%s", topic_name,
+            "id",           "%.128s", id,
+            "size",         "%d", (int)strlen(id),
+            NULL
+        );
+        JSON_DECREF(kw)
+        return 0;
+    }
 
     /*-----------------------------------------------*
      *  The id of a node with hooks is part of every
@@ -9609,24 +9623,6 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
             node // incref
         );
         indexed = TRUE;
-
-        /*----------------------------------*
-         *  Call Callback
-         *----------------------------------*/
-        if(treedb_callback) {
-            /*
-             *  Inform user in real time
-             */
-            run_treedb_callback(treedb_callback,
-                user_data,
-                tranger,
-                treedb_name,
-                topic_name,
-                EV_TREEDB_NODE_CREATED,
-                json_incref(node)
-            );
-            treedb_callback = 0; // Don't inform more
-        }
     }
 
     /*-------------------------------*
@@ -9673,25 +9669,22 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
                 node // incref
             );
             indexed = TRUE;
-
-            /*----------------------------------*
-             *  Call Callback
-             *----------------------------------*/
-            if(treedb_callback) {
-                /*
-                 *  Inform user in real time
-                 */
-                run_treedb_callback(treedb_callback,
-                    user_data,
-                    tranger,
-                    treedb_name,
-                    topic_name,
-                    EV_TREEDB_NODE_CREATED,
-                    json_incref(node)
-                );
-                treedb_callback = 0; // Don't inform more
-            }
         }
+    }
+
+    /*----------------------------------*
+     *  Call Callback, once and with the
+     *  node in every index of its topic
+     *----------------------------------*/
+    if(indexed && treedb_callback) {
+        run_treedb_callback(treedb_callback,
+            user_data,
+            tranger,
+            treedb_name,
+            topic_name,
+            EV_TREEDB_NODE_CREATED,
+            json_incref(node)
+        );
     }
 
     /*-------------------------------*
@@ -19703,6 +19696,30 @@ PRIVATE int link_file_columns(
 }
 
 /***************************************************************************
+ *  The key of a manifest of `__files__` whose value has another type (the
+ *  manifest is of a peer), or NULL: strings, but offset and size, numbers
+ ***************************************************************************/
+PRIVATE const char *wrong_key_of_manifest(json_t *manifest)
+{
+    static const char *strings[] = {"content64", "content_type", "original_name", NULL};
+    static const char *numbers[] = {"offset", "size", NULL};
+
+    for(int i=0; strings[i]; i++) {
+        json_t *value = json_object_get(manifest, strings[i]);
+        if(!json_absent(value) && !json_is_string(value)) {
+            return strings[i];
+        }
+    }
+    for(int i=0; numbers[i]; i++) {
+        json_t *value = json_object_get(manifest, numbers[i]);
+        if(!json_absent(value) && !json_is_number(value) && !json_is_string(value)) {
+            return numbers[i];
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  The write path of a record with `file` columns.
  *
  *  `kw` is the record as it arrived, and it is MODIFIED in place: every
@@ -19821,6 +19838,21 @@ PUBLIC int treedb_store_files(
                     NULL
                 );
                 gobj_log_set_last_message("Cannot store the file of '%s', NO master", col_name);
+                ret = -1;
+                break;
+            }
+            const char *wrong_key = wrong_key_of_manifest(manifest);
+            if(wrong_key) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PARAMETER,
+                    "msg",          "%s", "File REFUSED: a key of its manifest has another type",
+                    "key",          "%s", wrong_key,
+                    "topic_name",   "%s", topic_name,
+                    "col",          "%s", col_name,
+                    NULL
+                );
+                gobj_log_set_last_message("'%s' of the file of '%s' has another type", wrong_key, col_name);
                 ret = -1;
                 break;
             }

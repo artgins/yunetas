@@ -709,7 +709,7 @@ PRIVATE int mt_start(hgobj gobj)
                     "msgset",       "%s", MSGSET_PARAMETER,
                     "msg",          "%s", "files_content_types must be a list of mime types, default kept",
                     "treedb_name",  "%s", priv->treedb_name,
-                    "value",        "%s", text,
+                    "value",        "%.128s", text,
                     NULL
                 );
                 JSON_DECREF(jn_parsed)
@@ -2704,6 +2704,62 @@ PRIVATE json_t *refuse_replace_parent_without_authz(
 }
 
 /***************************************************************************
+ *  The `options` of a command (NOT yours), or NULL. An option is a boolean
+ *  (or a number, or its text): one that is a dict or a list is taken off,
+ *  with ONE warning. Each node of the answer reads the options, and up to
+ *  7.44.5 each read of such an option was an ERROR with a stack.
+ ***************************************************************************/
+PRIVATE json_t *options_of_a_command(hgobj gobj, json_t *kw)
+{
+    json_t *jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    if(!jn_options) {
+        return NULL;
+    }
+    json_t *jn_wrong = NULL;
+    const char *name; json_t *option; void *n;
+    json_object_foreach_safe(jn_options, n, name, option) {
+        if(json_is_object(option) || json_is_array(option)) {
+            if(!jn_wrong) {
+                jn_wrong = json_string(name);
+            }
+            json_object_del(jn_options, name);
+        }
+    }
+    if(jn_wrong) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "An option of a command is a dict or a list: left out",
+            "option",       "%.64s", json_string_value(jn_wrong),
+            "treedb_name",  "%s", gobj_read_str_attr(gobj, "treedb_name"),
+            NULL
+        );
+        JSON_DECREF(jn_wrong)
+    }
+    return jn_options;
+}
+
+/***************************************************************************
+ *  The C_NODE that has the treedb `treedb_name` in its tranger, for
+ *  `topics` and `treedb-info`: this one, or the service of that name when
+ *  the treedb is of another tranger
+ ***************************************************************************/
+PRIVATE hgobj gobj_of_treedb(hgobj gobj, const char *treedb_name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_object_get(json_object_get(priv->tranger, "treedbs"), treedb_name)) {
+        return gobj;
+    }
+    hgobj gobj_other = gobj_find_service(treedb_name, FALSE);
+    if(gobj_other && gobj_typeof_gclass(gobj_other, C_NODE) &&
+            strcmp(gobj_read_str_attr(gobj_other, "treedb_name"), treedb_name)==0) {
+        return gobj_other;
+    }
+    return gobj;
+}
+
+/***************************************************************************
  *  Has the user of the kw `read` on the treedb that `topics` and
  *  `treedb-info` ask for? A treedb of the same tranger that is not this one
  *  has its own service: its permission is asked there. With no such service
@@ -3193,7 +3249,7 @@ PRIVATE json_t *cmd_create_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
     const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
     const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         GBUFFER_DECREF(gbuf_files)
@@ -3408,7 +3464,7 @@ PRIVATE json_t *cmd_update_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
     const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
     const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         GBUFFER_DECREF(gbuf_files)
@@ -3725,7 +3781,7 @@ PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
 
     const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
     json_t *_jn_record = kw_get_dict_value(gobj, kw, "record", 0, 0);
 
     if(empty_string(topic_name)) {
@@ -3910,7 +3966,7 @@ PRIVATE json_t *cmd_link_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         return refused;
     }
 
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(parent_ref)) {
         return msg_iev_build_response(
@@ -4123,7 +4179,7 @@ PRIVATE json_t *cmd_unlink_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         return refused;
     }
 
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(parent_ref)) {
         return msg_iev_build_response(
@@ -4370,13 +4426,15 @@ PRIVATE json_t *cmd_treedb_info(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  one it knows: a change of cols must bump it, or the persisted
      *  topic_cols masks the new in-memory schema.
      */
-    json_t *topics = gobj_treedb_topics(gobj, treedb_name, 0, src);
-    json_t *treedb = kw_get_subdict_value(gobj, priv->tranger, "treedbs", treedb_name, 0, 0);
+    hgobj gobj_db = gobj_of_treedb(gobj, treedb_name);
+    PRIVATE_DATA *priv_db = gobj_priv_data(gobj_db);
+    json_t *topics = gobj_treedb_topics(gobj_db, treedb_name, 0, src);
+    json_t *treedb = kw_get_subdict_value(gobj, priv_db->tranger, "treedbs", treedb_name, 0, 0);
     json_int_t schema_version = kw_get_int(gobj, treedb, "__schema_version__", 0, 0);
 
     json_t *jn_data = json_pack("{s:s, s:b, s:I, s:o}",
         "treedb_name", treedb_name,
-        "master", treedb_is_master(gobj),
+        "master", treedb_is_master(gobj_db),
         "schema_version", schema_version,
         "topics", topics?topics:json_array()   // owned
     );
@@ -4428,12 +4486,14 @@ PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         );
     }
 
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(treedb_name)) {
         treedb_name = priv->treedb_name;
     }
-    json_t *topics = gobj_treedb_topics(gobj, treedb_name, json_incref(_jn_options), src);
+    json_t *topics = gobj_treedb_topics(
+        gobj_of_treedb(gobj, treedb_name), treedb_name, json_incref(_jn_options), src
+    );
 
     return msg_iev_build_response(gobj,
         topics?0:-1,
@@ -4466,7 +4526,7 @@ PRIVATE json_t *cmd_jtree(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     const char *hook = kw_get_str(gobj, kw, "hook", "", 0);
     const char *rename_hook = kw_get_str(gobj, kw, "rename_hook", "", 0);
     json_t *_jn_filter = kw_get_dict(gobj, kw, "filter", 0, 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
@@ -4940,7 +5000,7 @@ PRIVATE json_t *cmd_parents(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     }
 
     const char *link = kw_get_str(gobj, kw, "link", "", 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
@@ -5010,7 +5070,7 @@ PRIVATE json_t *cmd_children(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 
     const char *hook = kw_get_str(gobj, kw, "hook", "", 0);
     json_t *_jn_filter = kw_get_dict(gobj, kw, "filter", 0, 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
@@ -5099,7 +5159,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
     json_t *_jn_filter = kw_get_dict(gobj, kw, "filter", 0, 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
@@ -5241,7 +5301,7 @@ PRIVATE json_t *cmd_get_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
@@ -5312,7 +5372,7 @@ PRIVATE json_t *cmd_node_instances(hgobj gobj, const char *cmd, json_t *kw, hgob
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *pkey2 = kw_get_str(gobj, kw, "pkey2", "", 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0);
+    json_t *_jn_options = options_of_a_command(gobj, kw);
 
     if(empty_string(topic_name)) {
         return msg_iev_build_response(
@@ -8180,7 +8240,9 @@ PRIVATE json_t *hidden_columns(hgobj gobj, hgobj src)
 }
 
 /***************************************************************************
- *
+ *  The export is written in a file of its own beside `path`, that takes its
+ *  name when it is whole: a failure leaves the export that was there. Up to
+ *  7.44.5 `overwrite` wrote over it.
  ***************************************************************************/
 PRIVATE int export_treedb(
     hgobj gobj,
@@ -8216,6 +8278,19 @@ PRIVATE int export_treedb(
             ),
             src
         );
+        if(!nodes) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TREEDB,
+                "msg",          "%s", "Cannot export the treedb, a topic cannot be listed",
+                "treedb_name",  "%s", priv->treedb_name,
+                "topic_name",   "%s", topic_name,
+                NULL
+            );
+            json_decref(topics_list);
+            json_decref(jn_db);
+            return -1;
+        }
         json_object_set_new(jn_db, topic_name, nodes);
     }
 
@@ -8224,15 +8299,34 @@ PRIVATE int export_treedb(
     /*
      *  For the user and the group only, as a log: the nodes can hold credentials
      */
+    char dir[PATH_MAX];
+    char name[NAME_MAX];
+    char path_new[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", path);
+    char *slash = strrchr(dir, '/');
+    if(slash) {
+        *slash = 0;
+    }
+    snprintf(name, sizeof(name), ".export-db.%d.new", (int)getpid());
+    if(!build_path(path_new, sizeof(path_new), dir, name, NULL)) {
+        json_decref(jn_db);
+        return -1;  // Error already logged
+    }
     int ret = -1;
-    FILE *file = open_file_to_write(path, yuneta_rpermission() & ~S_IRWXO);
+    FILE *file = open_file_to_write(path_new, yuneta_rpermission() & ~S_IRWXO);
     if(file) {
         ret = json_dumpf(jn_db, file, JSON_INDENT(4));
         if(fclose(file) != 0) {
             ret = -1;
         }
+        if(ret == 0) {
+            ret = rename(path_new, path);
+        }
     }
     int err = errno;
+    if(ret < 0 && file) {
+        unlink(path_new);
+    }
     json_decref(jn_db);
     if(ret < 0) {
         gobj_log_error(gobj, 0,
@@ -8278,7 +8372,7 @@ PRIVATE int ac_treedb_update_node(hgobj gobj, gobj_event_t event, json_t *kw, hg
      */
     const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
     json_t *record = kw_get_dict(gobj, kw, "record", 0, 0);
-    json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0); // "create", "auto-link"
+    json_t *_jn_options = options_of_a_command(gobj, kw); // "create", "auto-link"
 
     if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
         gobj_trace_json_masked(gobj, kw, "⏩ treedb_update_node topic %s", topic_name);

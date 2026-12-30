@@ -791,6 +791,60 @@ PRIVATE int test_which_instance_is_the_primary(
 }
 
 /***************************************************************************
+ *  EV_TREEDB_NODE_CREATED comes once for each create, with the node in the
+ *  index of its pkey2: the first instance of a key too. Up to 7.44.5 that one
+ *  came before the index had it
+ ***************************************************************************/
+PRIVATE int created_events = 0;
+PRIVATE int created_out_of_the_index = 0;
+
+PRIVATE int created_callback(
+    void *user_data,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *operation,
+    json_t *node    // owned
+)
+{
+    if(strcmp(operation, EV_TREEDB_NODE_CREATED) == 0) {
+        created_events++;
+        if(treedb_get_instance(tranger, treedb_name, topic_name, PKEY2_NAME,
+                kw_get_str(0, node, "id", "", 0), kw_get_str(0, node, PKEY2_NAME, "", 0)) != node) {
+            created_out_of_the_index++;
+        }
+    }
+    JSON_DECREF(node)
+    return 0;
+}
+
+PRIVATE int test_created_with_every_index(
+    json_t *tranger,
+    const char *treedb_name
+)
+{
+    int result = 0;
+    const char *test = "the created event comes with the node in every index";
+    set_expected_results(test, NULL, NULL, NULL, 1);
+
+    treedb_set_callback(tranger, treedb_name, created_callback, 0, 0);
+    treedb_create_node(tranger, treedb_name, TOPIC_NAME,
+        json_pack("{s:s, s:s}", "id", "item-ev", "version", "1"));
+    treedb_create_node(tranger, treedb_name, TOPIC_NAME,
+        json_pack("{s:s, s:s}", "id", "item-ev", "version", "2"));
+    treedb_set_callback(tranger, treedb_name, 0, 0, 0);
+
+    if(created_events != 2 || created_out_of_the_index != 0) {
+        printf("%s  FAIL: %d created events (expected 2), %d with the node out of its index%s\n",
+            On_Red BWhite, created_events, created_out_of_the_index, Color_Off);
+        result += -1;
+    }
+
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -906,6 +960,7 @@ PRIVATE int do_test(void)
     result += test_unlink_from_one_instance_frees_every_instance(tranger, treedb_name);
     result += test_dict_hook_keeps_the_primary_instance(tranger, treedb_name);
     result += test_which_instance_is_the_primary(tranger, treedb_name);
+    result += test_created_with_every_index(tranger, treedb_name);
     result += test_nul_in_a_name_of_the_node(tranger, treedb_name);
     result += test_nul_in_an_fkey_ref(tranger, treedb_name);
 

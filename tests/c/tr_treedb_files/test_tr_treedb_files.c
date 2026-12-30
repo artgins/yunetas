@@ -39,6 +39,9 @@
  *           27. the gc refuses while a snap is active
  *           28. treedb_gc_files2() reports what a refused gc still swept
  *           29. a failed autolink still tells the asset write it caused
+ *           30. a manifest whose keys have another type is refused: a
+ *               warning (it comes from a peer), no stack, nothing stored
+ *           31. a create whose id is too long for a directory stores no file
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -86,6 +89,7 @@
 #define PNG_K   "\x89PNG\r\n\x1a\n" "IHDR fixture K, renamed by an autolink that fails"
 #define PNG_L   "\x89PNG\r\n\x1a\n" "IHDR fixture L, its row came before its bytes"
 #define PNG_M   "\x89PNG\r\n\x1a\n" "IHDR fixture M, of a treedb that is closed"
+#define PNG_N   "\x89PNG\r\n\x1a\n" "IHDR fixture N, of a manifest or a node that is refused"
 #define SVG_A   "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
 #define GZ_A    "\x1f\x8b\x08\x00" "fixture, a tarball of the files of a program"
 #define XZ_A    "\xfd" "7zXZ\x00" "fixture, the tarball of a runtime"
@@ -328,6 +332,92 @@ PRIVATE int test_ceiling_before_decode(json_t *tranger)
     node = treedb_create_node(tranger, TREEDB_NAME, "sites", kw);
     if(node) {
         printf("%s  FAIL: a file over the column limit was accepted%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  30. A manifest whose keys have another type. Up to 7.44.5 each one was an
+ *  ERROR with a stack, and the answer said "no bytes sent"
+ ***************************************************************************/
+PRIVATE int test_manifest_of_wrong_types(json_t *tranger)
+{
+    int result = 0;
+    const char *test = "30. a manifest whose keys have another type is refused";
+    set_expected_results(
+        test,
+        json_pack("[{s:s, s:s, s:s},{s:s, s:s, s:s},{s:s, s:s, s:s}]",
+            "msg", "File REFUSED: a key of its manifest has another type",
+                "key", "content64", "__priority__", "WARNING",
+            "msg", "File REFUSED: a key of its manifest has another type",
+                "key", "original_name", "__priority__", "WARNING",
+            "msg", "File REFUSED: a key of its manifest has another type",
+                "key", "size", "__priority__", "WARNING"
+        ),
+        NULL, NULL, 1
+    );
+
+    json_t *manifests = json_pack("[{s:i}, {s:o, s:{}}, {s:o, s:[]}]",
+        "content64", 5,
+        "content64", b64(PNG_N, sizeof(PNG_N)-1), "original_name",
+        "content64", b64(PNG_N, sizeof(PNG_N)-1), "size"
+    );
+    int idx; json_t *manifest;
+    json_array_foreach(manifests, idx, manifest) {
+        json_t *kw = json_pack("{s:s, s:{s:O}}", "id", "item-types", "__files__", "image", manifest);
+        if(treedb_create_node(tranger, TREEDB_NAME, "items", kw)) {
+            printf("%s  FAIL: the manifest %d was accepted%s\n", On_Red BWhite, idx, Color_Off);
+            result += -1;
+        }
+        if(!strstr(gobj_log_last_message(), "has another type")) {
+            printf("%s  FAIL: the manifest %d: last message '%s'%s\n",
+                On_Red BWhite, idx, gobj_log_last_message(), Color_Off);
+            result += -1;
+        }
+    }
+    JSON_DECREF(manifests)
+    if(blob_exists(tranger, sha(PNG_N, sizeof(PNG_N)-1), "image/png")) {
+        printf("%s  FAIL: the refused bytes were written%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  31. An id too long to be the name of a directory: the node was refused by
+ *  the append, once its file was stored and its row was in __assets__
+ ***************************************************************************/
+PRIVATE int test_id_too_long_stores_nothing(json_t *tranger)
+{
+    int result = 0;
+    const char *test = "31. a create whose id is too long stores no file";
+    set_expected_results(
+        test,
+        json_pack("[{s:s}]",
+            "msg", "Invalid 'id': too long to be the name of a directory"
+        ),
+        NULL, NULL, 1
+    );
+
+    char id[NAME_MAX + 2];
+    memset(id, 'i', sizeof(id) - 1);
+    id[sizeof(id) - 1] = 0;
+    if(create_item_with_image(tranger, id, PNG_N, sizeof(PNG_N)-1, "image/png", 0)) {
+        printf("%s  FAIL: an id of 256 bytes was accepted%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    const char *id_n = sha(PNG_N, sizeof(PNG_N)-1);
+    if(blob_exists(tranger, id_n, "image/png")) {
+        printf("%s  FAIL: the file of the refused node was stored%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id_n)) {
+        printf("%s  FAIL: the file of the refused node has its row%s\n", On_Red BWhite, Color_Off);
         result += -1;
     }
 
@@ -3171,6 +3261,8 @@ PRIVATE int do_test(void)
     result += test_bytes_not_in_record(tranger);
     result += test_id_is_the_hash(tranger);
     result += test_ceiling_before_decode(tranger);
+    result += test_manifest_of_wrong_types(tranger);
+    result += test_id_too_long_stores_nothing(tranger);
     result += test_type_from_bytes(tranger);
     result += test_derived_hooks_persist_nothing(tranger);
     result += test_one_kw_two_files(tranger);
