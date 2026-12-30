@@ -52,8 +52,9 @@
  *  And a feed opened while a delete was in flight
  *  (do_test_feed_opened_in_flight): the key is deleted with the loop
  *  stopped, then a second whole-topic feed is opened. The master mirrored
- *  the delete before that feed's directory existed, so it never hears it,
- *  but the first feed hears it and counts it as owed by the second. The key
+ *  the delete before that feed's directory existed, so it never hears its
+ *  signal: it is told the delete when it opens (up to 7.44.5 it was not),
+ *  once, also when the first feed hears it later. The key
  *  is born again (both feeds get its record), then the first feed
  *  overflows and the key is deleted again: the second feed hears it first,
  *  and its old debt must not pay for this new delete -- the overflowed feed
@@ -841,7 +842,13 @@ PRIVATE int do_test_feed_opened_in_flight(void)
      *  With the loop stopped: the seed key deleted (mirrored into
      *  disks/rtALL/ alone), THEN rtLATE opened
      */
-    set_expected_results("feed opened in flight: the first delete", NULL, NULL, NULL, 1);
+    set_expected_results(
+        "feed opened in flight: the first delete",
+        json_pack("[{s:s}]",
+            "msg", "keys deleted before the feed was opened"
+        ),
+        NULL, NULL, 1
+    );
     if(tranger2_delete_key(tm, TOPIC_NAME, SEED_KEY)<0) {
         printf("%sERROR%s --> the seed key could not be deleted\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -857,8 +864,8 @@ PRIVATE int do_test_feed_opened_in_flight(void)
     }
     tranger2_set_rt_key_deleted_callback(rt_late, late_key_deleted_callback, NULL);
     result += drain(0);
-    if(deleted_seed != 1 || late_deleted != 0) {
-        printf("%sERROR%s --> the first delete: heard %d times by rtALL, %d by rtLATE, expected 1/0\n",
+    if(deleted_seed != 1 || late_deleted != 1) {
+        printf("%sERROR%s --> the first delete: heard %d times by rtALL, %d by rtLATE, expected 1/1\n",
             On_Red BWhite, Color_Off, deleted_seed, late_deleted);
         result += -1;
     }
@@ -903,8 +910,8 @@ PRIVATE int do_test_feed_opened_in_flight(void)
         result += -1;
     }
     result += drain(0);
-    if(deleted_seed != 2 || deleted_other != 0 || late_deleted != 1) {
-        printf("%sERROR%s --> the second delete: heard %d times by rtALL in all (others %d), %d by rtLATE, expected 2/0/1\n",
+    if(deleted_seed != 2 || deleted_other != 0 || late_deleted != 2) {
+        printf("%sERROR%s --> the second delete: heard %d times by rtALL in all (others %d), %d by rtLATE, expected 2/0/2\n",
             On_Red BWhite, Color_Off, deleted_seed, deleted_other, late_deleted);
         result += -1;
     }

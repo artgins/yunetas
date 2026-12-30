@@ -109,6 +109,7 @@ set(SRCS
     test_path_too_long
     test_rt_disk_id_in_use
     test_rt_disk_feed_at_open
+    test_rt_disk_written_before_feed
     test_fd_cache_limit
     test_cipher_records
     test_min_sdk

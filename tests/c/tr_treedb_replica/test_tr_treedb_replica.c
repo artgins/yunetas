@@ -22,6 +22,10 @@
  *               loop running a random bit between them
  *            3. The replica opened again: the same memory
  *            4. A snap activated: not followed, and said with a warning
+ *            5. The replica opened while the master writes: the topics are
+ *               read, the master creates, updates, links and deletes, and
+ *               then the treedb is loaded. Up to 7.44.5 the replica missed
+ *               it all, until each key was written again
  *          The events of the replica are applied to a second copy of its
  *          nodes and links, which must be the same as its memory; no error
  *          is logged; and no memory is left.
@@ -463,6 +467,8 @@ PRIVATE void same_memory(const char *step)
     JSON_DECREF(nodes)
 }
 
+PRIVATE void (*s_while_opening)(void) = NULL;   // called with the topics read and the treedb not loaded
+
 PRIVATE json_t *open_one(const char *root, BOOL master)
 {
     json_t *tranger = tranger2_startup(
@@ -479,6 +485,12 @@ PRIVATE json_t *open_one(const char *root, BOOL master)
     helper_quote2doublequote(copy);
     json_t *jn_schema = legalstring2json(copy, TRUE);
     gbmem_free(copy);
+    if(s_while_opening) {
+        for(const topic_shape_t *shape = shapes; shape->topic_name; shape++) {
+            tranger2_open_topic(tranger, shape->topic_name, TRUE);
+        }
+        s_while_opening();
+    }
     if(!tranger || !treedb_open_db(tranger, DB, jn_schema, 0)) {
         printf("%sERROR --> cannot open the %s%s\n", On_Red BWhite, master? "master" : "replica", Color_Off);
         exit(-1);
@@ -800,6 +812,56 @@ PRIVATE void test_snap(void)
 }
 
 /***************************************************************************
+ *  5. Writes of the master while the replica opens
+ ***************************************************************************/
+PRIVATE void write_while_opening(void)
+{
+    usleep(20*1000);    // a key deleted and created again is told by the time of its birth
+    create("users", "new");
+    create("roles", "new");
+    treedb_link_nodes(M, "users", node_of(M, "roles", "new"), node_of(M, "users", "new"));
+    treedb_update_node(M, node_of(M, "users", "stays"), json_pack("{s:s}", "name", "updated"), TRUE);
+    delete("users", "goes");
+    delete("roles", "parent");      // its children stay, unlinked
+    delete("users", "again");
+    create("users", "again");
+    treedb_create_node(M, DB, "yunos", json_pack("{s:s, s:s}", "id", "y9", "release", "2"));
+    delete("yunos", "y8");
+}
+
+PRIVATE void test_open_while_written(const char *root)
+{
+    int warnings = s_warnings;
+    treedb_close_db(R, DB);
+    tranger2_shutdown(R);
+    pump(50);
+
+    create("roles", "parent");
+    create("users", "stays");
+    create("users", "goes");
+    create("users", "again");
+    treedb_link_nodes(M, "users", node_of(M, "roles", "parent"), node_of(M, "users", "stays"));
+    treedb_link_nodes(M, "users", node_of(M, "roles", "parent"), node_of(M, "users", "goes"));
+    treedb_link_nodes(M, "users", node_of(M, "roles", "parent"), node_of(M, "users", "again"));
+    treedb_create_node(M, DB, "yunos", json_pack("{s:s, s:s}", "id", "y9", "release", "1"));
+    treedb_create_node(M, DB, "yunos", json_pack("{s:s, s:s}", "id", "y8", "release", "1"));
+    pump(50);
+
+    s_while_opening = write_while_opening;
+    s_quiet = TRUE;     // the load says the files that went under it
+    open_replica(root);
+    s_quiet = FALSE;
+    s_while_opening = NULL;
+    check("5. a node created while it opened", node_of(R, "users", "new")? TRUE : FALSE);
+    check("5. a node deleted while it opened", node_of(R, "users", "goes")? FALSE : TRUE);
+    same_memory("5. the replica opened while the master wrote");
+    delete("yunos", "y9");
+    delete("users", "again");
+    same_memory("5. and it goes on");
+    check_int("5. warnings and errors", s_warnings - warnings, 0);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void do_test(void)
@@ -842,6 +904,7 @@ PRIVATE void do_test(void)
     same_memory("3. the replica opened again");
 
     test_snap();
+    test_open_while_written(root);
 
     treedb_close_db(R, DB);
     tranger2_shutdown(R);

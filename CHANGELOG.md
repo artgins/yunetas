@@ -508,6 +508,13 @@
   the event to the service that subscribed, if it declares the event as public. The server tells only a client whose identity card says
   `takes_subscription_refusals`: an older one closes the channel when it gets an event that it does not know. See
   [`C_IEVENT_CLI`](https://doc.yuneta.io/ievent)
+- **timeranger2: a follower that starts while its master writes misses nothing.** The master fed a follower from the moment when it saw the
+  directory of the feed, and the follower read the topic before that. What the master wrote in between came only when the key was written again,
+  and a key deleted in between stayed in the follower. It was so for a replica of a treedb, for `tr2list --follow` and for a list of an application.
+  Now the follower tells the master when it read the topic (`disks/.since.<rt_id>/`), and the master links the files that it wrote since then. The
+  deleted keys are told in `tranger2_set_rt_key_deleted_callback()`, so this function can call the callback before it returns. The master and the
+  follower must both have this version. The append of a record does no more work. See
+  [`tranger2_open_rt_disk()`](https://doc.yuneta.io/timeranger2#tranger2-open-rt-disk), also for the four cases that stay outside.
 
 ### JavaScript
 

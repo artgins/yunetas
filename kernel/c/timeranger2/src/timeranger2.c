@@ -96,6 +96,23 @@ extern void jsonp_free(void *ptr); // json low level
 #define FD_CACHE_CHECK_DIVISOR  8
 #define FD_CACHE_TRANGERS       8
 
+/*
+ *  The feed of a follower and what it did not read (feed_client(),
+ *  say_feed_since()).
+ *  WR_FILES_CLOSED_S: how long the master remembers a md2 file that it
+ *  wrote and closed. WR_FILES_CLOSED_MIN: the files it remembers before it
+ *  looks for old ones to forget.
+ *  FEED_LINKS_MAX: the most files given at once to a feed that opens. It is
+ *  half a second of the master (25 us each: the directory of the key and
+ *  the link), and nothing else runs meanwhile.
+ *  FEED_BEHIND_S: the most that a feed that lives is taken to be behind its
+ *  master, in the queue of its events.
+ */
+#define WR_FILES_CLOSED_S       3600
+#define WR_FILES_CLOSED_MIN     1000
+#define FEED_LINKS_MAX          20000
+#define FEED_BEHIND_S           60
+
 PRIVATE const char *topic_fields[] = {
     "topic_name",
     "pkey",
@@ -119,6 +136,13 @@ PRIVATE const char *topic_fields[] = {
     "long_key_refs",
     "long_key_hashes",
     "publishing_key",   /*  the key whose new records the feeds are told     */
+    "wr_files_closed",  /*  what a master wrote before a feed is opened      */
+    "wr_files_closed_max",
+    "wr_files_forgotten",
+    "cache_read_at",    /*  and when a follower read the topic               */
+    "cache_read_end",
+    "keys_dir_time",
+    "deletes_known_upto",
     "fs_event_master",
     "filename_mask",
     "xpermission",
@@ -437,6 +461,11 @@ PRIVATE int close_fd_wr_files(
     hgobj gobj,
     json_t *topic,
     const char *key
+);
+PRIVATE int close_fd_files(
+    hgobj gobj,
+    json_t *fd_files,
+    const char *key_
 );
 PRIVATE tr2_sync_t *tranger_sync(json_t *tranger);
 PRIVATE void touch_renamed(json_t *tranger, const char *from, const char *to);
@@ -834,7 +863,8 @@ PRIVATE int claim_rt_disk_directory(
     json_t *topic,
     const char *key,
     const char *id,
-    const char *creator
+    const char *creator,
+    BOOL *since_said
 );
 PRIVATE fs_event_t *monitor_rt_disk_by_client(
     hgobj gobj,
@@ -1086,11 +1116,56 @@ PRIVATE char *format_path(
     const char *fmt,
     ...
 ) __attribute__((format(printf, 4, 5)));
-PRIVATE void tell_deletes_lost_in_overflow(
+PRIVATE int tell_deletes_not_heard(
     hgobj gobj,
     json_t *tranger,
     json_t *watched_topic,
+    fs_event_t *fs_event,
+    BOOL at_open
+);
+PRIVATE BOOL build_since_path(
+    char *bf,
+    size_t bfsize,
+    const char *topic_directory,
+    const char *rt_id
+);
+PRIVATE json_int_t realtime_ns(void);
+PRIVATE json_int_t time_of_keys_directory(json_t *topic);
+PRIVATE json_int_t cache_can_miss_since(json_t *topic);
+PRIVATE BOOL say_feed_since(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *rt_id
+);
+PRIVATE void remove_feed_since(hgobj gobj, const char *topic_directory, json_t *disk);
+PRIVATE void hear_deletes_before_feed(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    json_t *disk,
     fs_event_t *fs_event
+);
+PRIVATE void note_closed_wr_file(
+    hgobj gobj,
+    json_t *topic,
+    const char *key,
+    const char *filename,
+    int fd
+);
+PRIVATE void note_closed_wr_files(hgobj gobj, json_t *topic, const char *key, json_t *files);
+PRIVATE BOOL make_key_directory_of_feed(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *rt,
+    const char *key
+);
+PRIVATE void link_md2_to_feed(
+    hgobj gobj,
+    json_t *topic,
+    json_t *rt,
+    const char *key,
+    const char *filename
 );
 
 PRIVATE int scan_disks_key_for_new_file(
@@ -4839,6 +4914,15 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
     /*-------------------------------------*
      *  Load keys and metadata from disk
      *-------------------------------------*/
+    if(!json_is_true(json_object_get(tranger, "master"))) {
+        /*
+         *  What the master writes and deletes from here on can be missing
+         *  in what is read now: said when a feed is opened
+         *  (say_feed_since(), hear_deletes_before_feed())
+         */
+        json_object_set_new(topic, "cache_read_at", json_integer((json_int_t)time(NULL)));
+        json_object_set_new(topic, "keys_dir_time", json_integer(time_of_keys_directory(topic)));
+    }
     if(build_topic_cache_from_disk(
         gobj, topic, json_is_true(json_object_get(tranger, "master"))
     ) < 0) {
@@ -4862,6 +4946,8 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
     if(json_is_true(json_object_get(tranger, "master"))) {
         open_delete_seq(gobj, tranger, topic);  // Errors already logged
         sweep_deleted_keys_left(gobj, directory);   // Errors already logged
+    } else {
+        json_object_set_new(topic, "cache_read_end", json_integer(realtime_ns()));
     }
 
     /*
@@ -5201,7 +5287,8 @@ PUBLIC int tranger2_close_topic(
     }
 
     take_file_from_zip_jobs(tranger, topic, NULL, NULL);
-    close_fd_opened_files(gobj, topic, NULL);
+    close_fd_files(gobj, json_object_get(topic, "wr_fd_files"), ""); // not noted: no feed of it opens any more
+    close_fd_rd_files(gobj, topic, "");
 
     // MONITOR Master Unwatching (MI) topic /disks/
     yev_loop_h yev_loop = (yev_loop_h)kw_get_int(gobj, tranger, "yev_loop", 0, KW_REQUIRED);
@@ -6800,6 +6887,9 @@ PRIVATE void trim_fd_files(
                     BOOL in_hand = (topic_ == topic && strcmp(key_, key) == 0)? TRUE : FALSE;
                     json_t *life = (i == 1)? json_object_get(fd_life, key_) : NULL;
                     if(!json_is_object(files) || (!in_hand && (master || !life))) {
+                        if(i == 0) {
+                            note_closed_wr_files(gobj, topic_, key_, files);
+                        }
                         if(life) {
                             json_object_del(fd_life, key_);
                         }
@@ -6826,6 +6916,9 @@ PRIVATE void trim_fd_files(
                         }
                         int fd = json_is_integer(jn_fd)? (int)json_integer_value(jn_fd) : -1;
                         if(fd >= 0) {
+                            if(i == 0) {
+                                note_closed_wr_file(gobj, topic_, key_, filename, fd);
+                            }
                             close_kept_fd(fd);
                         }
                         last_content_fd = -1;   // a closed number can be another file's next
@@ -6864,6 +6957,14 @@ PRIVATE int close_fd_wr_files(
 )
 {
     json_t *fd_files = kw_get_dict(gobj, topic, "wr_fd_files", 0, KW_REQUIRED);
+    if(!empty_string(key)) {
+        note_closed_wr_files(gobj, topic, key, json_object_get(fd_files, key));
+    } else {
+        const char *key_; json_t *files;
+        json_object_foreach(fd_files, key_, files) {
+            note_closed_wr_files(gobj, topic, key_, files);
+        }
+    }
     return close_fd_files(gobj, fd_files, key);
 }
 
@@ -8858,6 +8959,10 @@ PRIVATE void fire_key_deleted_to_feed(
         (tranger2_key_deleted_callback_t)(uintptr_t)json_integer_value(
             json_object_get(disk, "key_deleted_callback"));
     if(!cb) {
+        json_t *untold = json_object_get(disk, "deletes_untold");
+        if(untold) {
+            json_array_append_new(untold, json_string(deleted_key)); // the feed is opening: told when its callback is set
+        }
         return;
     }
     void *user_data = (void *)(uintptr_t)json_integer_value(
@@ -8874,7 +8979,7 @@ PRIVATE void fire_key_deleted_to_feed(
  *  before the signal that carries it is made.
  *
  *  A follower reads it at an overflow: every delete up to it happened
- *  before the keys/ it lists then (tell_deletes_lost_in_overflow()).
+ *  before the keys/ it lists then (tell_deletes_not_heard()).
  *  Return the sequence, 0 when the topic never signalled a delete, -1 when
  *  the file cannot be read (logged).
  ***************************************************************************/
@@ -9062,7 +9167,7 @@ PRIVATE BOOL check_master_delete_protocol(hgobj gobj, json_t *topic, const char 
  *  MASTER: the sequence of a delete about to be made, taken BEFORE the
  *  key leaves keys/ (tranger2_delete_key()), when the topic has a feed to
  *  tell: a follower that lists keys/ at an overflow and reads the
- *  sequence after (tell_deletes_lost_in_overflow()) bounds every key it
+ *  sequence after (tell_deletes_not_heard()) bounds every key it
  *  found missing with a sequence at or above its delete. 0: no feed to
  *  tell; -1: the sequence cannot be read (logged).
  *
@@ -12047,7 +12152,11 @@ PUBLIC json_t *tranger2_open_rt_disk(
      *  watches it), and nothing to take.
      */
     if(kw_get_int(gobj, tranger, "yev_loop", 0, KW_REQUIRED)) {
-        int owner_fd = claim_rt_disk_directory(gobj, tranger, topic, key, id, creator);
+        BOOL since_said = FALSE;
+        int owner_fd = claim_rt_disk_directory(gobj, tranger, topic, key, id, creator, &since_said);
+        if(since_said) {
+            json_object_set_new(disk, "since_said", json_true());
+        }
         if(owner_fd < 0) {
             // Error already logged
             rkey_disarm(disk);
@@ -12108,6 +12217,7 @@ PUBLIC json_t *tranger2_open_rt_disk(
             );
             if(fs_event_client) {
                 start_feed_delete_seq(topic, disk);
+                hear_deletes_before_feed(gobj, tranger, topic, disk, fs_event_client);
             }
         }
     }
@@ -12324,7 +12434,10 @@ PUBLIC int tranger2_close_rt_disk(
 
         // MONITOR (D) /disks/rt_id/
         const char *directory = kw_get_str(gobj, topic, "directory", 0, KW_REQUIRED);
+        json_object_set_new(topic, "cache_read_at", json_integer(cache_can_miss_since(topic)));
+        json_object_set_new(topic, "cache_read_end", json_integer(realtime_ns()));  // the keys it heard are known
         remove_rt_disk_directory(gobj, directory, kw_get_str(gobj, disk, "id", "", KW_REQUIRED));
+        remove_feed_since(gobj, directory, disk);
     }
 
     /*
@@ -12442,7 +12555,288 @@ PUBLIC int tranger2_set_rt_key_deleted_callback(
     json_object_set_new(list,
         "key_deleted_user_data",
         json_integer((json_int_t)(uintptr_t)user_data));
+
+    json_t *untold = json_object_get(list, "deletes_untold");
+    if(untold && cb) {
+        /*
+         *  The keys deleted before the feed of a follower was opened
+         *  (hear_deletes_before_feed()): there was no callback to tell
+         */
+        json_t *tranger = (json_t *)(uintptr_t)json_integer_value(
+            json_object_get(list, "deletes_untold_tranger"));
+        json_incref(untold);
+        json_object_del(list, "deletes_untold");
+        json_object_del(list, "deletes_untold_tranger");
+        json_t *topic = json_object_get(
+            json_object_get(tranger, "topics"),
+            json_string_value(json_object_get(list, "topic_name"))
+        );
+        json_incref(list);
+        int idx; json_t *jn_key;
+        json_array_foreach(untold, idx, jn_key) {
+            if(json_is_true(json_object_get(list, "list_closed"))) {
+                break;  // the callback closed it
+            }
+            cb(tranger, topic, json_string_value(jn_key), list, user_data);
+        }
+        json_decref(list);
+        json_decref(untold);
+    }
     return 0;
+}
+
+/***************************************************************************
+ *  `disks/.since.<rt_id>/`: made by the follower before `disks/<rt_id>/`,
+ *  its mtime says since when what the master wrote can be missing in what
+ *  the follower read (say_feed_since()). The master removes it when it fed
+ *  the directory of the feed what was written since (feed_client()). A
+ *  leading dot is no rt id, so nobody takes it for a feed.
+ *  FALSE when the name does not fit (a rt id near NAME_MAX), or the path
+ *  (logged).
+ ***************************************************************************/
+PRIVATE BOOL build_since_path(
+    char *bf,
+    size_t bfsize,
+    const char *topic_directory,
+    const char *rt_id
+)
+{
+    char name[NAME_MAX + 1];
+    int len = snprintf(name, sizeof(name), ".since.%s", rt_id);
+    if(len < 0 || (size_t)len >= sizeof(name)) {
+        return FALSE;
+    }
+    return build_path(bf, bfsize, topic_directory, "disks", name, NULL)? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  MASTER: a md2 file written is closed: its time is kept, for the feed of
+ *  a follower that read the topic before (link_written_since()). The files
+ *  that are open tell their time themselves.
+ ***************************************************************************/
+PRIVATE void note_closed_wr_file(
+    hgobj gobj,
+    json_t *topic,
+    const char *key,
+    const char *filename,
+    int fd
+)
+{
+    const char *ext = strrchr(filename, '.');
+    if(!ext || strcmp(ext, ".md2") != 0 || !json_integer_value(json_object_get(topic, "fs_event_master"))) {
+        return;     // a content, or nobody can open a feed
+    }
+    struct stat st;
+    if(fstat(fd, &st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "fstat() FAILED: a feed that opens now can miss what was written in the file",
+            "topic_name",   "%s", tranger2_topic_name(topic),
+            "key",          "%s", key,
+            "filename",     "%s", filename,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+
+    json_t *closed = json_object_get(topic, "wr_files_closed");
+    if(!closed) {
+        closed = json_object();
+        json_object_set_new(topic, "wr_files_closed", closed);
+    }
+    size_t max = (size_t)json_integer_value(json_object_get(topic, "wr_files_closed_max"));
+    if(json_object_size(closed) >= max) {
+        /*
+         *  Forget the old ones, and look again when there are twice the
+         *  ones that stay
+         */
+        json_int_t oldest = (json_int_t)time(NULL) - WR_FILES_CLOSED_S;
+        json_int_t forgotten = json_integer_value(json_object_get(topic, "wr_files_forgotten"));
+        const char *file; json_t *jn_time; void *tmp;
+        json_object_foreach_safe(closed, tmp, file, jn_time) {
+            json_int_t written = json_integer_value(jn_time);
+            if(written < oldest) {
+                if(written > forgotten) {
+                    forgotten = written;
+                }
+                json_object_del(closed, file);
+            }
+        }
+        json_object_set_new(topic, "wr_files_forgotten", json_integer(forgotten));
+        max = 2 * json_object_size(closed);
+        if(max < WR_FILES_CLOSED_MIN) {
+            max = WR_FILES_CLOSED_MIN;
+        }
+        json_object_set_new(topic, "wr_files_closed_max", json_integer((json_int_t)max));
+    }
+
+    char file[NAME_MAX*2 + 2];
+    snprintf(file, sizeof(file), "%s/%s", key, filename);
+    json_object_set_new(closed, file, json_integer((json_int_t)st.st_mtime));
+}
+
+/***************************************************************************
+ *  MASTER: the files of one key that are going to be closed
+ ***************************************************************************/
+PRIVATE void note_closed_wr_files(hgobj gobj, json_t *topic, const char *key, json_t *files)
+{
+    const char *filename; json_t *jn_fd;
+    json_object_foreach(files, filename, jn_fd) {
+        note_closed_wr_file(gobj, topic, key, filename, (int)json_integer_value(jn_fd));
+    }
+}
+
+/***************************************************************************
+ *  MASTER: link into the directory of the feed `rt` the md2 files written
+ *  from `since` on: the ones that are open, by their time of now, and the
+ *  ones closed, by the time kept when they were (note_closed_wr_file()).
+ *  The follower takes of each one only the rows that it does not have.
+ *  Nothing is noted when a record is appended.
+ *  They are more than FEED_LINKS_MAX, or some was forgotten, only when the
+ *  follower read the topic long before it opened the feed: it is said.
+ ***************************************************************************/
+PRIVATE void link_written_since(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    json_t *rt,
+    json_int_t since
+)
+{
+    size_t linked = 0;
+    size_t left_out = 0;
+    const char *key; json_t *files; json_t *jn_value;
+    const char *filename;
+    json_object_foreach(json_object_get(topic, "wr_fd_files"), key, files) {
+        json_object_foreach(files, filename, jn_value) {
+            const char *ext = strrchr(filename, '.');
+            struct stat st;
+            if(!ext || strcmp(ext, ".md2") != 0 ||
+                    fstat((int)json_integer_value(jn_value), &st) < 0 ||
+                    (json_int_t)st.st_mtime < since) {
+                continue;
+            }
+            if(linked >= FEED_LINKS_MAX) {
+                left_out++;
+            } else if(make_key_directory_of_feed(gobj, tranger, rt, key)) {
+                link_md2_to_feed(gobj, topic, rt, key, filename);   // Error already logged
+                linked++;
+            }
+        }
+    }
+
+    const char *directory = json_string_value(json_object_get(topic, "directory"));
+    const char *file;
+    json_object_foreach(json_object_get(topic, "wr_files_closed"), file, jn_value) {
+        char path[PATH_MAX];
+        if(json_integer_value(jn_value) < since) {
+            continue;
+        }
+        if(linked >= FEED_LINKS_MAX) {
+            left_out++;
+            continue;
+        }
+        if(!format_path(gobj, path, sizeof(path), "%s/keys/%s", directory, file) ||
+                access(path, F_OK) < 0) {
+            continue;   // gone with its key, or purged
+        }
+        char key_[NAME_MAX*2 + 2];
+        snprintf(key_, sizeof(key_), "%s", file);
+        char *name = strrchr(key_, '/');    // no key and no file name has one
+        *name++ = 0;
+        if(make_key_directory_of_feed(gobj, tranger, rt, key_)) {
+            link_md2_to_feed(gobj, topic, rt, key_, name);  // Error already logged
+            linked++;
+        }
+    }
+
+    json_int_t forgotten = json_integer_value(json_object_get(topic, "wr_files_forgotten"));
+    if(left_out > 0 || (forgotten && since <= forgotten)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "A follower opened its feed long after it read the topic: it can miss a key written meanwhile, until the key is written again",
+            "topic_name",   "%s", tranger2_topic_name(topic),
+            "rt_id",        "%s", json_string_value(json_object_get(rt, "id")),
+            "read_at",      "%lld", (long long)since,
+            "files_given",  "%d", (int)linked,
+            "files_left_out", "%d", (int)left_out,
+            "files_forgotten_upto", "%lld", (long long)forgotten,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  MASTER: feed the directory that a follower made, `disks/<rt_id>/`: from
+ *  now on with each record (a rt_mem list), and now with what was written
+ *  since the follower read the topic. That time is the mtime of
+ *  `disks/.since.<rt_id>/`, made before the directory of the feed. A
+ *  follower of 7.44.5 or older makes none: its feed is given what was
+ *  written since its directory was made.
+ *
+ *  A feed of this same tranger (a configuration of tests) misses nothing:
+ *  the cache of the master counts each record when it writes it.
+ ***************************************************************************/
+PRIVATE void feed_client(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_name,
+    const char *rt_id,
+    const char *disk_path
+)
+{
+    json_t *rt = tranger2_open_rt_mem(
+        tranger,
+        topic_name,
+        "",         // key, if empty receives all keys, else only this key
+        json_pack("{s:b}",  // match_cond, all records, only_md
+            "only_md", 1
+        ),
+        master_to_update_client_load_record_callback,   // called on append new record
+        rt_id,
+        "", // creator
+        NULL
+    );
+    if(!rt) {
+        return; // Error already logged
+    }
+    json_object_set_new(rt, "disk_path", json_string(disk_path));
+    json_object_set_new(rt, "master_to_update_client", json_true());
+
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    char since_path[PATH_MAX];
+    struct stat st;
+    BOOL told = build_since_path(
+        since_path, sizeof(since_path), json_string_value(json_object_get(topic, "directory")), rt_id
+    ) && stat(since_path, &st) == 0;
+
+    BOOL own = FALSE;
+    int idx; json_t *disk;
+    json_array_foreach(json_object_get(topic, "disks"), idx, disk) {
+        if(strcmp(json_string_value(json_object_get(disk, "id")), rt_id) == 0) {
+            own = TRUE;
+            break;
+        }
+    }
+    if(!own && (told || stat(disk_path, &st) == 0)) {   // else the feed is closed already
+        link_written_since(gobj, tranger, topic, rt, (json_int_t)st.st_mtime);
+    }
+
+    if(told && rmdir(since_path) < 0 && errno != ENOENT) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot remove the time of the read of a follower",
+            "path",         "%s", since_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
 }
 
 /***************************************************************************
@@ -12542,24 +12936,11 @@ PRIVATE BOOL find_rt_disk_cb(
         full_path2
     );
 
-    json_t *rt = tranger2_open_rt_mem(
-        tranger,
-        topic_name,
-        "",         // key, if empty receives all keys, else only this key
-        json_pack("{s:b}",  // match_cond, all records, only_md
-            "only_md", 1
-        ),
-        master_to_update_client_load_record_callback,   // called on append new record
-        rt_id,
-        "", // creator
-        NULL
-    );
-
-    json_object_set_new(rt, "disk_path", json_string(full_path2));
-    json_object_set_new(rt, "master_to_update_client", json_true());
+    feed_client(gobj, tranger, topic_name, rt_id, full_path2);
 
     return TRUE; // to continue
 }
+
 /***************************************************************************
  *  MASTER, at the open of a topic: remove the delete signals left in the
  *  directory of a feed (the master died between their mkdir() and rmdir(),
@@ -12934,21 +13315,7 @@ PRIVATE int master_fs_callback(fs_event_t *fs_event)
                     break;  // made after the watch and before the list: fed by the list
                 }
 
-                json_t *rt = tranger2_open_rt_mem(
-                    tranger,
-                    topic_name,
-                    "",         // key, if empty receives all keys, else only this key
-                    json_pack("{s:b}",  // match_cond, all records, only_md
-                        "only_md", 1
-                    ),
-                    master_to_update_client_load_record_callback, // called on append new record
-                    rt_id,
-                    "", // creator
-                    NULL
-                );
-
-                json_object_set_new(rt, "disk_path", json_string(full_path2));
-                json_object_set_new(rt, "master_to_update_client", json_true());
+                feed_client(gobj, tranger, topic_name, rt_id, full_path2);
             }
             break;
         case FS_SUBDIR_DELETED_TYPE:
@@ -13091,6 +13458,117 @@ PRIVATE int master_fs_callback(fs_event_t *fs_event)
 }
 
 /***************************************************************************
+ *  MASTER: the directory of `key` in the feed `rt`, made if it is not there.
+ *  FALSE when the feed cannot have it (Error already logged, or the feed is
+ *  closing).
+ ***************************************************************************/
+PRIVATE BOOL make_key_directory_of_feed(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *rt,
+    const char *key
+)
+{
+    char full_path_dest[PATH_MAX];
+    const char *disk_path = json_string_value(json_object_get(rt, "disk_path"));
+
+    int len = snprintf(full_path_dest, sizeof(full_path_dest), "%s/%s", disk_path, key);
+    if(len < 0 || (size_t)len >= sizeof(full_path_dest)) {
+        feed_path_too_long(gobj, rt, key, "");
+        return FALSE;   // Error logged once for this key of this feed
+    }
+    if(!is_directory(full_path_dest)) {
+        if(gobj_global_trace_level() & TRACE_FS) {
+            gobj_log_debug(gobj, 0,
+                "function",         "%s", __FUNCTION__,
+                "msgset",           "%s", MSGSET_YEV_LOOP,
+                "msg",              "%s", "MASTER: rt mem callback",
+                "action",           "%s", "create directory of key",
+                "path",              "%s", full_path_dest,
+                NULL
+            );
+        }
+        if(mkdir(full_path_dest, json_integer_value(json_object_get(tranger, "xpermission")))<0) {
+            if(errno == ENOENT && !is_directory(disk_path)) {
+                /*
+                 *  The feed is closing: its directory was renamed away
+                 *  (remove_rt_disk_directory()), and its close is heard
+                 *  next (FS_SUBDIR_DELETED_TYPE)
+                 */
+                return FALSE;
+            }
+            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "mkdir() FAILED",
+                "path",         "%s", full_path_dest,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  MASTER: link the md2 file `filename` of `key` into the feed `rt`, whose
+ *  directory of the key is made. A link that is there already is left: the
+ *  follower did not read it yet.
+ ***************************************************************************/
+PRIVATE void link_md2_to_feed(
+    hgobj gobj,
+    json_t *topic,
+    json_t *rt,
+    const char *key,
+    const char *filename
+)
+{
+    char full_path_dest[PATH_MAX];
+    char full_path_orig[PATH_MAX];
+    const char *disk_path = json_string_value(json_object_get(rt, "disk_path"));
+
+    const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
+    int len = snprintf(full_path_dest, sizeof(full_path_dest), "%s/%s/%s", disk_path, key, filename);
+    if(len < 0 || (size_t)len >= sizeof(full_path_dest)) {
+        feed_path_too_long(gobj, rt, key, filename);
+        return; // Error logged once for this key of this feed: no link to a cut path
+    }
+    if(!format_path(gobj, full_path_orig, sizeof(full_path_orig), "%s/keys/%s/%s", topic_dir, key, filename)) {
+        // The master's own file, written by this append: its path fitted
+        return; // Error already logged: no link from a cut path
+    }
+
+    if(!is_regular_file(full_path_dest)) {
+        if(gobj_global_trace_level() & TRACE_FS) {
+            gobj_log_debug(gobj, 0,
+                "function",         "%s", __FUNCTION__,
+                "msgset",           "%s", MSGSET_YEV_LOOP,
+                "msg",              "%s", "MASTER: rt mem callback",
+                "action",           "%s", "update directory /disks/rt_id/, create hard link",
+                "src",              "%s", full_path_orig,
+                "dst",              "%s", full_path_dest,
+                NULL
+            );
+        }
+
+        if(link(full_path_orig, full_path_dest)<0 &&
+                !(errno == ENOENT && !is_directory(disk_path))) {  // ENOENT: the feed is closing
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "link() FAILED",
+                "src",          "%s", full_path_orig,
+                "dst",          "%s", full_path_dest,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
+    }
+}
+
+/***************************************************************************
  *  MASTER mem rt callback to update /disks/rt_id/
  ***************************************************************************/
 PRIVATE int master_to_update_client_load_record_callback(
@@ -13104,9 +13582,6 @@ PRIVATE int master_to_update_client_load_record_callback(
 )
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
-
-    char full_path_dest[PATH_MAX];
-    char full_path_orig[PATH_MAX];
 
     // (4) MONITOR update directory /disks/rt_id/ on new records
     // Create a hard link of md2 file
@@ -13139,46 +13614,9 @@ PRIVATE int master_to_update_client_load_record_callback(
         return 0;
     }
 
-    /*
-     *  Create the directory for the key
-     */
-    int len = snprintf(full_path_dest, sizeof(full_path_dest), "%s/%s", disk_path, key);
-    if(len < 0 || (size_t)len >= sizeof(full_path_dest)) {
-        feed_path_too_long(gobj, rt, key, "");
+    if(!make_key_directory_of_feed(gobj, tranger, rt, key)) {
         JSON_DECREF(record)
-        return 0;   // Error logged once for this key of this feed
-    }
-    if(!is_directory(full_path_dest)) {
-        if(gobj_global_trace_level() & TRACE_FS) {
-            gobj_log_debug(gobj, 0,
-                "function",         "%s", __FUNCTION__,
-                "msgset",           "%s", MSGSET_YEV_LOOP,
-                "msg",              "%s", "MASTER: rt mem callback",
-                "action",           "%s", "create directory of key",
-                "path",              "%s", full_path_dest,
-                NULL
-            );
-        }
-        if(mkdir(full_path_dest, json_integer_value(json_object_get(tranger, "xpermission")))<0) {
-            if(errno == ENOENT && !is_directory(disk_path)) {
-                /*
-                 *  The feed is closing: its directory was renamed away
-                 *  (remove_rt_disk_directory()), and its close is heard
-                 *  next (FS_SUBDIR_DELETED_TYPE)
-                 */
-                JSON_DECREF(record)
-                return 0;
-            }
-            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "mkdir() FAILED",
-                "path",         "%s", full_path_dest,
-                "errno",        "%d", errno,
-                "serrno",       "%s", strerror(errno),
-                NULL
-            );
-        }
+        return 0;   // Error already logged, or the feed is closing
     }
 
     /*
@@ -13199,18 +13637,6 @@ PRIVATE int master_to_update_client_load_record_callback(
         JSON_DECREF(record)
         return 0;
     }
-    const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
-    len = snprintf(full_path_dest, sizeof(full_path_dest), "%s/%s/%s", disk_path, key, filename);
-    if(len < 0 || (size_t)len >= sizeof(full_path_dest)) {
-        feed_path_too_long(gobj, rt, key, filename);
-        JSON_DECREF(record)
-        return 0;   // Error logged once for this key of this feed: no link to a cut path
-    }
-    if(!format_path(gobj, full_path_orig, sizeof(full_path_orig), "%s/keys/%s/%s", topic_dir, key, filename)) {
-        // The master's own file, written by this append: its path fitted
-        JSON_DECREF(record)
-        return 0;   // Error already logged: no link from a cut path
-    }
     seed_own_feed_mark(
         topic,
         json_string_value(json_object_get(rt, "id")),
@@ -13219,33 +13645,7 @@ PRIVATE int master_to_update_client_load_record_callback(
         (json_int_t)md_record_ex->rowid
     );
 
-    if(!is_regular_file(full_path_dest)) {
-        if(gobj_global_trace_level() & TRACE_FS) {
-            gobj_log_debug(gobj, 0,
-                "function",         "%s", __FUNCTION__,
-                "msgset",           "%s", MSGSET_YEV_LOOP,
-                "msg",              "%s", "MASTER: rt mem callback",
-                "action",           "%s", "update directory /disks/rt_id/, create hard link",
-                "src",              "%s", full_path_orig,
-                "dst",              "%s", full_path_dest,
-                NULL
-            );
-        }
-
-        if(link(full_path_orig, full_path_dest)<0 &&
-                !(errno == ENOENT && !is_directory(disk_path))) {  // ENOENT: the feed is closing
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "link() FAILED",
-                "src",          "%s", full_path_orig,
-                "dst",          "%s", full_path_dest,
-                "errno",        "%d", errno,
-                "serrno",       "%s", strerror(errno),
-                NULL
-            );
-        }
-    }
+    link_md2_to_feed(gobj, topic, rt, key, filename);
 
     JSON_DECREF(record)
     return 0;
@@ -13290,6 +13690,204 @@ PRIVATE void feed_path_too_long(
         "filename",     "%s", filename,
         NULL
     );
+}
+
+/***************************************************************************
+ *  CLIENT: now, to compare with the birth of a directory. The exact clock:
+ *  a birth is never ahead of it, and is behind it by a tick at most.
+ ***************************************************************************/
+PRIVATE json_int_t realtime_ns(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    return (json_int_t)now.tv_sec*1000000000 + now.tv_nsec;
+}
+
+/***************************************************************************
+ *  CLIENT: the time of the last change of keys/: a key made, or deleted
+ ***************************************************************************/
+PRIVATE json_int_t time_of_keys_directory(json_t *topic)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    if(!build_path(path, sizeof(path),
+            json_string_value(json_object_get(topic, "directory")), "keys", NULL) ||
+            stat(path, &st) < 0) {
+        return 0;   // no keys/ yet, or it cannot be read: who lists it says it
+    }
+    return (json_int_t)st.st_mtim.tv_sec*1000000000 + st.st_mtim.tv_nsec;
+}
+
+/***************************************************************************
+ *  CLIENT: since when what the master wrote can be missing in the cache of
+ *  the topic: the read of the topic, or, with a feed that the master feeds
+ *  already, what that feed can be behind.
+ ***************************************************************************/
+PRIVATE json_int_t cache_can_miss_since(json_t *topic)
+{
+    json_int_t since = json_integer_value(json_object_get(topic, "cache_read_at"));
+    const char *directory = json_string_value(json_object_get(topic, "directory"));
+    int idx; json_t *disk;
+    json_array_foreach(json_object_get(topic, "disks"), idx, disk) {
+        char path[PATH_MAX];
+        if(json_integer_value(json_object_get(disk, "fs_event_client")) &&
+                json_is_true(json_object_get(disk, "since_said")) &&
+                build_since_path(path, sizeof(path), directory, json_string_value(json_object_get(disk, "id"))) &&
+                access(path, F_OK) < 0 && errno == ENOENT) {
+            /*
+             *  The master removed it: this feed has all since the read
+             */
+            json_int_t behind = (json_int_t)time(NULL) - FEED_BEHIND_S;
+            return behind > since? behind : since;
+        }
+    }
+    return since;
+}
+
+/***************************************************************************
+ *  CLIENT: tell the master, before the directory of a feed is made, since
+ *  when what it wrote can be missing here (build_since_path()). The master
+ *  feeds the directory when it sees it, in a later turn of its loop, and
+ *  links then what it wrote since that time (feed_client()). Up to 7.44.5
+ *  nothing did: what was written between the read of the topic and that
+ *  turn was in no history and in no feed.
+ *  The one of another follower that opens the same id, or that was left by
+ *  a follower that died, stays when it is older: the master links more, and
+ *  the follower takes only what it does not have.
+ *  FALSE: not told, the feed opens anyway.
+ ***************************************************************************/
+PRIVATE BOOL say_feed_since(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *rt_id
+)
+{
+    if(json_is_true(json_object_get(tranger, "master"))) {
+        return FALSE;   // a feed of the master itself: its cache misses nothing
+    }
+    char path[PATH_MAX];
+    if(!build_since_path(path, sizeof(path), json_string_value(json_object_get(topic, "directory")), rt_id)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "rt disk id too long to tell the master when the topic was read: the feed can miss what is written while it opens",
+            "topic_name",   "%s", tranger2_topic_name(topic),
+            "rt_id",        "%s", rt_id,
+            NULL
+        );
+        return FALSE;
+    }
+
+    time_t since = (time_t)cache_can_miss_since(topic);
+    const char *failed = NULL;
+    if(mkdir(path, (mode_t)json_integer_value(json_object_get(tranger, "xpermission"))) < 0) {
+        struct stat st;
+        if(errno != EEXIST) {
+            failed = "mkdir() FAILED";
+        } else if(stat(path, &st) == 0 && st.st_mtime < since) {
+            return TRUE;
+        }
+    }
+    if(!failed) {
+        struct timespec times[2] = {{.tv_sec = since}, {.tv_sec = since}};
+        if(utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW) < 0 && errno != ENOENT) {
+            failed = "utimensat() FAILED";
+        }
+    }
+    if(failed) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot tell the master when the topic was read: the feed can miss what is written while it opens",
+            "cause",        "%s", failed,
+            "topic_name",   "%s", tranger2_topic_name(topic),
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  CLIENT: the feed closes, and no master removed what say_feed_since() left
+ ***************************************************************************/
+PRIVATE void remove_feed_since(hgobj gobj, const char *topic_directory, json_t *disk)
+{
+    char path[PATH_MAX];
+    if(!json_is_true(json_object_get(disk, "since_said")) ||
+            !build_since_path(path, sizeof(path), topic_directory, json_string_value(json_object_get(disk, "id")))) {
+        return;
+    }
+    if(rmdir(path) < 0 && errno != ENOENT) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot remove the time of the read of a follower",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  CLIENT: a feed was just opened. The master tells it each delete from
+ *  now on. One made after the read of the topic, and before the directory
+ *  of the feed, was told to nobody: the key stayed here until the topic was
+ *  opened again (up to 7.44.5). It is looked for in keys/, only when
+ *  something can be there: keys/ did not change since the read of the
+ *  topic, or another feed heard the last delete, say that there is nothing.
+ *
+ *  The keys found are told when the callback of the feed is set
+ *  (tranger2_set_rt_key_deleted_callback()): the caller has no feed yet.
+ ***************************************************************************/
+PRIVATE void hear_deletes_before_feed(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    json_t *disk,
+    fs_event_t *fs_event
+)
+{
+    if(json_is_true(json_object_get(tranger, "master"))) {
+        return;     // it deletes the keys itself
+    }
+    json_int_t keys_dir_time = time_of_keys_directory(topic);
+    if(keys_dir_time == json_integer_value(json_object_get(topic, "keys_dir_time"))) {
+        return;
+    }
+    json_t *jn_known = json_object_get(topic, "deletes_known_upto");
+    if(jn_known && json_array_size(json_object_get(topic, "disks")) > 1) {
+        /*
+         *  Another feed lives, and all the deletes were looked for before.
+         *  With a feed open the master gives each delete a number: the last
+         *  one says if there is one that no feed heard yet
+         */
+        json_int_t known = json_integer_value(jn_known);
+        json_int_t max = json_integer_value(json_object_get(topic, "delete_seq_max"));
+        if(max > known) {
+            known = max;
+        }
+        json_int_t seq = read_delete_seq(gobj, topic);
+        if(seq >= 0 && seq <= known) {
+            return;
+        }
+    }
+
+    json_object_set_new(disk, "deletes_untold", json_array());
+    json_object_set_new(disk, "deletes_untold_tranger", json_integer((json_int_t)(uintptr_t)tranger));
+    if(tell_deletes_not_heard(gobj, tranger, topic, fs_event, TRUE) == 0) {
+        json_object_set_new(topic, "keys_dir_time", json_integer(keys_dir_time));   // of before keys/ was listed
+    }
+    if(json_array_size(json_object_get(disk, "deletes_untold")) == 0) {
+        json_object_del(disk, "deletes_untold");
+        json_object_del(disk, "deletes_untold_tranger");
+    }
 }
 
 /***************************************************************************
@@ -13348,7 +13946,8 @@ PRIVATE int claim_rt_disk_directory(
     json_t *topic,
     const char *key,
     const char *id,
-    const char *creator
+    const char *creator,
+    BOOL *since_said    // the master is told since when the feed can miss records (say_feed_since())
 )
 {
     char full_path[PATH_MAX];
@@ -13402,6 +14001,7 @@ PRIVATE int claim_rt_disk_directory(
             continue;
         }
 
+        *since_said = say_feed_since(gobj, tranger, topic, id); // before the directory: the master reads it when it sees it
         if(mkdir(full_path, xpermission) < 0) {
             if(errno == EEXIST) {
                 continue;   // another follower made it meanwhile: its lock is asked
@@ -13784,7 +14384,7 @@ PRIVATE int client_fs_callback(fs_event_t *fs_event)
                 json_object_del(feed_of_watcher(watched_topic, fs_event), "scans_new");
                 json_object_del(feed_of_watcher(watched_topic, fs_event), "scans_postponed_until");
                 json_object_del(feed_of_watcher(watched_topic, fs_event), "scans_owed");
-                tell_deletes_lost_in_overflow(gobj, tranger, watched_topic, fs_event);
+                tell_deletes_not_heard(gobj, tranger, watched_topic, fs_event, FALSE);
             }
             break;
 
@@ -15594,6 +16194,27 @@ PRIVATE void run_owed_key_dir_scans(
 }
 
 /***************************************************************************
+ *  CLIENT: the cache has a key whose directory was made after the cache
+ *  learned its last key (`cache_read_end`: the read of the topic, or the
+ *  close of the last feed): the key was deleted and written again. FALSE
+ *  when the filesystem keeps no birth of a directory, and for a key born in
+ *  the same tick of the clock (some milliseconds).
+ *  Not to be asked while a feed lives: it brings new keys to the cache.
+ ***************************************************************************/
+PRIVATE BOOL key_is_born_again(json_t *topic, const char *path_keys, const char *key)
+{
+    char path[PATH_MAX];
+    struct statx stx;
+    if(!build_path(path, sizeof(path), path_keys, key, NULL) ||
+            statx(AT_FDCWD, path, AT_SYMLINK_NOFOLLOW, STATX_BTIME, &stx) < 0 ||
+            !(stx.stx_mask & STATX_BTIME)) {
+        return FALSE;   // not known (a key gone now is told by its signal)
+    }
+    json_int_t born = (json_int_t)stx.stx_btime.tv_sec*1000000000 + stx.stx_btime.tv_nsec;
+    return born > json_integer_value(json_object_get(topic, "cache_read_end"))? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  CLIENT: the watcher lost events (inotify IN_Q_OVERFLOW): delete signals
  *  of this feed may be among them, and a signal leaves nothing behind.
  *  Every delete up to the master's sequence of now (`delete_seq.json`,
@@ -15616,12 +16237,21 @@ PRIVATE void run_owed_key_dir_scans(
  *  with the events are found by the pass of fs_watcher that follows
  *  (FS_RESCAN_DIR_TYPE): the master's hard link of an md2 stays in
  *  disks/<rt_id>/<key>/ until this reader consumes it.
+ *
+ *  The same search serves a feed that was just opened (`at_open`), for the
+ *  deletes made between the read of the topic and the directory of the feed
+ *  (hear_deletes_before_feed()). The deletes that another feed heard are not
+ *  told to it: its history was read without those keys. A key deleted and
+ *  written again there is told too, when no other feed lives
+ *  (key_is_born_again()).
+ *  Return 0, or -1 when it could not look for them (logged).
  ***************************************************************************/
-PRIVATE void tell_deletes_lost_in_overflow(
+PRIVATE int tell_deletes_not_heard(
     hgobj gobj,
     json_t *tranger,
     json_t *watched_topic,
-    fs_event_t *fs_event
+    fs_event_t *fs_event,
+    BOOL at_open    // the feed was just opened, else events were lost
 )
 {
     json_t *disk = feed_of_watcher(watched_topic, fs_event);
@@ -15633,24 +16263,26 @@ PRIVATE void tell_deletes_lost_in_overflow(
             "path",         "%s", fs_event->path,
             NULL
         );
-        return;
+        return -1;
     }
     const char *topic_dir = json_string_value(json_object_get(watched_topic, "directory"));
     char path_keys[PATH_MAX];
     if(!build_path(path_keys, sizeof(path_keys), topic_dir, "keys", NULL)) {
-        return; // Error already logged
+        return -1;  // Error already logged
     }
     DIR *dir = opendir(path_keys);
     if(!dir) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot list the keys: a key deleted while the events were lost is not heard",
+            "msg",          "%s", at_open?
+                "Cannot list the keys: a key deleted before the feed was opened is not heard" :
+                "Cannot list the keys: a key deleted while the events were lost is not heard",
             "path",         "%s", path_keys,
             "serrno",       "%s", strerror(errno),
             NULL
         );
-        return;
+        return -1;
     }
     json_t *on_disk = json_object();
     struct dirent *de;
@@ -15672,7 +16304,7 @@ PRIVATE void tell_deletes_lost_in_overflow(
     json_int_t now_seq = read_delete_seq(gobj, watched_topic);
     if(now_seq < 0) {
         JSON_DECREF(on_disk)
-        return; // Error already logged
+        return -1;  // Error already logged
     }
 
     json_t *cache = json_object_get(watched_topic, "cache");
@@ -15685,8 +16317,9 @@ PRIVATE void tell_deletes_lost_in_overflow(
 
     json_t *gone = json_array();
     const char *key; json_t *v;
+    BOOL alone = (at_open && json_array_size(json_object_get(watched_topic, "disks")) == 1)? TRUE : FALSE;
     json_object_foreach(cache, key, v) {
-        if(!json_object_get(on_disk, key)) {
+        if(!json_object_get(on_disk, key) || (alone && key_is_born_again(watched_topic, path_keys, key))) {
             json_array_append_new(gone, json_string(key));
         }
     }
@@ -15702,8 +16335,8 @@ PRIVATE void tell_deletes_lost_in_overflow(
     }
     json_t *told_before = json_object_get(disk, "deletes_told");
     json_object_foreach(applied, key, v) {
-        if(json_integer_value(v) <= heard) {
-            continue;   // heard
+        if(at_open || json_integer_value(v) <= heard) {
+            continue;   // heard, or before the history of this feed
         }
         if(json_integer_value(json_object_get(told_before, key)) >= json_integer_value(v)) {
             continue;   // told at an overflow before, its signal not heard yet
@@ -15744,7 +16377,9 @@ PRIVATE void tell_deletes_lost_in_overflow(
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "keys deleted while the inotify events were lost",
+            "msg",          "%s", at_open?
+                "keys deleted before the feed was opened" :
+                "keys deleted while the inotify events were lost",
             "topic_name",   "%s", tranger2_topic_name(watched_topic),
             "path",         "%s", fs_event->path,
             "keys_deleted", "%d", (int)json_array_size(gone),
@@ -15752,9 +16387,11 @@ PRIVATE void tell_deletes_lost_in_overflow(
         );
     }
     JSON_DECREF(gone)
+    json_object_set_new(watched_topic, "deletes_known_upto", json_integer(now_seq));
     if(!fs_event->stop_requested) {
         prune_deletes_applied(watched_topic);
     }
+    return 0;
 }
 
 /***************************************************************************

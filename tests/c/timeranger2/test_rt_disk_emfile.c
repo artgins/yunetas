@@ -258,6 +258,7 @@ PRIVATE int do_test(void)
         append_one(tm, k, DAY1);
         append_one(tm, k, DAY1 + 1);
     }
+    sleep(1);   // older than the open of the follower: the master gives its feed no link of them
     json_t *tf = topic? startup_tranger(FALSE) : NULL;
     if(!tf || !tranger2_open_topic(tf, TOPIC_NAME, TRUE)) {
         if(tf) {

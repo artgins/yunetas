@@ -1469,6 +1469,7 @@ PRIVATE int do_test_signal_dir_seen(BOOL key_back)
         result += -1;
     }
     drain(5);
+    sleep(1);   // older than the open of the follower: the master gives its feeds no link of it
     json_t *tf = startup_tranger(path_root, FALSE, TRUE);
     if(!tf || !tranger2_open_topic(tf, TOPIC_NAME, TRUE)) {
         if(tf) {
@@ -2548,15 +2549,38 @@ PRIVATE int do_test_race_in_batch(int rows)
     return result;
 }
 
+/*
+ *  Is `path` a delete signal of KEY_A in disks/<id>/, `.d<seq>.<key>`? A
+ *  directory named the key itself is no signal: it is the feed's directory
+ *  of the key, removed before the signal.
+ */
+PRIVATE BOOL is_signal_of(const char *path, const char *id)
+{
+    char dir[64];
+    snprintf(dir, sizeof(dir), "/disks/%s/", id);
+    const char *p = strstr(path, dir);
+    if(!p) {
+        return FALSE;
+    }
+    const char *base = p + strlen(dir);
+    size_t lb = strlen(base), lk = strlen(KEY_A);
+    return base[0] == '.' && !strchr(base, '/') &&
+        lb > lk && strcmp(base + lb - lk, KEY_A) == 0;
+}
+
 /***************************************************************************
  *  do_test_inflight_open: a feed opened while a delete is in flight. The
  *  master signals the feeds one after another: the first one (opened
  *  before) is signalled before the second one is watched, the second one
- *  after. The first hears the delete first, and the second cannot be told
- *  apart from a feed that never hears it; the second hears its own signal,
- *  owing nothing. Up to the fix the second took it for a new delete and
+ *  after. The second is told the delete when it opens (the key is in the
+ *  cache and not in keys/), and its own signal, that comes after, is not
+ *  told again. Up to a fix the second took it for a new delete and
  *  made the first owe it again: a debt never paid, told again at the first
  *  feed's next overflow ([DEL DEL]).
+ *
+ *  Here and in the two cases that follow, the three records were written
+ *  after the follower read the topic and before its first feed: that feed
+ *  is told them when it opens (up to 7.44.5, never).
  ***************************************************************************/
 PRIVATE const char *inflight_first_id = "";
 PRIVATE const char *inflight_second_id = "";
@@ -2566,14 +2590,12 @@ PRIVATE int inflight_hook(const char *path, int *ret)
     if(inflight_reached >= 0) {
         return 0;
     }
-    size_t l = strlen(path), lk = strlen(KEY_A);
-    if(l <= lk || strcmp(path + l - lk, KEY_A) != 0 || !strstr(path, "/disks/")) {
+    BOOL first = is_signal_of(path, inflight_first_id);
+    if(!first && !is_signal_of(path, inflight_second_id)) {
         return 0;
     }
-    char first[64];
-    snprintf(first, sizeof(first), "/disks/%s/", inflight_first_id);
     *ret = __real_rmdir(path);
-    if(strstr(path, first)) {
+    if(first) {
         inflight_reached = 1;
         p_open_feed(1, inflight_second_id);
     } else {
@@ -2608,7 +2630,13 @@ PRIVATE int inflight_attempt(BOOL overflow_after, const char *first_id, const ch
     }
     char title[160];
     snprintf(title, sizeof(title), "%s: each feed told once, nobody owes", label);
-    set_expected_results(title, NULL, NULL, NULL, 1);
+    set_expected_results(
+        title,
+        json_pack("[{s:s}]",
+            "msg", "keys deleted before the feed was opened"
+        ),
+        NULL, NULL, 1
+    );
     if(append_to(p_master, 1, 3) < 0) {
         result += -1;
     }
@@ -2631,7 +2659,7 @@ PRIVATE int inflight_attempt(BOOL overflow_after, const char *first_id, const ch
         return inflight_reached == 0? 1 : -1;  // 1: not reached in this order
     }
     drain(40);
-    result += p_expect(label, 0, 1, "DEL ", NULL);
+    result += p_expect(label, 0, 1, "R1 R2 R3 DEL ", NULL);
     result += p_expect(label, 1, 1, "DEL ", NULL);
     result += p_expect_applied_pruned(label);
     result += test_json(NULL);
@@ -2681,7 +2709,7 @@ PRIVATE int inflight_attempt(BOOL overflow_after, const char *first_id, const ch
                 On_Red BWhite, Color_Off, label);
             result += -1;
         }
-        result += p_expect(label, 0, 1, "DEL ", NULL);
+        result += p_expect(label, 0, 1, "R1 R2 R3 DEL ", NULL);
         result += test_json(NULL);
     }
     result += p_shutdown(label);
@@ -2739,33 +2767,6 @@ PRIVATE int p_overflow_feed(const char *label, const char *path_topic, int f, co
         return -1;
     }
     return 0;
-}
-
-/*
- *  Is `path` a delete signal of KEY_A in disks/<id>/? The signal names the
- *  key at its END: `<key>` up to 7.25.22, `.d<seq>.<key>` after. With the
- *  sequence, a directory named the key itself is no signal (it is the
- *  feed's directory of the key, removed before the signal).
- */
-PRIVATE BOOL seq_signals = FALSE;   // a `.d<seq>.<key>` was seen
-PRIVATE BOOL is_signal_of(const char *path, const char *id)
-{
-    char dir[64];
-    snprintf(dir, sizeof(dir), "/disks/%s/", id);
-    const char *p = strstr(path, dir);
-    if(!p) {
-        return FALSE;
-    }
-    const char *base = p + strlen(dir);
-    size_t lb = strlen(base), lk = strlen(KEY_A);
-    if(strchr(base, '/') || lb < lk || strcmp(base + lb - lk, KEY_A) != 0) {
-        return FALSE;
-    }
-    if(base[0] == '.') {
-        seq_signals = TRUE;
-        return TRUE;
-    }
-    return seq_signals? FALSE : TRUE;
 }
 
 /***************************************************************************
@@ -2847,7 +2848,7 @@ PRIVATE int opened_after_heard_attempt(const char *first_id, const char *second_
         result += -1;
     }
     drain(40);
-    result += p_expect(label, 0, 1, "DEL ", NULL);
+    result += p_expect(label, 0, 1, "R1 R2 R3 DEL ", NULL);
     result += p_expect(label, 1, 1, "DEL ", NULL);
     result += p_expect_cache(label, 1, FALSE);
     result += test_json(NULL);
@@ -2862,7 +2863,7 @@ PRIVATE int opened_after_heard_attempt(const char *first_id, const char *second_
         NULL, NULL, 1
     );
     result += p_overflow_feed(label, path_topic, 0, first_id);
-    result += p_expect(label, 0, 1, "DEL ", NULL);
+    result += p_expect(label, 0, 1, "R1 R2 R3 DEL ", NULL);
     result += test_json(NULL);
     result += p_shutdown(label);
     return result;
@@ -2883,10 +2884,12 @@ PRIVATE int do_test_opened_after_heard(void)
 
 /***************************************************************************
  *  do_test_second_delete_in_doubt: a feed opened while a delete is in
- *  flight and signalled BEFORE it was watched never hears it. Before the
+ *  flight and signalled BEFORE it was watched never hears its signal: it
+ *  is told the delete when it opens (up to 7.44.5 it was not). Before the
  *  first feed reads that delete, the master writes the key again and
  *  deletes it a second time, and the feed opened late hears the SECOND
- *  delete -- a new one -- before the first feed does.
+ *  delete -- a new one -- before the first feed does. So the late feed is
+ *  told two deletes, and no more after an overflow.
  *
  *  Up to the fix the delete was left in doubt for the late feed at where
  *  its stream ended when the first feed READ the delete, past the second
@@ -2940,7 +2943,13 @@ PRIVATE int second_delete_in_doubt_attempt(const char *first_id, const char *sec
     }
     char title[160];
     snprintf(title, sizeof(title), "%s: two deletes, each one new once", label);
-    set_expected_results(title, NULL, NULL, NULL, 1);
+    set_expected_results(
+        title,
+        json_pack("[{s:s}]",
+            "msg", "keys deleted before the feed was opened"
+        ),
+        NULL, NULL, 1
+    );
     if(append_to(p_master, 1, 3) < 0) {
         result += -1;
     }
@@ -2987,7 +2996,7 @@ PRIVATE int second_delete_in_doubt_attempt(const char *first_id, const char *sec
         __real_rmdir(sdd_held);
     }
     drain(40);
-    result += p_expect(label, 1, 1, "DEL ", "R1 DEL ");
+    result += p_expect(label, 1, 1, "DEL DEL ", "DEL R1 DEL ");
     result += p_expect_cache(label, 1, FALSE);
     result += test_json(NULL);
 
@@ -3001,7 +3010,7 @@ PRIVATE int second_delete_in_doubt_attempt(const char *first_id, const char *sec
         NULL, NULL, 1
     );
     result += p_overflow_feed(label, path_topic, 1, second_id);
-    result += p_expect(label, 1, 1, "DEL ", "R1 DEL ");
+    result += p_expect(label, 1, 1, "DEL DEL ", "DEL R1 DEL ");
     result += test_json(NULL);
     result += p_shutdown(label);
     return result;
@@ -3433,11 +3442,14 @@ PRIVATE int do_test_delete_seq_record(void)
     result += test_json(NULL);
 
     /*
-     *  A follower whose master keeps no record
+     *  A follower whose master keeps no record. The feed that opens finds
+     *  that key 4 is gone: its old signal was removed unheard (above)
      */
-    set_expected_results(
+    set_expected_results_unordered(
         "delete_seq: a feed on a topic with no record",
-        json_pack("[{s:s}]",
+        json_pack("[{s:s,s:i},{s:s}]",
+            "msg", "keys deleted before the feed was opened",
+            "keys_deleted", 1,
             "msg", "The master of the topic does not signal key deletes as this follower hears them: it is older than 7.26.0, or has not opened the topic since its upgrade. This feed hears no key delete until it does"
         ),
         NULL, NULL, 1

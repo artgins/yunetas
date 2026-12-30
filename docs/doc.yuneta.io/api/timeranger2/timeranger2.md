@@ -1429,7 +1429,9 @@ holding `/` is refused with *"Invalid rt id (path metacharacters not allowed)"*,
 longer than `NAME_MAX` (255 bytes on Linux) with *"Invalid rt id (longer than
 NAME_MAX)"* (its directory cannot exist). A leading `.` is refused too, with
 *"Invalid rt id (a leading dot is reserved)"*: `disks/.<name>` is where a feed
-goes while it is removed (see [`tranger2_close_rt_disk()`](<#tranger2_close_rt_disk>)).
+goes while it is removed (see [`tranger2_close_rt_disk()`](<#tranger2_close_rt_disk>)),
+and `disks/.since.<id>/` is the time of the read of a feed that opens (see
+[`tranger2_open_rt_disk()`](<#tranger2_open_rt_disk>)).
 A backtick is accepted, since an rt id is not a segment of any kw path (treedb
 names its own feeds `` <treedb>`<topic>`<id> ``). The id can be from a peer,
 so a refused id is logged as a **warning**, without a stack.
@@ -2876,6 +2878,20 @@ tranger2_delete_key(tranger, "devices", "DVES_000000"); // called once
 
 Additive: existing handles default to "no callback", behavior
 unchanged. Passing `cb=NULL` clears any previously registered callback.
+
+**The function can call the callback before it returns** (7.45.0+). A follower
+reads the topic, and opens its feed later. The master can delete a key between
+those two moments. The feed is told that key here, once. So set the callback
+immediately after you open the feed, when the data of `user_data` is ready:
+
+```C
+json_t *rt = tranger2_open_rt_disk(replica, "users", "", NULL, on_record, "history", "", NULL);
+if(!rt) {
+    return -1;  // Error already logged
+}
+tranger2_set_rt_key_deleted_callback(rt, on_key_deleted, priv);
+    // on_key_deleted() was called for each key deleted while the feed opened
+```
 
 ```C
 typedef int (*tranger2_key_deleted_callback_t)(
@@ -4394,6 +4410,39 @@ that touches two files of a key (a late record and a current one, or a rotation
 while the follower is busy) serves each feed both (before 7.25.0, the second feed lost both) -- and the master hard-links each new
 `.md2` into the directory of every feed that wants the key. A feed's watermark
 dies with its key, so a key re-created later does not inherit it.
+
+**A follower misses nothing while its feed opens** (7.45.0+). The follower reads
+the topic first, then it opens the feed, and the master sees the feed in a later
+turn of its loop. The records that the master writes in between are the first
+records of the feed:
+
+```C
+json_t *topic = tranger2_open_topic(replica, "users", TRUE);    // the keys are read here
+// the master writes 2 records of the key "ann"
+json_t *feed = tranger2_open_rt_disk(replica, "users", "", NULL, cb, "history", "", NULL);
+// in the next turns of the loop, cb() gets those 2 records, once each
+```
+
+The follower makes the directory `disks/.since.<rt_id>/` before the directory of
+the feed. The modification time of that directory is the time of the read. The
+master links into the feed each file that it wrote since that time, and then it
+removes the directory. The follower takes only the rows that it does not have.
+Four cases are outside this guarantee:
+
+- The master restarts in between. The new process does not know what the old one
+  wrote.
+- The master wrote more than 20000 files since the read, or the read is more
+  than an hour old. The master links 20000 files, and logs the WARNING *"A
+  follower opened its feed long after it read the topic: it can miss a key
+  written meanwhile, until the key is written again"*. The remedy is to close
+  and open the topic in the follower, and then to open the feed.
+- The master is 7.44.5 or older. It ignores `disks/.since.<rt_id>/`.
+- A key is deleted and written again in between, on a filesystem that does not
+  keep the birth time of a directory. The new records come, but the delete is
+  not told.
+
+A master that is 7.45.0 or later links for an older follower what it wrote since
+the directory of the feed was made.
 
 A master can open a feed on its own store too. It gets each record that the
 master writes after the master heard the feed, which takes a turn of the loop.

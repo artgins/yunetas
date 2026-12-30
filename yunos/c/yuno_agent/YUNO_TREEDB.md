@@ -102,6 +102,7 @@ The same layout in text:
         <key_value_a>/                ← hardlinks to the keys/ files
         <key_value_b>/
         …
+      .since.<rt_id>/                 ← only while the feed opens: when its reader read the topic
   <topic_2>/
     …
 ```
@@ -460,8 +461,8 @@ A replica does not follow these changes. Restart the replica after one of them:
 | `delete-instance` | It keeps the instance. |
 | A mark written in place (`immutable`, the tag of a snap) | It keeps the old mark until the next record of the node. |
 
-One more case is a limit of timeranger2, not of the treedb. See
-[§5.7](#treedb-follower-gap).
+A replica that starts while its master writes gets those writes too (7.45.0+).
+See [§5.7](#treedb-follower-gap).
 
 ### 2.8 Snapshots
 
@@ -3961,16 +3962,28 @@ as soon as the kernel notifies the filesystem watcher. No socket
 between the two yunos — pure inode plumbing.
 
 (treedb-follower-gap)=
-**The first moments of a feed.** The master feeds a follower from the moment
-that it sees the directory of the follower. It sees the directory in the next
-cycle of its event loop. A record that the master writes between the open of
-the follower and that moment is not in the history that the follower read, and
-the master does not link it. The follower gets the record with the next record of the same
-key, or at its next open. So if a follower starts while its master writes,
-that follower can miss a key until the key is written again. This is true for
-each follower: a replica of a treedb, `tr2list --follow` and a list of your
-own. A master that starts after its follower does not have this problem,
-because it reads the directories before it writes.
+**The first moments of a feed.** The master sees the directory of a follower in
+the next cycle of its event loop. The follower read the topic before that
+moment. So the follower tells the master the time of its read, and the master
+links each file that it wrote since then. The time is the modification time of
+the directory `disks/.since.<rt_id>/`. The follower makes that directory, and the
+master removes it:
+
+```
+disks/.since.my_unique_rt_id/     ← made by the follower, removed by the master
+disks/my_unique_rt_id/            ← the feed
+```
+
+The first records of the feed are the ones written while it opened. A key
+deleted while the feed opened is told to the callback of deleted keys, when the
+callback is set. This is true for each follower: a replica of a treedb,
+`tr2list --follow` and a list of your own. It needs the master and the follower
+in 7.45.0 or later. With an older version of one of them, a follower that
+starts while its master writes can miss a key until the key is written again.
+
+The cases that stay outside this guarantee are in
+[`tranger2_open_rt_disk()`](https://doc.yuneta.io/timeranger2#tranger2-open-rt-disk).
+The first one is a master that restarts while the follower opens.
 
 ---
 

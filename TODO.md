@@ -569,19 +569,6 @@ out of this file with the release that has it.
   the key (`upto` at or before the base: rename; after it: remove), the case
   of a purge that takes no files included.
 
-- **A follower that starts while its master writes can miss a key.** The
-  master feeds a follower from the moment that its event loop sees the
-  directory `disks/<rt_id>/`. Nothing links what the master writes between the
-  open of the follower and that moment. The follower gets it with the next
-  record of the same key, or at its next open. Measured 2026-12-22 with two
-  trangers of one process: two records written there, zero heard. After one
-  more record of one of the keys, that key was right and the other was not.
-  It is true for each follower (a treedb replica, `tr2list --follow`), and it
-  is documented in §5.7 of `YUNO_TREEDB.md`. Candidate: when the master takes
-  a feed, it links the files of the keys that it wrote since the directory was
-  created. The cache of the md2 files does not keep the time of a write, so
-  the design has to say how the master knows them. It needs a test that
-  writes in the window, and an A/B of the append.
 - **A replica does not follow a snap, a schema or `delete-instance`.** It
   follows the rest, and says the snap with a WARNING. A replica that opens its
   treedb again by itself when the master activates a snap covers the first

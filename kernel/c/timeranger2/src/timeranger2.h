@@ -2036,6 +2036,12 @@ typedef int (*tranger2_key_deleted_callback_t)(
     Additive: existing handles default to "no callback", behaviour
     unchanged. `user_data` is opaque; it is passed back verbatim.
     Passing `cb=NULL` clears any previously registered callback.
+
+    WARNING the callback can be called INSIDE this function (7.45.0+): the
+    rt_disk feed of a follower is told here, once, the keys deleted after
+    the follower read the topic and before the feed was opened. Set the
+    callback right after the open, when what `user_data` points to is
+    ready. The callback may close the feed.
 */
 PUBLIC int tranger2_set_rt_key_deleted_callback(
     json_t *list,
@@ -2328,6 +2334,12 @@ PUBLIC json_t *tranger2_get_rt_mem_by_id( // Silence inside. Check out.
     (Up to 7.33.0 the guard was per process: two processes that followed one
     store with the same id took each other's directory, and the first one
     heard nothing more, with no log.)
+
+    A follower misses nothing of what the master writes while the feed
+    opens: the first records of the feed are the ones written after the
+    follower read the topic (7.45.0+; disks/.since.<id>/ tells the master
+    that time). The keys deleted meanwhile are told when the key-delete
+    callback is set.
 
     Example, two followers of one store that ask for the same id:
 

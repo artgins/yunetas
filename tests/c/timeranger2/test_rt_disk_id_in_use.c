@@ -390,14 +390,16 @@ PRIVATE int do_test(int fd_go, int fd_answer, pid_t other_pid, int fd_busy, pid_
     );
     result += check_int("the directory a dead process left is taken", rt_a? 1 : 0, 1);
     drain(10);
+    /*
+     *  Tranger A had no feed until now: its first one brings the key level
+     *  with the master when it opens, the 3 records appended since A opened
+     *  the topic. Up to 7.44.5 they came with the next record of the key
+     */
+    result += check_int("its new feed brings what it had missed", records_other, 3);
     records_other = 0;
     result += append_one(tm, BASE_T + 4);
     drain(30);
-    /*
-     *  Tranger A had no feed until now: its first one brings the key level
-     *  with the master, the 4 records appended since A opened the topic
-     */
-    result += check_int("its new feed hears the master", records_other, 4);
+    result += check_int("its new feed hears the master", records_other, 1);
     result += check_int("the feed of B hears it too", records_b, 4);
     if(rt_a) {
         tranger2_close_rt_disk(ta, rt_a);
