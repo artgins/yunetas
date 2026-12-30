@@ -506,6 +506,15 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
     while(len > 0) {
         size_t sent = MIN(udp_frame_size, len);
         if(_udpc_write(uc, p, sent)<0) {
+#ifdef ESP_PLATFORM
+            /*
+             *  No room in the queue of the task that sends, which uses the
+             *  socket for what is in the queue: it is the one that closes it.
+             *  Up to 7.44.5 it was closed here, and the task lost the rest of
+             *  the queue and disabled the handler.
+             */
+            return -1;
+#else
             /*
              *  No room now: the socket is good, and the receiver sees the
              *  gap. But not in the middle of a record: the start of this one
@@ -519,6 +528,7 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
             }
             uc->_s = 0;
             return -1;
+#endif
         }
         len -= sent;
         p += sent;
@@ -641,21 +651,23 @@ PRIVATE int _udpc_write(udp_client_t *uc, char *bf, size_t len)
 {
 #ifdef ESP_PLATFORM
     char *buf = malloc(len);
-    if(buf) {
-        memmove(buf, bf, len);
-        esp_err_t err = esp_event_post_to(
-            uc->tx_ev_loop_h,
-            EV_SEND_MESSAGE,
-            (int32_t)len,
-            &buf,
-            sizeof(char *),
-            2
-        );
-        if (err != ESP_OK) {
-            ESP_LOGE("YUNETAS", "esp_event_post_to() FAILED");
-            free(buf);
-            return -1;
-        }
+    if(!buf) {
+        ESP_LOGE("YUNETAS", "log record not sent, no memory for %d bytes", (int)len);
+        return -1;
+    }
+    memmove(buf, bf, len);
+    esp_err_t err = esp_event_post_to(
+        uc->tx_ev_loop_h,
+        EV_SEND_MESSAGE,
+        (int32_t)len,
+        &buf,
+        sizeof(char *),
+        2
+    );
+    if (err != ESP_OK) {
+        ESP_LOGE("YUNETAS", "esp_event_post_to() FAILED");
+        free(buf);
+        return -1;
     }
 #endif
 

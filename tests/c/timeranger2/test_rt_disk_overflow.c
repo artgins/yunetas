@@ -1135,18 +1135,15 @@ PRIVATE int do_test_master_feed_overflow(void)
         result += -1;
     }
     /*
-     *  A master's own rt_disk feed is handed no record: the master's cache
-     *  counts each one at its append, so the link it makes in the feed's
-     *  directory is "nothing new" when heard (a master feeds its lists from
-     *  memory). What this needs is the link's directory, where the overflow
-     *  is made.
+     *  A master's own rt_disk feed is handed its records. The directory of
+     *  the link is where the overflow is made.
      */
     char key1_dir[PATH_MAX];
     build_path(key1_dir, sizeof(key1_dir), path_database, TOPIC_NAME, "disks", "rtALL",
         "0000000000000000001", NULL);
-    result += drain(0);
-    if(received_total != 0 || !is_directory(key1_dir)) {
-        printf("%sERROR%s --> the master's own feed: %d records handed (expected 0), %s %s\n",
+    result += drain(2);
+    if(received_total != 2 || !is_directory(key1_dir)) {
+        printf("%sERROR%s --> the master's own feed: %d records handed (expected 2), %s %s\n",
             On_Red BWhite, Color_Off, received_total, key1_dir,
             is_directory(key1_dir)? "made" : "NOT made");
         result += -1;
@@ -1436,7 +1433,7 @@ PRIVATE int do_test_master_echo_behind_overflow(void)
     if(append_one(tm, SEED_KEY_ID, BASE_T)<0 || append_one(tm, 1, BASE_T)<0) {
         result += -1;
     }
-    result += drain(0);     // a master's own feed is handed no record
+    result += drain(2);
     result += test_json(NULL);
 
     /*
@@ -1465,7 +1462,12 @@ PRIVATE int do_test_master_echo_behind_overflow(void)
     if(tranger2_delete_key(tm, TOPIC_NAME, SEED_KEY)<0 || append_one(tm, SEED_KEY_ID, BASE_T + 1)<0) {
         result += -1;
     }
-    result += drain(0);
+    result += drain(3);
+    if(received_total != 3 || received_bad_key != 0) {
+        printf("%sERROR%s --> the master's overflowed feed was handed %d records (%d of unknown keys), expected 3/0\n",
+            On_Red BWhite, Color_Off, received_total, received_bad_key);
+        result += -1;
+    }
     if(deleted_seed != 1 || seed_deleted != 1) {
         printf("%sERROR%s --> the delete heard %d times by rtALL, %d by rtOTHER, expected 1/1\n",
             On_Red BWhite, Color_Off, deleted_seed, seed_deleted);

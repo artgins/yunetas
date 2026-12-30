@@ -52,10 +52,11 @@ Severity in parentheses where one was assigned.
   alone, 8 under `ctest -j8` of a subset, 20 while a full suite loaded the
   machine, and a second full suite: all green. Kernel 6.12 (Debian 13); never
   seen on the dev machine (7.0). The scenario is the test's own sabotage of an
-  fd under a pending io_uring op, not a production path; next: arm the
-  `liburing` trace from phase 1 on so a recurrence says which completion did
-  not come. Log: `LastTest.<node>-7.27.7.log`, `test_c_fs` section, kept in
-  the release notes of 7.27.7.
+  fd under a pending io_uring op, not a production path. The test traces
+  `liburing` and `liburing_timer` from phase 1 on: if it stalls again, its
+  output says what was submitted and which completion did not come. Nothing
+  more to do until then. Log: `LastTest.<node>-7.27.7.log`, `test_c_fs`
+  section, kept in the release notes of 7.27.7.
 
 - **`validate-locales` cannot see 180 keys of gui_agent and 79 of
   gui_treedb** (found 2026-10-29, in gui_agent 1.1.9). They reach `t()` as
@@ -81,12 +82,6 @@ application's gate (one application).
 
 ### From the audit of 7.33.0 (2026-12)
 
-- **A master's own `rt_disk` feed was handed no record in a test.** While
-  the descriptor ceiling was tested (`test_fd_cache_limit`, the phase of a
-  master fed by disk), a master tranger with an in-process `rt_disk` feed
-  was handed 0 records, before and after the change. The test checks only
-  the `rd_fd_life` marks, and nobody looked at why. A master fed by disk is
-  a test configuration (a yuno's master uses `rt_mem`): low priority.
 - **Sessions an older broker left connected at a crash are not repaired.**
   After 7.33.0 a CONNECT saves time 0 and a start closes every session read
   with time 0. A record written by a broker up to 7.33.0 for a session that

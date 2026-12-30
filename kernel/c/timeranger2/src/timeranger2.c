@@ -879,6 +879,19 @@ PRIVATE int scan_key_dir_by_fd(
     int dir_fd,
     const char *key
 );
+PRIVATE void seed_feed_mark(
+    json_t *disk,
+    const char *key,
+    const char *file_id,
+    json_int_t rowid
+);
+PRIVATE void seed_own_feed_mark(
+    json_t *topic,
+    const char *rt_id,
+    const char *key,
+    const char *filename,
+    json_int_t rowid
+);
 PRIVATE json_int_t publish_new_rt_disk_records(
     hgobj gobj,
     json_t *tranger,
@@ -11444,6 +11457,10 @@ PUBLIC json_t *tranger2_get_rt_mem_by_id(
  *  realtime messages from events of disk
  *  WARNING could arrives the last message
  *      or an middle message (by example, a deleted message or md changed)
+ *
+ *  The master hears the new feed in a turn of its loop. A record that it
+ *  wrote before that turn reaches the feed of a follower with the next
+ *  record of its key, and never a feed of its own.
  ***************************************************************************/
 PUBLIC json_t *tranger2_open_rt_disk(
     json_t *tranger,
@@ -12730,6 +12747,13 @@ PRIVATE int master_to_update_client_load_record_callback(
         JSON_DECREF(record)
         return 0;   // Error already logged: no link from a cut path
     }
+    seed_own_feed_mark(
+        topic,
+        json_string_value(json_object_get(rt, "id")),
+        key,
+        filename,
+        (json_int_t)md_record_ex->rowid
+    );
 
     if(!is_regular_file(full_path_dest)) {
         if(gobj_global_trace_level() & TRACE_FS) {
@@ -15608,6 +15632,67 @@ PRIVATE json_int_t update_new_records_from_disk(
 }
 
 /***************************************************************************
+ *  The mark of a feed in one file of a key, only when it has none: the last
+ *  row of the file that the feed does not need (publish_new_rt_disk_records())
+ ***************************************************************************/
+PRIVATE void seed_feed_mark(
+    json_t *disk,
+    const char *key,
+    const char *file_id,
+    json_int_t rowid
+)
+{
+    json_t *published = json_object_get(disk, "published");
+    if(!published) {
+        published = json_object();
+        json_object_set_new(disk, "published", published);
+    }
+    json_t *marks = json_object_get(published, key);
+    if(!json_is_object(marks)) {
+        marks = json_object();
+        json_object_set_new(published, key, marks);
+    }
+    if(!json_object_get(marks, file_id?file_id:"")) {
+        json_object_set_new(marks, file_id?file_id:"", json_integer(rowid));
+    }
+}
+
+/***************************************************************************
+ *  MASTER: a record was written, and its md2 is going to be linked into the
+ *  directory of the feed `rt_id`. When the feed is the master's own, its
+ *  mark in the file starts before this record. The cache of the master
+ *  counts a record when it writes it, so the reader of the link cannot take
+ *  the start from there: up to 7.44.5 it found nothing new, and the feed was
+ *  not handed the first records of each file of a key.
+ ***************************************************************************/
+PRIVATE void seed_own_feed_mark(
+    json_t *topic,
+    const char *rt_id,
+    const char *key,
+    const char *filename,   // of the md2, with its extension
+    json_int_t rowid        // of the record, in its file
+)
+{
+    int idx; json_t *disk;
+    json_array_foreach(json_object_get(topic, "disks"), idx, disk) {
+        const char *disk_id = json_string_value(json_object_get(disk, "id"));
+        if(!disk_id || !rt_id || strcmp(disk_id, rt_id)!=0) {
+            continue;
+        }
+        if(list_wants_key(disk, key)) {
+            char file_id[NAME_MAX*2];
+            snprintf(file_id, sizeof(file_id), "%s", filename);
+            char *ext = strrchr(file_id, '.');
+            if(ext) {
+                *ext = 0;
+            }
+            seed_feed_mark(disk, key, file_id, rowid - 1);
+        }
+        break;
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
@@ -15708,6 +15793,9 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
      *  "seeded" -- a rowid of 0 is legit (a
      *  batch starting at rowid 1: a brand-new key, or a fresh file). The
      *  marks of a key are no more than its cells, and go with the key.
+     *
+     *  In a MASTER the cache counted the records when it wrote them: the
+     *  mark of its own feed was seeded there (seed_own_feed_mark()).
      */
     if(1) {
         int idx; json_t *disk;
@@ -15715,20 +15803,7 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
             if(!list_wants_key(disk, key)) {
                 continue;
             }
-            json_t *published = json_object_get(disk, "published");
-            if(!published) {
-                published = json_object();
-                json_object_set_new(disk, "published", published);
-            }
-            json_t *marks = json_object_get(published, key);
-            if(!json_is_object(marks)) {
-                marks = json_object();
-                json_object_set_new(published, key, marks);
-            }
-            if(!json_object_get(marks, file_id?file_id:"")) {
-                json_object_set_new(marks, file_id?file_id:"",
-                    json_integer((json_int_t)(from_rowid - 1)));
-            }
+            seed_feed_mark(disk, key, file_id, from_rowid - 1);
         }
     }
 

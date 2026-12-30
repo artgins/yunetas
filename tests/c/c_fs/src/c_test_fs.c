@@ -380,6 +380,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     gobj_set_global_trace("create_delete", FALSE);
+    gobj_log_del_handler("watch_the_end");  // counted: the traces of phase 1 say other ends
     json_t *expected = json_pack("{s:i, s:i, s:i}",
         "f", 3,
         "d2", 1,
@@ -417,7 +418,13 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  The watches made to fail: each C_FS must say its watch is gone,
      *  and watch nothing after (size_dl_watch 0). Up to 7.25.20 the
      *  watcher went silently, and C_FS kept it
+     *
+     *  Traced: once, on a loaded node, nothing completed after this until
+     *  the auto-kill, not even the timer. The trace says what was submitted
+     *  and what did not come back.
      */
+    gobj_set_global_trace("liburing", TRUE);
+    gobj_set_global_trace("liburing_timer", TRUE);
     priv->phase = 1;
     int broken = break_inotify_fds(gobj, priv->root);
     if(broken != 2) {

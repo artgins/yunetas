@@ -1880,6 +1880,7 @@ PRIVATE int do_test_master_rt_disk_reborn(void)
         result += -1;
     }
     tranger2_set_rt_key_deleted_callback(rt, my_key_deleted_callback, NULL);
+    drain(10);      // the master hears its feed
     if(append_to(tranger, 1, 3) < 0) {
         result += -1;
     }
@@ -1897,6 +1898,11 @@ PRIVATE int do_test_master_rt_disk_reborn(void)
     if(!json_object_get(cache, KEY_A)) {
         printf("%sERROR%s --> master rt_disk reborn: the key written again is not in the master's cache\n",
             On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(record_loaded_count != 4) {
+        printf("%sERROR%s --> master rt_disk reborn: %d records handed, expected 4\n",
+            On_Red BWhite, Color_Off, (int)record_loaded_count);
         result += -1;
     }
     if(deleted_callback_count != 1) {

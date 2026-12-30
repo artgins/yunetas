@@ -1217,20 +1217,22 @@ PRIVATE void follow_sequence(hgobj gobj, const char *peername, uint32_t sequence
         return;
     }
 
-    json_int_t last = json_integer_value(json_object_get(jn_sender, "last"));
-    json_int_t lost = json_integer_value(json_object_get(jn_sender, "lost"));
+    json_t *jn_last = json_object_get(jn_sender, "last");
+    json_t *jn_lost = json_object_get(jn_sender, "lost");
+    json_int_t last = json_integer_value(jn_last);
+    json_int_t lost = json_integer_value(jn_lost);
     json_int_t jump = (json_int_t)sequence - last;
 
     if(sequence == 0 || jump < -MAX_LATE_RECORDS || jump > MAX_LOST_RECORDS) {
-        json_object_set_new(jn_sender, "last", json_integer(sequence));
-        json_object_set_new(jn_sender, "lost", json_integer(0));
+        json_integer_set(jn_last, sequence);
+        json_integer_set(jn_lost, 0);
     } else if(jump > 0) {
-        json_object_set_new(jn_sender, "last", json_integer(sequence));
-        json_object_set_new(jn_sender, "lost", json_integer(lost + jump - 1));
+        json_integer_set(jn_last, sequence);
+        json_integer_set(jn_lost, lost + jump - 1);
         priv->lost_records += (uint64_t)(jump - 1);
         priv->lost_since_warn += (uint64_t)(jump - 1);
     } else if(lost > 0) {
-        json_object_set_new(jn_sender, "lost", json_integer(lost - 1));
+        json_integer_set(jn_lost, lost - 1);
         priv->lost_records--;
         if(priv->lost_since_warn > 0) {
             priv->lost_since_warn--;

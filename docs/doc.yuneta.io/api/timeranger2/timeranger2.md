@@ -4310,6 +4310,13 @@ while the follower is busy) serves each feed both (before 7.25.0, the second fee
 `.md2` into the directory of every feed that wants the key. A feed's watermark
 dies with its key, so a key re-created later does not inherit it.
 
+A master can open a feed on its own store too. It gets each record that the
+master writes after the master heard the feed, which takes a turn of the loop.
+A record written before that turn is not handed to it. In a master,
+[`tranger2_open_rt_mem()`](<#tranger2_open_rt_mem>) is the usual feed: it needs
+no loop and no directory. Up to 7.44.5 a feed of the master missed the first
+record of each file of a key, and with one record a file it got none.
+
 The path of that link, `disks/<rt_id>/<key>/<file>`, is longer than the
 master's `keys/<key>/<file>`, so a key the master stores can be too long for a
 feed. Its records do not reach that feed, and the master logs it ONCE for the

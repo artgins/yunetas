@@ -554,8 +554,15 @@ PRIVATE int do_test_master_feed(const char *path_root, int base)
     drain(20);
     int base_open = count_open_fds();   // with what the master and its feeds hold, before any file of a key
     int day = FILE_DAYS + 3;    // the follower's test wrote two days more
+    feed_records = 0;
     result += append_day_of_all(tm, day);
     drain(40);
+    if(feed_records != FILE_KEYS) {
+        printf("%sERROR%s --> the feed of the master was handed %d records of the keys of many files, expected %d\n",
+            On_Red BWhite, Color_Off, feed_records, FILE_KEYS);
+        result += -1;
+    }
+    feed_records = 0;
     /*
      *  The master read the link of each record: checked to be the life of
      *  its key, through descriptors it keeps
@@ -573,6 +580,11 @@ PRIVATE int do_test_master_feed(const char *path_root, int base)
         drain(2);
     }
     drain(40);
+    if(feed_records != MASTER_FEED_KEYS) {
+        printf("%sERROR%s --> the feed of the master was handed %d records of the 400 keys, expected %d\n",
+            On_Red BWhite, Color_Off, feed_records, MASTER_FEED_KEYS);
+        result += -1;
+    }
     lives = lives_with_descriptors(TOPIC_NAME, "after the master fed by disk read its links", tm);
     if(lives != MASTER_FEED_KEYS) {
         printf("%sERROR%s --> the master fed by disk knows the life of %d files of the 400 keys, expected %d\n",
@@ -598,6 +610,7 @@ PRIVATE int do_test_master_feed(const char *path_root, int base)
     /*
      *  And the links of the next records are read
      */
+    feed_records = 0;
     for(int k = FEED_KEYS; k < FEED_KEYS + MASTER_FEED_KEYS; k++) {
         if(append_one(tm, k, 4) < 0) {
             result += -1;
@@ -606,6 +619,11 @@ PRIVATE int do_test_master_feed(const char *path_root, int base)
     }
     result += append_day_of_all(tm, day + 1);
     drain(40);
+    if(feed_records != MASTER_FEED_KEYS + FILE_KEYS) {
+        printf("%sERROR%s --> after the loads the feeds of the master were handed %d records, expected %d\n",
+            On_Red BWhite, Color_Off, feed_records, MASTER_FEED_KEYS + FILE_KEYS);
+        result += -1;
+    }
     if(lives_with_descriptors(TOPIC_FILES, "after one record more of the master fed by disk", tm) < 0 ||
             lives_with_descriptors(TOPIC_NAME, "after one record more of the master fed by disk", tm) < 0) {
         result += -1;

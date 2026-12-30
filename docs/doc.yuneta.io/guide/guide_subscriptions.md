@@ -61,20 +61,37 @@ These are the public events of the SDK that another yuno can subscribe to:
 The yuno asks the permission only when it sets `enable_subscription_authz`. See
 [Who can subscribe](#subscriptions-who).
 
+The two events of a link have no `topic_name`. Filter them by one of their own keys:
+
+```c
+json_pack("{s:s, s:{s:s}}",
+    "__service__", "treedb_myapp",
+    "__filter__", "child_topic_name", "devices"
+)
+```
+
+A treedb with [`with_link_events`](#gclass-c-treedb) 0 does not publish them. It
+publishes `EV_TREEDB_NODE_UPDATED` of the parent.
+
 And where those services are:
 
 | Yuno | Services with public events | How to get there |
 |---|---|---|
 | `yuneta_agent` | `agent`, `treedb_yuneta_agent`, `treedb_authzs` | `ws://127.0.0.1:1991`, and `wss://<node>:1993` |
-| `yuneta_agent22` | `agent22` | By its control center |
+| `yuneta_agent22` | `agent22`, `treedb_authzs` | By its control center |
 | `controlcenter` | `controlcenter`, `treedb_controlcenter`, `treedb_authzs` | The port of its realm configuration, for example 1996 |
 | `mqtt_broker` | `treedb_mqtt_broker`, `treedb_authzs` | The gate of its realm configuration |
 | A yuno of yours | Its treedbs, its stores, and the services whose gclass declares public events | The gate that you give to it |
 
-`emailsender` publishes nothing: it takes `EV_SEND_EMAIL` and commands. `logcenter`,
-`webstats`, `watchfs`, `sgateway`, `auth_bff`, `archive_sender`, `archive_keeper` and
-`program_runner` publish nothing to another yuno. Ask them with commands, by the
-agent of their node.
+The service of `emailsender` publishes nothing: it takes `EV_SEND_EMAIL` and commands.
+The services of `logcenter`, `webstats`, `watchfs`, `sgateway`, `auth_bff`,
+`archive_sender`, `archive_keeper` and `program_runner` publish nothing to another yuno.
+Ask them with commands, by the agent of their node.
+
+A yuno that keeps a store has a `C_TRANGER` service for it, and that service publishes
+`EV_TRANGER_RECORD_ADDED` as any other. For example, `webstats`, `program_runner` and
+`emailsender` have one, and the agent has one for the history of the stats. The command
+`services` of `__yuno__` gives their names.
 
 An MQTT client does not subscribe with this mechanism. It uses the SUBSCRIBE of its
 protocol. See [`mqtt_broker`](../yunos/mqtt_broker.md).
@@ -139,9 +156,13 @@ protocol. See [`mqtt_broker`](../yunos/mqtt_broker.md).
 
    `remote_yuno_service` is the service that your user enters by. With
    `127.0.0.1` in the url, no `jwt` is necessary by default
-   ([the login by address](#yuno-auth-login-by-address)). To reach other
-   services of that yuno with the same link, name them in `required_services` of
-   your yuno. The user must have a role in each one.
+   ([the login by address](#yuno-auth-login-by-address)). To reach another
+   service of that yuno, declare one more link, with that service in
+   `remote_yuno_service`. A root user reaches all of them by one link.
+
+   Do not name in `required_services` a service of another node. The agent looks
+   for each one in its own node at each launch, and writes an ERROR in its log
+   (*"required service NOT FOUND"*).
 
 2. In your gclass, which is a service, declare the event as public and give it an
    action:

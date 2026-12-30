@@ -1157,7 +1157,8 @@ If the command restarts the yuno that sends it, read
 
 3. Make sure that the user of the SPA has a role in the service, and that the
    service is in the `required_services` of the SPA, if it is not the service of
-   its identity card.
+   its identity card. This is for an SPA. In a yuno that the agent launches, the
+   agent reads `required_services` too, and looks for each service in its node.
 
 4. From the SPA:
 

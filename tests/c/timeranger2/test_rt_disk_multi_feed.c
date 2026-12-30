@@ -56,6 +56,11 @@
  *        scale (twice the lists, under 2.7 times the time), so it
  *        holds on a slow board as on the dev machine.
  *
+ *      - do_test_master_own_feeds: rt_disk feeds of the MASTER itself. Each
+ *        gets each record once: in a file with records before the feed, in a
+ *        new file, in a batch, a late one, of a key written again. Up to
+ *        7.44.5 the first records of each file of a key reached no feed.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -943,6 +948,141 @@ PRIVATE int do_test(void)
 }
 
 /***************************************************************************
+ *  A MASTER with rt_disk feeds of its own: each feed is handed each record
+ *  once, with the rowid of the key. The cache of a master counts a record
+ *  when it writes it, before the feed reads its link: up to 7.44.5 the
+ *  reader took its start from that cache, and the first records of each
+ *  file of a key reached no feed.
+ ***************************************************************************/
+PRIVATE int expect_own_feeds(const char *what, int a, int b, int all, json_int_t rowid_a)
+{
+    drain(a, b, all);
+    int ret = 0;
+    if(count_keyed_a != a || count_keyed_b != b || count_keyless != all ||
+            (a > 0 && last_rowid_a != rowid_a)) {
+        printf("%sERROR%s --> own feeds of a master, %s: keyed=%d keyedB=%d keyless=%d rowid=%d, "
+            "expected %d/%d/%d, rowid %d\n",
+            On_Red BWhite, Color_Off, what,
+            count_keyed_a, count_keyed_b, count_keyless, (int)last_rowid_a,
+            a, b, all, (int)rowid_a);
+        ret = -1;
+    }
+    reset_counts();
+    return ret;
+}
+
+PRIVATE int do_test_master_own_feeds(void)
+{
+    int result = 0;
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database),
+        getenv("HOME"), "tests_yuneta", DATABASE, NULL);
+    rmrdir(path_database);
+
+    set_expected_results(
+        "own feeds of a master",
+        json_pack("[{s:s},{s:s}]",
+            "msg", "Creating __timeranger2__.json",
+            "msg", "Creating topic"
+        ),
+        NULL, NULL, 1
+    );
+    json_t *tm = startup_tranger(TRUE);
+    if(!tm || !tranger2_create_topic(
+            tm, TOPIC_NAME, "id", "tm",
+            json_pack("{s:s}", "filename_mask", "%Y-%m-%d"),
+            sf_int_key,
+            json_pack("{s:s, s:I, s:s}", "id", "", "tm", (json_int_t)0, "content", ""),
+            0)) {
+        tranger2_shutdown(tm);
+        return -1;
+    }
+    if(append_one(tm, 1, BASE_T)<0) {   /*  KEY_A has a record before the feeds  */
+        result += -1;
+    }
+    json_t *rt_a = tranger2_open_rt_disk(
+        tm, TOPIC_NAME, KEY_A, NULL, my_record_callback, "rtA", "", NULL
+    );
+    json_t *rt_b = tranger2_open_rt_disk(
+        tm, TOPIC_NAME, KEY_B, NULL, my_record_callback, "rtB", "", NULL
+    );
+    json_t *rt_all = tranger2_open_rt_disk(
+        tm, TOPIC_NAME, "", NULL, my_record_callback, "rtALL", "", NULL
+    );
+    if(!rt_a || !rt_b || !rt_all) {
+        result += -1;
+    }
+    for(int i = 0; i < 10; i++) {
+        yev_loop_run_once(yev_loop);    /*  the master hears its feeds  */
+    }
+    full_body_missing = 0;
+    reset_counts();
+
+    result += append_one(tm, 1, BASE_T + 1);
+    result += expect_own_feeds("a file with records before the feed", 1, 0, 1, 2);
+
+    result += append_one(tm, 1, BASE_T + 2);
+    result += append_one(tm, 1, BASE_T + 3);
+    result += expect_own_feeds("two records in one turn", 2, 0, 2, 4);
+
+    result += append_one(tm, 1, BASE_T + 86400);
+    result += append_one(tm, 1, BASE_T + 86401);
+    result += expect_own_feeds("two first records of a new file", 2, 0, 2, 6);
+
+    result += append_one(tm, 1, BASE_T + 4);    /*  the 5th row of the first file  */
+    result += expect_own_feeds("a late record", 1, 0, 1, 5);
+
+    result += append_one(tm, 2, BASE_T);
+    result += expect_own_feeds("a new key", 0, 1, 1, 0);
+
+    json_t *jn_records = json_array();
+    for(int i = 0; i < 3; i++) {
+        json_array_append_new(jn_records, json_pack("{s:I, s:I, s:s}",
+            "id", (json_int_t)1, "tm", (json_int_t)(BASE_T + 2*86400 + i), "content", "batch"
+        ));
+    }
+    md2_record_ex_t md_records[3];
+    memset(md_records, 0, sizeof(md_records));
+    if(tranger2_append_records(tm, TOPIC_NAME, BASE_T + 2*86400, 0, md_records, jn_records) != 3) {
+        result += -1;
+    }
+    result += expect_own_feeds("a batch in a new file", 3, 0, 3, 10);
+
+    /*
+     *  A key deleted and written again before its feeds hear the delete
+     */
+    result += tranger2_delete_key(tm, TOPIC_NAME, KEY_B);
+    result += append_one(tm, 2, BASE_T + 1);
+    result += expect_own_feeds("a key deleted and written again", 0, 1, 1, 0);
+
+    if(full_body_missing != 0) {
+        printf("%sERROR%s --> own feeds of a master: %d records without their content\n",
+            On_Red BWhite, Color_Off, full_body_missing);
+        result += -1;
+    }
+
+    if(rt_a) {
+        tranger2_close_rt_disk(tm, rt_a);
+    }
+    if(rt_b) {
+        tranger2_close_rt_disk(tm, rt_b);
+    }
+    if(rt_all) {
+        tranger2_close_rt_disk(tm, rt_all);
+    }
+    for(int i = 0; i < 10; i++) {
+        yev_loop_run_once(yev_loop);
+    }
+    tranger2_shutdown(tm);
+    for(int i = 0; i < 10; i++) {
+        yev_loop_run_once(yev_loop);
+    }
+    result += test_json(NULL);
+    rmrdir(path_database);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -967,6 +1107,7 @@ int main(int argc, char *argv[])
     yev_loop_create(0, 2024, 10, NULL, &yev_loop);
 
     int result = do_test();
+    result += do_test_master_own_feeds();
 
     yev_loop_stop(yev_loop);
     yev_loop_destroy(yev_loop);

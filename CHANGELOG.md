@@ -130,7 +130,13 @@
 - **A log record was lost after another one that did not go out.** The udp log handler opened its socket again, and did not send the
   record that it had in its hands. Now it sends it. And when there is only no room to send, the handler keeps its socket, so `logcenter`
   counts the record that is missing.
-
+  In the ESP32, a full queue of the sending task no longer closes the socket that the task uses, and a record with no memory for it is said.
+- **A master's own `rt_disk` feed missed the first record of each file of a
+  key.** The master counts a record in its cache when it writes it, and the
+  reader of the feed took its start from that cache: it found nothing new. The
+  records after the first one of a file did arrive. The feed now starts before
+  the record that the master links for it. No yuno of the SDK opens such a
+  feed (`C_TRANGER` gives a master a feed in memory), so no yuno changes.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the
