@@ -146,6 +146,14 @@ must name an order never sent. Up to 7.30.26 the pause of the stop closed the
 treedbs with the link still in session, and an order read the treedb freed
 (SIGSEGV).
 
+With `alerts_to_controlcenter`, the agent tells its alerts to the control
+center (`EV_NODE_ALERTS`). In its first session the python control center is
+an old one: its ack does not say `takes_node_alerts`, the agent tells it
+nothing, and logs one WARNING. In the second session it is told the alerts
+that last, each change once, with no address, and an empty list when the
+attribute is off. It closes the channel of a frame with no routing, as a
+`C_IEVENT_SRV` does.
+
 Skipped (exit 77) without the agent binary, `openssl`, `ip`, `tc` or
 unprivileged namespaces.
 

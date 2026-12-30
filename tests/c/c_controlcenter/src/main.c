@@ -513,7 +513,7 @@ PRIVATE const char *expected_msgs[] = {
      *  timeout_periodic above). "msg|when|dropped": fields checked too  */
     "stream for a web client that is gone, dropped|its window ended|1",
     "PTY output of an agent for no requester of this control center, dropped|its window ended|1",
-    "event of an agent not from the agents' side, dropped|its window ended|12",  // 6: seven, 10: five
+    "event of an agent not from the agents' side, dropped|its window ended|13",  // 6: eight, 10: five
     "answer of an agent for a web client that did not ask that agent, dropped|its window ended|46",  // 49: 38, 54: 5, 55: 3
     "answer of an agent for no requester of this control center, dropped|its window ended|3",
     "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
@@ -552,8 +552,24 @@ PRIVATE const char *expected_msgs[] = {
     "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 61: uuid-lost-3, not its key
     "Alert node_lost of a node decided",                                            // 61: uuid-lost-3, off
     "Alert over",
+    "Node key decided",                                                             // 62: accept of uuid-alerts
+    "Alert node_lost of a node decided",                                            // 62: off
+    "Alert: somebody has to look at it||||WARNING",                                 // 62: two alerts
+    "Alert: somebody has to look at it||||WARNING",
+    "Alert over",                                                                   // 62: one of them
+    "The agent of a node tells too many alerts, or too long, or with no why: ignored||||WARNING",
+    "The alerts of a node are not a list: ignored||||WARNING",
+    "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 62: with no key
+    "The alerts of a node are ignored: it is not accepted with its key||||WARNING",
+    "Alert over",                                                                   // 62: it does not tell them any more
+    "Alert: somebody has to look at it||||WARNING",
+    "Node key decided",                                                             // 62: refused
+    "Alert over",
+    "Node key decided",                                                             // 62: accepted again
+    "Alert: somebody has to look at it||||WARNING",
     "Alert over",                                                                   // 61: the pause
     "Alert over",
+    "Alert over",                                                                   // 62: the pause
     "All controlcenter tests PASSED",
     "Exit to die",
     "Exit to die",

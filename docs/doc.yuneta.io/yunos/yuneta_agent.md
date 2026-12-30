@@ -2817,7 +2817,7 @@ The three are over too when the agent stops the yuno (`kill-yuno`,
 faults with an empty `yuno_id`.
 
 The email goes through the yuno `emailsender` of the node, and its sender is
-the `from` of that yuno. `alert_to` takes a list of addresses with commas. Four
+the `from` of that yuno. `alert_to` takes a list of addresses with commas. These
 attributes of the service `agent` control it:
 
 | Attribute | Default | Use |
@@ -2826,6 +2826,7 @@ attributes of the service `agent` control it:
 | `alert_delay` | `30000` | Milliseconds from an alert to its email. What starts or ends in that time goes in the same email. |
 | `alert_min_period` | `600000` | Minimum milliseconds between two emails. |
 | `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.44.6+). `0`: no alert. |
+| `alerts_to_controlcenter` | `false` | [The control center says the alerts of this node](#yuneta-agent-alerts-to-controlcenter) (7.44.6+). |
 
 ```text
 Subject: web-01: 1 alerts started, 2 over
@@ -2868,7 +2869,8 @@ ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_not_connecte
 What to know:
 
 - When no `emailsender` plays in the node, the agent logs one ERROR and keeps
-  the alerts. The email goes when an `emailsender` plays.
+  the alerts. The email goes when an `emailsender` plays. For a node that has no
+  `emailsender`, use [`alerts_to_controlcenter`](#yuneta-agent-alerts-to-controlcenter).
 - When the `emailsender` answers that the email is not in its queue, or it does
   not answer in 10 seconds, the agent logs one ERROR. The alerts are not `mailed`,
   and the agent sends the email again after `alert_min_period` (5 seconds or more).
@@ -2880,6 +2882,34 @@ What to know:
   node of the control center is the one that is off, [another node says it](#yuneta-agent-link-lost).
 - Up to 7.44.5 a yuno that never connected had no alert. `check-yunos` says it, with
   the verdict `not running`.
+
+(yuneta-agent-alerts-to-controlcenter)=
+### A node with no `emailsender` (`alerts_to_controlcenter`)
+
+The agent of a node with no `emailsender` cannot send an email. With `alerts_to_controlcenter`, it tells its alerts to its
+control center (7.44.6+). The control center says them, and the agent of the node of the control center lists them and
+sends the email:
+
+```bash
+# in the node with no emailsender
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alerts_to_controlcenter value=1'
+# in the node of the control center
+ycommand -c 'list-alerts'
+# "yuno": "controlcenter^cc1", "kind": "alert", "why": "node_alert",
+# "detail": "node 'web-02': builder^one: alert (disk_low): less than 10% free in the filesystem of /yuneta, of 1832 GB"
+```
+
+- It is off by default. A node does not start to tell its alerts because somebody deleted its `emailsender`.
+- The node says no address. The `alert_to` of the node of the control center decides who gets the email.
+- The control center takes the alerts only from [a node accepted by its key](#controlcenter-node-keys).
+- The control center must be 7.44.6 or later. An older one does not say that it takes the alerts, and the agent does not
+  send them to it. The agent logs one WARNING in each session.
+- The agent sends the whole list one second after a change, and again at each new session. It sends 100 alerts at most,
+  and one more row says how many it left out.
+- When the node disconnects, its alerts do not end, because nobody knows if they did. The agent says its list when it is
+  back. [`node_lost`](#controlcenter-node-lost) says that the node is lost.
+- When you turn it off, or somebody refuses the node, the control center ends the alerts of the node.
+- Do not use it in the node of the control center. Its agent has these alerts already, and lists each one two times.
 
 (yuneta-agent-link-lost)=
 ### The control center itself is lost (`link_lost`)

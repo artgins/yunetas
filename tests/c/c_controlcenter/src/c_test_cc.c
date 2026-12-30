@@ -129,6 +129,7 @@ PRIVATE void close_session(hgobj channel);
 PRIVATE hgobj wire_of(hgobj channel);
 PRIVATE int test_accept_without_key(hgobj gobj, hgobj client);
 PRIVATE int check_lost_nodes(hgobj gobj, const char *expected, const char *what);
+PRIVATE int check_node_alerts(hgobj gobj, const char *expected, const char *what);
 PRIVATE void set_last_seen_old(hgobj gobj, const char *uuid);
 PRIVATE int check_last_seen(hgobj gobj, json_t *node, const char *what);
 
@@ -199,6 +200,7 @@ typedef struct _PRIVATE_DATA {
     hgobj node_always;      // case 61: a node connected while timeout_node_lost goes from 0 to 2
     hgobj node_twice;       // case 61: the second session of uuid-lost-11
     time_t t_lost_11;       // case 61: when the last session of uuid-lost-11 closed
+    hgobj node_telling;     // case 62: the session of the node whose alert ends with the pause
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
     int result;
@@ -748,6 +750,7 @@ PRIVATE int test_injected_agent_events(hgobj gobj, hgobj victim, hgobj attacker)
         EV_TTY_CLOSE,
         EV_YUNO_STATS,
         EV_READ_FILE,
+        EV_NODE_ALERTS,
         0
     };
     json_int_t victim_connection = json_integer_value(
@@ -5232,10 +5235,12 @@ PRIVATE int test_stop_outside_shutdown(hgobj gobj)
     gobj_subscribe_event(treedb, EV_TREEDB_NODE_UPDATED, 0, gobj);
     gobj_pause(priv->cc);
     close_session(priv->node_always);
+    close_session(priv->node_telling);
     if(priv->nodes_seen != 1) {
         ret += fail(gobj, "61: the pause writes the last_seen of the node connected", "");
     }
     ret += check_lost_nodes(gobj, "", "61: the pause ends the alerts");
+    ret += check_node_alerts(gobj, "", "62: the pause ends the alerts");
     if(gobj_read_integer_attr(priv->cc, "txMsgsec") != 0 ||
             gobj_read_integer_attr(priv->cc, "rxMsgsec") != 0) {
         ret += fail(gobj, "the rates read 0 while paused", "");
@@ -5995,6 +6000,139 @@ PRIVATE int test_nodes_lost(hgobj gobj)
 }
 
 /***************************************************************************
+ *  62. The alerts of a node with no emailsender, that its agent tells
+ *      (EV_NODE_ALERTS): each one is an alert node_alert of the yuno, that
+ *      names the node. All the ones that last come each time: one that is
+ *      not there is over, one with another detail has it. Taken only from a
+ *      session with the key of an accepted node. They stay when the node
+ *      leaves, and they are over when its next session says that it does
+ *      not tell them, when the node is refused, and with the pause.
+ ***************************************************************************/
+#define UUID_ALERTS "uuid-alerts"
+#define HOST_ALERTS "host-alerts"
+#define KEY_ALERTS  "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
+
+PRIVATE hgobj open_telling_node(hgobj gobj, const char *name, BOOL tells_alerts)
+{
+    json_t *card = json_pack("{s:s, s:b, s:{s:[{s:s}]}}",
+        "id", UUID_ALERTS,
+        "tells_alerts", tells_alerts,
+        "__md_iev__",
+            "ievent_gate_stack",
+                "host", HOST_ALERTS
+    );
+    return open_session_card(gobj, name, card, KEY_ALERTS, "agent:" UUID_ALERTS);
+}
+
+PRIVATE json_t *alert_row(const char *yuno, const char *kind, const char *why, const char *detail)
+{
+    return json_pack("{s:s, s:s, s:s, s:s, s:s, s:s}",
+        "yuno", yuno, "kind", kind, "gobj", "", "why", why, "id", "", "detail", detail);
+}
+
+PRIVATE void agent_tells_alerts(hgobj gobj, hgobj channel, json_t *jn_alerts)   // jn_alerts owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_send_event(priv->cc, EV_NODE_ALERTS,
+        json_pack("{s:o, s:{s:I}}",
+            "alerts", jn_alerts,
+            "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel
+        ),
+        priv->input_side
+    );
+}
+
+/*  The details of the alerts node_alert of the yuno, joined by a '|'  */
+PRIVATE int check_node_alerts(hgobj gobj, const char *expected, const char *what)
+{
+    char details[PATH_MAX] = "";
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(gobj_read_json_attr(gobj_yuno(), "alerts"), idx, jn_alert) {
+        if(strcmp(kw_get_str(gobj, jn_alert, "why", "", 0), "node_alert")==0) {
+            size_t len = strlen(details);
+            snprintf(details + len, sizeof(details) - len, "%s%s", len? "|":"",
+                kw_get_str(gobj, jn_alert, "detail", "", 0));
+        }
+    }
+    return strcmp(details, expected)==0? 0 : fail(gobj, what, details);
+}
+
+PRIVATE int test_alerts_of_a_node(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+    const char *disk_10 = "node 'host-alerts': gate^two: alert (disk_low): less than 10% free";
+    const char *disk_5 = "node 'host-alerts': gate^two: alert (disk_low): less than 5% free";
+
+    ret += accept_node_with(gobj, priv->client1, UUID_ALERTS, KEY_ALERTS, 0, "accepted", "62: accept-node");
+    ret += set_lost_alert(gobj, UUID_ALERTS, FALSE);    // its node_lost is not of this case
+
+    hgobj channel = open_telling_node(gobj, "alerts-1", TRUE);
+    for(int i = 0; i < 2; i++) {    // the second time says nothing new
+        agent_tells_alerts(gobj, channel, json_pack("[o, o]",
+            alert_row("gate^two", "alert", "disk_low", "less than 10% free"),
+            alert_row("builder^one", "down", "link_closed", "it ended")));
+        ret += check_node_alerts(gobj,
+            "node 'host-alerts': gate^two: alert (disk_low): less than 10% free|"
+            "node 'host-alerts': builder^one: down (link_closed): it ended", "62: two alerts");
+    }
+    agent_tells_alerts(gobj, channel, json_pack("[o]",
+        alert_row("gate^two", "alert", "disk_low", "less than 5% free")));
+    ret += check_node_alerts(gobj, disk_5, "62: one is over, and the other has another detail");
+
+    char long_name[2000];
+    memset(long_name, 'x', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = 0;
+    agent_tells_alerts(gobj, channel, json_pack("[o, o, o, s]",
+        alert_row(long_name, "alert", "disk_low", ""),
+        alert_row("gate^two", "alert", "", "with no why"),
+        alert_row("gate^two", "alert", "disk_low", "less than 5% free"),
+        "not a dict"));
+    ret += check_node_alerts(gobj, disk_5, "62: rows that no agent tells");
+    agent_tells_alerts(gobj, channel, json_string("none"));
+    agent_tells_alerts(gobj, channel, json_string("none"));     // one WARNING for each session
+    ret += check_node_alerts(gobj, disk_5, "62: not a list");
+
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+    ret += check_node_alerts(gobj, disk_5, "62: the node leaves: nobody knows if they ended");
+
+    channel = open_keyed_session(gobj, "alerts-not-it", UUID_ALERTS, HOST_ALERTS, NULL);
+    ret += check_node_alerts(gobj, disk_5, "62: a session with no key does not end them with its card");
+    agent_tells_alerts(gobj, channel, json_array());
+    agent_tells_alerts(gobj, channel, json_pack("[o]", alert_row("x^y", "alert", "z", "")));
+    ret += check_node_alerts(gobj, disk_5, "62: nor with what it tells");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+
+    channel = open_telling_node(gobj, "alerts-2", TRUE);
+    ret += check_node_alerts(gobj, disk_5, "62: the node is back, it told nothing yet");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+    channel = open_telling_node(gobj, "alerts-3", FALSE);
+    ret += check_node_alerts(gobj, "", "62: the node does not tell them any more");
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+
+    channel = open_telling_node(gobj, "alerts-4", TRUE);
+    agent_tells_alerts(gobj, channel, json_pack("[o]",
+        alert_row("gate^two", "alert", "disk_low", "less than 10% free")));
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+    ret += check_node_alerts(gobj, disk_10, "62: told again");
+    ret += refuse_node(gobj, UUID_ALERTS);
+    ret += check_node_alerts(gobj, "", "62: the node is refused");
+
+    ret += accept_node_with(gobj, priv->client1, UUID_ALERTS, KEY_ALERTS, 0, "accepted", "62: accept-node again");
+    priv->node_telling = open_telling_node(gobj, "alerts-5", TRUE);
+    agent_tells_alerts(gobj, priv->node_telling, json_pack("[o]",
+        alert_row("gate^two", "alert", "disk_low", "less than 10% free")));
+    ret += check_node_alerts(gobj, disk_10, "62: before the pause");
+    return ret;
+}
+
+/***************************************************************************
  *  Phase 3, once the drops timer fired again: the 3 were said by it (dropped=3, the expected logs,
  *  before the PASSED), and it is not left armed.
  ***************************************************************************/
@@ -6096,6 +6234,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 4:
             priv->result += test_rates_read(gobj);
             priv->result += test_nodes_lost(gobj);
+            priv->result += test_alerts_of_a_node(gobj);
             priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);  // a tick with the 3 messages
             set_timeout(priv->timer, 100);
             KW_DECREF(kw)

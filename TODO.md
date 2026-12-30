@@ -504,21 +504,6 @@ out of this file with the release that has it.
   NULL for `C_YUNO^<name>`, because `gobj_search_path()` returns a child or
   nothing. It finds the yuno only as `__yuno__`. To decide: return the gobj when
   the path is its own.
-- **The alerts of a node with no `emailsender`** (Yuneta Deploy, 2026-12-25). With
-  `alert_to` set, its agent logs an ERROR and nobody gets the email. The agent
-  passes its alerts to its control center, and the agent of the node of the control
-  center sends them. The control center has the road already: it says `node_lost`
-  with `EV_YUNO_ALERT`. The two sessions agree on this contract:
-    - An attribute of the agent turns it on. It is off by default. A node does not
-      begin to do it because somebody deleted its `emailsender`.
-    - The `alert_to` of the node of the control center decides who gets the email, and
-      never an address of the remote node. If not, an agent can make the control
-      center send emails to anybody.
-    - The control center takes alerts only from the nodes accepted with a key, as for
-      `node_lost`.
-    - The alerts of a node that disconnects do not end: nobody knows if they did.
-      `node_lost` says the loss, and the agent says its open alerts when it is back.
-    - The email names the node of the alert.
 - **The live replica: what comes later** (`kernel/c/timeranger2/DESIGN-live-replica.md` §12). Programs in
   the machine of the replica that hear the new records. The daily copy made from the replica, so the data goes one
   time by the network. No comparison with the base after an orderly stop of the yuno. `replicate-node` and `upgrade-node` of

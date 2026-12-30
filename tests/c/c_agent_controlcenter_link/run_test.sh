@@ -216,6 +216,13 @@ if [ "$ntty" -gt 3 ] || [ "$nnis" != "0" ] || [ "$nt6" != "1" ]; then
     echo "TEST FAILED: $ntty INFO(s) \"requester gone\" for the output of a console while the link is down (expected at most 3, one per console), $nnis \"Not in session\" (expected 0), $nt6 for the console paused when the link dropped (expected 1: released at the drop)"
     failed=1
 fi
+#   The control center of the first session does not take the alerts of a
+#   node: said once in the session, with two changes in it
+nold=$(grep -a '"msg": "The control center does not take the alerts of a node: not told"' "$WORK/agent.log" | grep -ac "WARNING")
+if [ "$nold" != "1" ]; then
+    echo "TEST FAILED: $nold WARNING(s) for a control center that does not take the alerts of a node (expected 1)"
+    failed=1
+fi
 if [ -n "$KEEP_AGENT_LOG" ]; then
     cp "$WORK/agent.log" "$KEEP_AGENT_LOG"
 fi

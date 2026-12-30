@@ -1,0 +1,129 @@
+{
+    "environment": {
+        "work_dir": "/yuneta",
+        "domain_dir": "realms/cc/controlcenter",
+        "realm_id": "cc",
+        "realm_owner": "sandbox",
+        "realm_role": "controlcenter",
+        "realm_name": "cc"
+    },
+    "yuno": {
+        "yuno_name": "sandbox",
+        "autoplay": true
+    },
+    "global": {
+        "authz.master": true,
+        "controlcenter.enforce_node_keys": true
+    },
+    "services": [
+        {
+            "name": "__top_side__",
+            "gclass": "C_IOGATE",
+            "autostart": false,
+            "autoplay": false,
+            "children": [
+                {
+                    "name": "operators_port",
+                    "gclass": "C_TCP_S",
+                    "kw": {
+                        "url": "ws://127.0.0.1:19997",
+                        "child_tree_filter": {
+                            "kw": {
+                                "__gclass_name__": "C_CHANNEL",
+                                "__disabled__": false,
+                                "connected": false
+                            }
+                        }
+                    }
+                }
+            ],
+            "[^^children^^]": {
+                "__range__": [0, 4],
+                "__vars__": {
+                },
+                "__content__": {
+                    "name": "top-(^^__range__^^)",
+                    "gclass": "C_CHANNEL",
+                    "children": [
+                        {
+                            "name": "top-(^^__range__^^)",
+                            "gclass": "C_IEVENT_SRV",
+                            "children": [
+                                {
+                                    "name": "top-(^^__range__^^)",
+                                    "gclass": "C_WEBSOCKET",
+                                    "kw": {
+                                        "iamServer": true
+                                    },
+                                    "children": [
+                                        {
+                                            "name": "top-(^^__range__^^)",
+                                            "gclass": "C_TCP"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "name": "__input_side__",
+            "gclass": "C_IOGATE",
+            "autostart": false,
+            "autoplay": false,
+            "kw": {
+                "persistent_channels": false
+            },
+            "children": [
+                {
+                    "name": "agents_port",
+                    "gclass": "C_TCP_S",
+                    "kw": {
+                        "url": "tcps://127.0.0.1:19898",
+                        "crypto": {
+                            "ssl_certificate": "/yuneta/store/certs/controlcenter.crt",
+                            "ssl_certificate_key": "/yuneta/store/certs/controlcenter.key",
+                            "ssl_verify_mode": "request"
+                        },
+                        "child_tree_filter": {
+                            "kw": {
+                                "__gclass_name__": "C_CHANNEL",
+                                "__disabled__": false,
+                                "connected": false
+                            }
+                        }
+                    }
+                }
+            ],
+            "[^^children^^]": {
+                "__range__": [0, 4],
+                "__vars__": {
+                },
+                "__content__": {
+                    "name": "agent-(^^__range__^^)",
+                    "gclass": "C_CHANNEL",
+                    "children": [
+                        {
+                            "name": "agent-(^^__range__^^)",
+                            "gclass": "C_IEVENT_SRV",
+                            "children": [
+                                {
+                                    "name": "agent-(^^__range__^^)",
+                                    "gclass": "C_PROT_TCP4H",
+                                    "children": [
+                                        {
+                                            "name": "agent-(^^__range__^^)",
+                                            "gclass": "C_TCP"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

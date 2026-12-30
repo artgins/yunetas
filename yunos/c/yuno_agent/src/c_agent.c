@@ -87,6 +87,8 @@
 #define RESTART_CONFIRM_LEAST       60              // s: left for the confirmation when the agent starts again
 #define RESTART_CONFIRM_EXTENSIONS  2               // times that a start of the agent gives that time: the next start goes back
 #define WHY_NOT_CONFIRMED           "not confirmed in time"
+#define CC_ALERTS_DELAY             1000            // ms: the changes of the alerts that go together to the control center
+#define CC_ALERTS_MAX               100             // alerts of this node told to the control center
 #define LAUNCHED_FIRST_LOOK         60000           // ms: a yuno launched and not connected whose end is known has its alert then
 
 /*
@@ -232,6 +234,8 @@ PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno);
 PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno);
 PRIVATE void end_alerts_of_gone_yunos(hgobj gobj);
 PRIVATE void arm_alerts_email(hgobj gobj);
+PRIVATE void write_controlcenter_card(hgobj gobj);
+PRIVATE void arm_cc_alerts(hgobj gobj);
 PRIVATE void send_alerts_email(hgobj gobj);
 PRIVATE void alerts_email_answer(hgobj gobj, const char *yuno_id, BOOL queued, const char *comment);
 PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
@@ -1634,6 +1638,7 @@ SDATA (DTP_INTEGER,     "timeout_orderly_stop",SDF_WR|SDF_PERSIST,"0",          
 SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             "Destination of the emails with the alerts of the node (list-alerts), sent through the yuno emailsender of this node. Empty: no emails"),
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
+SDATA (DTP_BOOLEAN,     "alerts_to_controlcenter",SDF_WR|SDF_PERSIST,"0",       "Tell the alerts of this node (list-alerts) to its control center, which says each one as an alert of its own: the agent of that node sends the email, to its alert_to. For a node with no emailsender. The control center (7.44.6 or later) takes them only from a node accepted with its key"),
 SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended, the alert comes in one minute at most. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
@@ -1778,6 +1783,12 @@ typedef struct _PRIVATE_DATA {
      */
     json_t *node_alerts;
     json_t *stopped_yunos;          // {yuno_id: true}: signalled by the agent, until its next card
+    hgobj gobj_cc_link;             // the link with the control center, from mt_start() to mt_stop(). NULL: a node with no owner
+    hgobj cc_alerts_timer;          // the alerts for the control center (alerts_to_controlcenter)
+    BOOL cc_alerts_armed;
+    json_t *cc_alerts_told;         // what this session of the link was told, NULL: nothing
+    BOOL cc_takes_alerts;           // the control center of this session takes EV_NODE_ALERTS
+    BOOL cc_not_taking_said;
     json_t *launched_waiting;       // {yuno_id: {look, last}}: launched, it has to connect (msectimers of its next look and of the last one)
     hgobj launched_timer;           // the next look at them
     hgobj alerts_timer;
@@ -2081,6 +2092,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->yunos_status = json_object();
     priv->node_alerts = json_object();
     priv->stopped_yunos = json_object();
+    priv->cc_alerts_timer = gobj_create_pure_child("cc_alerts", C_TIMER, 0, gobj);
     priv->launched_waiting = json_object();
     priv->launched_timer = gobj_create_pure_child("launched_look", C_TIMER, 0, gobj);
     priv->check_binaries_fd = -1;
@@ -2115,6 +2127,10 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 
      if(strcmp(path, "alert_to")==0 && gobj_is_running(gobj)) {
         arm_alerts_email(gobj);     // the alerts that last already
+     }
+     if(strcmp(path, "alerts_to_controlcenter")==0 && gobj_is_running(gobj)) {
+        write_controlcenter_card(gobj);     // the next session
+        arm_cc_alerts(gobj);                // this one
      }
      if(strcmp(path, "stats_history_period")==0 && priv->resource) {
         stop_stats_history(gobj);
@@ -2156,6 +2172,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->node_alerts);
     JSON_DECREF(priv->alerts_in_email);
     JSON_DECREF(priv->stopped_yunos);
+    JSON_DECREF(priv->cc_alerts_told);
     JSON_DECREF(priv->launched_waiting);
     if(priv->check_binaries_fd >= 0) {
         close(priv->check_binaries_fd);
@@ -2210,24 +2227,9 @@ PRIVATE int mt_start(hgobj gobj)
     const char *node_owner = gobj_yuno_node_owner();
     if(strcasecmp(node_owner, "none")!=0) {
         hgobj gobj_controlcenter = gobj_find_service("controlcenter", TRUE);
-        /*
-         *  The card the control center sees says the os of this node
-         *  (list-agents, list-nodes)
-         */
-        json_t *jn_extra_info = json_deep_copy(gobj_read_json_attr(gobj_controlcenter, "extra_info"));
-        if(!json_is_object(jn_extra_info)) {
-            JSON_DECREF(jn_extra_info)
-            jn_extra_info = json_object();
-        }
-        json_object_set_new(jn_extra_info, "os", get_os_info());
-        /*
-         *  Whether the gate of the commands is on (a closed leaf): a deploy
-         *  center sees which leaves are closed, and one opened behind it
-         */
-        json_object_set_new(jn_extra_info, "command_authz",
-            json_boolean(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz"))
-        );
-        gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
+        write_controlcenter_card(gobj);
+        priv->gobj_cc_link = gobj_controlcenter;
+        gobj_subscribe_event(priv->gobj_cc_link, EV_ON_OPEN, NULL, gobj);
         gobj_start_tree(gobj_controlcenter);
     }
 
@@ -2313,6 +2315,12 @@ PRIVATE int mt_stop(hgobj gobj)
     clear_timeout(priv->orderly_stop_timer);
     clear_timeout(priv->alerts_timer);
     priv->alerts_email_armed = FALSE;
+    clear_timeout(priv->cc_alerts_timer);
+    priv->cc_alerts_armed = FALSE;
+    if(priv->gobj_cc_link) {
+        gobj_unsubscribe_event(priv->gobj_cc_link, EV_ON_OPEN, NULL, gobj);
+        priv->gobj_cc_link = NULL;
+    }
     gobj_unsubscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
     json_object_clear(priv->watches);
     watch_rearm_timer(gobj);
@@ -20741,6 +20749,152 @@ PRIVATE void end_alerts_of_gone_yunos(hgobj gobj)
 }
 
 /***************************************************************************
+ *  What the card of this node says to its control center: its os
+ *  (list-agents, list-nodes), whether the gate of the commands is on (a
+ *  closed leaf: a deploy center sees which leaves are closed, and one opened
+ *  behind it), and whether it tells its alerts. A node that does not tell
+ *  them any more has none there.
+ ***************************************************************************/
+PRIVATE void write_controlcenter_card(hgobj gobj)
+{
+    hgobj gobj_controlcenter = gobj_find_service("controlcenter", TRUE);
+    json_t *jn_extra_info = json_deep_copy(gobj_read_json_attr(gobj_controlcenter, "extra_info"));
+    if(!json_is_object(jn_extra_info)) {
+        JSON_DECREF(jn_extra_info)
+        jn_extra_info = json_object();
+    }
+    json_object_set_new(jn_extra_info, "os", get_os_info());
+    json_object_set_new(jn_extra_info, "command_authz",
+        json_boolean(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz"))
+    );
+    json_object_set_new(jn_extra_info, "tells_alerts",
+        json_boolean(gobj_read_bool_attr(gobj, "alerts_to_controlcenter"))
+    );
+    gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
+}
+
+/***************************************************************************
+ *  The link with the control center when it is in session, or NULL
+ ***************************************************************************/
+PRIVATE hgobj controlcenter_in_session(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_cc_link || !gobj_in_this_state(priv->gobj_cc_link, ST_SESSION)) {
+        return NULL;
+    }
+    return priv->gobj_cc_link;
+}
+
+/***************************************************************************
+ *  The alerts of this node that last, a list for its control center. Yours.
+ *  Not the ones that a control center of THIS node says of other nodes
+ *  (node_alert): two nodes would tell them to each other for ever.
+ ***************************************************************************/
+PRIVATE json_t *alerts_for_controlcenter(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_alerts = json_array();
+    if(!gobj_read_bool_attr(gobj, "alerts_to_controlcenter")) {
+        return jn_alerts;
+    }
+    int more = 0;
+    const char *key; json_t *row;
+    json_object_foreach(priv->node_alerts, key, row) {
+        const char *why = kw_get_str(gobj, row, "why", "", 0);
+        if(kw_get_int(gobj, row, "until", 0, 0) > 0 || strcmp(why, "node_alert")==0) {
+            continue;
+        }
+        if(json_array_size(jn_alerts) >= CC_ALERTS_MAX) {
+            more++;
+            continue;
+        }
+        json_array_append_new(jn_alerts, json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:I}",
+            "yuno", kw_get_str(gobj, row, "yuno", "", 0),
+            "kind", kw_get_str(gobj, row, "kind", "", 0),
+            "gobj", kw_get_str(gobj, row, "gobj", "", 0),
+            "why", why,
+            "id", kw_get_str(gobj, row, "id", "", 0),
+            "detail", kw_get_str(gobj, row, "detail", "", 0),
+            "since", (json_int_t)kw_get_int(gobj, row, "since", 0, 0)
+        ));
+    }
+    if(more > 0) {
+        json_array_append_new(jn_alerts, json_pack("{s:s, s:s, s:s, s:o}",
+            "yuno", gobj_yuno_role_plus_name(),
+            "kind", "alert",
+            "why", "more_alerts",
+            "detail", json_sprintf("%d alerts more: list-alerts of the node says them", more)
+        ));
+    }
+    return jn_alerts;
+}
+
+/***************************************************************************
+ *  The alerts changed, or there is a session to tell them
+ ***************************************************************************/
+PRIVATE void arm_cc_alerts(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->cc_alerts_armed || !controlcenter_in_session(gobj)) {
+        return;     // the next session tells them
+    }
+    if(!gobj_read_bool_attr(gobj, "alerts_to_controlcenter") && !priv->cc_alerts_told) {
+        return;
+    }
+    priv->cc_alerts_armed = TRUE;
+    set_timeout(priv->cc_alerts_timer, CC_ALERTS_DELAY);
+}
+
+/***************************************************************************
+ *  All the alerts that last go each time: the control center sees which ones
+ *  are new and which ones are over. What started and ended meanwhile is not
+ *  told.
+ ***************************************************************************/
+PRIVATE void tell_alerts_to_controlcenter(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->cc_alerts_armed = FALSE;
+    hgobj gobj_controlcenter = controlcenter_in_session(gobj);
+    if(!gobj_controlcenter) {
+        return;     // the next session tells them
+    }
+    if(!priv->cc_takes_alerts) {
+        /*
+         *  It closes the channel of an event it does not know, and the link
+         *  would come and go for ever
+         */
+        if(!priv->cc_not_taking_said) {
+            priv->cc_not_taking_said = TRUE;
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "The control center does not take the alerts of a node: not told",
+                "hint",         "%s", "alerts_to_controlcenter needs a newer control center",
+                NULL
+            );
+        }
+        return;
+    }
+    json_t *jn_alerts = alerts_for_controlcenter(gobj);
+    if(priv->cc_alerts_told && json_equal(priv->cc_alerts_told, jn_alerts)) {
+        JSON_DECREF(jn_alerts)
+        return;
+    }
+    JSON_DECREF(priv->cc_alerts_told)
+    if(gobj_send_event(
+            gobj_controlcenter, EV_NODE_ALERTS, json_pack("{s:O}", "alerts", jn_alerts), gobj)<0) {
+        // Error already logged: the next change tells them, or the next session
+        JSON_DECREF(jn_alerts)
+        return;
+    }
+    priv->cc_alerts_told = jn_alerts;
+}
+
+/***************************************************************************
  *  The email of the alerts goes `alert_delay` after the first change that no
  *  email said, and `alert_min_period` after the last email.
  ***************************************************************************/
@@ -20748,6 +20902,7 @@ PRIVATE void arm_alerts_email(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    arm_cc_alerts(gobj);
     if(empty_string(gobj_read_str_attr(gobj, "alert_to"))) {
         node_alerts_drop_ended(priv->node_alerts);
         return;
@@ -25971,6 +26126,18 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(src == priv->gobj_cc_link) {
+        /*
+         *  The link with the control center: its new session knows nothing
+         */
+        JSON_DECREF(priv->cc_alerts_told)
+        priv->cc_takes_alerts = kw_get_bool(gobj, kw, "takes_node_alerts", 0, 0);
+        priv->cc_not_taking_said = FALSE;
+        arm_cc_alerts(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+
     /*
      *  The id of this session of the channel (requester_session())
      */
@@ -27094,6 +27261,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->stats_history_timer) {
         open_stats_history(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->cc_alerts_timer) {
+        tell_alerts_to_controlcenter(gobj);
         KW_DECREF(kw);
         return 0;
     }

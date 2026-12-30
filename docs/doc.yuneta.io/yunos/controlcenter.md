@@ -719,6 +719,34 @@ again:
 ycommand -c 'command-yuno id=<cc> service=__yuno__ command=write-attr gobj_name=controlcenter attribute=timeout_node_lost value=1800'
 ```
 
+(controlcenter-node-alerts)=
+### The alerts that a node tells (`node_alert`)
+
+The agent of a node with no `emailsender` can tell its alerts to the control center
+([`alerts_to_controlcenter`](#yuneta-agent-alerts-to-controlcenter) in that node, 7.44.6+). The control center says each one
+as its own alert `node_alert`, and the agent of the node of the control center lists it and sends its email. The `detail`
+names the node, the yuno and the cause:
+
+```bash
+# in the node of the control center
+ycommand -c 'list-alerts'
+# "yuno": "controlcenter^cc1", "kind": "alert", "why": "node_alert",
+# "detail": "node 'web-02': builder^one: alert (disk_low): less than 10% free in the filesystem of /yuneta, of 1832 GB"
+```
+
+The control center takes them only from a session that presents the key of an accepted node. From any other session it
+ignores them, with one WARNING for the session. It takes 128 alerts from a node, with a `detail` of 1024 bytes, and it
+ignores the rest with one WARNING.
+
+An alert is over in these cases:
+
+- The node says a list without it.
+- The node connects with `alerts_to_controlcenter` off.
+- Somebody refuses the node.
+- The control center pauses.
+
+It is not over when the node disconnects, because nobody knows if it is.
+
 ## Reaching nodes through the control center (ycommand)
 
 The control center exposes two gates (defined in its realm config, not in the

@@ -264,6 +264,9 @@
  *  their node only when it is this old, in seconds: a link that comes and
  *  goes does not append a record at every open  */
 #define LAST_SEEN_STEP  3600
+#define MAX_NODE_ALERTS     128     // alerts taken from a node: its agent tells 100, and a row for the rest
+#define MAX_ALERT_DETAIL    1024    // bytes of the text of each one
+#define MAX_ALERT_ID        1024    // and of what names it: its yuno, its kind, its gobj, why
 
 /*  A store event that does not come from the store: one warning per this
  *  window, in ms  */
@@ -518,6 +521,8 @@ PRIVATE void restart_time_of_lost_nodes(hgobj gobj);
 PRIVATE void note_nodes_not_connected(hgobj gobj);
 PRIVATE void forget_lost_node(hgobj gobj, const char *node_id);
 PRIVATE void forget_lost_nodes(hgobj gobj);
+PRIVATE void set_node_alerts(hgobj gobj, const char *node_id, const char *hostname, json_t *jn_alerts);
+PRIVATE void forget_nodes_alerts(hgobj gobj);
 PRIVATE void say_lost_nodes(hgobj gobj);
 PRIVATE void arm_lost_nodes_timer(hgobj gobj);
 PRIVATE void update_rates(hgobj gobj);
@@ -798,6 +803,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t connections;         // number given to the last web client connection
 
     json_t *lost_nodes;             // node uuid -> {hostname, until (msectimer), said}: accepted, its agent not connected
+    json_t *nodes_alerts;           // node uuid -> {id of the alert: detail}: what its agent tells (EV_NODE_ALERTS)
     hgobj lost_nodes_timer;         // the nearest `until` not said
     BOOL lost_nodes_timer_armed;
 
@@ -837,6 +843,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->evicted_ring = json_array();
     priv->refused_knocks = json_object();
     priv->lost_nodes = json_object();
+    priv->nodes_alerts = json_object();
     priv->lost_nodes_timer = gobj_create_pure_child("lost_nodes_timer", C_TIMER, 0, gobj);
     priv->enrollment_timer = gobj_create_pure_child("enrollment_timer", C_TIMER, 0, gobj);
     priv->rates_timer = gobj_create_pure_child("rates_timer", C_TIMER0, 0, gobj);
@@ -948,6 +955,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->refused_knocks)
     JSON_DECREF(priv->enrollment)
     JSON_DECREF(priv->lost_nodes)
+    JSON_DECREF(priv->nodes_alerts)
 }
 
 /***************************************************************************
@@ -1364,6 +1372,7 @@ PRIVATE int mt_pause(hgobj gobj)
         gobj_stop_tree(priv->gobj_input_side);
     }
     forget_lost_nodes(gobj);    // nobody looks at the nodes in pause
+    forget_nodes_alerts(gobj);  // each agent tells its own again in its next session
 
     /*---------------------------------------*
      *      Close treedb controlcenter
@@ -5093,6 +5102,7 @@ PRIVATE BOOL check_node_key(hgobj gobj, json_t *kw_open)
 
     if(channel_gobj) {
         gobj_write_user_data(channel_gobj, "node_refused", json_false());
+        gobj_write_user_data(channel_gobj, "alerts_refused", json_false());
     }
 
     const char *bad_card = NULL;
@@ -6486,6 +6496,33 @@ PRIVATE BOOL session_is_of_node(
 }
 
 /***************************************************************************
+ *  The record of the node `node_id` when it is accepted with the key `spki`,
+ *  yours, or NULL (no log)
+ ***************************************************************************/
+PRIVATE json_t *node_accepted_with_key(hgobj gobj, const char *node_id, const char *spki)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(node_id) || empty_string(spki) || !priv->gobj_treedb_controlcenter) {
+        return NULL;
+    }
+    json_t *jn_nodes = gobj_list_nodes(priv->gobj_treedb_controlcenter, "nodes",
+        json_pack("{s:s, s:s, s:s}", "id", node_id, "state", "accepted", "spki_sha256", spki), 0, gobj);
+    json_t *jn_node = json_incref(json_array_get(jn_nodes, 0));
+    JSON_DECREF(jn_nodes)
+    return jn_node;
+}
+
+/***************************************************************************
+ *  A text of a row of EV_NODE_ALERTS
+ ***************************************************************************/
+PRIVATE const char *text_of_alert(json_t *jn_alert, const char *key)
+{
+    const char *text = json_string_value(json_object_get(jn_alert, key));
+    return text? text : "";
+}
+
+/***************************************************************************
  *  Is the agent of the node in session (session_is_of_node())?
  ***************************************************************************/
 PRIVATE BOOL node_is_connected(
@@ -6605,6 +6642,9 @@ PRIVATE void review_lost_node(
 )
 {
     const char *node_id = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
+    if(strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
+        set_node_alerts(gobj, node_id, "", NULL);   // over: nobody takes what it tells
+    }
     json_t *jn_keys = presented_keys_by_uuid(gobj);
     if(!node_has_lost_alert(gobj, node) ||
             node_is_connected(gobj, node, json_object_get(jn_keys, node_id))) {
@@ -6672,6 +6712,97 @@ PRIVATE void forget_lost_nodes(hgobj gobj)
     const char *node_id; json_t *jn_lost; void *n;
     json_object_foreach_safe(priv->lost_nodes, n, node_id, jn_lost) {
         forget_lost_node(gobj, node_id);
+    }
+}
+
+/***************************************************************************
+ *  The alerts that last in a node with no emailsender, as its agent tells
+ *  them: each one is an alert of this yuno (node_alert), so the agent of
+ *  this node says it. NOT the address: an agent never says who gets an
+ *  email. Those that the agent does not tell any more are over. A node that
+ *  leaves keeps its own: nobody knows if they ended, and node_lost says it.
+ ***************************************************************************/
+PRIVATE void set_node_alerts(
+    hgobj gobj,
+    const char *node_id,
+    const char *hostname,
+    json_t *jn_alerts   // NOT owned, a list. NULL: none
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_before = json_object_get(priv->nodes_alerts, node_id);
+    json_t *jn_now = json_object();
+    int ignored = 0;
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(jn_alerts, idx, jn_alert) {
+        const char *yuno = text_of_alert(jn_alert, "yuno");
+        const char *kind = text_of_alert(jn_alert, "kind");
+        const char *why = text_of_alert(jn_alert, "why");
+        const char *detail = text_of_alert(jn_alert, "detail");
+        json_t *jn_id = json_sprintf("%s`%s`%s`%s`%s`%s", node_id, yuno, kind,
+            text_of_alert(jn_alert, "gobj"), why, text_of_alert(jn_alert, "id"));
+        if(idx >= MAX_NODE_ALERTS || empty_string(why) || json_string_length(jn_id) > MAX_ALERT_ID) {
+            ignored++;
+            JSON_DECREF(jn_id)
+            continue;
+        }
+        json_t *jn_detail = json_sprintf("node '%s': %s: %s (%s): %.*s", hostname, yuno, kind, why,
+            utf8_prefix_len(detail, MAX_ALERT_DETAIL), detail);
+        json_object_set(jn_now, json_string_value(jn_id), jn_detail);
+        if(!json_equal(json_object_get(jn_before, json_string_value(jn_id)), jn_detail)) {
+            gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:O, s:O}",
+                "alert", 1,
+                "why", "node_alert",
+                "id", jn_id,
+                "detail", jn_detail
+            ), gobj);
+        }
+        JSON_DECREF(jn_id)
+        JSON_DECREF(jn_detail)
+    }
+
+    if(ignored > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "The agent of a node tells too many alerts, or too long, or with no why: ignored",
+            "node",         "%s", node_id,
+            "alerts",       "%d", (int)json_array_size(jn_alerts),
+            "ignored",      "%d", ignored,
+            NULL
+        );
+    }
+
+    const char *id; json_t *jn_detail_before;
+    json_object_foreach(jn_before, id, jn_detail_before) {
+        if(!json_object_get(jn_now, id)) {
+            gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+                "alert", 0,
+                "why", "node_alert",
+                "id", id
+            ), gobj);
+        }
+    }
+
+    if(json_object_size(jn_now) > 0) {
+        json_object_set(priv->nodes_alerts, node_id, jn_now);
+    } else {
+        json_object_del(priv->nodes_alerts, node_id);
+    }
+    JSON_DECREF(jn_now)
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void forget_nodes_alerts(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *node_id; json_t *jn_ids; void *n;
+    json_object_foreach_safe(priv->nodes_alerts, n, node_id, jn_ids) {
+        set_node_alerts(gobj, node_id, "", NULL);
     }
 }
 
@@ -6811,6 +6942,16 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         report_twin_agents(gobj, identity_card);
 
         const char *node_id = card_str(identity_card, "id");
+        if(json_object_get(priv->nodes_alerts, node_id) &&
+                !json_is_true(json_object_get(identity_card, "tells_alerts"))) {
+            json_t *jn_cert = kw_get_dict(gobj, kw, "peer_cert", 0, 0);
+            json_t *jn_node = node_accepted_with_key(gobj, node_id,
+                jn_cert? kw_get_str(gobj, jn_cert, "spki_sha256", "", 0) : "");
+            if(jn_node) {
+                set_node_alerts(gobj, node_id, "", NULL);   // it does not tell them any more
+                JSON_DECREF(jn_node)
+            }
+        }
         if(json_object_get(priv->lost_nodes, node_id)) {
             json_t *jn_node = gobj_get_node(
                 priv->gobj_treedb_controlcenter,
@@ -6833,6 +6974,46 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
     }
 
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  The agent of a node tells the alerts that last in it (alerts_to_controlcenter)
+ ***************************************************************************/
+PRIVATE int ac_node_alerts(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    if(!is_from_agent_side(gobj, event, kw, src)) {
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
+    const char *node_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
+    json_t *jn_alerts = json_object_get(kw, "alerts");
+    json_t *jn_node = node_accepted_with_key(gobj, node_id? node_id : "",
+        json_string_value(gobj_read_user_data(channel_gobj, "node_key")));
+    if(!jn_node || !json_is_array(jn_alerts)) {
+        if(!json_is_true(gobj_read_user_data(channel_gobj, "alerts_refused"))) {
+            gobj_write_user_data(channel_gobj, "alerts_refused", json_true());
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", jn_node? "The alerts of a node are not a list: ignored" :
+                    "The alerts of a node are ignored: it is not accepted with its key",
+                "node",         "%s", node_id? node_id : "",
+                "channel",      "%s", gobj_short_name(channel_gobj),
+                NULL
+            );
+        }
+        JSON_DECREF(jn_node)
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    set_node_alerts(gobj, node_id, kw_get_str(gobj, jn_node, "hostname", "", 0), jn_alerts);
+
+    JSON_DECREF(jn_node)
     KW_DECREF(kw);
     return 0;
 }
@@ -7494,6 +7675,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_MT_COMMAND_ANSWER,      ac_command_yuno_answer,  0},
         {EV_TTY_DATA,               ac_tty_mirror_data,      0},
         {EV_YUNO_STATS,             ac_yuno_stats_relay,     0},
+        {EV_NODE_ALERTS,            ac_node_alerts,          0},
         {EV_WRITE_TTY,              ac_write_tty,            0},
 
         {EV_ON_OPEN,                ac_on_open,              0},
@@ -7533,6 +7715,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_MT_COMMAND_ANSWER,      EVF_PUBLIC_EVENT},
         {EV_TTY_DATA,               EVF_PUBLIC_EVENT},
         {EV_YUNO_STATS,             EVF_PUBLIC_EVENT},
+        {EV_NODE_ALERTS,            EVF_PUBLIC_EVENT},
         {EV_MT_STATS_ANSWER,        EVF_PUBLIC_EVENT},
         {EV_WRITE_TTY,              0},
 

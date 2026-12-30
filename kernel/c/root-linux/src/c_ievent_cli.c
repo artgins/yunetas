@@ -1577,6 +1577,9 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
             "remote_yuno_service", gobj_read_str_attr(gobj, "remote_yuno_service"),
             "data", jn_data?jn_data:json_null()
         );
+        if(kw_get_bool(gobj, kw, "takes_node_alerts", 0, 0)) {
+            json_object_set_new(kw_on_open, "takes_node_alerts", json_true());
+        }
 
         gobj_publish_event(gobj, EV_ON_OPEN, kw_on_open);
 

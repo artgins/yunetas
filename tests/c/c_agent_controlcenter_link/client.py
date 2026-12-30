@@ -63,6 +63,9 @@
 #   session was taken off, and the console closed, within
 #   console_pause_timeout of the join); when the session reads it writes
 #   up the link too.
+#   The alerts of the node (alerts_to_controlcenter): off, the agent tells
+#   none, and its card says so. On, it sends all the ones that last, again at
+#   each change and in each session, and an empty list when it is off again.
 #   5. The control center sends orders while the agent stops (SIGINT).
 #
 #   Usage: client.py <cert> <key> <port>
@@ -90,6 +93,7 @@ FORGED = "forged by a session"
 failures = []
 requests = []           # (event, src_service, agent_requester) the control center got
 cards = []              # the identity cards of the agent's link
+told_alerts = []        # (number of the session of the link, its alerts) of each EV_NODE_ALERTS
 answers_up = []         # answers that reached the control center from the agent
 held = []               # the routing of a request whose answer waits
 cc_writer = []
@@ -153,8 +157,10 @@ async def control_center(r, w, in_session):
             continue
         if event == "EV_IDENTITY_CARD":
             cards.append(iev.get("kw", {}))
-            w.write(tcp4h({"event": "EV_IDENTITY_CARD_ACK",
-                "kw": {"result": 0, "comment": "", "data": {}, "__md_iev__": reverse(md)}}))
+            ack = {"result": 0, "comment": "", "data": {}, "__md_iev__": reverse(md)}
+            if len(cc_writer) > 1:      # in its first session it is an old one
+                ack["takes_node_alerts"] = True
+            w.write(tcp4h({"event": "EV_IDENTITY_CARD_ACK", "kw": ack}))
             in_session.set()
         elif event in ("EV_MT_COMMAND", "EV_MT_STATS"):
             top = md.get("ievent_gate_stack", [{}])[0]
@@ -174,6 +180,13 @@ async def control_center(r, w, in_session):
             #   The events of a console carry only the routing of the
             #   request that opened it, not the marker of the control center
             link_frames.append((event, iev.get("kw", {})))
+        elif event == "EV_NODE_ALERTS":
+            #   A control center closes the channel of a frame with no routing
+            if not md.get("ievent_gate_stack"):
+                print("EV_NODE_ALERTS with no routing: channel closed", flush=True)
+                w.close()
+                continue
+            told_alerts.append((len(cc_writer), iev.get("kw", {}).get("alerts")))
         elif event in ("EV_PLAY_YUNO_ACK", "EV_PAUSE_YUNO_ACK"):
             kw = iev.get("kw", {})
             play_pause_acks.append((event, kw.get("result"), kw.get("comment")))
@@ -579,6 +592,71 @@ async def slow_reader_on_the_link(op):
         await link_frames_until(lambda: tty_events("EV_TTY_CLOSE", "tslow"), 30))
 
 
+async def told_until(done, secs):
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        if told_alerts and done(*told_alerts[-1]):
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def write_attr(op, gobj_name, attribute, value):
+    r = await op.ask("command-agent service=__yuno__ command=write-attr gobj_name=%s attribute=%s value=%s" % (
+        gobj_name, attribute, value))
+    check("%s=%s: %s" % (attribute, value, (r or {}).get("comment")), bool(r) and r.get("result") == 0)
+
+
+def whys(alerts):
+    return sorted(a.get("why") for a in alerts)
+
+
+#   The certificate of the sandbox is of 2 days: its alert lasts all the time
+CERT = ["certificate_expires"]
+CERT_AND_DISK = ["certificate_expires", "disk_low"]
+
+
+async def tells_nothing_to_an_old_control_center(op):
+    """In the first session of the link: the ack does not say
+    takes_node_alerts, and such a control center closes the channel of an
+    event it does not know (one WARNING, run_test.sh)"""
+    check("the card says that the node does not tell its alerts: %s" % cards[-1].get("tells_alerts"),
+        cards[-1].get("tells_alerts") is False)
+    await write_attr(op, "agent", "alerts_to_controlcenter", 1)
+    await asyncio.sleep(2)
+    await write_attr(op, "__yuno__", "disk_alert_percent", 101)
+    await asyncio.sleep(3)
+    check("an old control center is told nothing: %s" % told_alerts, told_alerts == [])
+
+
+async def tells_its_alerts(op):
+    """In the second session of the link, with a control center that takes them"""
+    n = len(cc_writer)
+    check("the card says that the node tells its alerts: %s" % cards[-1].get("tells_alerts"),
+        cards[-1].get("tells_alerts") is True)
+    ok = await told_until(lambda s, a: s == n and whys(a) == CERT_AND_DISK, 5)
+    check("the alerts that last are told: %s" % told_alerts, ok)
+    row = ([a for a in told_alerts[-1][1] if a.get("why") == "disk_low"] if told_alerts else [{}])[0]
+    check("its yuno, its kind and its text, and nobody's address: %s" % row,
+        row.get("yuno", "").startswith("yuneta_agent^") and row.get("kind") == "alert"
+        and row.get("detail", "").startswith("less than 101% free")
+        and sorted(row) == ["detail", "gobj", "id", "kind", "since", "why", "yuno"])
+    await write_attr(op, "__yuno__", "disk_alert_percent", 0)
+    ok = await told_until(lambda s, a: whys(a) == CERT, 5)
+    check("one is over: it is not in the list: %s" % told_alerts[1:], ok)
+    await write_attr(op, "__yuno__", "disk_alert_percent", 101)
+    ok = await told_until(lambda s, a: whys(a) == CERT_AND_DISK, 5)
+    check("again: %s" % told_alerts[2:], ok)
+    check("each change once: %d" % len(told_alerts), len(told_alerts) == 3)
+    await write_attr(op, "agent", "alerts_to_controlcenter", 0)
+    ok = await told_until(lambda s, a: a == [], 5)
+    check("off: an empty list is told: %s" % told_alerts[3:], ok)
+    n = len(told_alerts)
+    await write_attr(op, "__yuno__", "disk_alert_percent", 0)
+    await asyncio.sleep(3)
+    check("off: nothing told: %d, %d" % (n, len(told_alerts)), len(told_alerts) == n)
+
+
 async def link_lost_alerts(op):
     """The alerts link_lost of the agent itself, about its link with the control center"""
     r = (await op.ask("list-alerts")) or {}
@@ -944,8 +1022,12 @@ async def main():
     check("the link to the control center stays (no new connection): %d" % len(cc_writer),
         len(cc_writer) == n_links)
 
+    await tells_nothing_to_an_old_control_center(op)
+
     #   A console of the control center that writes while the link is down
     await console_while_the_link_is_down(op, in_session)
+
+    await tells_its_alerts(op)
 
     #   5. The control center sends orders while the agent stops: the first
     #   half one by one, each answered; then a SIGINT to the agent, and the
