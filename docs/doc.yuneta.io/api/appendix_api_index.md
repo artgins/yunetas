@@ -1689,7 +1689,7 @@ it by hand, run the script.
 
 5. [**`fs_watcher_dir_fd`**](timeranger2/fs_watcher.md#fs_watcher_dir_fd) — `PUBLIC int fs_watcher_dir_fd( fs_event_t *fs_event, int wd )`
 
-### `timeranger2.h` — 108 functions
+### `timeranger2.h` — 109 functions
 
 **Source:** `kernel/c/timeranger2/src/timeranger2.h`
 
@@ -1773,141 +1773,143 @@ it by hand, run the script.
 
 40. [**`tranger2_topic_key_size`**](timeranger2/timeranger2.md#tranger2_topic_key_size) — `PUBLIC uint64_t tranger2_topic_key_size( json_t *tranger, const char *topic_name, const char *key )`
 
-41. [**`tranger2_topic_key_range`**](timeranger2/timeranger2.md#tranger2_topic_key_range) — `PUBLIC json_t *tranger2_topic_key_range( json_t *tranger, const char *topic_name, const char *key )`
+41. [**`tranger2_topic_key_unreadable`**](timeranger2/timeranger2.md#tranger2_topic_key_unreadable) — `PUBLIC BOOL tranger2_topic_key_unreadable( json_t *tranger, const char *topic_name, const char *key )`
 
-42. [**`tranger2_name_is_identifier`**](timeranger2/timeranger2.md#tranger2_name_is_identifier) — `PUBLIC BOOL tranger2_name_is_identifier( const char *name )`
+42. [**`tranger2_topic_key_range`**](timeranger2/timeranger2.md#tranger2_topic_key_range) — `PUBLIC json_t *tranger2_topic_key_range( json_t *tranger, const char *topic_name, const char *key )`
 
-43. [**`tranger2_reserved_name_fault`**](timeranger2/timeranger2.md#tranger2_reserved_name_fault) — `PUBLIC const char *tranger2_reserved_name_fault( const char *name )`
+43. [**`tranger2_name_is_identifier`**](timeranger2/timeranger2.md#tranger2_name_is_identifier) — `PUBLIC BOOL tranger2_name_is_identifier( const char *name )`
 
-44. [**`tranger2_topic_var_fault`**](timeranger2/timeranger2.md#tranger2_topic_var_fault) — `PUBLIC const char *tranger2_topic_var_fault( json_t *jn_var )`
+44. [**`tranger2_reserved_name_fault`**](timeranger2/timeranger2.md#tranger2_reserved_name_fault) — `PUBLIC const char *tranger2_reserved_name_fault( const char *name )`
 
-45. [**`tranger2_topic_is_open`**](timeranger2/timeranger2.md#tranger2_topic_is_open) — `PUBLIC BOOL tranger2_topic_is_open( json_t *tranger, const char *topic_name )`
+45. [**`tranger2_topic_var_fault`**](timeranger2/timeranger2.md#tranger2_topic_var_fault) — `PUBLIC const char *tranger2_topic_var_fault( json_t *jn_var )`
 
-46. [**`tranger2_topic_name`**](timeranger2/timeranger2.md#tranger2_topic_name) — `PUBLIC const char *tranger2_topic_name( json_t *topic )`
+46. [**`tranger2_topic_is_open`**](timeranger2/timeranger2.md#tranger2_topic_is_open) — `PUBLIC BOOL tranger2_topic_is_open( json_t *tranger, const char *topic_name )`
 
-47. [**`tranger2_close_topic`**](timeranger2/timeranger2.md#tranger2_close_topic) — `PUBLIC int tranger2_close_topic( json_t *tranger, const char *topic_name )`
+47. [**`tranger2_topic_name`**](timeranger2/timeranger2.md#tranger2_topic_name) — `PUBLIC const char *tranger2_topic_name( json_t *topic )`
 
-48. [**`tranger2_delete_topic`**](timeranger2/timeranger2.md#tranger2_delete_topic) — `PUBLIC int tranger2_delete_topic( json_t *tranger, const char *topic_name )`
+48. [**`tranger2_close_topic`**](timeranger2/timeranger2.md#tranger2_close_topic) — `PUBLIC int tranger2_close_topic( json_t *tranger, const char *topic_name )`
 
-49. [**`tranger2_backup_topic`**](timeranger2/timeranger2.md#tranger2_backup_topic) — `PUBLIC json_t *tranger2_backup_topic( json_t *tranger, const char *topic_name, const char *backup_path, const char *backup_name, BOOL overwrite_backup, tranger_backup_deleting_callback_t tranger_backup_deleting_callback )`
+49. [**`tranger2_delete_topic`**](timeranger2/timeranger2.md#tranger2_delete_topic) — `PUBLIC int tranger2_delete_topic( json_t *tranger, const char *topic_name )`
 
-50. [**`tranger2_write_topic_var`**](timeranger2/timeranger2.md#tranger2_write_topic_var) — `PUBLIC int tranger2_write_topic_var( json_t *tranger, const char *topic_name, json_t *jn_topic_var )`
+50. [**`tranger2_backup_topic`**](timeranger2/timeranger2.md#tranger2_backup_topic) — `PUBLIC json_t *tranger2_backup_topic( json_t *tranger, const char *topic_name, const char *backup_path, const char *backup_name, BOOL overwrite_backup, tranger_backup_deleting_callback_t tranger_backup_deleting_callback )`
 
-51. [**`tranger2_write_topic_cols`**](timeranger2/timeranger2.md#tranger2_write_topic_cols) — `PUBLIC int tranger2_write_topic_cols( json_t *tranger, const char *topic_name, json_t *jn_cols )`
+51. [**`tranger2_write_topic_var`**](timeranger2/timeranger2.md#tranger2_write_topic_var) — `PUBLIC int tranger2_write_topic_var( json_t *tranger, const char *topic_name, json_t *jn_topic_var )`
 
-52. [**`tranger2_topic_desc`**](timeranger2/timeranger2.md#tranger2_topic_desc) — `PUBLIC json_t *tranger2_topic_desc( json_t *tranger, const char *topic_name )`
+52. [**`tranger2_write_topic_cols`**](timeranger2/timeranger2.md#tranger2_write_topic_cols) — `PUBLIC int tranger2_write_topic_cols( json_t *tranger, const char *topic_name, json_t *jn_cols )`
 
-53. [**`tranger2_list_topic_desc_cols`**](timeranger2/timeranger2.md#tranger2_list_topic_desc_cols) — `PUBLIC json_t *tranger2_list_topic_desc_cols( json_t *tranger, const char *topic_name )`
+53. [**`tranger2_topic_desc`**](timeranger2/timeranger2.md#tranger2_topic_desc) — `PUBLIC json_t *tranger2_topic_desc( json_t *tranger, const char *topic_name )`
 
-54. [**`tranger2_dict_topic_desc_cols`**](timeranger2/timeranger2.md#tranger2_dict_topic_desc_cols) — `PUBLIC json_t *tranger2_dict_topic_desc_cols( json_t *tranger, const char *topic_name )`
+54. [**`tranger2_list_topic_desc_cols`**](timeranger2/timeranger2.md#tranger2_list_topic_desc_cols) — `PUBLIC json_t *tranger2_list_topic_desc_cols( json_t *tranger, const char *topic_name )`
 
-55. [**`tranger2_time_of_text`**](timeranger2/timeranger2.md#tranger2_time_of_text) — `PUBLIC int tranger2_time_of_text( const char *text, BOOL in_ms, BOOL end_of_second, json_int_t *value, const char **why )`
+55. [**`tranger2_dict_topic_desc_cols`**](timeranger2/timeranger2.md#tranger2_dict_topic_desc_cols) — `PUBLIC json_t *tranger2_dict_topic_desc_cols( json_t *tranger, const char *topic_name )`
 
-56. [**`tranger2_time_of_json_text`**](timeranger2/timeranger2.md#tranger2_time_of_json_text) — `PUBLIC int tranger2_time_of_json_text( json_t *jn_text, BOOL in_ms, BOOL end_of_second, json_int_t *value, const char **why )`
+56. [**`tranger2_time_of_text`**](timeranger2/timeranger2.md#tranger2_time_of_text) — `PUBLIC int tranger2_time_of_text( const char *text, BOOL in_ms, BOOL end_of_second, json_int_t *value, const char **why )`
 
-57. [**`tranger2_record_tkey_time`**](timeranger2/timeranger2.md#tranger2_record_tkey_time) — `PUBLIC uint64_t tranger2_record_tkey_time( json_t *topic, json_t *record, BOOL *fits )`
+57. [**`tranger2_time_of_json_text`**](timeranger2/timeranger2.md#tranger2_time_of_json_text) — `PUBLIC int tranger2_time_of_json_text( json_t *jn_text, BOOL in_ms, BOOL end_of_second, json_int_t *value, const char **why )`
 
-58. [**`tranger2_append_record`**](timeranger2/timeranger2.md#tranger2_append_record) — `PUBLIC int tranger2_append_record( json_t *tranger, const char *topic_name, uint64_t __t__, uint16_t user_flag, md2_record_ex_t *md_record_ex, json_t *jn_record )`
+58. [**`tranger2_record_tkey_time`**](timeranger2/timeranger2.md#tranger2_record_tkey_time) — `PUBLIC uint64_t tranger2_record_tkey_time( json_t *topic, json_t *record, BOOL *fits )`
 
-59. [**`tranger2_append_records`**](timeranger2/timeranger2.md#tranger2_append_records) — `PUBLIC int tranger2_append_records( json_t *tranger, const char *topic_name, uint64_t __t__, uint16_t user_flag, md2_record_ex_t *md_records, json_t *jn_records )`
+59. [**`tranger2_append_record`**](timeranger2/timeranger2.md#tranger2_append_record) — `PUBLIC int tranger2_append_record( json_t *tranger, const char *topic_name, uint64_t __t__, uint16_t user_flag, md2_record_ex_t *md_record_ex, json_t *jn_record )`
 
-60. [**`tranger2_append_record_text`**](timeranger2/timeranger2.md#tranger2_append_record_text) — `PUBLIC int tranger2_append_record_text( json_t *tranger, const char *topic_name, uint64_t __t__, uint16_t user_flag, md2_record_ex_t *md_record_ex, const char *content, size_t content_len )`
+60. [**`tranger2_append_records`**](timeranger2/timeranger2.md#tranger2_append_records) — `PUBLIC int tranger2_append_records( json_t *tranger, const char *topic_name, uint64_t __t__, uint16_t user_flag, md2_record_ex_t *md_records, json_t *jn_records )`
 
-61. [**`tranger2_trace_record`**](timeranger2/timeranger2.md#tranger2_trace_record) — `PUBLIC void tranger2_trace_record( json_t *tranger, const char *topic_name, json_t *record, const char *msg )`
+61. [**`tranger2_append_record_text`**](timeranger2/timeranger2.md#tranger2_append_record_text) — `PUBLIC int tranger2_append_record_text( json_t *tranger, const char *topic_name, uint64_t __t__, uint16_t user_flag, md2_record_ex_t *md_record_ex, const char *content, size_t content_len )`
 
-62. [**`tranger2_delete_key`**](timeranger2/timeranger2.md#tranger2_delete_key) — `PUBLIC int tranger2_delete_key( json_t *tranger, const char *topic_name, const char *key )`
+62. [**`tranger2_trace_record`**](timeranger2/timeranger2.md#tranger2_trace_record) — `PUBLIC void tranger2_trace_record( json_t *tranger, const char *topic_name, json_t *record, const char *msg )`
 
-63. [**`tranger2_delete_key_files`**](timeranger2/timeranger2.md#tranger2_delete_key_files) — `PUBLIC json_int_t tranger2_delete_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t )`
+63. [**`tranger2_delete_key`**](timeranger2/timeranger2.md#tranger2_delete_key) — `PUBLIC int tranger2_delete_key( json_t *tranger, const char *topic_name, const char *key )`
 
-64. [**`tranger2_archive_key_files`**](timeranger2/timeranger2.md#tranger2_archive_key_files) — `PUBLIC json_int_t tranger2_archive_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t, const char *archive_directory )`
+64. [**`tranger2_delete_key_files`**](timeranger2/timeranger2.md#tranger2_delete_key_files) — `PUBLIC json_int_t tranger2_delete_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t )`
 
-65. [**`tranger2_open_compress`**](timeranger2/timeranger2.md#tranger2_open_compress) — `PUBLIC tranger2_compress_t *tranger2_open_compress( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t, tranger2_compress_op_t op )`
+65. [**`tranger2_archive_key_files`**](timeranger2/timeranger2.md#tranger2_archive_key_files) — `PUBLIC json_int_t tranger2_archive_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t, const char *archive_directory )`
 
-66. [**`tranger2_compress_step`**](timeranger2/timeranger2.md#tranger2_compress_step) — `PUBLIC int tranger2_compress_step( tranger2_compress_t *job, int max_ms )`
+66. [**`tranger2_open_compress`**](timeranger2/timeranger2.md#tranger2_open_compress) — `PUBLIC tranger2_compress_t *tranger2_open_compress( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t, tranger2_compress_op_t op )`
 
-67. [**`tranger2_compress_report`**](timeranger2/timeranger2.md#tranger2_compress_report) — `PUBLIC json_t *tranger2_compress_report(tranger2_compress_t *job)`
+67. [**`tranger2_compress_step`**](timeranger2/timeranger2.md#tranger2_compress_step) — `PUBLIC int tranger2_compress_step( tranger2_compress_t *job, int max_ms )`
 
-68. [**`tranger2_close_compress`**](timeranger2/timeranger2.md#tranger2_close_compress) — `PUBLIC void tranger2_close_compress(tranger2_compress_t *job)`
+68. [**`tranger2_compress_report`**](timeranger2/timeranger2.md#tranger2_compress_report) — `PUBLIC json_t *tranger2_compress_report(tranger2_compress_t *job)`
 
-69. [**`tranger2_compress_key_files`**](timeranger2/timeranger2.md#tranger2_compress_key_files) — `PUBLIC json_t *tranger2_compress_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t )`
+69. [**`tranger2_close_compress`**](timeranger2/timeranger2.md#tranger2_close_compress) — `PUBLIC void tranger2_close_compress(tranger2_compress_t *job)`
 
-70. [**`tranger2_expand_key_files`**](timeranger2/timeranger2.md#tranger2_expand_key_files) — `PUBLIC json_t *tranger2_expand_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t )`
+70. [**`tranger2_compress_key_files`**](timeranger2/timeranger2.md#tranger2_compress_key_files) — `PUBLIC json_t *tranger2_compress_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t )`
 
-71. [**`tranger2_open_copy`**](timeranger2/timeranger2.md#tranger2_open_copy) — `PUBLIC tranger2_copy_t *tranger2_open_copy( json_t *tranger, const char *copy_directory, int copies_kept, tranger2_copy_op_t op )`
+71. [**`tranger2_expand_key_files`**](timeranger2/timeranger2.md#tranger2_expand_key_files) — `PUBLIC json_t *tranger2_expand_key_files( json_t *tranger, const char *topic_name, const char *key, uint64_t before_t )`
 
-72. [**`tranger2_copy_step`**](timeranger2/timeranger2.md#tranger2_copy_step) — `PUBLIC int tranger2_copy_step( tranger2_copy_t *job, int max_ms )`
+72. [**`tranger2_open_copy`**](timeranger2/timeranger2.md#tranger2_open_copy) — `PUBLIC tranger2_copy_t *tranger2_open_copy( json_t *tranger, const char *copy_directory, int copies_kept, tranger2_copy_op_t op )`
 
-73. [**`tranger2_copy_report`**](timeranger2/timeranger2.md#tranger2_copy_report) — `PUBLIC json_t *tranger2_copy_report(tranger2_copy_t *job)`
+73. [**`tranger2_copy_step`**](timeranger2/timeranger2.md#tranger2_copy_step) — `PUBLIC int tranger2_copy_step( tranger2_copy_t *job, int max_ms )`
 
-74. [**`tranger2_close_copy`**](timeranger2/timeranger2.md#tranger2_close_copy) — `PUBLIC void tranger2_close_copy(tranger2_copy_t *job)`
+74. [**`tranger2_copy_report`**](timeranger2/timeranger2.md#tranger2_copy_report) — `PUBLIC json_t *tranger2_copy_report(tranger2_copy_t *job)`
 
-75. [**`tranger2_list_copies`**](timeranger2/timeranger2.md#tranger2_list_copies) — `PUBLIC json_t *tranger2_list_copies( hgobj gobj, const char *copy_directory, const char *database )`
+75. [**`tranger2_close_copy`**](timeranger2/timeranger2.md#tranger2_close_copy) — `PUBLIC void tranger2_close_copy(tranger2_copy_t *job)`
 
-76. [**`tranger2_delete_copy`**](timeranger2/timeranger2.md#tranger2_delete_copy) — `PUBLIC int tranger2_delete_copy( hgobj gobj, const char *copy_directory, const char *database, const char *copy_id )`
+76. [**`tranger2_list_copies`**](timeranger2/timeranger2.md#tranger2_list_copies) — `PUBLIC json_t *tranger2_list_copies( hgobj gobj, const char *copy_directory, const char *database )`
 
-77. [**`tranger2_restore_copy`**](timeranger2/timeranger2.md#tranger2_restore_copy) — `PUBLIC json_t *tranger2_restore_copy( hgobj gobj, const char *copy_path, const char *directory )`
+77. [**`tranger2_delete_copy`**](timeranger2/timeranger2.md#tranger2_delete_copy) — `PUBLIC int tranger2_delete_copy( hgobj gobj, const char *copy_directory, const char *database, const char *copy_id )`
 
-78. [**`tranger2_file_replaced`**](timeranger2/timeranger2.md#tranger2_file_replaced) — `PUBLIC void tranger2_file_replaced(const char *path)`
+78. [**`tranger2_restore_copy`**](timeranger2/timeranger2.md#tranger2_restore_copy) — `PUBLIC json_t *tranger2_restore_copy( hgobj gobj, const char *copy_path, const char *directory )`
 
-79. [**`tranger2_mask_sorts_as_time`**](timeranger2/timeranger2.md#tranger2_mask_sorts_as_time) — `PUBLIC BOOL tranger2_mask_sorts_as_time( const char *filename_mask )`
+79. [**`tranger2_file_replaced`**](timeranger2/timeranger2.md#tranger2_file_replaced) — `PUBLIC void tranger2_file_replaced(const char *path)`
 
-80. [**`tranger2_period_start`**](timeranger2/timeranger2.md#tranger2_period_start) — `PUBLIC json_int_t tranger2_period_start( const char *filename_mask, json_int_t t, int periods_ago )`
+80. [**`tranger2_mask_sorts_as_time`**](timeranger2/timeranger2.md#tranger2_mask_sorts_as_time) — `PUBLIC BOOL tranger2_mask_sorts_as_time( const char *filename_mask )`
 
-81. [**`tranger2_record_in_purged_period`**](timeranger2/timeranger2.md#tranger2_record_in_purged_period) — `PUBLIC BOOL tranger2_record_in_purged_period( json_t *tranger, const char *topic_name, uint64_t __t__, json_t *record )`
+81. [**`tranger2_period_start`**](timeranger2/timeranger2.md#tranger2_period_start) — `PUBLIC json_int_t tranger2_period_start( const char *filename_mask, json_int_t t, int periods_ago )`
 
-82. [**`tranger2_delete_instance`**](timeranger2/timeranger2.md#tranger2_delete_instance) — `PUBLIC int tranger2_delete_instance( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, BOOL zero_payload )`
+82. [**`tranger2_record_in_purged_period`**](timeranger2/timeranger2.md#tranger2_record_in_purged_period) — `PUBLIC BOOL tranger2_record_in_purged_period( json_t *tranger, const char *topic_name, uint64_t __t__, json_t *record )`
 
-83. [**`tranger2_write_user_flag`**](timeranger2/timeranger2.md#tranger2_write_user_flag) — `PUBLIC int tranger2_write_user_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, uint16_t user_flag )`
+83. [**`tranger2_delete_instance`**](timeranger2/timeranger2.md#tranger2_delete_instance) — `PUBLIC int tranger2_delete_instance( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, BOOL zero_payload )`
 
-84. [**`tranger2_set_user_flag`**](timeranger2/timeranger2.md#tranger2_set_user_flag) — `PUBLIC int tranger2_set_user_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, uint16_t mask, BOOL set )`
+84. [**`tranger2_write_user_flag`**](timeranger2/timeranger2.md#tranger2_write_user_flag) — `PUBLIC int tranger2_write_user_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, uint16_t user_flag )`
 
-85. [**`tranger2_set_system_flag`**](timeranger2/timeranger2.md#tranger2_set_system_flag) — `PUBLIC int tranger2_set_system_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, uint16_t mask, BOOL set )`
+85. [**`tranger2_set_user_flag`**](timeranger2/timeranger2.md#tranger2_set_user_flag) — `PUBLIC int tranger2_set_user_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, uint16_t mask, BOOL set )`
 
-86. [**`tranger2_read_user_flag`**](timeranger2/timeranger2.md#tranger2_read_user_flag) — `PUBLIC uint16_t tranger2_read_user_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid )`
+86. [**`tranger2_set_system_flag`**](timeranger2/timeranger2.md#tranger2_set_system_flag) — `PUBLIC int tranger2_set_system_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid, uint16_t mask, BOOL set )`
 
-87. [**`tranger2_set_rt_key_deleted_callback`**](timeranger2/timeranger2.md#tranger2_set_rt_key_deleted_callback) — `PUBLIC int tranger2_set_rt_key_deleted_callback( json_t *list, tranger2_key_deleted_callback_t cb, void *user_data )`
+87. [**`tranger2_read_user_flag`**](timeranger2/timeranger2.md#tranger2_read_user_flag) — `PUBLIC uint16_t tranger2_read_user_flag( json_t *tranger, const char *topic_name, const char *key, uint64_t __t__, uint64_t rowid )`
 
-88. [**`tranger2_open_iterator`**](timeranger2/timeranger2.md#tranger2_open_iterator) — `PUBLIC json_t *tranger2_open_iterator( json_t *tranger, const char *topic_name, const char *key, json_t *match_cond, tranger2_load_record_callback_t load_record_callback, const char *iterator_id, const char *creator, json_t *data, json_t *extra )`
+88. [**`tranger2_set_rt_key_deleted_callback`**](timeranger2/timeranger2.md#tranger2_set_rt_key_deleted_callback) — `PUBLIC int tranger2_set_rt_key_deleted_callback( json_t *list, tranger2_key_deleted_callback_t cb, void *user_data )`
 
-89. [**`tranger2_close_iterator`**](timeranger2/timeranger2.md#tranger2_close_iterator) — `PUBLIC int tranger2_close_iterator( json_t *tranger, json_t *iterator )`
+89. [**`tranger2_open_iterator`**](timeranger2/timeranger2.md#tranger2_open_iterator) — `PUBLIC json_t *tranger2_open_iterator( json_t *tranger, const char *topic_name, const char *key, json_t *match_cond, tranger2_load_record_callback_t load_record_callback, const char *iterator_id, const char *creator, json_t *data, json_t *extra )`
 
-90. [**`tranger2_get_iterator_by_id`**](timeranger2/timeranger2.md#tranger2_get_iterator_by_id) — `PUBLIC json_t *tranger2_get_iterator_by_id( json_t *tranger, const char *topic_name, const char *iterator_id, const char *creator )`
+90. [**`tranger2_close_iterator`**](timeranger2/timeranger2.md#tranger2_close_iterator) — `PUBLIC int tranger2_close_iterator( json_t *tranger, json_t *iterator )`
 
-91. [**`tranger2_iterator_size`**](timeranger2/timeranger2.md#tranger2_iterator_size) — `PUBLIC size_t tranger2_iterator_size( json_t *iterator )`
+91. [**`tranger2_get_iterator_by_id`**](timeranger2/timeranger2.md#tranger2_get_iterator_by_id) — `PUBLIC json_t *tranger2_get_iterator_by_id( json_t *tranger, const char *topic_name, const char *iterator_id, const char *creator )`
 
-92. [**`tranger2_iterator_get_page`**](timeranger2/timeranger2.md#tranger2_iterator_get_page) — `PUBLIC json_t *tranger2_iterator_get_page( json_t *tranger, json_t *iterator, json_int_t from_rowid, size_t limit, BOOL backward )`
+92. [**`tranger2_iterator_size`**](timeranger2/timeranger2.md#tranger2_iterator_size) — `PUBLIC size_t tranger2_iterator_size( json_t *iterator )`
 
-93. [**`tranger2_open_rt_mem`**](timeranger2/timeranger2.md#tranger2_open_rt_mem) — `PUBLIC json_t *tranger2_open_rt_mem( json_t *tranger, const char *topic_name, const char *key, json_t *match_cond, tranger2_load_record_callback_t load_record_callback, const char *list_id, const char *creator, json_t *extra )`
+93. [**`tranger2_iterator_get_page`**](timeranger2/timeranger2.md#tranger2_iterator_get_page) — `PUBLIC json_t *tranger2_iterator_get_page( json_t *tranger, json_t *iterator, json_int_t from_rowid, size_t limit, BOOL backward )`
 
-94. [**`tranger2_close_rt_mem`**](timeranger2/timeranger2.md#tranger2_close_rt_mem) — `PUBLIC int tranger2_close_rt_mem( json_t *tranger, json_t *mem )`
+94. [**`tranger2_open_rt_mem`**](timeranger2/timeranger2.md#tranger2_open_rt_mem) — `PUBLIC json_t *tranger2_open_rt_mem( json_t *tranger, const char *topic_name, const char *key, json_t *match_cond, tranger2_load_record_callback_t load_record_callback, const char *list_id, const char *creator, json_t *extra )`
 
-95. [**`tranger2_get_rt_mem_by_id`**](timeranger2/timeranger2.md#tranger2_get_rt_mem_by_id) — `PUBLIC json_t *tranger2_get_rt_mem_by_id( json_t *tranger, const char *topic_name, const char *rt_id, const char *creator )`
+95. [**`tranger2_close_rt_mem`**](timeranger2/timeranger2.md#tranger2_close_rt_mem) — `PUBLIC int tranger2_close_rt_mem( json_t *tranger, json_t *mem )`
 
-96. [**`tranger2_open_rt_disk`**](timeranger2/timeranger2.md#tranger2_open_rt_disk) — `PUBLIC json_t *tranger2_open_rt_disk( json_t *tranger, const char *topic_name, const char *key, json_t *match_cond, tranger2_load_record_callback_t load_record_callback, const char *rt_id, const char *creator, json_t *extra )`
+96. [**`tranger2_get_rt_mem_by_id`**](timeranger2/timeranger2.md#tranger2_get_rt_mem_by_id) — `PUBLIC json_t *tranger2_get_rt_mem_by_id( json_t *tranger, const char *topic_name, const char *rt_id, const char *creator )`
 
-97. [**`tranger2_close_rt_disk`**](timeranger2/timeranger2.md#tranger2_close_rt_disk) — `PUBLIC int tranger2_close_rt_disk( json_t *tranger, json_t *disk )`
+97. [**`tranger2_open_rt_disk`**](timeranger2/timeranger2.md#tranger2_open_rt_disk) — `PUBLIC json_t *tranger2_open_rt_disk( json_t *tranger, const char *topic_name, const char *key, json_t *match_cond, tranger2_load_record_callback_t load_record_callback, const char *rt_id, const char *creator, json_t *extra )`
 
-98. [**`tranger2_get_rt_disk_by_id`**](timeranger2/timeranger2.md#tranger2_get_rt_disk_by_id) — `PUBLIC json_t *tranger2_get_rt_disk_by_id( json_t *tranger, const char *topic_name, const char *rt_id, const char *creator )`
+98. [**`tranger2_close_rt_disk`**](timeranger2/timeranger2.md#tranger2_close_rt_disk) — `PUBLIC int tranger2_close_rt_disk( json_t *tranger, json_t *disk )`
 
-99. [**`tranger2_open_list`**](timeranger2/timeranger2.md#tranger2_open_list) — `PUBLIC json_t *tranger2_open_list( json_t *tranger, const char *topic_name, json_t *match_cond, json_t *extra, const char *rt_id, BOOL rt_by_disk, const char *creator )`
+99. [**`tranger2_get_rt_disk_by_id`**](timeranger2/timeranger2.md#tranger2_get_rt_disk_by_id) — `PUBLIC json_t *tranger2_get_rt_disk_by_id( json_t *tranger, const char *topic_name, const char *rt_id, const char *creator )`
 
-100. [**`tranger2_close_list`**](timeranger2/timeranger2.md#tranger2_close_list) — `PUBLIC int tranger2_close_list( json_t *tranger, json_t *list )`
+100. [**`tranger2_open_list`**](timeranger2/timeranger2.md#tranger2_open_list) — `PUBLIC json_t *tranger2_open_list( json_t *tranger, const char *topic_name, json_t *match_cond, json_t *extra, const char *rt_id, BOOL rt_by_disk, const char *creator )`
 
-101. [**`tranger2_close_all_lists`**](timeranger2/timeranger2.md#tranger2_close_all_lists) — `PUBLIC int tranger2_close_all_lists( json_t *tranger, const char *topic_name, const char *creator, const char *rt_id )`
+101. [**`tranger2_close_list`**](timeranger2/timeranger2.md#tranger2_close_list) — `PUBLIC int tranger2_close_list( json_t *tranger, json_t *list )`
 
-102. [**`tranger2_read_record_content`**](timeranger2/timeranger2.md#tranger2_read_record_content) — `PUBLIC json_t *tranger2_read_record_content( json_t *tranger, json_t *topic, const char *key, md2_record_ex_t *md_record_ex )`
+102. [**`tranger2_close_all_lists`**](timeranger2/timeranger2.md#tranger2_close_all_lists) — `PUBLIC int tranger2_close_all_lists( json_t *tranger, const char *topic_name, const char *creator, const char *rt_id )`
 
-103. [**`tranger2_print_md0_record`**](timeranger2/timeranger2.md#tranger2_print_md0_record) — `PUBLIC void tranger2_print_md0_record( char *bf, int bfsize, const char *key, json_int_t rowid, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
+103. [**`tranger2_read_record_content`**](timeranger2/timeranger2.md#tranger2_read_record_content) — `PUBLIC json_t *tranger2_read_record_content( json_t *tranger, json_t *topic, const char *key, md2_record_ex_t *md_record_ex )`
 
-104. [**`tranger2_print_md1_record`**](timeranger2/timeranger2.md#tranger2_print_md1_record) — `PUBLIC void tranger2_print_md1_record( char *bf, int bfsize, const char *key, json_int_t rowid, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
+104. [**`tranger2_print_md0_record`**](timeranger2/timeranger2.md#tranger2_print_md0_record) — `PUBLIC void tranger2_print_md0_record( char *bf, int bfsize, const char *key, json_int_t rowid, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
 
-105. [**`tranger2_print_md2_record`**](timeranger2/timeranger2.md#tranger2_print_md2_record) — `PUBLIC void tranger2_print_md2_record( char *bf, int bfsize, json_t *tranger, json_t *topic, const char *key, json_int_t rowid, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
+105. [**`tranger2_print_md1_record`**](timeranger2/timeranger2.md#tranger2_print_md1_record) — `PUBLIC void tranger2_print_md1_record( char *bf, int bfsize, const char *key, json_int_t rowid, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
 
-106. [**`tranger2_print_record_filename`**](timeranger2/timeranger2.md#tranger2_print_record_filename) — `PUBLIC void tranger2_print_record_filename( char *bf, int bfsize, json_t *tranger, json_t *topic, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
+106. [**`tranger2_print_md2_record`**](timeranger2/timeranger2.md#tranger2_print_md2_record) — `PUBLIC void tranger2_print_md2_record( char *bf, int bfsize, json_t *tranger, json_t *topic, const char *key, json_int_t rowid, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
 
-107. [**`tranger2_view_json`**](timeranger2/timeranger2.md#tranger2_view_json) — `PUBLIC json_t *tranger2_view_json( json_t *tranger, const char *path, BOOL expanded, int lists_limit, int dicts_limit )`
+107. [**`tranger2_print_record_filename`**](timeranger2/timeranger2.md#tranger2_print_record_filename) — `PUBLIC void tranger2_print_record_filename( char *bf, int bfsize, json_t *tranger, json_t *topic, const md2_record_ex_t *md_record_ex, BOOL print_local_time )`
 
-108. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
+108. [**`tranger2_view_json`**](timeranger2/timeranger2.md#tranger2_view_json) — `PUBLIC json_t *tranger2_view_json( json_t *tranger, const char *path, BOOL expanded, int lists_limit, int dicts_limit )`
+
+109. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
 
 ### `tr2_compare.h` — 15 functions
 
@@ -1943,7 +1945,7 @@ it by hand, run the script.
 
 15. **`tr2_answering_frame`** — `PUBLIC json_t *tr2_answering_frame(tr2_answering_t *answering)`
 
-### `tr2_copy.h` — 28 functions
+### `tr2_copy.h` — 29 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_copy.h`
 
@@ -1971,37 +1973,39 @@ it by hand, run the script.
 
 12. **`tr2_mtime_of`** — `PUBLIC json_int_t tr2_mtime_of(const struct stat *st)`
 
-13. **`tr2_path_is_inside`** — `PUBLIC BOOL tr2_path_is_inside(const char *rel)`
+13. **`tr2_timespec_of`** — `PUBLIC struct timespec tr2_timespec_of(json_int_t mtime)`
 
-14. **`tr2_path_is_deep`** — `PUBLIC BOOL tr2_path_is_deep(const char *rel)`
+14. **`tr2_path_is_inside`** — `PUBLIC BOOL tr2_path_is_inside(const char *rel)`
 
-15. **`tr2_open_inside`** — `PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st)`
+15. **`tr2_path_is_deep`** — `PUBLIC BOOL tr2_path_is_deep(const char *rel)`
 
-16. **`tr2_walk_enter`** — `PUBLIC int tr2_walk_enter(tree_walk_t *walk)`
+16. **`tr2_open_inside`** — `PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st)`
 
-17. **`tr2_walk_stat`** — `PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st)`
+17. **`tr2_walk_enter`** — `PUBLIC int tr2_walk_enter(tree_walk_t *walk)`
 
-18. **`tr2_walk_next`** — `PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk)`
+18. **`tr2_walk_stat`** — `PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st)`
 
-19. **`tr2_walk_close`** — `PUBLIC void tr2_walk_close(tree_walk_t *walk)`
+19. **`tr2_walk_next`** — `PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk)`
 
-20. **`tr2_write_list_line`** — `PUBLIC int tr2_write_list_line(FILE *file, const char *path, json_int_t size, json_int_t mtime)`
+20. **`tr2_walk_close`** — `PUBLIC void tr2_walk_close(tree_walk_t *walk)`
 
-21. **`tr2_read_list_line`** — `PUBLIC int tr2_read_list_line( FILE *file, char *line, json_t **pjn_line, const char **ppath, json_int_t *psize, json_int_t *pmtime )`
+21. **`tr2_write_list_line`** — `PUBLIC int tr2_write_list_line(FILE *file, const char *path, json_int_t size, json_int_t mtime)`
 
-22. **`tr2_write_json_file`** — `PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync)`
+22. **`tr2_read_list_line`** — `PUBLIC int tr2_read_list_line( FILE *file, char *line, json_t **pjn_line, const char **ppath, json_int_t *psize, json_int_t *pmtime )`
 
-23. **`tr2_read_json_file`** — `PUBLIC json_t *tr2_read_json_file(const char *path)`
+23. **`tr2_write_json_file`** — `PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync)`
 
-24. **`tr2_is_copy_id`** — `PUBLIC BOOL tr2_is_copy_id(const char *name)`
+24. **`tr2_read_json_file`** — `PUBLIC json_t *tr2_read_json_file(const char *path)`
 
-25. **`tr2_is_copy`** — `PUBLIC BOOL tr2_is_copy(const char *base, const char *name)`
+25. **`tr2_is_copy_id`** — `PUBLIC BOOL tr2_is_copy_id(const char *name)`
 
-26. **`tr2_list_copy_names`** — `PUBLIC json_t *tr2_list_copy_names(const char *base)`
+26. **`tr2_is_copy`** — `PUBLIC BOOL tr2_is_copy(const char *base, const char *name)`
 
-27. **`tr2_retire_copy`** — `PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id)`
+27. **`tr2_list_copy_names`** — `PUBLIC json_t *tr2_list_copy_names(const char *base)`
 
-28. **`tr2_remove_unit`** — `PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes)`
+28. **`tr2_retire_copy`** — `PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id)`
+
+29. **`tr2_remove_unit`** — `PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes)`
 
 ### `tr2_journal.h` — 6 functions
 
@@ -2519,7 +2523,7 @@ it by hand, run the script.
 
 72. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 390 functions**
+**Total: 392 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2966,7 +2970,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1303 functions** sorted alphabetically with their source header.
+All **1305 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3952,6 +3956,7 @@ All **1303 functions** sorted alphabetically with their source header.
 | **`tr2_sync_start`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_sync_touch`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_take_manifest`** | `tr2_ship_base.h` | timeranger2 (Time-Series DB) |
+| **`tr2_timespec_of`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_touch_file`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_touch_parent`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_touch_path`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
@@ -4070,6 +4075,7 @@ All **1303 functions** sorted alphabetically with their source header.
 | [**`tranger2_topic_is_open`**](timeranger2/timeranger2.md#tranger2_topic_is_open) | `timeranger2.h` | timeranger2 (Time-Series DB) |
 | [**`tranger2_topic_key_range`**](timeranger2/timeranger2.md#tranger2_topic_key_range) | `timeranger2.h` | timeranger2 (Time-Series DB) |
 | [**`tranger2_topic_key_size`**](timeranger2/timeranger2.md#tranger2_topic_key_size) | `timeranger2.h` | timeranger2 (Time-Series DB) |
+| [**`tranger2_topic_key_unreadable`**](timeranger2/timeranger2.md#tranger2_topic_key_unreadable) | `timeranger2.h` | timeranger2 (Time-Series DB) |
 | [**`tranger2_topic_name`**](timeranger2/timeranger2.md#tranger2_topic_name) | `timeranger2.h` | timeranger2 (Time-Series DB) |
 | [**`tranger2_topic_path`**](timeranger2/timeranger2.md#tranger2_topic_path) | `timeranger2.h` | timeranger2 (Time-Series DB) |
 | [**`tranger2_topic_size`**](timeranger2/timeranger2.md#tranger2_topic_size) | `timeranger2.h` | timeranger2 (Time-Series DB) |

@@ -753,6 +753,7 @@
   bounds of an open iterator with rows that the replica did not count yet, so the iterator lost records that were not purged.
 - **MQTT: a CONNECT with the version byte 0x85 is MQTT 5 in two more places.** With no Session Expiry Interval and no clean start, its session did not end with
   its connection. And a refused retained will closed the connection with no CONNACK.
+- **A copy of a store with a file older than 1970 is restored.** The time of the file stopped the restore of the whole copy.
 
 ### JavaScript
 

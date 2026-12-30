@@ -196,6 +196,20 @@ PUBLIC json_int_t tr2_mtime_of(const struct stat *st)
 }
 
 /***************************************************************************
+ *  See tr2_copy.h
+ ***************************************************************************/
+PUBLIC struct timespec tr2_timespec_of(json_int_t mtime)
+{
+    json_int_t sec = mtime/1000000000;
+    json_int_t nsec = mtime%1000000000;
+    if(nsec < 0) {
+        nsec += 1000000000;
+        sec--;
+    }
+    return (struct timespec){.tv_sec = (time_t)sec, .tv_nsec = (long)nsec};
+}
+
+/***************************************************************************
  *  The entry in hand, and the directory where it is
  ***************************************************************************/
 PRIVATE const char *walk_entry(tree_walk_t *walk, int *dir)
@@ -2243,7 +2257,7 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
 
     struct timespec times[2] = {
         {.tv_nsec = UTIME_OMIT},
-        {.tv_sec = (time_t)(mtime/1000000000), .tv_nsec = (long)(mtime%1000000000)}
+        tr2_timespec_of(mtime)
     };
     int out = openat(restore->target, rel, O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0600);
     int ret = (out < 0 || copy_bytes(in, out, (off_t)size, restore->bf) < 0 ||

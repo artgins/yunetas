@@ -147,6 +147,7 @@ PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger);
  */
 PUBLIC int tr2_join_path(char *bf, size_t bfsize, const char *root, const char *rel);
 PUBLIC json_int_t tr2_mtime_of(const struct stat *st);     // nanoseconds
+PUBLIC struct timespec tr2_timespec_of(json_int_t mtime);  // of nanoseconds, good for a time before 1970 too
 PUBLIC BOOL tr2_path_is_inside(const char *rel);            // a path of a list stays inside its tree
 PUBLIC BOOL tr2_path_is_deep(const char *rel);              // it has more than COPY_PATH_DEPTH directories: nobody could remove it
 

@@ -1778,7 +1778,7 @@ PRIVATE int take_base_frame(tr2_replica_keeper_t *keeper, json_t *kw)
     const char *said = json_string_value(json_object_get(kw, "copy"));
     snprintf(copy, sizeof(copy), "%s/%lld", keeper->name, (long long)json_integer_value(jn_epoch));
     if(!json_is_integer(jn_epoch) || !json_is_integer(jn_round) || json_integer_value(jn_epoch) <= 0 ||
-            json_integer_value(jn_round) < 0 || !said || strcmp(said, copy) != 0) {
+            json_integer_value(jn_epoch) > INT64_MAX/1000 || json_integer_value(jn_round) < 0 || !said || strcmp(said, copy) != 0) {
         return refuse(keeper, "its base is not one", "");
     }
     keeper->base_at.epoch = json_integer_value(jn_epoch);

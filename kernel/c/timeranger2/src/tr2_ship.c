@@ -1077,15 +1077,9 @@ PRIVATE int make_file(tr2_arriving_t *arriving, const char *path, const char *re
  ***************************************************************************/
 PUBLIC int tr2_set_mtime(const char *path, json_int_t mtime)
 {
-    json_int_t sec = mtime/1000000000;
-    json_int_t nsec = mtime%1000000000;
-    if(nsec < 0) {
-        nsec += 1000000000;
-        sec--;
-    }
     struct timespec times[2] = {
         {.tv_nsec = UTIME_OMIT},
-        {.tv_sec = (time_t)sec, .tv_nsec = (long)nsec}
+        tr2_timespec_of(mtime)
     };
     return utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW);
 }

@@ -7,6 +7,7 @@
  *      1. A store that nobody writes: the files of the copy are the ones of
  *         the store, its restore is equal to the store and shares nothing
  *         with it, and it opens. The tree of the copy is refused as master.
+ *         A file with a time before 1970 is restored with its time.
  *      2. With RANDOM writes between each two units of the job: appends, late
  *         records, new keys, keys and topics deleted and made again, purges,
  *         compressions, wipes, backups, flags, json files, files of a treedb,
@@ -233,6 +234,7 @@ PRIVATE int test_quiet_store(void)
         ), NULL, NULL, 1
     );
     json_t *tranger = fill_store(FALSE, TRUE);
+    in_root("touch -d 1969-12-31T23:59:58.5Z store/__timeranger2__.json");
     take_reference();
     json_t *jn_report = run_copy(tranger, 1, TRANGER2_COPY);
     result += expect_int("1. finished", kw_get_bool(0, jn_report, "finished", 0, 0), TRUE);
@@ -253,6 +255,9 @@ PRIVATE int test_quiet_store(void)
         in_root("cd copies/store/*/store && test \"$(find . -type f -links 1 | wc -l)\" = 0"), 0);
     result += expect_int("1. the restore", restore(jn_report), 0);
     result += expect_int("1. it is the store", in_root("diff -r reference restored"), 0);
+    result += expect_int("1. a time before 1970",
+        in_root("test ! reference/__timeranger2__.json -nt restored/__timeranger2__.json &&"
+            "test ! reference/__timeranger2__.json -ot restored/__timeranger2__.json"), 0);
     result += expect_int("1. it shares no file",
         in_root("test \"$(find restored -type f -links +1 | wc -l)\" = 0"), 0);
 
