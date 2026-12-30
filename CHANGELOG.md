@@ -734,8 +734,11 @@
   refused in a topic of a treedb or of a msg2db. But when the treedb was closed and its tranger went on, they were done. Now they are refused
   there too, with a new `topic_version` in `create-topic`.
 - **archive_sender: a batch that the backup always refuses does not go again each minute.** It went whole each time. Now it waits two times longer
-  after each failure, up to one hour, and the other batches go. `list-pending` says when it goes again (`next_try_s`), and `rescan` or a
-  new link ends the wait.
+  after each failure, up to one hour, and the other batches go. `list-pending` says when it goes again (`next_try_s`). The wait ends with `rescan`,
+  with a new link, and one time when another batch is shipped. `rescan` also ends the wait of `retry_period` of the queue.
+- **C_TRANGER and C_TREEDB: `delete-topic` and `delete-key` ask for `force=1` when there are files that cannot be read.** The records of those
+  files are in no count, so the topic or the key looked empty and it was deleted with no question. The new
+  [`tranger2_topic_key_unreadable()`](https://doc.yuneta.io/timeranger2#tranger2-topic-key-unreadable) says it.
 - **MQTT broker: a session whose queue cannot be opened does not stop the broker when the trace of messages is on.** With `messages2` of
   `C_PROT_MQTT2` on, the CONNECT of that client stopped the process. The queue does not open, for example, with a full disk.
 

@@ -3747,6 +3747,25 @@ PRIVATE int do_test(void)
             json_is_true(json_object_get(
                 json_object_get(json_object_get(topic7, "cache"), "U"), "unlisted"
             )), TRUE);
+
+        /*
+         *  Its records are in no count: 0 does not say that it is empty
+         */
+        check_int("a key unlisted counts no records",
+            (json_int_t)tranger2_topic_key_size(tranger, TOPIC_NAME7, "U"), 0);
+        r = gobj_command(yuno, "delete-key",
+            json_pack("{s:s, s:s}", "topic_name", TOPIC_NAME7, "key", "U"), yuno);
+        check_int("delete-key of a key unlisted, no force", kw_get_int(0, r, "result", -999, 0), -1);
+        check_bool("it says why, delete-key",
+            strstr(kw_get_str(0, r, "comment", "", 0), "could not be read") != NULL, TRUE);
+        JSON_DECREF(r)
+        r = gobj_command(yuno, "delete-topic", json_pack("{s:s}", "topic_name", TOPIC_NAME7), yuno);
+        check_int("delete-topic with a key unlisted, no force", kw_get_int(0, r, "result", -999, 0), -1);
+        check_bool("it says why, delete-topic",
+            strstr(kw_get_str(0, r, "comment", "", 0), "could not be read") != NULL, TRUE);
+        JSON_DECREF(r)
+        check_bool("its files are there", access(purged_u, F_OK) == 0, TRUE);
+
         r = gobj_command(yuno, "add-record",
             as_peer(json_pack("{s:s, s:I, s:{s:s, s:I, s:s}}",
                 "topic_name", TOPIC_NAME7, "__t__", (json_int_t)(BASE_T + 2*86400 + 10),

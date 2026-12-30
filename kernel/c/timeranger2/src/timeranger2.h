@@ -940,6 +940,18 @@ PUBLIC uint64_t tranger2_topic_key_size(
 );
 
 /*
+   TRUE if a file of the `key`, or its directory, could not be read when its
+   cache was built: its records are in no count, so a size of 0 does not say
+   that the key is empty. If `key` is empty, any key of the topic. Ask it
+   before a delete that trusts the size. FALSE if the topic is not found.
+*/
+PUBLIC BOOL tranger2_topic_key_unreadable(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key
+);
+
+/*
    Get the time span of one `key` of a topic, from the in-memory cache totals
    (maintained on load and on every append):
 

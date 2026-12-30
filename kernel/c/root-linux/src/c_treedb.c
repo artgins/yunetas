@@ -2222,6 +2222,18 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             kw  // owned
         );
     }
+    if(!force && tranger2_topic_key_unreadable(tranger, topic_name, "")) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: topic '%s' of treedb '%s' has keys that could not be read (see the log), "
+                "you must force to delete",
+                gobj_yuno_role_plus_name(), topic_name, treedb_name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     int ret = treedb_delete_topic(
         tranger,

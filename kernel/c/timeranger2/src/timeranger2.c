@@ -5402,6 +5402,33 @@ PUBLIC uint64_t tranger2_topic_key_size(
 }
 
 /***************************************************************************
+   Has the key (empty: any key) files that its cache does not count?
+ ***************************************************************************/
+PUBLIC BOOL tranger2_topic_key_unreadable(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key
+)
+{
+    json_t *topic = tranger2_topic(tranger, topic_name);
+    json_t *topic_cache = json_object_get(topic, "cache");
+    if(!empty_string(key)) {
+        json_t *key_cache = json_object_get(topic_cache, key);
+        return (json_object_get(key_cache, "unlisted") ||
+            json_array_size(json_object_get(key_cache, "unreadable")) > 0)? TRUE : FALSE;
+    }
+
+    const char *any_key; json_t *key_cache;
+    json_object_foreach(topic_cache, any_key, key_cache) {
+        if(json_object_get(key_cache, "unlisted") ||
+                json_array_size(json_object_get(key_cache, "unreadable")) > 0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
    Get the time span of a key: a copy of its cache totals
    {fr_t, to_t, fr_tm, to_tm, rows}, in the topic's own time unit.
  ***************************************************************************/

@@ -213,8 +213,8 @@ The test drives `C_TREEDB` through its own commands and checks:
      row keeps (44 bits): appended CUT"*.
    - **13d8**: `delete-topic` of a topic with records is refused with no
      `force`, to a peer and to a C caller, and the node stays. With `force=1`
-     it goes, and an empty topic goes without it
-     (`check_delete_topic_with_records`).
+     it goes, and an empty topic goes without it. A topic with a key that
+     was not readable is not empty (`check_delete_topic_with_records`).
 
 A `"gbuffer"` nested in what a command carries is data, not a pointer
 (`check_nested_gbuffer_is_data`): a `saved-schema` with no `treedb_name` and

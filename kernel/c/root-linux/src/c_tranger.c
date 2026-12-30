@@ -4750,6 +4750,17 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             );
         }
     }
+    if(!force && tranger2_topic_key_unreadable(priv->tranger, topic_name, "")) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: '%s' topic with keys that could not be read (see the log), you must force to delete",
+                gobj_yuno_role_plus_name(), topic_name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     int ret = tranger2_delete_topic(priv->tranger, topic_name);
     drop_handles_of_topic(gobj, topic_name);    // the topic was closed, deleted or not
@@ -4900,6 +4911,18 @@ PRIVATE json_t *cmd_delete_key(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
                 topic_name,
                 (unsigned long)records
             ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    if(!force && tranger2_topic_key_unreadable(priv->tranger, topic_name, key)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: Key '%s' of topic '%s' has files that could not be read (see the log), "
+                "you must force to delete",
+                gobj_yuno_role_plus_name(), key, topic_name),
             0,
             0,
             kw  // owned

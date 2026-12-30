@@ -6432,6 +6432,51 @@ whole-topic total when `key` is empty.
 Counts are from the in-memory cache. A missing topic returns `0`. When `key` is
 empty the call delegates to [`tranger2_topic_size()`](#tranger2_topic_size).
 
+The records of a file that was not readable are in no count. Before a delete
+that trusts a size of `0`, ask
+[`tranger2_topic_key_unreadable()`](#tranger2_topic_key_unreadable).
+
+---
+
+(tranger2_topic_key_unreadable)=
+## `tranger2_topic_key_unreadable()`
+
+Says if a key has files that its count does not have: a file of the key, or its
+directory, was not readable when its cache was built. After 7.44.5.
+
+```C
+BOOL tranger2_topic_key_unreadable(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | Pointer to the TimeRanger database instance. |
+| `topic_name` | `const char *` | Name of the topic. |
+| `key` | `const char *` | The key. If empty, any key of the topic. |
+
+**Returns**
+
+`TRUE` if there are files that were not readable. `FALSE` if there are none, or if
+the topic is not found.
+
+**Example**
+
+A delete that asks for `force` when it can take records:
+
+```C
+if(!force && (tranger2_topic_key_size(tranger, "tracks", "dev-17") != 0 ||
+        tranger2_topic_key_unreadable(tranger, "tracks", "dev-17"))) {
+    return -1;  // it holds records, or it can hold records that nobody read
+}
+return tranger2_delete_key(tranger, "tracks", "dev-17");
+```
+
 ---
 
 (tranger2_topic_key_range)=

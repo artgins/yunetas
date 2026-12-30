@@ -7034,6 +7034,17 @@ PRIVATE int check_delete_topic_with_records(hgobj gobj)
     }
     JSON_DECREF(node)
 
+    /*
+     *  A key that could not be read counts no records: the topic is not empty
+     */
+    json_t *cache = json_object_get(
+        json_object_get(json_object_get(tranger, "topics"), "with_no_records"), "cache");
+    json_object_set_new(cache, "lost", json_pack("{s:b}", "unlisted", 1));
+    result += check_refused(gobj, "delete-topic of a topic with a key that could not be read, no force",
+        gobj_command(priv->gobj_treedbs, "delete-topic",
+            as_peer(json_pack("{s:s, s:s}", "treedb_name", db, "topic_name", "with_no_records")), gobj));
+    json_object_del(cache, "lost");
+
     result += check_done(gobj, "TEST FAIL: delete-topic of an empty topic asked for force",
         gobj_command(priv->gobj_treedbs, "delete-topic",
             as_peer(json_pack("{s:s, s:s}", "treedb_name", db, "topic_name", "with_no_records")), gobj));
