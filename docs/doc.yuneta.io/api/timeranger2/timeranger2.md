@@ -4435,6 +4435,29 @@ Returns a JSON object representing the real-time memory stream. The caller does 
 
 This function is valid when the Yuno instance is the master writing real-time messages from [`tranger2_append_record()`](<#tranger2_append_record>).
 
+On a master, a callback can close its list, close another one, open one, or
+close the topic, in the middle of the append:
+
+- A list that a callback closes gets no more records.
+- A list that a callback opens gets the records that are written after its
+  open. The record of this append is in its history.
+- If a callback closes the topic, no other list gets the record.
+
+Example: the callback closes its own list when it has the record that it
+waits for. The lists after it get the record too
+(`tests/c/timeranger2/test_rt_mem_callback_changes_lists.c`). Up to 7.44.5
+the next one did not.
+
+```C
+PRIVATE int one_record_callback(json_t *tranger, json_t *topic, const char *key,
+    json_t *list, json_int_t rowid, md2_record_ex_t *md_record, json_t *record)
+{
+    JSON_DECREF(record)
+    tranger2_close_rt_mem(tranger, list);
+    return 0;
+}
+```
+
 On a follower, a mem list gets the records that the `rt_disk` feeds of the
 topic read. A callback can close a feed or open a list while the follower
 serves a batch of records:

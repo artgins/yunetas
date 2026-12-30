@@ -200,13 +200,29 @@
 - **A `C_PTY` that is stopped inside its `EV_TTY_DATA` ends after that event.** It ended at once. A volatil one destroyed itself under its own
   publication, with the ERROR *"Destroying a gobj while its tree is publishing"*, and then read freed memory. Now its `EV_TTY_CLOSE` and its
   `EV_STOPPED` come after the event. The agents did not do it: they close a console later. An application that stops its terminal when it reads
-  some text did.
+  some text did. A `C_PTY` that its host destroys inside that event is still an error of the host, and the kernel says it. Now `C_PTY` does not
+  go on with freed memory, and the process of the terminal does not stay alive.
 - **The two agents do not read a console that its own send closed.** If the send of the output of a console fails, the link can close in that
   moment. Its close takes the console away, and the loop of the routes went on with freed memory. Nobody saw it, because it needs a failure of
   TLS or of memory. The sends of `watch-yuno-stats` had it right.
+- **An MQTT connection that closes inside a send does not go on with its freed queues.** When a send fails, the connection can close in that
+  moment, and the close frees the queues of the session. `C_PROT_MQTT2` went on with them in the redelivery after a CONNECT, in the send of the
+  messages that wait, and in the delivery of an incoming QoS 2 message. And a connection that closed in its CONNACK, or in its redelivery,
+  opened its session all the same: the broker had queues and timers for a connection that was gone, and a client published its `EV_ON_OPEN`.
+  Nobody saw it, because it needs a failure of TLS or of memory. Test: `test_mqtt_closed_in_send`.
+- **A realtime list gets its record when another list closes itself.** If the callback of a list of `tranger2_open_rt_mem()` closed its own
+  list, the next list did not get that record. If it closed the topic, the append read freed memory. And a list that a callback opened got a
+  record that was already in its history. Now a closed list gets nothing more, and a new list gets the records that are written after its
+  open. Test: `test_rt_mem_callback_changes_lists`.
+- **A `C_GSS_UDP_S` can be stopped inside its own events.** If its host stopped it in its `EV_ON_OPEN`, its `EV_ON_MESSAGE` or its `EV_ON_CLOSE`,
+  it went on with the peer that the stop freed. `logcenter` does not do it. Test: `test_c_gss_udp_s_self_stop`.
 
 ### JavaScript
 
+- **gobj-js: a subscriber can change the subscriptions, or the link, inside an event.** A subscription removed during a publication gets nothing,
+  as in C. A gobj that destroys itself in its own `mt_pause()` or `mt_stop()` is taken apart once. And a subscriber of the `EV_ON_CLOSE` of
+  `C_IEVENT_CLI` can stop, restart or destroy the link in that event, with no socket that stays open with no owner. It comes with the next
+  release of gobj-js.
 - **gobj-ui 7.44.0**: on a phone, the title of a window is whole. It was one line that scrolled sideways, and the end of a long name
   was off the screen. gui_agent 1.9.5, gui_treedb 1.6.9 and the project templates take it.
 

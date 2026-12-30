@@ -1081,6 +1081,12 @@ PRIVATE uint16_t out_msg_mid(q2_msg_t *qmsg)
  *  Send the output messages in flight that were not sent (and, with
  *  `redeliver`, send again the unacknowledged ones). Return how many were
  *  discarded because they expired before they were sent.
+ *
+ *  A send can end the connection on the spot (a transport that fails closes
+ *  inside the write), and the close frees the queues and their messages:
+ *  nothing of the queue is touched after a send that left another one, or
+ *  none, in its place. The state of the message stays as it was on disk: it
+ *  is sent again in the next connection.
  ***************************************************************************/
 PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
 {
@@ -1157,6 +1163,9 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
                 properties, // not owned
                 expiry_interval
             );
+            if(priv->trq_out_msgs != trq) {
+                return expired; // the send closed the connection: the queue is gone
+            }
             if(ret == MQTT_ERR_OVERSIZE_PACKET) {
                 // Error already logged. Out of the queue: tried again it took a new mid each time
                 tr2q_unload_msg(qmsg, 0);
@@ -1218,7 +1227,7 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
                 expiry_interval = expiry_interval - (uint32_t)elapsed;
             }
 
-            if(send__publish(
+            int ret = send__publish(
                 gobj,
                 mid,
                 topic,
@@ -1228,7 +1237,11 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
                 TRUE,       // DUP=1 for redelivery
                 properties, // not owned
                 expiry_interval
-            ) == MQTT_ERR_OVERSIZE_PACKET) {
+            );
+            if(priv->trq_out_msgs != trq) {
+                return expired; // the send closed the connection: the queue is gone
+            }
+            if(ret == MQTT_ERR_OVERSIZE_PACKET) {
                 // Error already logged. The peer of this connection announced a smaller maximum
                 tr2q_unload_msg(qmsg, 0);
                 continue;
@@ -1240,6 +1253,9 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
              *  [MQTT-4.4.0-1] Redeliver PUBREL on reconnect
              */
             send__pubrel(gobj, out_msg_mid(qmsg), NULL);
+            if(priv->trq_out_msgs != trq) {
+                return expired; // the send closed the connection: the queue is gone
+            }
             tr2q_save_hard_mark(qmsg, qmsg->md_record.user_flag);
         }
     }
@@ -1267,7 +1283,7 @@ PRIVATE int message__release_to_inflight(hgobj gobj, enum mqtt_msg_direction dir
             db__message_write_queued_out(gobj);
             expired = send_out_inflight(gobj, redeliver);
             redeliver = FALSE;
-        } while(expired > 0 && tr2q_queued_size(priv->trq_out_msgs) > 0);
+        } while(expired > 0 && priv->trq_out_msgs && tr2q_queued_size(priv->trq_out_msgs) > 0);
     }
 
     return 0;
@@ -1816,6 +1832,7 @@ PRIVATE int db__message_release_incoming(hgobj gobj, uint16_t mid)
              *  Dispatch the message to the broker (subscribers)
              *  Here a qos 2 message is released to their subscribers
              */
+            tr2_queue_t *trq = priv->trq_in_msgs;
             json_t *kw_iev = iev_create(
                 gobj,
                 EV_MQTT_MESSAGE,
@@ -1826,6 +1843,13 @@ PRIVATE int db__message_release_incoming(hgobj gobj, uint16_t mid)
                 EV_ON_IEV_MESSAGE,
                 kw_iev
             );
+            if(priv->trq_in_msgs != trq) {
+                /*
+                 *  This same client is a subscriber, and the send of the
+                 *  message to it closed the connection: the queue is gone
+                 */
+                return MQTT_ERR_SUCCESS;
+            }
         }
 
         db__message_remove_from_inflight(
@@ -1921,11 +1945,12 @@ PRIVATE int db__message_write_queued_in(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->trq_in_msgs) {
+    tr2_queue_t *trq = priv->trq_in_msgs;
+    if(trq) {
         q2_msg_t *qmsg, *next;
-        Q2MSG_FOREACH_FORWARD_QUEUED_SAFE(priv->trq_in_msgs, qmsg, next) {
-            if(priv->trq_in_msgs->max_inflight_messages > 0 &&
-                    tr2q_inflight_size(priv->trq_in_msgs) >= priv->trq_in_msgs->max_inflight_messages) {
+        Q2MSG_FOREACH_FORWARD_QUEUED_SAFE(trq, qmsg, next) {
+            if(trq->max_inflight_messages > 0 &&
+                    tr2q_inflight_size(trq) >= trq->max_inflight_messages) {
                 break;
             }
 
@@ -1934,6 +1959,9 @@ PRIVATE int db__message_write_queued_in(hgobj gobj)
             }
             msg_flag_set_state(qmsg, mqtt_ms_wait_for_pubrel);
             send__pubrec(gobj, qmsg->mid, 0, NULL);
+            if(priv->trq_in_msgs != trq) {
+                break;  // the send closed the connection: the queue is gone
+            }
             tr2q_save_hard_mark(qmsg, qmsg->md_record.user_flag);
         }
     }
@@ -5989,6 +6017,9 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
         CONNACK_ACCEPTED,
         connack_props // owned
     );
+    if(gobj_in_this_state(gobj, ST_DISCONNECTED)) {
+        return 0;   // the send closed the connection: no queues nor timers for it
+    }
 
     gobj_write_bool_attr(gobj, "in_session", TRUE);
     gobj_write_bool_attr(gobj, "send_disconnect", TRUE);
@@ -6020,6 +6051,9 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
      */
     if(priv->tranger_queues) {
         message__release_to_inflight(gobj, mqtt_md_out, TRUE);
+        if(gobj_in_this_state(gobj, ST_DISCONNECTED)) {
+            return 0;   // a send closed the connection: no timers for it
+        }
     }
 
     set_timeout_periodic(priv->gobj_timer_periodic, priv->timeout_periodic);
@@ -6294,6 +6328,10 @@ PRIVATE int handle__connack(
             if(priv->tranger_queues) {
                 open_queues(gobj);
                 message__release_to_inflight(gobj, mqtt_md_out, TRUE);
+                if(gobj_in_this_state(gobj, ST_DISCONNECTED)) {
+                    JSON_DECREF(jn_data)
+                    return MQTT_ERR_SUCCESS;    // a send closed the connection: it never opened
+                }
             } else {
                 gobj_write_integer_attr(gobj, "max_qos", 0);
             }

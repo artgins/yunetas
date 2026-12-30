@@ -81,6 +81,7 @@ set(SRCS
     test_late_record
     test_stop_reopen
     test_append_md_contract
+    test_rt_mem_callback_changes_lists
     test_str2system_flag
     test_tm_order
     test_lost_lock

@@ -21,6 +21,10 @@ A `C_PTY` running `bash` (`C_TEST_PTY` drives it, `src/c_test_pty.c`) prints
 7. The same with a volatil `C_PTY`: it destroys itself after its event. Up to
    7.44.5 it was under it: an ERROR *"Destroying a gobj while its tree is
    publishing"*, and the read went on with freed memory.
+8. Destroyed INSIDE its `EV_TTY_DATA`, with a write in flight. This is an
+   error of the host, and the kernel says it with that same ERROR (`main.c`
+   expects it once). The read and the completion of the write do not go on
+   with the freed gobj, and the `bash` of the terminal does not stay alive.
 
 A failure is an ERROR *"TEST FAIL"*, which the strict FIFO of expected logs
 (`main.c`) does not hold. Up to 7.30.26 `C_PTY` had no `rx_paused` (the

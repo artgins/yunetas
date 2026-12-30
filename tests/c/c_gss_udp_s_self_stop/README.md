@@ -59,6 +59,13 @@ plain UDP socket, the peer:
    it, must do nothing (it restarted the live `C_UDP_S`). The peer's `six` is
    heard. Nothing is stopped or started inside the publish of the
    `C_UDP_S`.
+9. Another `C_GSS_UDP_S`, on `udp://127.0.0.1:24298`, with frames that a NUL
+   ends. The host stops and starts it INSIDE its own events, and each stop
+   frees the peers. In the `EV_ON_OPEN` of a peer: its `lost` does not come.
+   In the `EV_ON_MESSAGE` of `first`: the `second` frame of that datagram
+   does not come. In the `EV_ON_CLOSE` of a peer that said nothing for a
+   second. Then the peer's `fifth` is heard. Up to 7.44.5 it went on with the
+   peer that the stop freed, and the test aborted.
 
 Up to 7.25.20 `C_GSS_UDP_S` took that `EV_STOPPED` with no action: `lost` and
 `back` each logged *"Event NOT DEFINED in state"* (from `C_UDP_S` in

@@ -112,7 +112,8 @@ typedef struct _UDP_CHANNEL {
 PRIVATE UDP_CHANNEL *find_udp_channel(hgobj gobj, const char *name);
 PRIVATE UDP_CHANNEL *new_udp_channel(hgobj gobj, const char *name);
 PRIVATE void del_udp_channel(hgobj gobj, UDP_CHANNEL *ch);
-PRIVATE void publish_frame(hgobj gobj, UDP_CHANNEL *ch);
+PRIVATE BOOL publish_channel_event(hgobj gobj, gobj_event_t event, json_t *kw);
+PRIVATE BOOL publish_frame(hgobj gobj, UDP_CHANNEL *ch);
 PRIVATE void free_channels(hgobj gobj);
 PRIVATE void restart_udp_server(hgobj gobj);
 PRIVATE json_int_t schedule_restart(hgobj gobj);
@@ -170,6 +171,7 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;
     dl_list_t dl_channel;
     json_int_t n_channels;
+    BOOL *channels_gone;            // of the event being published: its subscriber stopped this gobj
     json_int_t pending_bytes;       // bytes of the unfinished frames, all peers
     BOOL channels_capped;           // logged, until a peer goes
     uint64_t t_pending_log;         // msectimer: no log of a pending drop before it
@@ -381,6 +383,10 @@ PRIVATE void free_channels(hgobj gobj)
     while((ch=dl_first(&priv->dl_channel))) {
         del_udp_channel(gobj, ch);
     }
+    if(priv->channels_gone) {
+        *priv->channels_gone = TRUE;
+        priv->channels_gone = NULL;
+    }
 }
 
 /***************************************************************************
@@ -402,9 +408,29 @@ PRIVATE void del_udp_channel(hgobj gobj, UDP_CHANNEL *ch)
 }
 
 /***************************************************************************
- *  The frame of this peer, finished or cut, goes to the subscriber
+ *  Publish an event of a channel. Return FALSE if a subscriber stopped this
+ *  gobj in it: the channels are freed, and so is the gobj if it was
+ *  destroyed. Then the caller touches neither.
  ***************************************************************************/
-PRIVATE void publish_frame(hgobj gobj, UDP_CHANNEL *ch)
+PRIVATE BOOL publish_channel_event(hgobj gobj, gobj_event_t event, json_t *kw)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL channels_gone = FALSE;
+    priv->channels_gone = &channels_gone;
+    gobj_publish_event(gobj, event, kw);
+    if(channels_gone) {
+        return FALSE;
+    }
+    priv->channels_gone = NULL;
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The frame of this peer, finished or cut, goes to the subscriber.
+ *  Return FALSE if the channels are gone, see publish_channel_event()
+ ***************************************************************************/
+PRIVATE BOOL publish_frame(hgobj gobj, UDP_CHANNEL *ch)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -424,7 +450,7 @@ PRIVATE void publish_frame(hgobj gobj, UDP_CHANNEL *ch)
         "gbuffer", (json_int_t)(uintptr_t)ch->gbuf
     );
     ch->gbuf = 0;
-    gobj_publish_event(gobj, EV_ON_MESSAGE, kw_ev);
+    return publish_channel_event(gobj, EV_ON_MESSAGE, kw_ev);
 }
 
 /***************************************************************************
@@ -577,7 +603,10 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             ch->addrlen = addrlen;
         }
 
-        gobj_publish_event(gobj, EV_ON_OPEN, 0);
+        if(!publish_channel_event(gobj, EV_ON_OPEN, 0)) {
+            KW_DECREF(kw);
+            return 0;   // stopped by its subscriber: the datagram has no channel
+        }
     }
     ch->t_inactivity = start_sectimer(priv->seconds_inactivity);
 
@@ -620,7 +649,9 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     break;
                 }
             }
-            publish_frame(gobj, ch);
+            if(!publish_frame(gobj, ch)) {
+                break;  // stopped by its subscriber
+            }
             continue;
         }
 
@@ -680,7 +711,9 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 );
                 priv->frames_cut = 0;
             }
-            publish_frame(gobj, ch);
+            if(!publish_frame(gobj, ch)) {
+                break;  // stopped by its subscriber
+            }
             ch->gbuf = gbuffer_create(
                 MIN((size_t)FRAME_INITIAL_SIZE, priv->max_frame_size),
                 2*priv->max_frame_size + 1
@@ -815,7 +848,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     while(ch) {
         nx = dl_next(ch);
         if(test_sectimer(ch->t_inactivity)) {
-            gobj_publish_event(gobj, EV_ON_CLOSE, 0);
+            if(!publish_channel_event(gobj, EV_ON_CLOSE, 0)) {
+                break;  // stopped by its subscriber: no channel is left
+            }
             del_udp_channel(gobj, ch);
         }
         ch = nx;

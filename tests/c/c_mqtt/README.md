@@ -544,6 +544,19 @@ Then a QoS 1 PUBLISH of the client, and PUBREC of it: *"QoS mismatch"*, a
 WARNING that must name the client (`client_id`, checked in the log), and
 DISCONNECT 0x82.
 
+`test_mqtt_closed_in_send` (`main_closed_in_send.c` + `c_closed_in_send.c`)
+drives a client and a server of `C_PROT_MQTT2`, each on a `C_FAKE_TRANSPORT`.
+The driver plays the peer, and closes the connection inside the write of one
+packet, as a transport does when its write fails. The close frees the queues
+of the session, so the code that sends must not use them again. Client: the
+redelivery of a QoS 1 PUBLISH, a new one, and a PUBREL. No `EV_ON_OPEN` when
+the redelivery closes, and every message comes in the next connection.
+Server: the CONNACK (the closed connection opens no queues), the PUBREC of a
+message that waited for its turn, and the delivery of a QoS 2 message whose
+own client is a subscriber. Up to 7.44.5 it ended with a SIGSEGV. Mutants
+killed: each check of the queue after a send, and the ones of the session, but
+the check of the server after its redelivery (nothing in the test shows it).
+
 `test_mqtt_empty_property` (`main_empty_property.c` + `c_empty_property.c`,
 port 18128): a v5 client subscribes to `test/topic` and writes, below the
 protocol, a raw QoS 0 PUBLISH to it with an EMPTY Content Type (the property
@@ -744,7 +757,7 @@ expiry. Every other check is green before and after. It runs alone
 (`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
 
 The tests that keep a store (`acl`, `queued_in`, `client_queues`, `qos0_not_read`,
-`out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_acks`, `gate_limits`,
+`out_flight`, `wrong_ack`, `client_pubrec`, `closed_in_send`, `gate_prot`, `gate_acks`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,

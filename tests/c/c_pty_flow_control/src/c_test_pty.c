@@ -22,6 +22,11 @@
  *             stops: after its publication, not under it (an ERROR
  *             "Destroying a gobj while its tree is publishing", and the
  *             read that published it went on with freed memory).
+ *          8. Destroyed INSIDE its EV_TTY_DATA, with a write in flight. It
+ *             is an error of the host, and the kernel says it (that same
+ *             ERROR, expected once in main.c), but neither the read nor
+ *             the completion of the write goes on with the freed gobj, and
+ *             the bash of the terminal does not stay alive.
  *
  *          A failure is an ERROR "TEST FAIL", which the strict FIFO of
  *          expected logs (main.c) does not hold.
@@ -30,6 +35,8 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <errno.h>
+#include <sys/wait.h>
 
 #include "c_test_pty.h"
 
@@ -90,6 +97,8 @@ typedef enum {
     PHASE_STOPPED_INSIDE,       // 6: stopped, waiting its close
     PHASE_VOLATIL_STOP_INSIDE,  // 7
     PHASE_VOLATIL_STOPPED,      // 7: stopped, waiting its close
+    PHASE_DESTROY_INSIDE,       // 8
+    PHASE_DESTROYED_INSIDE,     // 8: destroyed, waiting what was in flight
     PHASE_DONE,
 } phase_t;
 
@@ -379,8 +388,16 @@ PRIVATE int ac_tty_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case PHASE_VOLATIL_STOP_INSIDE:
             stop_inside(gobj, src, PHASE_VOLATIL_STOPPED);
             break;
+        case PHASE_DESTROY_INSIDE:
+            priv->phase = PHASE_DESTROYED_INSIDE;
+            write_line(src, "echo HELLO\n");
+            gobj_stop(src);
+            gobj_destroy(src);
+            set_timeout(priv->timer, 500);
+            break;
         case PHASE_STOPPED_INSIDE:
         case PHASE_VOLATIL_STOPPED:
+        case PHASE_DESTROYED_INSIDE:
             fail(gobj, "EV_TTY_DATA of a C_PTY already stopped", priv->phase);
             break;
         default:
@@ -559,12 +576,31 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(!priv->tty_closed || gobj_child_by_name(gobj, "pty3")) {
                 fail(gobj, "a volatil C_PTY stopped inside its EV_TTY_DATA is not gone", priv->tty_closed);
             }
+            /*
+             *  8. Destroyed inside its publication
+             */
+            priv->phase = PHASE_DESTROY_INSIDE;
+            gobj_start(gobj_create("pty4", C_PTY,
+                json_pack("{s:s, s:s}", "process", "bash", "cwd", "/tmp"),
+                gobj
+            ));
+            set_timeout(priv->timer, 10000);    // a failure if it fires
+            break;
+
+        case PHASE_DESTROYED_INSIDE:
+            if(gobj_child_by_name(gobj, "pty4")) {
+                fail(gobj, "a C_PTY destroyed inside its EV_TTY_DATA is not gone", 0);
+            }
+            if(waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD) {
+                fail(gobj, "the child of a C_PTY destroyed inside its EV_TTY_DATA lives", 0);
+            }
             priv->phase = PHASE_DONE;
             set_yuno_must_die();
             break;
 
         case PHASE_STOP_INSIDE:
         case PHASE_VOLATIL_STOP_INSIDE:
+        case PHASE_DESTROY_INSIDE:
             fail(gobj, "no output to stop inside of", priv->phase);
             set_yuno_must_die();
             break;

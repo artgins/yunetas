@@ -3751,6 +3751,29 @@ Returns `0` on success, or a negative error code on failure.
 
 The callback function must follow the `treedb_callback_t` signature and will receive parameters such as `tranger`, `treedb_name`, `topic_name`, `operation`, and `node`. The callback is triggered on events like `EV_TREEDB_NODE_CREATED`, `EV_TREEDB_NODE_UPDATED`, and `EV_TREEDB_NODE_DELETED`.
 
+**Do not delete the node of the event inside the event.** The function that
+publishes it (`treedb_create_node()`, `treedb_save_node()`, a link) goes on
+with that node, and returns it to its caller. The same is true for a
+subscriber of the `EV_TREEDB_NODE_*` events of a `C_NODE`. The callback can
+write other nodes. To delete this one, post an event to yourself, and delete
+the node there:
+
+```C
+/*  EV_TREEDB_NODE_CREATED of the topic "devices"  */
+PRIVATE int ac_device_created(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    json_t *node = kw_get_dict(gobj, kw, "node", 0, KW_REQUIRED);
+    if(!is_known_device(gobj, node)) {
+        gobj_post_event(gobj, EV_DELETE_DEVICE,
+            json_pack("{s:s}", "id", kw_get_str(gobj, node, "id", "", KW_REQUIRED)),
+            gobj
+        );
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
 ---
 
 (treedb_set_files_limits)=

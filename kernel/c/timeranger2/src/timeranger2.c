@@ -7249,12 +7249,23 @@ PRIVATE __attribute__((noinline)) uint8_t *seal_content(
 /***************************************************************************
  *  Give a record just appended to the realtime lists of its topic that
  *  want its key.
+ *
+ *  A callback can close its list, or another one, or open one, or close the
+ *  topic. So the caller holds the topic and gives the `lists` as they were
+ *  before the first callback, with the feed_close_gen of that moment: a
+ *  list closed since then is skipped, and one opened since then is not fed
+ *  (it was opened after the append, and its history has the record). Up to
+ *  7.44.5 the array of the topic was walked: after a list that closed
+ *  itself, the next one did not get the record.
+ *
  *  `record` is NOT owned: its json, or NULL for an append of a text
  ***************************************************************************/
 PRIVATE void feed_realtime_lists(
     hgobj gobj,
     json_t *tranger,
-    json_t *topic,
+    json_t *topic,      // held by the caller
+    json_t *lists,      // held by the caller
+    uint64_t close_gen,
     const char *topic_name,
     const char *key_value,
     md2_record_ex_t *md_record_ex,
@@ -7276,11 +7287,10 @@ PRIVATE void feed_realtime_lists(
      *      FEED the lists
      *      Call callbacks of realtime lists
      *--------------------------------------------*/
-    json_t *lists = json_object_get(topic, "lists");
-    int idx;
-    json_t *list;
-    json_array_foreach(lists, idx, list) {
-        if(list_wants_key(list, key_value)) {
+    size_t n_lists = json_array_size(lists);
+    for(size_t idx = 0; idx < n_lists; idx++) {
+        json_t *list = json_array_get(lists, idx);
+        if(!feed_closed(list, close_gen) && list_wants_key(list, key_value)) {
             tranger2_load_record_callback_t load_record_callback =
                 (tranger2_load_record_callback_t)(size_t)json_integer_value(
                     json_object_get(list, "load_record_callback")
@@ -7880,10 +7890,20 @@ PRIVATE int append_content(
     md_record_ex->rowid = i_rowid;
     md_record_ex->g_rowid = g_rowid;
 
-    if(json_array_size(json_object_get(topic, "lists")) > 0) {
+    json_t *lists = json_object_get(topic, "lists");
+    size_t n_lists = json_array_size(lists);
+    if(n_lists > 0) {
+        /*
+         *  One list, the usual: its array is held, with no copy of it
+         */
+        lists = (n_lists == 1)? json_incref(lists) : json_copy(lists);
+        json_incref(topic);
         feed_realtime_lists(
-            gobj, tranger, topic, topic_name, key_value, md_record_ex, content, content_len, record
+            gobj, tranger, topic, lists, feed_close_gen,
+            topic_name, key_value, md_record_ex, content, content_len, record
         );
+        json_decref(topic);
+        json_decref(lists);
     }
     return 0;
 }
@@ -8349,21 +8369,27 @@ PRIVATE int append_records_to_same_file(
 
     /*--------------------------------------------*
      *  The realtime lists, record by record. A
-     *  list can close or delete the topic.
+     *  list can close or delete the topic. One
+     *  opened here has the whole batch in its
+     *  history: it is not fed.
      *--------------------------------------------*/
     if(json_array_size(json_object_get(topic, "lists")) > 0) {
         snprintf(other_int, sizeof(other_int), "%s", key_value);    // the record of the key can change
+        json_t *lists = json_copy(json_object_get(topic, "lists"));
+        uint64_t close_gen = feed_close_gen;
         json_incref(topic);
         for(int i = 0; i < n; i++) {
             if(json_object_get(json_object_get(tranger, "topics"), topic_name) != topic) {
                 break;
             }
             feed_realtime_lists(
-                gobj, tranger, topic, topic_name, other_int, &md_records[first + i],
+                gobj, tranger, topic, lists, close_gen,
+                topic_name, other_int, &md_records[first + i],
                 NULL, 0, json_array_get(jn_records, first + i)
             );
         }
         json_decref(topic);
+        json_decref(lists);
     }
 
     return n;

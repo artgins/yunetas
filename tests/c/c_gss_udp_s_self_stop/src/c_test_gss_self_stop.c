@@ -60,6 +60,14 @@
  *                 posted start, delivered after it, must do nothing. The
  *                 peer's "six" is heard.
  *
+ *              15.. Another C_GSS_UDP_S, with frames ended by a NUL, is
+ *                 stopped and started by its host INSIDE its own events,
+ *                 that free its peers: in the EV_ON_OPEN of a peer (its
+ *                 datagram is lost with it), in the EV_ON_MESSAGE of the
+ *                 first of two frames (the second is lost), and in the
+ *                 EV_ON_CLOSE of a peer that is silent. Up to 7.44.5 each
+ *                 one went on with the freed peer.
+ *
  *          Up to 7.25.20 C_GSS_UDP_S took the EV_STOPPED of its C_UDP_S
  *          with no action: it went on sending to it ("Event NOT DEFINED in
  *          state" per datagram, from C_UDP_S in ST_STOPPED), and the
@@ -83,6 +91,7 @@
 #define GSS_URL     "udp://127.0.0.1:24296"
 #define PEER_PORT   24297
 #define GSS0_URL    "udp://127.0.0.1:24298"
+#define FRAMES_PORT 24298
 
 /***************************************************************************
  *              Structures
@@ -92,6 +101,8 @@
  *              Prototypes
  ***************************************************************************/
 PRIVATE void peer_send(hgobj gobj, const char *data);
+PRIVATE void peer_send_frames(hgobj gobj, const char *data, size_t len);
+PRIVATE int restart_frames_in(hgobj gobj, gobj_event_t event);
 PRIVATE void host_send(hgobj gobj, const char *data);
 PRIVATE void peer_recv_all(hgobj gobj, char *bf, size_t size);
 PRIVATE void check(hgobj gobj, BOOL ok, const char *what);
@@ -128,6 +139,8 @@ typedef struct _PRIVATE_DATA {
     int squatter_fd;        // holds the port of the C_UDP_S while it is down
     int phase;
     BOOL keep_next;
+    hgobj gobj_frames;      // the C_GSS_UDP_S with end of frame
+    gobj_event_t restart_frames_in;     // stop and start it inside this event of its, once
     BOOL restart_on_udp_stopped;    // at the next EV_STOPPED of the C_UDP_S: stop and start the C_GSS_UDP_S
     gbuffer_t *kept;
     int failures;
@@ -189,6 +202,18 @@ PRIVATE void mt_create(hgobj gobj)
         "timeout_base 0 not replaced by the default 5000"
     );
     gobj_destroy(gss0);
+
+    priv->gobj_frames = gobj_create(
+        "frames",
+        C_GSS_UDP_S,
+        json_pack("{s:s, s:i, s:i, s:b}",
+            "url", GSS0_URL,
+            "timeout_base", 500,
+            "seconds_inactivity", 1,
+            "exitOnError", 0
+        ),
+        gobj
+    );
 }
 
 /***************************************************************************
@@ -232,6 +257,9 @@ PRIVATE int mt_stop(hgobj gobj)
     clear_timeout(priv->timer);
     gobj_stop(priv->timer);
     gobj_stop(priv->gobj_gss);
+    if(gobj_is_running(priv->gobj_frames)) {
+        gobj_stop(priv->gobj_frames);
+    }
 
     return 0;
 }
@@ -327,6 +355,43 @@ PRIVATE void peer_send(hgobj gobj, const char *data)
             NULL
         );
     }
+}
+
+/***************************************************************************
+ *  A datagram to the C_GSS_UDP_S with frames
+ ***************************************************************************/
+PRIVATE void peer_send_frames(hgobj gobj, const char *data, size_t len)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    struct sockaddr_in addr = priv->server_addr;
+    addr.sin_port = htons(FRAMES_PORT);
+    if(sendto(priv->peer_fd, data, len, 0, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "TEST: sendto() FAILED",
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  Inside an event of the C_GSS_UDP_S with frames: stop it and start it, if
+ *  this is the event armed
+ ***************************************************************************/
+PRIVATE int restart_frames_in(hgobj gobj, gobj_event_t event)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->restart_frames_in != event) {
+        return 0;
+    }
+    priv->restart_frames_in = 0;
+    gobj_stop(priv->gobj_frames);
+    return gobj_start(priv->gobj_frames);
 }
 
 /***************************************************************************
@@ -584,6 +649,42 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(gobj, strcmp(priv->received, "one two three four five six ")==0,
                 "the C_GSS_UDP_S does not hear after a start that overtook a posted one"
             );
+
+            /*
+             *  The C_GSS_UDP_S with frames: stopped and started inside its
+             *  EV_ON_OPEN
+             */
+            priv->received[0] = 0;
+            gobj_start(priv->gobj_frames);
+            priv->restart_frames_in = EV_ON_OPEN;
+            peer_send_frames(gobj, "lost", 5);      // with its NUL
+            set_timeout(priv->timer, 300);
+            break;
+
+        case 15:
+            check(gobj, !priv->restart_frames_in, "no EV_ON_OPEN of the peer");
+            priv->restart_frames_in = EV_ON_MESSAGE;
+            peer_send_frames(gobj, "first\0second", 13);
+            set_timeout(priv->timer, 300);
+            break;
+
+        case 16:
+            check(gobj, !priv->restart_frames_in, "no EV_ON_MESSAGE of the first frame");
+            peer_send_frames(gobj, "third\0fourth", 13);
+            priv->restart_frames_in = EV_ON_CLOSE;
+            set_timeout(priv->timer, 3000);
+            break;
+
+        case 17:
+            check(gobj, !priv->restart_frames_in, "no EV_ON_CLOSE of a silent peer");
+            peer_send_frames(gobj, "fifth", 6);
+            set_timeout(priv->timer, 200);
+            break;
+
+        case 18:
+            check(gobj, strcmp(priv->received, "first third fourth fifth ")==0,
+                "the frames are not the ones of the peers that were alive"
+            );
             if(!priv->failures) {
                 gobj_log_info(gobj, 0,
                     "function",     "%s", __FUNCTION__,
@@ -631,6 +732,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 gobj_post_event(gobj, EV_TEST_SEND_IN_WAIT, json_object(), gobj);
             }
         }
+    }
+    if(src == priv->gobj_frames) {
+        restart_frames_in(gobj, event);
     }
 
     KW_DECREF(kw)
@@ -686,10 +790,17 @@ PRIVATE int ac_send_in_wait(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  A peer opened or closed: nothing to do
+ *  A peer opened or closed: nothing to do, but for the C_GSS_UDP_S with
+ *  frames
  ***************************************************************************/
 PRIVATE int ac_channel(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src == priv->gobj_frames) {
+        restart_frames_in(gobj, event);
+    }
+
     KW_DECREF(kw)
     return 0;
 }

@@ -49,6 +49,7 @@
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+PRIVATE void kill_child(hgobj gobj);
 PRIVATE int fd_duplicate(int fd);
 PRIVATE int on_read_cb(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE int yev_callback(yev_event_h yev_event);
@@ -105,7 +106,8 @@ typedef struct _PRIVATE_DATA {
 
     yev_event_h yev_reading;
     BOOL rx_paused;
-    BOOL publishing_data;   // inside the EV_TTY_DATA of a read: a stop ends after it
+    yev_event_h yev_writing;    // the write in flight, one at a time
+    BOOL *publishing_data;  // inside the EV_TTY_DATA of a read: a stop ends after it, a destroy sets it FALSE
 
     int master_fd;    // file descriptor of pseudoterminal
     int pid;    // child pid
@@ -244,10 +246,26 @@ PRIVATE void mt_destroy(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(priv->publishing_data) {
+        *priv->publishing_data = FALSE; // destroyed inside its EV_TTY_DATA: its read must not go on
+    }
+
     GBUFFER_DECREF(priv->gbuf_txing)
     dl_flush(&priv->dl_tx, (fnfree)gbuffer_decref);
 
+    /*
+     *  Destroyed before its stop ended (ST_WAIT_STOPPED): the write in
+     *  flight is freed by the loop when its completion comes, with no
+     *  callback, and the child does not outlive its terminal
+     */
+    if(priv->yev_writing) {
+        if(!yev_event_is_stopped(priv->yev_writing)) {
+            yev_stop_event(priv->yev_writing);
+        }
+        EXEC_AND_RESET(yev_destroy_event, priv->yev_writing)
+    }
     EXEC_AND_RESET(yev_destroy_event, priv->yev_reading)
+    kill_child(gobj);
 
     GBMEM_FREE(priv->argv[0]);
 }
@@ -495,11 +513,14 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                     /*
                      *  yev_get_gbuf(yev_event) can be null if yev_stop_event() was called
                      */
-                    int ret = 0;
+                    BOOL alive = TRUE;
 
-                    priv->publishing_data = TRUE;
-                    ret = on_read_cb(gobj, yev_get_gbuf(yev_event));
-                    priv->publishing_data = FALSE;
+                    priv->publishing_data = &alive;
+                    int ret = on_read_cb(gobj, yev_get_gbuf(yev_event));
+                    if(!alive) {
+                        break;  // destroyed inside its EV_TTY_DATA
+                    }
+                    priv->publishing_data = NULL;
 
                     if(gobj_current_state(gobj) == ST_WAIT_STOPPED) {
                         try_to_stop_yevents(gobj);  // a volatil gobj is gone
@@ -562,10 +583,10 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                             break;
                         }
 
-                        yev_destroy_event(yev_event);
+                        EXEC_AND_RESET(yev_destroy_event, priv->yev_writing)
                         try_more_writes(gobj);
                     } else {
-                        yev_destroy_event(yev_event);
+                        EXEC_AND_RESET(yev_destroy_event, priv->yev_writing)
                         try_to_stop_yevents(gobj);
                     }
 
@@ -588,7 +609,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                         );
                     }
 
-                    yev_destroy_event(yev_event);
+                    EXEC_AND_RESET(yev_destroy_event, priv->yev_writing)
                     try_to_stop_yevents(gobj);
                 }
 
@@ -677,13 +698,7 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
         );
         gobj_publish_event(gobj, EV_TTY_CLOSE, kw_on_close);
 
-        if(priv->pid > 0) {
-            if(kill(priv->pid, 0) == 0) {
-                kill(priv->pid, SIGKILL);
-                waitpid(priv->pid, NULL, 0);
-            }
-            priv->pid = -1;
-        }
+        kill_child(gobj);
 
         if(gobj_is_volatil(gobj)) {
             if(gobj_is_running(gobj)) {
@@ -693,6 +708,22 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
         } else {
             gobj_publish_event(gobj, EV_STOPPED, 0);
         }
+    }
+}
+
+/***************************************************************************
+ *  End the child of the terminal, if it lives
+ ***************************************************************************/
+PRIVATE void kill_child(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->pid > 0) {
+        if(kill(priv->pid, 0) == 0) {
+            kill(priv->pid, SIGKILL);
+            waitpid(priv->pid, NULL, 0);
+        }
+        priv->pid = -1;
     }
 }
 
@@ -850,7 +881,7 @@ PRIVATE int write_data_to_pty(hgobj gobj)
     /*
      *  Transmit
      */
-    yev_event_h yev_write_event = yev_create_write_event(
+    priv->yev_writing = yev_create_write_event(
         yuno_event_loop(),
         yev_callback,
         gobj,
@@ -859,7 +890,7 @@ PRIVATE int write_data_to_pty(hgobj gobj)
     );
 
     priv->tx_in_progress++;
-    yev_start_event(yev_write_event);
+    yev_start_event(priv->yev_writing);
 
     return 0;
 }

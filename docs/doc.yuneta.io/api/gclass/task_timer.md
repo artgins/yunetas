@@ -339,6 +339,21 @@ contract:
 The record is the only state of a task. Each change of it publishes
 `EV_TASK_CHANGED {task: <a copy of the record>}`.
 
+A subscriber of `EV_TASK_CHANGED` does not pause, stop or destroy the manager
+in that event, because the manager still works with its tasks. It posts an
+event to itself and acts there:
+
+```C
+PRIVATE int ac_task_changed(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    if(strcmp(kw_get_str(gobj, kw, "task`state", "", KW_REQUIRED), "failed")==0) {
+        gobj_post_event(gobj, EV_STOP_TASK_MANAGER, json_object(), gobj);
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
 | Field | What it is |
 |-------|------------|
 | `task_id` | Made by the manager, ordered by time: `20261211T201530-0003`. |
