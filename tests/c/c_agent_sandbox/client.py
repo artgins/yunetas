@@ -1117,7 +1117,18 @@ async def main():
         "yuneta_version": "7", "tag": "", "required_services": [], "public_services": ["a`b"],
         "service_descriptor": {"a`b": {"description": "an odd name", "schema": "ws", "connector": {}}},
     }
-    script = "#!/bin/sh\ncat <<'EOF'\n%s\nEOF\n" % json.dumps(odd)
+    #   Launched (--start), it lives and never connects with the agent (25)
+    script = """#!/bin/bash
+if [[ " $* " == *" --start "* ]]; then
+    (exec -a oddservice python3 -c 'import signal, time
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+time.sleep(300)' "$@") </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+cat <<'EOF'
+%s
+EOF
+""" % json.dumps(odd)
     for cmd, kw in (
         ("install-binary", {"id": "oddservice", "content64": base64.b64encode(script.encode()).decode()}),
         ("create-config", {"id": "oddservice.o", "content64": config64}),
@@ -1373,6 +1384,39 @@ async def services_of_a_deleted_yuno(ws, config64):
         r.get("result") == 0 and await services() == [])
 
 
+async def delete_of_a_launched_yuno(ws, yid, snap):
+    """A yuno launched whose process lives and does not connect (the
+    oddservice of 22): delete-yuno refuses it, by its id and as one of the
+    yunos out of a snap, until kill-yuno stops it. Up to 7.44.5 it was
+    deleted, and nothing could stop its process any more"""
+    r = await ask(ws, "enable-yuno", {"id": yid})
+    check("25. enable-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
+    a, ack = await session()    # the answer of a run waits for the connection
+    await a.send(command("run-yuno", {"id": yid}))
+    pids = []
+    for i in range(100):
+        pids = processes_named("oddservice")
+        if pids:
+            break
+        await asyncio.sleep(0.1)
+    check("25. %s lives: %s" % (yid, pids), len(pids) == 1)
+    for kw in ({"id": yid, "whole": True}, {"out_of_snap": snap}):
+        r = await ask(ws, "delete-yuno", kw)
+        check("25. delete-yuno %s of a yuno launched and not connected is refused: %s" % (kw, r.get("comment")),
+            r.get("result") == -1 and "'%s', it was launched and it is not connected yet" % yid in
+            (r.get("comment") or ""))
+    r = await ask(ws, "kill-yuno", {"id": yid})
+    check("25. kill-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
+    for i in range(100):
+        if not processes_named("oddservice"):
+            break
+        await asyncio.sleep(0.1)
+    check("25. %s ended" % yid, not processes_named("oddservice"))
+    r = await ask(ws, "disable-yuno", {"id": yid})
+    check("25. disable-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
+    await a.close()
+
+
 async def yunos_out_of_a_snap(ws, config64):
     """list-yunos-out-of-snap lists the yunos that a snap does not have, the
     ones created after it, and delete-yuno out_of_snap=<snap> deletes them,
@@ -1419,6 +1463,7 @@ async def yunos_out_of_a_snap(ws, config64):
     for kw, why in (
         ({"out_of_snap": "sandbox25", "id": "sandbox_r"}, "or id, not both"),
         ({"out_of_snap": "sandbox25", "realm_id": "x.prod.test"}, "or realm_id, not both"),
+        ({"out_of_snap": "sandbox25", "yuno_disabled": True}, "or yuno_disabled, not both"),
         ({"out_of_snap": "nosuch"}, "Snap name not found: 'nosuch'"),
     ):
         r = await ask(ws, "delete-yuno", kw)
@@ -1432,6 +1477,7 @@ async def yunos_out_of_a_snap(ws, config64):
             "Cannot delete yuno 'sandbox_s', it's running"))
     if running:
         await kill_and_wait(ws, "sandbox_s", running)
+    await delete_of_a_launched_yuno(ws, "sandbox_r", "sandbox25")
     r = await ask(ws, "disable-yuno", {"id": "sandbox_s"})
     check("25. disable-yuno sandbox_s: %s" % r.get("comment"), r.get("result") == 0)
     check("25. no yuno was deleted", await every_yuno() == sorted(before + ["sandbox_r", "sandbox_s"]))
@@ -1444,7 +1490,7 @@ async def yunos_out_of_a_snap(ws, config64):
     check("25. with the snap active they are listed: %s" % ids, ids == ["sandbox_r", "sandbox_s"])
     r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25"})
     check("25. with the snap active the delete is refused: %s" % r.get("comment"),
-        r.get("result") == -1 and "the active snap does not have it" in (r.get("comment") or ""))
+        r.get("result") == -1 and "a snap is active" in (r.get("comment") or ""))
     r = await ask(ws, "deactivate-snap", {}, secs=60)
     check("25. deactivate-snap: %s" % r.get("comment"), r.get("result") == 0)
 
@@ -1459,7 +1505,8 @@ async def yunos_out_of_a_snap(ws, config64):
     r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25"})
     ids = [x.get("id") for x in (r.get("data") or [])]
     check("25. the one that a later snap holds stays: %s, %s" % (r.get("comment"), ids),
-        r.get("result") == -1 and "1 yunos deleted, 1 not: " in (r.get("comment") or "")
+        r.get("result") == -1 and "1 yunos deleted, and 1 public services (0 stay, with their ports). "
+            "1 yunos not deleted: " in (r.get("comment") or "")
         and ids == ["sandbox_s"])
     r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25", "force": True})
     check("25. with force=1 it goes: %s" % r.get("comment"),

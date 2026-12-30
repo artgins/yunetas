@@ -72,6 +72,9 @@ target_link_libraries(${PROJECT_NAME}
     ${DEBUG_LIBS}
 )
 
+# A walk of the records of a snap whose load fails
+target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=tranger2_open_list")
+
 ##############################################
 #   Test
 ##############################################

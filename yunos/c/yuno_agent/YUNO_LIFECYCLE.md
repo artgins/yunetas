@@ -1513,7 +1513,9 @@ all of its releases. No other selector can go with it: with `id=`,
 `realm_id=` or another one, the command is refused. It deletes nothing in
 these cases:
 
-- One of the yunos runs (*"Cannot delete yuno 'gate_7', it's running"*).
+- One of the yunos runs (*"Cannot delete yuno 'gate_7', it's running"*), or
+  it was launched and it is not connected yet. Every `delete-yuno` refuses
+  these two.
 - A snap is active. The agent then has only the yunos of that snap, and it
   lists the others but cannot delete them. Do `deactivate-snap` first.
 - The snap has no yuno. Then every yuno of the node is out of it.
@@ -1523,8 +1525,13 @@ many stay, with the cause, and its rows are those yunos:
 
 ```bash
 ycommand -c 'delete-yuno out_of_snap=before-new-gates'
-#   → -1 "<role^name>: 1 yunos deleted, 1 not: <the cause>"
+#   → -1 "<role^name>: 1 yunos deleted, and 1 public services (0 stay, with
+#     their ports). 1 yunos not deleted: <the cause>"
 ```
+
+The ports of a deleted yuno are free. If you create the yuno again, each of
+its public services gets the first free port of its range. That port can be a
+different one.
 
 ### 6.8 Removing a snap (`remove-snap`)
 

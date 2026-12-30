@@ -34,7 +34,11 @@
  *              - a store whose snap ids are spent (an id 65534 written
  *                before this fix): shoot-snap answers -1 with one error,
  *                creates no row and does not raise the counter. It was a
- *                critical error at every shot.
+ *                critical error at every shot;
+ *              - snap-content whose records are not all read (a file that
+ *                fails) answers -1, of one topic and of all of them. It
+ *                answered 0 with the records read, and who asked took the
+ *                others for records out of the snap.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -55,6 +59,48 @@
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+PRIVATE BOOL snap_load_fails = FALSE;
+
+json_t *__real_tranger2_open_list(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *match_cond,
+    json_t *extra,
+    const char *rt_id,
+    BOOL rt_by_disk,
+    const char *creator
+);
+json_t *__wrap_tranger2_open_list(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *match_cond,
+    json_t *extra,
+    const char *rt_id,
+    BOOL rt_by_disk,
+    const char *creator
+);
+
+/*
+ *  The walk of the records of a snap says that a file could not be read
+ */
+json_t *__wrap_tranger2_open_list(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *match_cond,
+    json_t *extra,
+    const char *rt_id,
+    BOOL rt_by_disk,
+    const char *creator
+)
+{
+    json_t *rt = __real_tranger2_open_list(
+        tranger, topic_name, match_cond, extra, rt_id, rt_by_disk, creator
+    );
+    if(rt && snap_load_fails && rt_id && strncmp(rt_id, "snap-content-", 13)==0) {
+        json_object_set_new(rt, "load_failed", json_true());
+    }
+    return rt;
+}
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 /***************************************************************************
@@ -363,6 +409,19 @@ PRIVATE int run_tests(hgobj gobj)
     if(!snap_row(gobj, "1") || snaps_count(gobj) != 1) {
         result += fail(gobj, "the first snap is not the row '1' of __snaps__", "owner", "shoot-snap", 0);
     }
+
+    /*-----------------------------------------------*
+     *  The content of the snap: whole, or refused
+     *-----------------------------------------------*/
+    result += expect(gobj, "owner", "snap-content", "{'name':'s1','topic_name':'items'}",
+        DONE, "(2 records)");
+    result += expect(gobj, "owner", "snap-content", "{'name':'s1'}", DONE, "item2");
+    snap_load_fails = TRUE;
+    result += expect(gobj, "owner", "snap-content", "{'name':'s1','topic_name':'items'}",
+        REFUSED, "cannot read the content of snap 1 in topic 'items'");
+    result += expect(gobj, "owner", "snap-content", "{'name':'s1'}",
+        REFUSED, "cannot read the content of snap 1");
+    snap_load_fails = FALSE;
 
     /*-----------------------------------------------*
      *  The permission first: -403, and no warning

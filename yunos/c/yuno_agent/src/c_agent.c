@@ -225,6 +225,7 @@ PRIVATE int run_yuno(
     hgobj src
 );
 PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id);
+PRIVATE BOOL launched_and_alive(hgobj gobj, json_t *yuno);
 PRIVATE void note_yuno_open(
     hgobj gobj,
     const char *yuno_id,
@@ -7743,30 +7744,43 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
     /*
      *  The yunos that a snap does not have. A selector next to it is
-     *  refused: ignored, the command would delete more than was asked.
+     *  refused: ignored, the command would delete more than was asked. A
+     *  selector is any column of the topic, as in the filter of
+     *  list_delete_targets().
      */
     const char *out_of_snap = kw_get_str(gobj, kw, "out_of_snap", "", 0);
     BOOL by_snap = !empty_string(out_of_snap);
     if(by_snap) {
-        const char *selectors[] = {
-            "id", "realm_id", "yuno_role", "role_version", "yuno_name", "name_version",
-            "yuno_tag", "yuno_release", 0
-        };
-        for(int i=0; selectors[i]; i++) {
-            if(!empty_string(kw_get_str(gobj, kw, selectors[i], "", 0))) {
-                return msg_iev_build_response(
-                    gobj,
-                    -1,
-                    json_sprintf(
-                        "%s: delete-yuno takes out_of_snap=<snap> (every yuno that the snap does not have) "
-                        "or %s, not both",
-                        gobj_yuno_role_plus_name(), selectors[i]
-                    ),
-                    0,
-                    0,
-                    kw  // owned
+        json_t *jn_cols = tranger2_dict_topic_desc_cols(
+            gobj_read_pointer_attr(priv->resource, "tranger"), resource
+        );
+        json_t *jn_refusal = jn_cols? NULL:     // Error already logged
+            json_sprintf("%s: cannot read the columns of the topic '%s' (see the log)",
+                gobj_yuno_role_plus_name(), resource);
+        const char *col; json_t *jn_col;
+        json_object_foreach(jn_cols, col, jn_col) {
+            json_t *jn_value = json_object_get(kw, col);
+            if(!json_absent(jn_value) &&
+                    !(json_is_string(jn_value) && empty_string(json_string_value(jn_value)))) {
+                jn_refusal = json_sprintf(
+                    "%s: delete-yuno takes out_of_snap=<snap> (every yuno that the snap does not have) "
+                    "or %s, not both",
+                    gobj_yuno_role_plus_name(), col
                 );
+                break;
             }
+        }
+        JSON_DECREF(jn_cols)
+        if(!jn_refusal && current_snap_tag(
+                gobj_read_pointer_attr(priv->resource, "tranger"), priv->treedb_agentdb_name) != 0) {
+            jn_refusal = json_sprintf(
+                "%s: a snap is active, and the agent has the yunos of that snap only. "
+                "Deactivate the snap first (deactivate-snap)",
+                gobj_yuno_role_plus_name()
+            );
+        }
+        if(jn_refusal) {
+            return msg_iev_build_response(gobj, -1, jn_refusal, 0, 0, kw);
         }
     }
 
@@ -7947,6 +7961,7 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
          *  primary's current running release, so consult the primary.
          */
         BOOL yuno_running;
+        BOOL its_release_runs = TRUE;
         if(by_instance) {
             json_t *primary = gobj_get_node(
                 priv->resource,
@@ -7955,11 +7970,11 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
                 json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
                 src
             );
-            yuno_running = kw_get_bool(gobj, primary, "yuno_running", 0, 0) &&
-                strcmp(
-                    kw_get_str(gobj, primary, "yuno_release", "", 0),
-                    SDATA_GET_STR(node, "yuno_release")
-                )==0;
+            its_release_runs = strcmp(
+                kw_get_str(gobj, primary, "yuno_release", "", 0),
+                SDATA_GET_STR(node, "yuno_release")
+            )==0;
+            yuno_running = kw_get_bool(gobj, primary, "yuno_running", 0, 0) && its_release_runs;
             JSON_DECREF(primary);
         } else {
             yuno_running = kw_get_bool(gobj, node, "yuno_running", 0, KW_REQUIRED);
@@ -7979,6 +7994,16 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
                 0,
                 kw  // owned
             );
+        }
+        if(its_release_runs && launched_and_alive(gobj, node)) {
+            json_t *comment = json_sprintf(
+                "%s: Cannot delete yuno '%s', it was launched and it is not connected yet. "
+                "Wait for it, or stop it with kill-yuno",
+                gobj_yuno_role_plus_name(),
+                SDATA_GET_ID(node)
+            );
+            JSON_DECREF(iter)
+            return msg_iev_build_response(gobj, -1, comment, 0, 0, kw);
         }
     }
 
@@ -8043,8 +8068,9 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      */
     json_t *comment;
     if(result < 0 && deleted > 0) {
-        comment = json_sprintf("%s: %d yunos deleted, %d not: %s",
-            gobj_yuno_role_plus_name(), deleted, -result, last_failure_cause()
+        comment = json_sprintf(
+            "%s: %d yunos deleted, and %d public services (%d stay, with their ports). %d yunos not deleted: %s",
+            gobj_yuno_role_plus_name(), deleted, services_deleted, services_kept, -result, last_failure_cause()
         );
     } else if(result < 0) {
         comment = json_sprintf("%s: %s", gobj_yuno_role_plus_name(), last_failure_cause());
@@ -20514,6 +20540,25 @@ PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id)
     }
 
     return TRUE;
+}
+
+/***************************************************************************
+ *  TRUE if the yuno was launched, did not connect yet, and has a process:
+ *  without its record nothing would stop it. Not asked of a yuno that
+ *  nobody waits for: one just stopped can take a moment to end.
+ ***************************************************************************/
+PRIVATE BOOL launched_and_alive(hgobj gobj, json_t *yuno)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *yuno_id = SDATA_GET_ID(yuno);
+    if(!is_launching(gobj, yuno_id) && !json_object_get(priv->launched_waiting, yuno_id)) {
+        return FALSE;
+    }
+    json_t *jn_pids = find_living_yuno_pids(gobj, yuno);
+    BOOL alive = !jn_pids || json_array_size(jn_pids) > 0;  // NULL is logged: nobody can tell
+    JSON_DECREF(jn_pids)
+    return alive;
 }
 
 /***************************************************************************
