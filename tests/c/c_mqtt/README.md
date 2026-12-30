@@ -571,7 +571,8 @@ DISCONNECT 0x95. 5. A property longer than the length of the properties: the
 WARNING *"MQTT property length underflow"* and DISCONNECT 0x81. 6. With the
 levels `traffic` and `traffic-payload` on, a CONNECT with a password in each
 side: a log handler of the main looks for the password in all the log and
-counts the dumps that say *"bytes hidden"* (3). Every step but the 5 was red
+counts the dumps that say *"bytes hidden"* (11). A second CONNECT in an open
+session, in one read after a PINGREQ, and an AUTH are hidden too. Every step but the 5 was red
 with the module of 7.44.5.
 
 `test_mqtt_empty_property` (`main_empty_property.c` + `c_empty_property.c`,
@@ -655,11 +656,11 @@ topics are not stored. A shared subscription gets none. The QoS is the lower
 of the two. MQTT 3.1.1 gets them at every SUBSCRIBE. MQTT 5 with Retain
 Handling 1 only when the subscription is new, with 2 never. Two filters of
 one SUBSCRIBE get theirs one after the other. An empty payload deletes, a new
-payload replaces in place. A message past its expiry (2 s) is not sent. It
-also pins that `$share/g/q` published as retained reaches a subscription of
-`q`, `+` and `#`: the broker reads a published topic as it reads a filter,
-live and retained alike. About 7 s. Green on 7.33.0 too: it is the test that
-the new lookup of SEC-16 delivers what the old one did.
+payload replaces in place. A message past its expiry (2 s) is not sent. A
+retained PUBLISH to `$share/g/q` is not kept, and a WARNING says it: no
+filter gets it (up to 7.44.5 `q`, `+` and `#` did). About 7 s. The rest is
+green on 7.33.0 too: it is the test that the new lookup of SEC-16 delivers
+what the old one did.
 
 `test_mqtt_retained_limit` (`main_retained_limit.c` + `c_retained_limit.c`,
 port 18141) runs the broker with its defaults first: both limits read 0, and
@@ -675,7 +676,9 @@ then `t/9` is kept. `t/3` with 9 bytes is not kept, and `t/3` keeps the
 message it had. A retained will on `t/w` of a client that closes without
 DISCONNECT is delivered live and not kept. Then the test writes
 `max_retained_messages` 0, and `t/10` is kept. After each group a new client
-subscribes, and `list-retains` is counted. Red on 7.33.0: the broker has no
+subscribes, and `list-retains` is counted. Last, a topic that starts with `.`
+and one of 258 bytes: the store has no name for them, so they are not kept
+(two ERRORs each up to 7.44.5, one with a stack). Red on 7.33.0: the broker has no
 such attributes and keeps all of them.
 
 `test_mqtt_sub_acl` (`main_sub_acl.c` + `c_sub_acl.c`, port 18142) runs the

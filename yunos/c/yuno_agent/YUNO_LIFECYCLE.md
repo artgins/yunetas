@@ -433,9 +433,10 @@ Driven by [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/
 5. [`run_process2_timeout()`](#run_process2_timeout) — `posix_spawn()` of the
    binary, and a wait for the `--start` that daemonises it. That start ends in
    milliseconds, and it has `timeout_run_yuno` to end (default 30000, `0` is no
-   limit). Over it the agent kills it, and the yuno is not launched:
+   limit). Over it the agent kills it, and takes the yuno as not launched:
    `run-yuno` answers `-1`, and `check-yunos` says `not launched` with
-   `end_exit_code` `-1`. Up to 7.44.5 a start that did not end (a binary that
+   `end_exit_code` `-1`. A start that hangs after its fork can leave the yuno
+   running: it connects to the agent as any other. Up to 7.44.5 a start that did not end (a binary that
    hangs, a disk that does not answer) held the agent for as long as it ran.
 6. The yuno opens a channel back to the agent and emits **`EV_ON_OPEN`**
    carrying its `pid` and `watcher_pid` (handler

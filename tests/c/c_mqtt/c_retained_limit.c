@@ -33,6 +33,10 @@
  *              8. max_retained_messages written 0 on the running broker (no
  *                 limit), with the write-attr of the yuno: t/10 is kept,
  *                 the broker holds 4.
+ *              9. A topic that starts with '.', and one of 258 bytes, QoS 1:
+ *                 the store has no name for them, so they are not kept, and
+ *                 their PUBACK is the usual one. Up to 7.44.5 each one cost two
+ *                 ERRORs, with a stack.
  *
  *          Up to 7.33.0 the broker had no such attributes: every retained
  *          topic was kept, for good, each one about 6 KB of memory, 12 KB
@@ -62,6 +66,8 @@
 #define RX_MAX              (16*1024)
 #define MAX_ENTRIES         16
 #define ENTRY_SIZE          96
+#define LETTERS_64          "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
+#define LONG_LEVEL          LETTERS_64 LETTERS_64 LETTERS_64 LETTERS_64
 
 
 /***************************************************************************
@@ -149,6 +155,11 @@ PRIVATE const op_t script[] = {
     {OP_ATTR, "max_retained_messages", NULL, 0, 0, {0}},    // 8. no limit
     {OP_PUB, "t/10",    "10",       0, 0, {0}},
     {OP_SUB, "t/#",     NULL,       0, 0, {"t/2=new q0 r1", "t/3=3 q0 r1", "t/9=9 q0 r1", "t/10=10 q0 r1"}},
+
+    {OP_PUB, ".h/1",    "1",        1, 0x10, {0}},          // 9. topics that the store cannot name
+    {OP_PUB, "l/" LONG_LEVEL, "1",  1, 0x10, {0}},          // 0x10: nobody is subscribed
+    {OP_SUB, ".h/#",    NULL,       0, 0, {0}},
+    {OP_SUB, "l/#",     NULL,       0, 0, {0}},
 
     {OP_END, NULL,      NULL,       0, 0, {0}}
 };

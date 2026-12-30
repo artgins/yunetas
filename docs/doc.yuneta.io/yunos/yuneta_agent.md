@@ -692,8 +692,8 @@ list-certbot-certs
 -1 "yuneta_agent^node: node-certs list failed: it did not run, or did not end in its time (see the log)"
 ```
 
-A yuno whose start does not end is not launched. `run-yuno` says it, and the row
-of the yuno in `check-yunos` has the cause:
+A yuno whose start does not end is taken as not launched. `run-yuno` says it, and
+the row of the yuno in `check-yunos` has the cause:
 
 ```text
 run-yuno id=7601
@@ -704,6 +704,12 @@ check-yunos id=7601
 "end_exit_code": -1,
 "end_last_error": "It did not start: it was not run, a signal ended it, or its start did not end in timeout_run_yuno (the log of the agent says which)"
 ```
+
+Each program has its own time, and the agent waits for one after the other. With
+a disk that does not answer, a `run-yuno` of 10 yunos holds the agent for 10
+times `timeout_run_yuno`, 5 minutes. After 60 seconds the watcher of the agent
+writes *"The event loop of the yuno is blocked"* in the log. It does not restart
+the agent, unless you set `restart_loop_blocked`.
 
 Up to 7.44.5 the start of a yuno, the copy of the certificates and the
 `startup_command` had no limit. If one of them did not end, the agent waited for

@@ -5907,7 +5907,15 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
             (int)keepalive
         );
         if(connect_properties) {
-            print_json("CONNECT_PROPERTIES", connect_properties);
+            json_t *shown = json_mask_secrets(connect_properties);
+            if(json_object_get(shown, "authentication-data")) {
+                json_t *hidden = json_copy(shown);
+                json_object_set_new(hidden, "authentication-data", json_string("********"));
+                JSON_DECREF(shown)
+                shown = hidden;
+            }
+            print_json("CONNECT_PROPERTIES", shown);
+            JSON_DECREF(shown)
         }
 
         if(priv->gbuf_will_payload) {
@@ -10651,6 +10659,41 @@ PRIVATE int ac_timeout_wait_handshake(hgobj gobj, gobj_event_t event, json_t *kw
 }
 
 /***************************************************************************
+ *  Does a read have a packet that carries a secret, a CONNECT (its password)
+ *  or an AUTH (its data)? `skip` are the bytes of the packet half read. With
+ *  a header half read the answer is TRUE. Only for the traces.
+ ***************************************************************************/
+PRIVATE BOOL read_has_a_secret(hgobj gobj, gbuffer_t *gbuf, size_t skip)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const uint8_t *p = (const uint8_t *)gbuffer_cur_rd_pointer(gbuf);
+    size_t left = gbuffer_leftbytes(gbuf);
+
+    if(skip == 0 && (priv->frame_head.busy || istream_length(priv->istream_frame) > 0)) {
+        return TRUE;
+    }
+    while(skip < left) {
+        p += skip;
+        left -= skip;
+        uint8_t command = p[0] & 0xF0;
+        if(command == CMD_CONNECT || command == CMD_AUTH) {
+            return TRUE;
+        }
+        size_t length = 0;
+        size_t head = 1;
+        for(int shift = 0; head < left && shift < 28; shift += 7) {
+            uint8_t byte = p[head++];
+            length += (size_t)(byte & 0x7F) << shift;
+            if(!(byte & 0x80)) {
+                break;
+            }
+        }
+        skip = head + length;
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  Process the header.
  ***************************************************************************/
 PRIVATE int ac_process_frame_header(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -10672,6 +10715,9 @@ PRIVATE int ac_process_frame_header(hgobj gobj, gobj_event_t event, json_t *kw, 
     clear_timeout(priv->gobj_timer);
 
     if(gobj_trace_level(gobj) & TRAFFIC) {
+        if(read_has_a_secret(gobj, gbuf, 0)) {
+            gbuffer_set_secret(gbuf, TRUE);
+        }
         gobj_trace_dump_gbuf(gobj, gbuf, "HEADER %s <== %s",
             gobj_short_name(gobj),
             gobj_short_name(src)
@@ -10838,11 +10884,15 @@ PRIVATE int ac_process_payload_data(hgobj gobj, gobj_event_t event, json_t *kw, 
 
     clear_timeout(priv->gobj_timer);
 
-    if(priv->frame_head.command == CMD_CONNECT) {
-        gbuffer_set_secret(gbuf, TRUE);     // a CONNECT carries a password
+    if(priv->frame_head.command == CMD_CONNECT || priv->frame_head.command == CMD_AUTH) {
+        gbuffer_set_secret(gbuf, TRUE);     // a CONNECT carries a password, an AUTH its data
     }
 
     if(gobj_trace_level(gobj) & TRAFFIC_PAYLOAD) {
+        size_t accumulated = istream_length(priv->istream_payload);
+        if(read_has_a_secret(gobj, gbuf, priv->frame_head.frame_length - accumulated)) {
+            gbuffer_set_secret(gbuf, TRUE);
+        }
         gobj_trace_dump_gbuf(gobj, gbuf, "PAYLOAD %s <== %s (accumulated %lu)",
             gobj_short_name(gobj),
             gobj_short_name(src),

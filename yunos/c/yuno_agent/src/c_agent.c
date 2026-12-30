@@ -133,6 +133,13 @@ PRIVATE json_t *create_node_of_a_command(
     json_t *jn_options, // owned
     hgobj src
 );
+PRIVATE json_t *update_node_of_a_command(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *kw,         // owned
+    json_t *jn_options, // owned
+    hgobj src
+);
 PRIVATE int delete_node_of_a_command(
     hgobj gobj,
     const char *topic_name,
@@ -1644,7 +1651,7 @@ SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
-SDATA (DTP_INTEGER,     "timeout_run_yuno", SDF_RD,             "30000",        "Milliseconds that the start of a yuno has to end: the binary goes to the background and exits, in milliseconds. Over it it is killed, with an ERROR, and the yuno is not launched (check-yunos says it). The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_run_yuno", SDF_RD,             "30000",        "Milliseconds that the start of a yuno has to end: the binary goes to the background and exits, in milliseconds. Over it it is killed, with an ERROR, and the yuno is taken as not launched (check-yunos says it). The agent waits for it and does nothing else meanwhile: each yuno of a run-yuno, or of the start of the agent, has this time. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs, or by restart-agent22, has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
 
@@ -3849,8 +3856,8 @@ PRIVATE json_t *cmd_update_public_service(hgobj gobj, const char *cmd, json_t *k
         json_t *update = kw_duplicate(gobj, kw);
         json_object_set(update, "id", kw_get_dict_value(gobj, node, "id", 0, KW_REQUIRED));
 
-        json_t *public_service = gobj_update_node(
-            priv->resource,
+        json_t *public_service = update_node_of_a_command(
+            gobj,
             resource,
             update,
             json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
@@ -4243,7 +4250,12 @@ PRIVATE json_t *cmd_update_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         );
     }
 
-    json_t *refused = refuse_bad_range_ports(gobj, kw);
+    static const char *names[] = {"realm_owner", "realm_role", "realm_name", "realm_env", 0};
+    json_t *refused = refuse_wrong_names(gobj, kw, names);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_bad_range_ports(gobj, kw);
     if(refused) {
         return refused;
     }
@@ -4287,8 +4299,8 @@ PRIVATE json_t *cmd_update_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         json_t *update = kw_duplicate(gobj, kw);
         json_object_set(update, "id", kw_get_dict_value(gobj, node, "id", 0, KW_REQUIRED));
 
-        json_t *realm = gobj_update_node(
-            priv->resource,
+        json_t *realm = update_node_of_a_command(
+            gobj,
             resource,
             update,
             json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
@@ -16513,6 +16525,26 @@ PRIVATE json_t *create_node_of_a_command(
 }
 
 /***************************************************************************
+ *  The update of a node with the kw of a command, whole: as
+ *  create_node_of_a_command()
+ ***************************************************************************/
+PRIVATE json_t *update_node_of_a_command(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *kw,         // owned
+    json_t *jn_options, // owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL peer_data = treedb_set_peer_data(TRUE);
+    json_t *node = gobj_update_node(priv->resource, topic_name, kw, jn_options, src);
+    treedb_set_peer_data(peer_data);
+    return node;
+}
+
+/***************************************************************************
  *  The delete of a node that a command asked for: the node, and what can
  *  stop its delete, are the peer's to know. Inside the treedb's window of a
  *  peer's data, the refusal the operator can expect (a snapshot still holds
@@ -19537,14 +19569,11 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet)
     BOOL is_snap_activated = json_array_size(snaps)?TRUE:FALSE;
     JSON_DECREF(snaps);
 
-    char config_name[80];
-    snprintf(config_name, sizeof(config_name), "%s.%s",
-        SDATA_GET_STR(yuno, "yuno_role"),
-        SDATA_GET_STR(yuno, "yuno_name")
-    );
-
-    json_t *kw_find = json_pack("{s:s, s:s}",
-        "id", config_name,
+    json_t *kw_find = json_pack("{s:o, s:s}",
+        "id", json_sprintf("%s.%s",
+            SDATA_GET_STR(yuno, "yuno_role"),
+            SDATA_GET_STR(yuno, "yuno_name")
+        ),
         "version", SDATA_GET_STR(yuno, "name_version")
     );
     json_t *configurations = gobj_list_nodes(

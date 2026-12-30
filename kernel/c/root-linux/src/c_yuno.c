@@ -602,7 +602,7 @@ SDATA (DTP_INTEGER, "cert_critical_days",SDF_WR|SDF_PERSIST,"2",        "Log CRI
 SDATA (DTP_BOOLEAN, "autoplay",         SDF_RD,         "0",            "Auto play the yuno, don't use in yunos citizen, only in standalone or tests"),
 
 SDATA (DTP_INTEGER, "io_uring_entries", SDF_RD,         "0",            "Entries for the SQ ring, multiply by 3 the maximum number of wanted connections. Default if 0 = 2400"),
-SDATA (DTP_INTEGER, "io_uring_entries_done", SDF_RD,    "0",            "Entries of the ring the yuno has: less than asked if the machine had no memory for it"),
+SDATA (DTP_INTEGER, "io_uring_entries_done", SDF_RD,    "0",            "Entries that the ring of the yuno was made with (the kernel rounds them up to a power of 2): less than asked if the machine had no memory for it"),
 SDATA (DTP_INTEGER, "limit_open_files", SDF_PERSIST,    "0",            "Limit open files. 0: the soft limit raised to the hard one"),
 SDATA (DTP_INTEGER, "limit_open_files_done", SDF_RD,    "",             "Limit open files done"),
 

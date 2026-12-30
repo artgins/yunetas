@@ -2942,7 +2942,9 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->syncing = FALSE;
     priv->tell_synced = FALSE;
     priv->sync_again = FALSE;
-    tranger2_stop(priv->tranger);
+    if(priv->tranger) {     // else its start failed, and that was logged
+        tranger2_stop(priv->tranger);
+    }
     return 0;
 }
 
@@ -8921,6 +8923,7 @@ PRIVATE int ac_tranger_add_record(hgobj gobj, gobj_event_t event, json_t *kw, hg
             "msg",          "%s", "tranger NULL",
             NULL
         );
+        KW_DECREF(kw)
         return -1;
     }
 

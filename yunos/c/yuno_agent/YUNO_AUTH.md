@@ -874,7 +874,8 @@ a dict: its grant is left out"* / *"... its deny applies to all"*). It is the
 same for a key whose value can be equal to none (after 7.44.5): a null, a
 dict, an empty list, or a value that is not of the type that the permission
 declares for the key. For `scenario_id`, a string, `{"scenario_id": null}`,
-`{"scenario_id": []}` and `{"scenario_id": 1}` are three of them, and
+`{"scenario_id": []}` and `{"scenario_id": 1}` are three of them, also beside
+other keys, in any order, and
 `{"scenario_id": ["1"]}` is right. A check that says the key with another type
 is the same as a check that does not say it. For a key that is a real, 2 and
 2.0 are one value. `deny` of an entry is optional (false). Up to 7.27.13, an entry without it logged *"path NOT

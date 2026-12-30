@@ -1240,7 +1240,7 @@ async def main():
 
 async def names_and_columns_of_the_agent(ws):
     """A name of a realm, and the id and the name of a yuno, are ONE name of
-    a file: create-realm and create-yuno refuse any other. Up to 7.44.5 they
+    a file: create-realm, update-realm and create-yuno refuse any other. Up to 7.44.5 they
     took it, and the agent wrote the files of the yuno outside of the
     directory of its realm. A create-yuno that says a column the agent keeps
     in memory (yuno_running, yuno_pid, _channel_gobj) changes none: up to
@@ -1258,6 +1258,13 @@ async def names_and_columns_of_the_agent(ws):
     ids = [x.get("id") for x in r.get("data") or []]
     check("23. no realm of a wrong name was created: %s" % ids,
         "n.prod.test" not in ids and "$(n)" not in ids)
+
+    r = await ask(ws, "update-realm", {"id": "w.prod.test", "realm_name": "../y"})
+    check("23. update-realm realm_name='../y': refused, naming it: %s" % r.get("comment"),
+        r.get("result") == -1 and "wrong realm_name" in (r.get("comment") or ""))
+    r = await ask(ws, "list-realms", {"id": "w.prod.test"})
+    names = [x.get("realm_name") for x in r.get("data") or []]
+    check("23. the realm has the name it had: %s" % names, names == ["w"])
 
     yuno = {"id": "sandbox_p", "realm_id": "w.prod.test", "yuno_role": "logcenter",
         "yuno_name": "p", "yuno_disabled": True}

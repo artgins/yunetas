@@ -188,7 +188,8 @@ Handler at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/
 
 **The mutable fields are `bind_ip` and `range_ports`** (7.34.45+, §7.7;
 `range_ports=[]` gives the realm the agent's range again). The four pkey
-components are not in the param schema, so you cannot mutate them. To "rename" a realm,
+components are not in the param schema, so do not send them. A name that is
+not one file name is refused, as in `create-realm`. To "rename" a realm,
 you must delete it and create it again. That is difficult, because the
 yunos refer to it by `realm_id`, the immutable composed URL.
 

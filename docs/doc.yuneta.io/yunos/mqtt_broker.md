@@ -195,7 +195,9 @@ An MQTT 3.1.1 client gets no DISCONNECT (a server of 3.1.1 sends none).
 [MQTT-3.1.2-6] (3.1.1). When the new connection does not keep the session,
 the queues of the old one are closed AND their topics deleted before the new
 connection opens its own, whether the old connection kept its session or
-not. A take-over that keeps the session gets its messages, as before:
+not. A take-over that keeps the session gets its messages, as before. The will
+of the old connection is published only when its session is deleted, as
+Mosquitto does:
 
 ```text
 A  CONNECT sess (clean session 0; MQTT 5: Session Expiry 3600)   CONNACK 0

@@ -366,7 +366,8 @@ Up to 7.25.20 `auth_data` showed in clear.
 The dumps of the traffic hide a CONNECT that carries a password: the client
 marks its packet as secret ([`gbuffer_set_secret()`](#gbuffer_set_secret)),
 so its own dump and the one of its transport say `<N bytes hidden>`. The
-server hides what it reads until the CONNECT is complete. The `traffic` trace
+server hides what it reads until the CONNECT is complete, and later each read
+that has a CONNECT or an AUTH. The `traffic` trace
 of the `C_TCP` of a server still shows the CONNECT, because the transport does
 not know what it reads:
 
@@ -1133,7 +1134,8 @@ subscribers it has, and its QoS flow ends as usual (PUBACK, or PUBREC and
 PUBCOMP). The publisher is not told. A client that subscribes later does not
 get it. The same holds for a retained will. The broker says it with one
 WARNING every 10 s, *"Mqtt: retained message not kept, past the limit of the
-broker"*, with `limit` (the attribute that refused it), `client_id`,
+broker"*, with `limit` (the attribute that refused it, or the limit of the
+store: a topic of 255 bytes, that does not start with `.`), `client_id`,
 `peername`, `topic`, `size`, `retained` (how many the broker keeps) and
 `suppressed` (the WARNINGs it did not write since the last one). The messages
 a broker keeps when a limit is set or lowered stay, and none is removed:

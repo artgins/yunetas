@@ -397,7 +397,7 @@
   now, for example if a yuno runs, or its sessions. `create-node`, `update-node`, `import-db` and the `create-yuno` of the agent took the
   value of the client. Now it is left out. If your application has a client that writes such a column, flag it `writable`. See
   [a column that only the yuno writes](https://doc.yuneta.io/data#c-node-yuno-columns).
-- **`create-realm` and `create-yuno` refuse a name that is not one file name.** The names of a realm and of a yuno build the directories where
+- **`create-realm`, `update-realm` and `create-yuno` refuse a name that is not one file name.** The names of a realm and of a yuno build the directories where
   the agent writes. Now they have no `/`, quotes, `\`, `` ` ``, `$` nor control characters, and they are not `.` nor `..`. See
   [the names of a realm](https://doc.yuneta.io/realms#realm-names).
 - **MQTT: a reconnection with a smaller window sends again every message with no ack.** The messages that did not fit in the new window took a slot
@@ -407,7 +407,8 @@
   second one is a message whose delivery closed the connection of its own client. The message stayed in the queue, and a later PUBREL delivered it
   again.
 - **MQTT: the dumps of the traffic hide a CONNECT that carries a password.** The traces `traffic` and `traffic-payload` of `C_PROT_MQTT2` showed it,
-  and so did `traffic` of `C_TCP` in the client. In a server, the trace of `C_TCP` still shows what it reads.
+  and so did `traffic` of `C_TCP` in the client. An AUTH, and a second CONNECT, are hidden too. In a server, the trace of `C_TCP` still shows what it
+  reads.
 - **MQTT: with no `max_packet_size`, a packet larger than the largest memory block of the yuno is refused at its header**, with one WARNING, and
   DISCONNECT 0x95 in MQTT 5. It cost three ERRORs, two of them with a stack.
 - **MQTT: small corrections of the parser.** The properties of a CONNECT with the version byte 0x85 are read. A property that does not fit in the
@@ -468,6 +469,13 @@
 - **The delete of an instance with no value of the second key deletes it.** The answer was good and the subscribers got
   `EV_TREEDB_NODE_DELETED`, but nothing was written on the disk, and the next open brought the instance back. Test:
   `test_tr_treedb_delete_instance`.
+- **MQTT broker: a retained message whose topic the store cannot name is not kept**, and the log has the WARNING of the limits. A topic that starts
+  with `.`, or longer than 255 bytes, cost two ERRORs for each message, one with a stack. The message is delivered as any other. See
+  [the retained messages](https://doc.yuneta.io/mqtt).
+- **A deny with two keys does not depend on their order.** With a key that can be equal to none (`"level": []`) after a key whose value is out of the
+  scope, the deny did not apply. Now it applies to all, as with the keys in the other order.
+- **The configuration of a yuno with a long name is found.** With a role and a name of 80 bytes or more together, the agent did not find the
+  configuration when it launched the yuno. It launched it with the values of its program.
 
 ### JavaScript
 

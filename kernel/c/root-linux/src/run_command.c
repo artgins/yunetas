@@ -287,13 +287,16 @@ PRIVATE void kill_late_process(pid_t pid, const char *program, const char *funct
         return;     // ECHILD: reaped already (SIGCHLD at SIG_IGN, or a handler that reaps)
     }
 
-    if(left_behind_count < LEFT_BEHIND_MAX) {
+    BOOL noted = left_behind_count < LEFT_BEHIND_MAX;
+    if(noted) {
         left_behind[left_behind_count++] = pid;
     }
     gobj_log_error(0, 0,
         "function",     "%s", function,
         "msgset",       "%s", MSGSET_SYSTEM,
-        "msg",          "%s", "The program killed does not end: left alone",
+        "msg",          "%s", noted?
+            "The program killed does not end: left alone" :
+            "The program killed does not end, and too many are left alone: nobody reaps it",
         "program",      "%s", program,
         "pid",          "%d", (int)pid,
         "kill_errno",   "%d", kill_errno,

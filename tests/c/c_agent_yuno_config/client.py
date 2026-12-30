@@ -9,6 +9,8 @@
 #      a newer one, installed and not given to the yuno, changes nothing.
 #   3. Refused, each with its reason: a yuno that is not there, more than
 #      one yuno, and a yuno whose configuration is not there.
+#   4. A yuno whose role and name are 80 bytes or more has its
+#      configuration. Up to 7.44.5 the agent looked for its first 79 bytes.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -188,6 +190,18 @@ async def main():
             check("%s refused: %s" % (cmd, r.get("comment")),
                 r.get("result") == -1 and why in (r.get("comment") or "")
                 and not r.get("data"))
+
+    name = "n" * 80
+    for cmd, kw in (
+        ("create-config", {"id": "logcenter." + name, "content64": config64("1", "long@example.com")}),
+        ("create-yuno", {"realm_id": "w.prod.test", "yuno_role": "logcenter", "yuno_name": name}),
+    ):
+        r = await ask(ws, cmd, kw)
+        check("%s with a name of 80 bytes: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    for cmd, event in REQUESTS:
+        r = await request(ws, cmd, event, {"yuno_name": name})
+        check("%s of a name of 80 bytes: %s %s" % (cmd, r.get("comment"), told(r)),
+            r.get("result") == 0 and told(r) == ("logcenter." + name, "1", "long@example.com"))
     await ws.close()
 
 

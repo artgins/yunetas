@@ -5334,7 +5334,8 @@ PRIVATE BOOL scope_value_equal(json_t *one, json_t *value)
  *  a value of the scope; a DENY applies unless the kw carries a key of
  *  its scope with a value out of it -- a check that does not say the key,
  *  or says it with another type, is denied. A scope that is not a dict, or
- *  with a value that can be equal to none, grants nothing and denies all.
+ *  with a value that can be equal to none, grants nothing and denies all:
+ *  every key is looked at, so the answer does not depend on their order.
  ***************************************************************************/
 PRIVATE BOOL kw_in_scope(
     hgobj gobj,
@@ -5361,6 +5362,7 @@ PRIVATE BOOL kw_in_scope(
         return deny;
     }
 
+    BOOL in_scope = TRUE;
     const char *key; json_t *allowed;
     json_object_foreach(parameters, key, allowed) {
         json_t *jn_declared = scope_key_declared(declared, key);
@@ -5405,10 +5407,10 @@ PRIVATE BOOL kw_in_scope(
         }
         json_t *value = json_is_object(kw)? json_object_get(kw, key) : NULL;
         if(json_absent(value) || !is_of_declared_type(value, jn_declared)) {
-            if(deny) {
-                continue;
+            if(!deny) {
+                in_scope = FALSE;
             }
-            return FALSE;
+            continue;
         }
         if(json_is_array(allowed)) {
             BOOL found = FALSE;
@@ -5420,13 +5422,13 @@ PRIVATE BOOL kw_in_scope(
                 }
             }
             if(!found) {
-                return FALSE;
+                in_scope = FALSE;
             }
         } else if(!scope_value_equal(allowed, value)) {
-            return FALSE;
+            in_scope = FALSE;
         }
     }
-    return TRUE;
+    return in_scope;
 }
 
 /***************************************************************************

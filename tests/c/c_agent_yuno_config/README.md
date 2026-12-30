@@ -18,6 +18,8 @@ the role `logcenter`, each with its configuration. They never run.
    than one yuno (*"Select only one yuno please"*), and a yuno whose
    configuration is not there (*"Configuration 'logcenter.y' version '1' not
    found"*).
+4. A yuno with a name of 80 bytes has its configuration (*"not found"* up to
+   7.44.5: the agent cut the id at 79 bytes).
 
 Then the agent is stopped in order (SIGINT). It must end with 0, with no
 *"system memory not free"*, no *"Event NOT DEFINED in state"* and no ERROR of

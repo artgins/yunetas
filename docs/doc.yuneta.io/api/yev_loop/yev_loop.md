@@ -862,7 +862,9 @@ if(w1 >= 0 && w1 == w2 && res1 == res2) {
 (yev_get_loop_entries)=
 ## `yev_get_loop_entries()`
 
-`yev_get_loop_entries()` returns the entries of the ring that the loop has.
+`yev_get_loop_entries()` returns the entries that the ring of the loop was made
+with. The kernel rounds them up to a power of 2 (2400 entries are a queue of
+4096), and that is not in the answer.
 They are less than the ones asked when the machine had no memory for the full
 ring (see [`yev_loop_create()`](#yev_loop_create)). *(7.44.6+)*
 

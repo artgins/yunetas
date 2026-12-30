@@ -30,8 +30,10 @@
  *              5. A property longer than the length of the properties: a
  *                 malformed packet, said by its name.
  *          Both:
- *              6. The dumps of the traffic hide a CONNECT with a password.
- *                 The main looks for it in all the log.
+ *              6. The dumps of the traffic hide a CONNECT with a password,
+ *                 also a second one in an open session, in one read with a
+ *                 PINGREQ before it, and an AUTH. The main looks for the
+ *                 password in all the log.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -535,6 +537,22 @@ PRIVATE void run_traces(hgobj gobj)
     close_connection(gobj);
     expect(gobj, "6. a CONNECT with a password", (const char *[]){
         "CONNECT", "OPEN", "CLOSE", "OPEN", "CONNACK 0", "CLOSE", NULL
+    });
+
+    uint8_t bf[64] = {0xC0, 0x00, 0x10};        // PINGREQ, and a CONNECT that is not whole
+    size_t len = strlen(EDGES_PASSWORD);
+    bf[3] = (uint8_t)(len + 10);
+    memcpy(bf + 4, EDGES_PASSWORD, len);
+    peer_connects(gobj, 0x05, NULL);
+    peer_sends(gobj, bf, 4 + len);
+    close_connection(gobj);
+
+    bf[2] = 0xF0;                               // AUTH, alone
+    peer_connects(gobj, 0x05, NULL);
+    peer_sends(gobj, bf + 2, 2 + len);
+    close_connection(gobj);
+    expect(gobj, "6. a second CONNECT, an AUTH", (const char *[]){
+        "OPEN", "CONNACK 0", "TYPE 13", "CLOSE", "OPEN", "CONNACK 0", "CLOSE", NULL
     });
 
     for(int i=0; levels[i]; i++) {

@@ -236,10 +236,11 @@ int main(int argc, char *argv[])
     test_work_dir_remove();
 
     /*
-     *  The CONNECT of the client, and the one the server reads: its first
-     *  dump, and the one of its payload
+     *  The CONNECT of the client, and four reads of the server with a
+     *  CONNECT (three open a session) and one with an AUTH: each one has two
+     *  dumps, the first and the one of the payload
      */
-    if(password_seen || hidden_seen != 3) {
+    if(password_seen || hidden_seen != 11) {
         printf("%sERROR --> %s%s: password seen %d, dumps hidden %d%s\n", On_Red BWhite,
             "the traces of a CONNECT with a password", "", password_seen, hidden_seen, Color_Off
         );

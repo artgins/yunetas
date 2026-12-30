@@ -47,6 +47,9 @@
  *                        list, a null): the grant is left out and the deny
  *                        applies to all, with an error. Before, a deny of
  *                        the first two never applied
+ *            -  pair_denier, pair_denier2  such a value beside a key that
+ *                        is out of the scope: the deny applies to all too,
+ *                        in any order of the keys
  *            -  level_denier, weight_denier  a key that is an integer, or
  *                        a real (2 is 2.0): the deny applies to its value,
  *                        not to another one, and to a check that says the
@@ -350,6 +353,34 @@ PRIVATE char variable_config[]= "\
                             ]                                       \n\
                         },                                          \n\
                         {                                           \n\
+                            'id': 'pair_denier',                    \n\
+                            'description': 'a deny of a value and of an empty list',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'pair-scenarios',         \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'pair-scenarios', \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'scenario_id': 's1', 'level': []}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'pair_denier2',                   \n\
+                            'description': 'the same, the empty list first',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'pair-scenarios',         \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'pair-scenarios', \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'level': [], 'scenario_id': 's1'}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
                             'id': 'level_denier',                   \n\
                             'description': 'denies the levels 3',   \n\
                             'realm_id': '*',                        \n\
@@ -406,6 +437,8 @@ PRIVATE char variable_config[]= "\
                         {'id': 'typed_denier', 'roles': ['roles^typed_denier^users']}, \n\
                         {'id': 'empty_denier', 'roles': ['roles^empty_denier^users']}, \n\
                         {'id': 'null_denier', 'roles': ['roles^null_denier^users']}, \n\
+                        {'id': 'pair_denier', 'roles': ['roles^pair_denier^users']}, \n\
+                        {'id': 'pair_denier2', 'roles': ['roles^pair_denier2^users']}, \n\
                         {'id': 'level_denier', 'roles': ['roles^level_denier^users']}, \n\
                         {'id': 'weight_denier', 'roles': ['roles^weight_denier^users']}, \n\
                         {'id': 'broken', 'roles': ['roles^broken^users']}  \n\
@@ -580,6 +613,12 @@ PRIVATE void run_checks(hgobj gobj)
     check_may(gobj, "null_denier", "run-scenarios", "s1", 0);
     check_int("a scope with a value equal to none logs one error", s_errors - errors0, 4);
 
+    /*  Beside a key whose value is out of the scope, before and after it  */
+    errors0 = s_errors;
+    check_value(gobj, "pair_denier", "pair-scenarios", "scenario_id", json_string("s2"), 0);
+    check_value(gobj, "pair_denier2", "pair-scenarios", "scenario_id", json_string("s2"), 0);
+    check_int("and one error, in any order of the keys", s_errors - errors0, 2);
+
     /*  A key that is not a string  */
     errors0 = s_errors;
     check_value(gobj, "level_denier", "level-scenarios", "level", json_integer(3), 0);
@@ -693,6 +732,13 @@ SDATAPM (DTP_INTEGER,   "level",        0,              0,          "Level the p
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_authz_pair[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "scenario_id",  0,              0,          "Scenario the permission is asked for"),
+SDATAPM (DTP_INTEGER,   "level",        0,              0,          "Level the permission is asked for"),
+SDATA_END()
+};
+
 PRIVATE sdata_desc_t pm_authz_weight[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_REAL,      "weight",       0,              0,          "Weight the permission is asked for"),
@@ -704,6 +750,7 @@ PRIVATE sdata_desc_t authz_table[] = {
 SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario,  "Read scenarios"),
 SDATAAUTHZ (DTP_SCHEMA, "run-scenarios",    0,      0,      pm_authz_scenario,  "Run scenarios"),
 SDATAAUTHZ (DTP_SCHEMA, "level-scenarios",  0,      0,      pm_authz_level,     "Scenarios of a level"),
+SDATAAUTHZ (DTP_SCHEMA, "pair-scenarios",   0,      0,      pm_authz_pair,      "Scenarios of a level, by scenario"),
 SDATAAUTHZ (DTP_SCHEMA, "weigh-scenarios",  0,      0,      pm_authz_weight,    "Scenarios of a weight"),
 SDATAAUTHZ (DTP_SCHEMA, "command-agent",    0,      0,      0,                  "Command an agent"),
 SDATA_END()

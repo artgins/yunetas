@@ -3610,7 +3610,11 @@ PRIVATE int retain__store(
             "retained_msgs"
         );
         const char *limit = NULL;
-        if(priv->max_retained_payload > 0 && payloadlen > (size_t)priv->max_retained_payload) {
+        if(strlen(topic2disk) > NAME_MAX) {
+            limit = "a topic of 255 bytes";         // its id in the treedb: the name of a directory
+        } else if(topic2disk[0] == '.') {
+            limit = "a topic that does not start with '.'";     // the same
+        } else if(priv->max_retained_payload > 0 && payloadlen > (size_t)priv->max_retained_payload) {
             limit = "max_retained_payload";
         } else if(priv->max_retained_messages > 0 &&
                 retained >= (size_t)priv->max_retained_messages &&
@@ -5559,6 +5563,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             "client_id",    "%s", client_id,
             NULL
         );
+        JSON_DECREF(client)
         KW_DECREF(kw);
         return -1;
     }

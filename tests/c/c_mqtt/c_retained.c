@@ -34,10 +34,8 @@
  *              - a message past its Message Expiry Interval is not sent,
  *                and before it goes with the interval that is left;
  *              - a topic `$share/<group>/<topic>` published as retained is
- *                delivered to a subscription of `<topic>`, of `+` and of
- *                `#`: the broker reads a published topic as it reads a
- *                filter, live and retained alike. Pinned as it is, not as
- *                it should be.
+ *                not kept, and no filter gets it. Up to 7.44.5 `<topic>`,
+ *                `+` and `#` did.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -127,16 +125,16 @@ PRIVATE const op_t script[] = {
     }},
     {OP_SUB, 4, "#",            NULL,   0, 0, 0, {
         "r/a/1=A1 q0 r1", "r/a/2=A2 q0 r1", "r/b/1=B1 q0 r1", "r/b/1/x=B1X q0 r1", "r=R q0 r1",
-        "/r=SR q0 r1", "r/a/=AS q0 r1", "other=O q0 r1", "$share/g/q=SQ q0 r1"
+        "/r=SR q0 r1", "r/a/=AS q0 r1", "other=O q0 r1"
     }},
-    {OP_SUB, 4, "+",            NULL,   0, 0, 0, {"r=R q0 r1", "other=O q0 r1", "$share/g/q=SQ q0 r1"}},
+    {OP_SUB, 4, "+",            NULL,   0, 0, 0, {"r=R q0 r1", "other=O q0 r1"}},
     {OP_SUB, 4, "+/x",          NULL,   0, 0, 0, {0}},
     {OP_SUB, 4, "+/r",          NULL,   0, 0, 0, {"/r=SR q0 r1"}},
     {OP_SUB, 4, "$foo/#",       NULL,   0, 0, 0, {"$foo/x=FX q0 r1"}},
     {OP_SUB, 4, "$foo/x",       NULL,   0, 0, 0, {"$foo/x=FX q0 r1"}},
     {OP_SUB, 4, "$SYS/#",       NULL,   0, 0, 0, {0}},
     {OP_SUB, 4, "$share/g/r/#", NULL,   0, 0, 0, {0}},
-    {OP_SUB, 4, "q",            NULL,   0, 0, 0, {"$share/g/q=SQ q0 r1"}},
+    {OP_SUB, 4, "q",            NULL,   0, 0, 0, {0}},     // not of a PUBLISH to $share/g/q
     {OP_SUB, 4, "r/a/1",        "r/a/+",0, 0, 0, {
         "r/a/1=A1 q0 r1", "r/a/1=A1 q0 r1", "r/a/2=A2 q0 r1", "r/a/=AS q0 r1"
     }},
@@ -163,7 +161,7 @@ PRIVATE const op_t script[] = {
     {OP_SUB, 5, "e/#",          NULL,   0, 0, 0, {0}},
     {OP_SUB, 4, "#",            NULL,   0, 0, 0, {
         "r/a/1=A1bis q0 r1", "r/a/2=A2 q0 r1", "r/b/1/x=B1X q0 r1", "r=R q0 r1",
-        "/r=SR q0 r1", "r/a/=AS q0 r1", "other=O q0 r1", "$share/g/q=SQ q0 r1"
+        "/r=SR q0 r1", "r/a/=AS q0 r1", "other=O q0 r1"
     }},
 
     {OP_END, 0, NULL, NULL, 0, 0, 0, {0}}
