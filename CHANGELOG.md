@@ -246,6 +246,11 @@
   gate is one of them. The only sign was the ERROR *"tranger2_close_rt_mem(): mem NULL"* of the master, at the next start of the replica. Now the
   watch is set first. The master is the only one that needs this version. Test: `test_rt_disk_feed_at_open`.
 
+- **`C_IEVENT_CLI`: an event of the server that a subscriber does not take now is dropped with a WARNING.** An event with no `dst_service` goes
+  to the subscribers of the link. When one of them does not declare it in its state, it gave the ERROR *"Event NOT DEFINED in state"*, with a stack,
+  for each frame: the fault of a peer looked like a defect of the yuno. Now the link says it at most each 10 seconds, as `C_IOGATE` does, and
+  the channel stays. The client of gobj-js does the same. Test: `c_ievent_cli_peer_faults`.
+
 ### JavaScript
 
 - **gobj-js: a subscriber can change the subscriptions, or the link, inside an event.** A subscription removed during a publication gets nothing,

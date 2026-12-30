@@ -36,7 +36,12 @@
  *                 published, the unknown name with an ERROR and a stack)
  *                 and the other three, addressed to the client itself, are
  *                 published: the only ones heard, and the last ends the
- *                 test.
+ *                 test. Before that last one, EV_TREEDB_NODE_CREATED three
+ *                 times with no dst_service, an event this gobj (subscribed
+ *                 to all the events of the client) does not declare: the
+ *                 three are dropped with ONE WARNING, and an INFO of the
+ *                 stop says the other two (up to 7.44.5 each one was an
+ *                 "Event NOT DEFINED in state", an ERROR with a stack).
  *
  *          The client is a service, or (CLI_AS_CHILD) a child of this
  *          gobj that is no service: then gobj_find_service() does not find
@@ -338,6 +343,13 @@ PRIVATE int answer_card(hgobj gobj, hgobj channel, int step)
     json_t *kw_upper = frame_kw("__message__", "", role, own_upper);
     json_object_set_new(kw_upper, "which", json_string("the client's own name in capitals"));
     send_frame(gobj, channel, EV_TREEDB_NODE_UPDATED, kw_upper);
+    for(int i=0; i<3; i++) {
+        /*
+         *  Public in a gclass (C_NODE), and this gobj, which is subscribed
+         *  to all the events of the client, does not declare it
+         */
+        send_frame(gobj, channel, EV_TREEDB_NODE_CREATED, frame_kw("__message__", "", role, ""));
+    }
     json_t *kw_last = frame_kw("__message__", "", role, "");
     json_object_set_new(kw_last, "which", json_string("no dst_service"));
     return send_frame(gobj, channel, EV_TREEDB_NODE_UPDATED, kw_last);

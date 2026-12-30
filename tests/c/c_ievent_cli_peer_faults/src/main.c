@@ -201,9 +201,11 @@ peer_log_count_t peer_log_counts[] = {
     {"\"Service not found\"",                       2, 0, -1},
     {"service of the event not found, event dropped", 1, 0, -1},
     {"event not public in its service, event dropped", 1, 0, -1},
+    {"event of the server the yuno does not take now, dropped", 1, 0, -1},
     {0, 0, 0, 0}
 };
 
+int not_said_logged = 0;    // the INFO of the stop with the refusals the brake did not say: one, of 2
 int secret_logged = 0;  // lines that carry a credential of the server: none
 int traces_without_msg = 0; // trace lines of a fault without their msg (its prefix): none
 
@@ -222,6 +224,10 @@ static int peer_log_write(void *v, int priority, const char *bf, size_t len)
     const char *msg = "\"msg\": ";
     if(memmem(bf, len, trace, strlen(trace)) && !memmem(bf, len, msg, strlen(msg))) {
         traces_without_msg++;
+    }
+    const char *not_said = "Events of the server dropped, not said\", \"not_said\": 2";
+    if(memmem(bf, len, not_said, strlen(not_said))) {
+        not_said_logged++;
     }
     for(int i=0; peer_log_counts[i].mark && priority <= LOG_WARNING; i++) {
         peer_log_count_t *c = &peer_log_counts[i];
@@ -254,7 +260,7 @@ static int register_yuno_and_more(void)
     set_expected_results(
         APP_NAME,
         /*  Strict FIFO of the warnings and errors: one warning per fault  */
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "EV_ON_OPEN_ERROR: the remote yuno REFUSED this one, the reason in 'refusal'",  // card refused
             "msg", "event UNKNOWN in not-session state",
             "msg", "EV_ON_OPEN_ERROR: cannot open connection",  // the client's own: no session yet
@@ -270,7 +276,8 @@ static int register_yuno_and_more(void)
             "msg", "Service not found",     // EV_MT_COMMAND
             "msg", "Frame of an event that is not public, refused", // its answer, read by the raw server
             "msg", "service of the event not found, event dropped",
-            "msg", "event not public in its service, event dropped"
+            "msg", "event not public in its service, event dropped",
+            "msg", "event of the server the yuno does not take now, dropped"    // the first of three
         ),
         NULL,   // expected
         NULL,   // ignore_keys
@@ -308,6 +315,15 @@ static void cleaning(void)
             );
             result += -1;
         }
+    }
+    if(not_said_logged != 1) {
+        printf("%sERROR --> %s: %d lines%s\n",
+            On_Red BWhite,
+            "the stop must say, once, the 2 events dropped that were not said",
+            not_said_logged,
+            Color_Off
+        );
+        result += -1;
     }
     if(secret_logged) {
         printf("%sERROR --> %s: %d lines%s\n",

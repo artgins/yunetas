@@ -33,6 +33,7 @@
  ***************************************************************/
 #define PEER_NAME_SHOWN     129     // a name the server wrote, as a log shows it: masked, capped
 #define ROLE_OF_THE_AGENT   "yuneta_agent"  // the role of the agent that launches and plays the yunos
+#define REFUSED_LOG_INTERVAL_MS (10*1000)   // see refuse_server_event()
 
 /***************************************************************
  *              Prototypes
@@ -69,6 +70,12 @@ PRIVATE int refuse_request(
     json_t *iev_kw,
     const char *refusal
 );
+PRIVATE void refuse_server_event(
+    hgobj gobj,
+    gobj_event_t iev_event,
+    hgobj subscriber
+);
+PRIVATE void end_refused_server_events(hgobj gobj);
 PRIVATE BOOL is_link_to_my_agent(hgobj gobj);
 PRIVATE int refuse_play_pause(
     hgobj gobj,
@@ -141,6 +148,8 @@ typedef struct _PRIVATE_DATA {
     BOOL play_pause_refusal_logged; // a play/pause of the yuno was refused in this session
     BOOL refuse_server_requests;
     BOOL server_request_refusal_logged; // a command or a stats of the server was refused in this session
+    uint64_t t_event_refused;       // msectimer, the brake of refuse_server_event()
+    unsigned long events_refused;   // refused and not said since the last warning
     char *id_refusal;       // why the remote refused the identity card, said at the close
     hgobj gobj_timer_lost;  // of timeout_link_lost, made when it is set
     time_t link_down_since; // no session since then, 0: in session, or stopped
@@ -263,6 +272,7 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->gobj_timer);
+    end_refused_server_events(gobj);    // a yuno that ends hears no close
     link_is_well(gobj);     // a link that is stopped is not lost
 
     gobj_stop(gobj_bottom_gobj(gobj));
@@ -1229,6 +1239,63 @@ PRIVATE int refuse_request(
 }
 
 /***************************************************************************
+ *  An event of the server that a subscriber of this link does not take in
+ *  its current state: the event is dropped, for every subscriber, and the
+ *  channel stays. Said at most once per REFUSED_LOG_INTERVAL_MS,
+ *  `suppressed` the ones not said since; the rest are said at the end.
+ *  The same rule as C_IOGATE. Up to 7.44.5 each one was an "Event NOT
+ *  DEFINED in state", an ERROR with a stack, in the subscriber.
+ ***************************************************************************/
+PRIVATE void refuse_server_event(
+    hgobj gobj,
+    gobj_event_t iev_event,
+    hgobj subscriber
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->t_event_refused && !test_msectimer(priv->t_event_refused)) {
+        priv->events_refused++;
+        return;
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",         "%s", __FUNCTION__,
+        "msgset",           "%s", MSGSET_PROTOCOL,
+        "msg",              "%s", "event of the server the yuno does not take now, dropped",
+        "event",            "%s", iev_event,
+        "subscriber",       "%s", gobj_short_name(subscriber),
+        "subscriber_state", "%s", gobj_current_state(subscriber),
+        "url",              "%s", gobj_read_str_attr(gobj, "url"),
+        "suppressed",       "%lu", priv->events_refused,
+        NULL
+    );
+    priv->t_event_refused = start_msectimer(REFUSED_LOG_INTERVAL_MS);
+    priv->events_refused = 0;
+}
+
+/***************************************************************************
+ *  The session ended, or the link stops: the refusals that were not said
+ *  are said, once, and the next session starts again
+ ***************************************************************************/
+PRIVATE void end_refused_server_events(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->events_refused > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "Events of the server dropped, not said",
+            "not_said",     "%lu", priv->events_refused,
+            NULL
+        );
+    }
+    priv->t_event_refused = 0;
+    priv->events_refused = 0;
+}
+
+/***************************************************************************
  *  resend subscriptions
  ***************************************************************************/
 PRIVATE int resend_subscriptions(hgobj gobj)
@@ -1282,6 +1349,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->closing_logged = FALSE;
     priv->play_pause_refusal_logged = FALSE;
     priv->server_request_refusal_logged = FALSE;
+    end_refused_server_events(gobj);
     if(priv->tells_yuno_status) {
         priv->tells_yuno_status = FALSE;
         gobj_unsubscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
@@ -1905,6 +1973,18 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             KW_DECREF(kw)
             return 0;
         }
+    }
+
+    /*
+     *  The event is the server's: one a subscriber does not take now is the
+     *  server's fault, not the yuno's
+     */
+    hgobj subscriber = gobj_find_subscriber_refusing_event(gobj, iev_event);
+    if(subscriber) {
+        refuse_server_event(gobj, iev_event, subscriber);
+        KW_DECREF(iev_kw)
+        KW_DECREF(kw)
+        return -1;  // the event dropped, the channel stays
     }
 
     gobj_publish_event(gobj, iev_event, iev_kw);

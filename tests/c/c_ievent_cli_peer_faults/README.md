@@ -38,7 +38,13 @@ again and sends its card again:
    found, event dropped"*, *"event not public in its service, event
    dropped"*, and up to 7.26.9 both were published) and the other three,
    addressed to the client itself, are published: they are the only ones
-   heard, in order, and the last ends the test.
+   heard, in order, and the last ends the test. Before that last one come
+   three `EV_TREEDB_NODE_CREATED` with no `dst_service`. The app is subscribed
+   to all the events of the client and does not declare this one, so the client
+   drops the three. The first gives one warning (*"event of the server the yuno
+   does not take now, dropped"*). The stop says the other two in one INFO
+   (`not_said` 2). Up to 7.44.5 each one was an *"Event NOT DEFINED in state"*,
+   an error with a stack, in the app.
 
 When the first session opens, the test subscribes to all the events of the
 client and to its `EV_ON_OPEN`, and unsubscribes. Both subscriptions stay, and

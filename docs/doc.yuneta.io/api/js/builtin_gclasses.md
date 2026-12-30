@@ -227,7 +227,24 @@ The transport drops any other message with a WARNING, and masks the name of the
 event. The events that the transport says itself (`EV_ON_OPEN`, `EV_ON_CLOSE`,
 `EV_ON_OPEN_ERROR`, `EV_ON_ID_NAK`, `EV_TIMEOUT`, `EV_ON_MESSAGE`, and
 `EV_IDENTITY_CARD_ACK` in the session) are never taken from the server
-(7.26.25). An error of the server is a WARNING, not an ERROR, and these errors
+(7.26.25).
+
+A message that names no service is also dropped if a subscriber of the
+transport does not take its event in its current state (after 7.36.0). The
+transport says it with a WARNING, at most one each 10 seconds, and the session
+stays. The number of the events that were not said goes in the next WARNING, or
+in one INFO when the session ends:
+
+```text
+WARNING C_IEVENT_CLI^backend: event of the server the yuno does not take now, DROPPED:
+    ev 'EV_REALTIME_ALARM', subscriber 'C_APP^app', state 'ST_IDLE', suppressed 0
+```
+
+If you see it, declare the event in that state of the subscriber, or subscribe to
+the events by name and not to all of them. Before, each message gave an ERROR,
+*"Event NOT DEFINED in state"*.
+
+An error of the server is a WARNING, not an ERROR, and these errors
 also close the channel, as in the C transport:
 
 - Before the session, an event that is not `EV_IDENTITY_CARD_ACK`.

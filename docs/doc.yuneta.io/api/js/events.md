@@ -206,6 +206,49 @@ subscribers"* on every call.
 
 ---
 
+(js_gobj_find_subscriber_refusing_event)=
+## [`gobj_find_subscriber_refusing_event()`](https://github.com/artgins/gobj-js/blob/main/src/gobj.js)
+
+Finds the first subscriber that a publication of `event` can reach and that does
+not take the event in its current state. For that subscriber,
+[`gobj_send_event()`](#js_gobj_send_event) gives the error *"Event NOT DEFINED in
+state"*. It is new after 7.36.0.
+
+```javascript
+gobj_find_subscriber_refusing_event(publisher, event)
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `publisher` | `GObj` | The gobj that is to publish the event. |
+| `event` | `string` | The event that it is to publish. |
+
+**Returns**
+
+The first subscriber that refuses the event, or `null` when every subscriber
+takes it. It is also `null` when the GClass of the publisher decides the
+publication itself (`mt_publish_event`, `mt_publication_pre_filter` or
+`mt_publication_filter`). A subscription with a `__filter__` is not judged.
+
+**Notes**
+
+It is for a GClass that publishes again what a peer sent. `C_IEVENT_CLI` uses it.
+It is the same function as in C,
+[`gobj_find_subscriber_refusing_event()`](#gobj_find_subscriber_refusing_event).
+
+```javascript
+const subscriber = gobj_find_subscriber_refusing_event(gobj, event);
+if(subscriber) {
+    log_warning(`${gobj_short_name(subscriber)} does not take ${event} now, dropped`);
+    return -1;
+}
+gobj_publish_event(gobj, event, kw);
+```
+
+---
+
 (js_gobj_subscribe_event)=
 ## [`gobj_subscribe_event()`](https://github.com/artgins/gobj-js/blob/7.36.0/src/gobj.js#L5676)
 
