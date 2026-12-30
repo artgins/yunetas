@@ -145,8 +145,12 @@
   are not taken and the appends are refused until it can be written. A store that had keys that only read (`"encrypt": false`) goes on with them,
   and with its plain records. What a store knows of the keys of a new group works in the same way: the first record of the group waits for it.
 - **An encrypted store does not show in the log the record that it refuses.** A refused append (a full disk, a record with no key) put the
-  whole record in the log, in clear. Now the log says that it was refused, with its topic and its key. It is so in each store with keys, and
-  for a topic created with `sf_cipher_record`, which encrypts by itself.
+  whole record in the log, in clear. Now the log says that it was refused, with its topic and its key. It is so in each store with keys, for a
+  topic created with `sf_cipher_record`, which encrypts by itself, and for a topic that is not open.
+- **An error of an encrypted treedb or msg2db does not show the node in the log.** A node with no `id`, a node that is not a pure one, an
+  autolink with no fkey, a node linked with itself, or a message with no `pkey2` put the whole node in the log, in clear. So did an answer to a
+  message of a queue with no metadata, and each link that `import-db` could not make. Now the log has the topic and the id. A store with no
+  encryption shows the node as before. In C, `tranger2_trace_record()` does it for the errors of an application.
 - **The keys of a store are refused inside the directory of the store.** Each copy, archive batch and replica of the store carried them. It is
   so for `keys_file` and for `groups_keys_dir`, also through a link. Before you update a yuno with such a configuration, move the file, for
   example to `/yuneta/agent/keys`.

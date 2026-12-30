@@ -1441,13 +1441,20 @@ PRIVATE int test_keys_inside_the_store(void)
 
 /***************************************************************************
  *  17. A refused record that goes encrypted is not shown in the log: of a
- *  store that encrypts, and of a topic that encrypts by itself
+ *  store that encrypts, of a topic that encrypts by itself, and of a topic
+ *  that is not open (nobody knows if it encrypts). Appended as a json and
+ *  as a text, whose trace is a dump that splits the mark: the log says
+ *  whether the record was hidden.
  ***************************************************************************/
 PRIVATE int shown_marks;
+PRIVATE int hidden_records;
 PRIVATE int look_for_the_mark(void *v, int priority, const char *bf, size_t len)
 {
     if(strstr(bf, MARK)) {
         shown_marks++;
+    }
+    if(strstr(bf, "the record is not shown")) {
+        hidden_records++;
     }
     return 0;
 }
@@ -1467,6 +1474,7 @@ PRIVATE int test_refused_record_not_shown(void)
         {"17. encrypted, no topic: not in the log",                 TRUE,   TRUE,   "no_topic", FALSE},
         {"17. a topic that encrypts by itself: not in the log",     TRUE,   FALSE,  OWN_TOPIC,  FALSE},
         {"17. the same with no keys: not in the log",               FALSE,  FALSE,  OWN_TOPIC,  FALSE},
+        {"17. plain, a topic not open: not in the log",             FALSE,  FALSE,  "no_topic", FALSE},
     };
     int result = 0;
     for(size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
@@ -1486,6 +1494,7 @@ PRIVATE int test_refused_record_not_shown(void)
             return -1;
         }
         shown_marks = 0;
+        hidden_records = 0;
         gobj_log_register_handler("mark", 0, look_for_the_mark, 0);
         gobj_log_add_handler("mark", "mark", LOG_OPT_ALL, 0);
         md2_record_ex_t md = {0};
@@ -1496,11 +1505,22 @@ PRIVATE int test_refused_record_not_shown(void)
         json_object_set_new(tranger, "master", json_false());
         result += expect_int(cases[i].what,
             tranger2_append_record(tranger, cases[i].topic_name, DAY1, 0, &md, new_record(1)), -1);
+        int json_hidden = hidden_records;
+
+        json_t *record = new_record(1);
+        char *text = json_dumps(record, JSON_COMPACT);
+        JSON_DECREF(record)
+        result += expect_int(cases[i].what,
+            tranger2_append_record_text(
+                tranger, cases[i].topic_name, DAY1, 0, &md, text, text? strlen(text): 0), -1);
+        gbmem_free(text);
         json_object_set_new(tranger, "master", json_true());
         gobj_log_del_handler("mark");
         tranger2_shutdown(tranger);
         discard_expected_results();
         result += expect_int(cases[i].what, shown_marks > 0, cases[i].shown);
+        result += expect_int(cases[i].what, json_hidden, cases[i].shown? 0: 1);
+        result += expect_int(cases[i].what, hidden_records - json_hidden, cases[i].shown? 0: 1);
     }
     return result;
 }

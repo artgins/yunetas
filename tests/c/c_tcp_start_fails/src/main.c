@@ -29,11 +29,17 @@
 #define MEM_MAX_SYSTEM_MEMORY   0
 
 /*
- *  The legacy method: the server accepts, and takes a free channel
+ *  The legacy method: the server accepts, and takes a free channel.
+ *  With TLS (c_test_tcps_start_fails.c), the new method.
  */
-#ifdef LEGACY_METHOD
+#ifdef TEST_TLS_LIBRARY
+    #define SERVER_SCHEMA   "tcps"
+    #define SERVER_METHOD   ", 'crypto': {'library': '" TEST_TLS_LIBRARY "', 'ssl_certificate': '/yuneta/agent/certs/localhost.crt', 'ssl_certificate_key': '/yuneta/agent/certs/localhost.key'}"
+#elif defined(LEGACY_METHOD)
+    #define SERVER_SCHEMA   "tcp"
     #define SERVER_METHOD   ", 'child_tree_filter': {'kw': {'__gclass_name__': 'C_CHANNEL', '__disabled__': false, 'connected': false}}"
 #else
+    #define SERVER_SCHEMA   "tcp"
     #define SERVER_METHOD   ""
 #endif
 
@@ -87,7 +93,7 @@ PRIVATE char variable_config[]= "\
                     'name': 'server_port',                          \n\
                     'gclass': 'C_TCP_S',                            \n\
                     'kw': {                                         \n\
-                        'url': 'tcp://127.0.0.1:" STR(SERVER_PORT) "' " SERVER_METHOD " \n\
+                        'url': '" SERVER_SCHEMA "://127.0.0.1:" STR(SERVER_PORT) "' " SERVER_METHOD " \n\
                     }                                               \n\
                 }                                                   \n\
             ],                                                      \n\
@@ -146,8 +152,26 @@ static int register_yuno_and_more(void)
          *  accept at the end of a connection does not start: the server
          *  again, and its info. The read of the client does not start at
          *  its connection: said by it. With the legacy method a clisrv
-         *  has no accept: the four reads only.  */
-#ifdef LEGACY_METHOD
+         *  has no accept: the four reads only. With TLS, one read in each
+         *  of its six cases.  */
+#ifdef TEST_TLS_LIBRARY
+        json_pack("[{s:s}, {s:s}, "
+                  "{s:s,s:s}, {s:s,s:s}, {s:s,s:s}, {s:s,s:s}, {s:s,s:s}, {s:s,s:s}, "
+                  "{s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", "Starting yuno",
+            "msg", "Playing yuno",
+            "msg", "Cannot start the read: the connection is dropped", "__priority__", "ERROR",
+            "msg", "Cannot start the read: the connection is dropped", "__priority__", "ERROR",
+            "msg", "Cannot start the read: the connection is dropped", "__priority__", "ERROR",
+            "msg", "Cannot start the read: the connection is dropped", "__priority__", "ERROR",
+            "msg", "Cannot start the read: the connection is dropped", "__priority__", "ERROR",
+            "msg", "Cannot start the read: the connection is dropped", "__priority__", "ERROR",
+            "msg", "TEST: every start that failed was taken care of",
+            "msg", "Exit to die",
+            "msg", "Pausing yuno",
+            "msg", "Yuno stopped, gobj end"
+        ),
+#elif defined(LEGACY_METHOD)
         json_pack("[{s:s}, {s:s}, "
                   "{s:s,s:s}, "
                   "{s:s,s:s}, "

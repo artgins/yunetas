@@ -156,11 +156,6 @@ application's gate (one application).
       `test_rt_disk_overflow`, `command_shutdown`): reproduced only from the
       console of the control center of the dev machine. Run the suite from
       there after any change to those tests.
-    - `C_TCP` with `rx_buffer_size` above 32 KB over mbedTLS, end to end.
-      (The whole suite passed in an SDK with the two TLS backends on
-      2026-12-30, with the `_mbedtls` twins of the TLS tests.)
-    - `C_TCP` over TLS when a read does not start (`c_tcp_start_fails` is
-      plain TCP).
     - More than 20 MQTT sessions with queues against the real
       `fs.inotify.max_user_instances`, and a real `tr2list --follow` of a
       store opened with `watch_rt_disks` false (said from reading: history,
@@ -185,9 +180,6 @@ application's gate (one application).
   a read that does not start, under the load of four other jobs. Its output
   was not kept, and 26 more runs (20 under load) passed, as 26 of the
   original. Not tied to the change, not ruled out.
-- **`perf_mqtt_churn` has one client.** The growth with the sessions that
-  stay in the broker, which the audit measured with a Python driver, has no
-  permanent benchmark.
 - **The legitimate duplicate ack of a queue message** (a rowid the gate no
   longer holds, with its right time) is pinned by `test_tr_queue1` only:
   `test_c_qiogate_alert` cannot know the time of a message.
@@ -216,6 +208,11 @@ application's gate (one application).
   entries: so the last steps are the ones that help. The ring of the answers must keep its size (`IORING_SETUP_CQSIZE`) while it can: a small
   one overflows before, and an answer that the kernel cannot keep ends the yuno (`EBADR`). The other way is a ring on memory of the yuno
   (`IORING_SETUP_NO_MMAP`, kernel 6.5). It must be tried in the old kernels of the nodes.
+
+- **`logcenter`: the summary of the previous file** (asked by the deploy center, 2026-12-30). The counters begin again with each log
+  file. A reader that asks `display-summary` each few hours loses what came between its last read and the change of the file. Proposal: keep
+  the summary before the reset, and `display-summary previous=1` answers it, with the time of its start and of its end. It goes with the
+  other requests for `logcenter`, in the same decision of the user.
 
 - **liburing 2.16** (2026-12-29) goes in the next full release. It came out on the day of 7.44.5, which changes the agent only, and a new
   library means a rebuild of every yuno. It has no security advisory. Its fixes are in the checks of its sanitizer, the setup of a

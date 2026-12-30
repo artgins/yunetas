@@ -690,6 +690,64 @@ The text keeps its spaces and its escapes. A read gets back the same json, not t
 
 ---
 
+(tranger2_trace_record)=
+## [`tranger2_trace_record()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)
+
+Traces the record that caused an ERROR, next to that ERROR. The log is not encrypted. Thus the function does not show the record when its store or its topic encrypts: it says only the topic and the `id`.
+
+```C
+void tranger2_trace_record(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *record,
+    const char *msg
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | Pointer to the TimeRanger database instance. Not owned. |
+| `topic_name` | `const char *` | The topic of the record. |
+| `record` | `json_t *` | The record, or a node of a treedb. Not owned. |
+| `msg` | `const char *` | The text of the trace, usually the `msg` of the ERROR. |
+
+**Returns**
+
+Nothing.
+
+**Example**
+
+```C
+gobj_log_error(gobj, 0,
+    "function",     "%s", __FUNCTION__,
+    "msgset",       "%s", MSGSET_PARAMETER,
+    "msg",          "%s", "Field 'unit' required",
+    "topic_name",   "%s", topic_name,
+    NULL
+);
+tranger2_trace_record(tranger, topic_name, record, "Field 'unit' required");
+```
+
+In a store with no encryption, the trace has the whole record. In an encrypted one it is:
+
+```text
+Field 'unit' required (the record is not shown: its store or its topic is encrypted), topic 'readings', id 'DEV-1'
+```
+
+**Notes**
+
+The record is not shown in these cases:
+
+- The store has keys, also keys that only read (`"encrypt": false`).
+- The topic was created with `sf_cipher_record`.
+- The topic is not open, or `topic_name` is `NULL`. Then nobody knows if the topic encrypts.
+
+Use it for an ERROR that nobody asked to trace. A dump behind a trace level is the choice of the person who sets the level, and it uses `gobj_trace_json()`.
+
+---
+
 (tranger2_record_tkey_time)=
 ## [`tranger2_record_tkey_time()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c#L6788)
 
@@ -6020,9 +6078,9 @@ What the stop does:
   - The log line *"Master lock NOT retaken after a stop"* (any of its three
     endings), at ERROR or CRITICAL.
   - The `master` attribute of the `C_TRANGER` service, which answers what the
-    tranger IS (false once demoted). Read it with `view-attrs` WITHOUT
-    `attribute=`: that form goes through the gclass' `mt_reading`, but the
-    one-attribute form answers the stored configuration.
+    tranger IS (false once demoted). Read it with `view-attrs`. Up to 7.44.5,
+    read it WITHOUT `attribute=`: with it, the command answered the stored
+    configuration and not what the gclass says.
 
     ```bash
     ycommand -c 'command-yuno id=<id> service=__yuno__ command=view-attrs gobj=<tranger service>'

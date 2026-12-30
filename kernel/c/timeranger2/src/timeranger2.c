@@ -6907,13 +6907,70 @@ PUBLIC uint64_t tranger2_record_tkey_time(
 }
 
 /***************************************************************************
+ *  Why the log does not show a record of this topic, or NULL if it can.
+ *  The log is not encrypted: it does not show a record that goes encrypted.
+ *  It is so in a store with keys, whatever they say ("encrypt": false
+ *  leaves topics that encrypt), and in a topic created with
+ *  sf_cipher_record. Nor is the record of a topic that is not open: nobody
+ *  knows here if it encrypts.
+ ***************************************************************************/
+PRIVATE const char *why_not_shown(
+    json_t *tranger,        // NOT owned
+    const char *topic_name
+)
+{
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    if(!topic) {
+        return "its topic is not open";
+    }
+    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+    if((system_flag & sf_cipher_record) ||
+            tranger_keyring(tranger) ||
+            json_is_true(json_object_get(tranger, "cipher_records")) ||
+            json_is_true(json_object_get(tranger, "cipher_required"))) {
+        return "its store or its topic is encrypted";
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC void tranger2_trace_record(
+    json_t *tranger,        // NOT owned
+    const char *topic_name,
+    json_t *record,         // NOT owned
+    const char *msg
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    const char *why = why_not_shown(tranger, topic_name);
+    if(!why) {
+        gobj_trace_json(gobj, record, "%s", msg);
+        return;
+    }
+    if(!topic_name) {
+        topic_name = "";
+    }
+    const char *id = json_string_value(json_object_get(record, "id"));
+    if(!id) {
+        id = "";
+    }
+    gobj_trace_msg(gobj, "%s (the record is not shown: %s), topic '%.*s', id '%.*s'",
+        msg,
+        why,
+        utf8_prefix_len(topic_name, NAME_MAX), topic_name,
+        utf8_prefix_len(id, NAME_MAX), id
+    );
+}
+
+/***************************************************************************
  *  What an append that is refused shows in the trace: the record, or
  *  the first bytes of its text (an append of a text has no json).
- *  A record that goes encrypted is not shown: nobody asked for this trace,
- *  and a disk that gets full would put in the log, in clear, each record
- *  that comes. It is so in a store with keys, whatever they say ("encrypt":
- *  false leaves topics that encrypt), and in a topic created with
- *  sf_cipher_record.
+ *  Not a record that goes encrypted: nobody asked for this trace, and a
+ *  disk that gets full would put in the log, in clear, each record that
+ *  comes.
  ***************************************************************************/
 #define REFUSED_TEXT_DUMP_SIZE (256)
 
@@ -6927,13 +6984,9 @@ PRIVATE void trace_refused_record(
     const char *msg
 )
 {
-    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
-    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
-    if((system_flag & sf_cipher_record) ||
-            tranger_keyring(tranger) ||
-            json_is_true(json_object_get(tranger, "cipher_records")) ||
-            json_is_true(json_object_get(tranger, "cipher_required"))) {
-        gobj_trace_msg(gobj, "%s (the record is not shown: its store or its topic is encrypted)", msg);
+    const char *why = why_not_shown(tranger, topic_name);
+    if(why) {
+        gobj_trace_msg(gobj, "%s (the record is not shown: %s)", msg, why);
         return;
     }
     if(record) {

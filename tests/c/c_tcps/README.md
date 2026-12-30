@@ -138,6 +138,16 @@ there"*), a try that loads unchanged files or a state error at each try (an
 error out of order), no `reload-certs` path (*"reload-certs with the files
 answers 0"*).
 
+`test15` (`main_test15.c` + `c_test15.c`, and `test15_mbedtls` when both
+backends are built) is a `C_TCP` with an `rx_buffer_size` of 256 KB. The client
+pauses its reading (`rx_paused`), sends 1 MB, and resumes it 500 ms after, when
+the echo waits in the socket: its next read brings 256 KB. The echo must come
+whole. The test measures each read of the client, and fails if none passed
+32 KB, because then it proves nothing. mbedTLS takes the encrypted bytes
+through a buffer of 32 KB. Up to 7.33.0 it dropped the rest of the read, and
+the connection broke at the next record (red: *"mbedtls_ssl_read() FAILED"*,
+and the connection ends before its echo).
+
 `test10` (`main_test10.c` + `c_test10.c`, and `test10_mbedtls` when both
 backends are built) starts a TLS server with `"ssl_verify_mode": "request"` and
 two clients: one with the test certificate as its own, and one without a

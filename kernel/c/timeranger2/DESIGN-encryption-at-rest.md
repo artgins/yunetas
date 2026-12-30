@@ -701,8 +701,11 @@ only `min_read_version`.
   files and `saved_schemas/` are not. A document that must not be read in a
   backup does not go in a `file` column of that treedb.
 - The log does not show a record that an encrypted store refuses to append,
-  only that it was refused. A fault inside a treedb can still show a node in
-  its trace. The log is not encrypted: treat it as the store.
+  nor the node or the message that causes an error of a treedb or a msg2db:
+  it says the topic and the id (`tranger2_trace_record()`). It can still show
+  one VALUE: the one that a column refuses. And the trace levels that an
+  operator sets show whole records. The log is not encrypted: treat it as
+  the store.
 - **It hides the records. It does not protect them from who can WRITE the
   disk.** The md2 row of a record is in clear and has no tag, and the row
   says whether its record is encrypted. So who writes the files of a store

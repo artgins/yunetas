@@ -46,6 +46,10 @@ SET (YUNO_SRCS
     src/main.c
     src/c_test_tcp_start_fails.c
 )
+SET (YUNO_TLS_SRCS
+    src/main.c
+    src/c_test_tcps_start_fails.c
+)
 SET (YUNO_HDRS
     src/c_test_tcp_start_fails.h
 )
@@ -55,10 +59,38 @@ SET (YUNO_HDRS
 ##############################################
 #   test_c_tcp_start_fails: the new method of C_TCP_S
 #   test_c_tcp_start_fails_legacy: the same sources, a server with child_tree_filter
-foreach(binary ${PROJECT_NAME} ${PROJECT_NAME}_legacy)
-    add_yuno_executable(${binary} ${YUNO_SRCS} ${YUNO_HDRS})
+#   test_c_tcp_start_fails_tls: the reads of a TLS connection
+#   test_c_tcp_start_fails_tls_mbedtls: the same on mbedTLS, when the two
+#   backends are compiled in (TLS_LIBRARY_NAME prefers OpenSSL)
+set(BINARIES
+    ${PROJECT_NAME}
+    ${PROJECT_NAME}_legacy
+    ${PROJECT_NAME}_tls
+)
+if(CONFIG_HAVE_OPENSSL AND CONFIG_HAVE_MBEDTLS)
+    list(APPEND BINARIES ${PROJECT_NAME}_tls_mbedtls)
+endif()
 
-    if(binary STREQUAL "${PROJECT_NAME}_legacy")
+foreach(binary ${BINARIES})
+    if(binary MATCHES "_tls")
+        add_yuno_executable(${binary} ${YUNO_TLS_SRCS} ${YUNO_HDRS})
+    else()
+        add_yuno_executable(${binary} ${YUNO_SRCS} ${YUNO_HDRS})
+    endif()
+
+    if(binary STREQUAL "${PROJECT_NAME}_tls")
+        target_compile_definitions(${binary} PRIVATE
+            TEST_TLS_LIBRARY=TLS_LIBRARY_NAME
+            SERVER_PORT=24333
+            TEST_APP_NAME="${PROJECT_NAME}_tls"
+        )
+    elseif(binary STREQUAL "${PROJECT_NAME}_tls_mbedtls")
+        target_compile_definitions(${binary} PRIVATE
+            TEST_TLS_LIBRARY="mbedtls"
+            SERVER_PORT=24334
+            TEST_APP_NAME="${PROJECT_NAME}_tls_mbedtls"
+        )
+    elseif(binary STREQUAL "${PROJECT_NAME}_legacy")
         target_compile_definitions(${binary} PRIVATE
             LEGACY_METHOD
             SERVER_PORT=24332

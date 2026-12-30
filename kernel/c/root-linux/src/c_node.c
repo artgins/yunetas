@@ -1197,7 +1197,7 @@ PRIVATE json_t *mt_update_node( // Return is YOURS
                 NULL
             );
             if(!treedb_peer_data()) {
-                gobj_trace_json(gobj, kw, "%s", msg);
+                tranger2_trace_record(priv->tranger, topic_name, kw, msg);
             }
             JSON_DECREF(jn_options)
             KW_DECREF(kw)
@@ -1648,7 +1648,7 @@ PRIVATE int mt_link_nodes(
             "msg",          "%s", "parent node not found",
             NULL
         );
-        gobj_trace_json(gobj, parent_record, "parent node not found");
+        tranger2_trace_record(priv->tranger, parent_topic_name, parent_record, "parent node not found");
         JSON_DECREF(parent_record)
         JSON_DECREF(child_record)
         return -1;
@@ -1666,7 +1666,7 @@ PRIVATE int mt_link_nodes(
             "msg",          "%s", "child node not found",
             NULL
         );
-        gobj_trace_json(gobj, child_record, "child node not found");
+        tranger2_trace_record(priv->tranger, child_topic_name, child_record, "child node not found");
         JSON_DECREF(parent_record)
         JSON_DECREF(child_record)
         return -1;
@@ -1826,7 +1826,7 @@ PRIVATE int mt_unlink_nodes(
             "msg",          "%s", "parent node not found",
             NULL
         );
-        gobj_trace_json(gobj, parent_record, "parent node not found");
+        tranger2_trace_record(priv->tranger, parent_topic_name, parent_record, "parent node not found");
         JSON_DECREF(parent_record)
         JSON_DECREF(child_record)
         return -1;
@@ -1844,7 +1844,7 @@ PRIVATE int mt_unlink_nodes(
             "msg",          "%s", "child node not found",
             NULL
         );
-        gobj_trace_json(gobj, child_record, "child node not found");
+        tranger2_trace_record(priv->tranger, child_topic_name, child_record, "child node not found");
         JSON_DECREF(parent_record)
         JSON_DECREF(child_record)
         return -1;
@@ -5962,9 +5962,16 @@ PRIVATE void count_import_error(json_t *jn_errores, const char *cause)
  *  The record that ends an import is named, never shown: it comes from a
  *  peer, and it can carry in clear the value of an 'e2e' column.
  ***************************************************************************/
-PRIVATE void trace_import_aborted(hgobj gobj, const char *topic_name, const char *id, const char *cause)
+PRIVATE void trace_import_record(
+    hgobj gobj,
+    const char *what,
+    const char *topic_name,
+    const char *id,
+    const char *cause
+)
 {
-    gobj_trace_msg(gobj, "import-db aborted: %s, topic '%.*s', id '%.*s'",
+    gobj_trace_msg(gobj, "import-db %s: %s, topic '%.*s', id '%.*s'",
+        what,
         cause,
         utf8_prefix_len(topic_name, NAME_MAX), topic_name,
         utf8_prefix_len(id, NAME_MAX), id
@@ -6181,7 +6188,7 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
                 if(if_resource_exists == 0) {
                     abort++;
                     fin = TRUE;
-                    trace_import_aborted(gobj, topic_name, id, IMPORT_CANNOT_CREATE);
+                    trace_import_record(gobj, "aborted", topic_name, id, IMPORT_CANNOT_CREATE);
                     break;
                 }
             } else if(if_resource_exists==1) {
@@ -6198,7 +6205,7 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
                 // abort
                 abort++;
                 fin = TRUE;
-                trace_import_aborted(gobj, topic_name, id, IMPORT_NODE_EXISTS);
+                trace_import_record(gobj, "aborted", topic_name, id, IMPORT_NODE_EXISTS);
                 break;
             }
         }
@@ -6233,9 +6240,12 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
                 json_decref(node);
             } else {
                 link_failure++;
-                gobj_trace_json(gobj, record, "import-db link failure: %s",
+                trace_import_record(gobj, "link failure",
+                    topic_name,
+                    kw_get_str(gobj, record, "id", "", 0),
                     node? "the record is saved, a link it names cannot be made" :
-                        "the record cannot be updated");
+                        "the record cannot be updated"
+                );
                 JSON_DECREF(node)
             }
         }

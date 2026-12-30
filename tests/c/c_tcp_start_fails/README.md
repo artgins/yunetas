@@ -53,7 +53,27 @@ the connection. A clisrv has no accept there, so the steps 1 and 4 only
 connect the peer the next step needs, and in the step 2 the clisrv ends
 inside its own start.
 
-Not covered: TLS (the read starts before the handshake, in the same place).
+`test_c_tcp_start_fails_tls` (`src/c_test_tcps_start_fails.c`) is the test of
+the reads of a TLS connection, on `127.0.0.1:24333`. The read of its start comes
+before the handshake, and each flight of the handshake starts it again. A
+TLS client that connects again 100 ms after its connection ends is the peer.
+Six cases, one after another:
+
+| Case | The read that does not start |
+|---|---|
+| 1 | of the clisrv, at its connection |
+| 2 | of the clisrv, in the handshake |
+| 3 | of the client, at its connection |
+| 4 | of the client, in the handshake |
+| 5 | of the clisrv, in session, after a message |
+| 6 | of the clisrv, in session, when its host resumes the reading (`rx_paused`) |
+
+Each case has ONE ERROR, the connection ends for the two sides, and the client
+connects again, with its handshake done. Each `EV_ON_OPEN` has its
+`EV_ON_CLOSE`, and each `EV_CONNECTED` its `EV_DISCONNECTED`. If `C_TCP` ignores
+the `-1`, the test stops at the case 1 (the start of the connection) or 2 (any
+other start). `test_c_tcp_start_fails_tls_mbedtls` (port 24334) is the same test
+on mbedTLS, when the two backends are built.
 
 ## Run
 

@@ -235,6 +235,7 @@ PRIVATE int build_ref(
     const char *hook_name
 );
 PRIVATE const char *node_md_str(json_t *node, const char *key);
+PRIVATE void trace_node(json_t *tranger, json_t *node, const char *msg);
 PRIVATE json_t *topic_cols_dict(json_t *tranger, const char *topic_name);
 PRIVATE BOOL topic_has_hooks(hgobj gobj, json_t *tranger, const char *topic_name);
 PRIVATE BOOL child_data_names_parent(
@@ -7996,11 +7997,12 @@ PRIVATE int link_child_to_parent(
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_TREEDB,
             "msg",              "%s", "hook field not found",
-            "parent_node",      "%j", parent_node,
+            "parent_topic",     "%s", node_md_str(parent_node, "topic_name"),
+            "parent_id",        "%s", kw_get_str(gobj, parent_node, "id", "", 0),
             "hook_name",        "%s", hook_name,
             NULL
         );
-        gobj_trace_json(gobj, parent_node, "hook field not found");
+        trace_node(tranger, parent_node, "hook field not found");
         return -1;
     }
 
@@ -8017,7 +8019,7 @@ PRIVATE int link_child_to_parent(
             "fkey_col_name",        "%s", fkey_col_name,
             NULL
         );
-        gobj_trace_json(gobj, child_node, "fkey field not found in the node");
+        trace_node(tranger, child_node, "fkey field not found in the node");
         return -1;
     }
 
@@ -8453,7 +8455,7 @@ PRIVATE size_t count_node_children(
                 "field",        "%s", col_name,
                 NULL
             );
-            gobj_trace_json(gobj, node, "field not found in the node 1");
+            trace_node(tranger, node, "field not found in the node 1");
         }
         if(empty_json(field_data)) {
             continue;
@@ -8519,7 +8521,7 @@ PRIVATE json_t *get_node_up_refs(  // Return MUST be decref
                 "field",        "%s", col_name,
                 NULL
             );
-            gobj_trace_json(gobj, node, "field not found in the node 2");
+            trace_node(tranger, node, "field not found in the node 2");
         }
 
         if(empty_json(field_data)) {
@@ -9236,7 +9238,7 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
                 NULL
             );
             if(!__peer_data__) {
-                gobj_trace_json(gobj, kw, "Field 'id' required");
+                tranger2_trace_record(tranger, topic_name, kw, "Field 'id' required");
             }
             JSON_DECREF(kw)
             return 0;
@@ -9818,6 +9820,19 @@ PRIVATE BOOL node_is_pure(json_t *node)
 PRIVATE const char *node_md_str(json_t *node, const char *key)
 {
     return json_string_value(json_object_get(json_object_get(node, "__md_treedb__"), key));
+}
+
+/***************************************************************************
+ *  The node that caused an ERROR, in the trace: only its topic and its id
+ *  when its store or its topic encrypts, or when it does not say its topic
+ ***************************************************************************/
+PRIVATE void trace_node(
+    json_t *tranger,    // NOT owned
+    json_t *node,       // NOT owned
+    const char *msg
+)
+{
+    tranger2_trace_record(tranger, node_md_str(node, "topic_name"), node, msg);
 }
 
 /***************************************************************************
@@ -11402,7 +11417,7 @@ PUBLIC int treedb_save_node(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         return -1;
     }
 
@@ -11567,7 +11582,7 @@ PUBLIC int treedb_set_node_immutable(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         return -1;
     }
 
@@ -11626,7 +11641,7 @@ PRIVATE json_t *prepare_node_update(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         return NULL;
     }
 
@@ -12572,7 +12587,7 @@ PRIVATE int delete_node(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         /*
          *  The node is left as it was, still indexed: it is the index's
          *  own reference, never the caller's, and this refusal used to
@@ -13402,7 +13417,7 @@ PUBLIC int treedb_delete_instance(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         /*
          *  The node is left as it was, still indexed: it is the index's
          *  own reference, never the caller's, and this refusal used to
@@ -13761,7 +13776,7 @@ PRIVATE int remove_wrong_up_ref(
             "field",        "%s", col_name,
             NULL
         );
-        gobj_trace_json(gobj, node, "field not found in the node 4");
+        trace_node(tranger, node, "field not found in the node 4");
     }
 
     if(empty_json(field_data)) {
@@ -13983,7 +13998,7 @@ PRIVATE int _link_nodes(
             "msg",          "%s", "Cannot link nodes, Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, parent_node, "Not a pure node");
+        trace_node(tranger, parent_node, "Not a pure node");
         return -1;
     }
 
@@ -13997,7 +14012,7 @@ PRIVATE int _link_nodes(
             "msg",          "%s", "Cannot link nodes, Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, child_node, "Not a pure node");
+        trace_node(tranger, child_node, "Not a pure node");
         return -1;
     }
 
@@ -14009,7 +14024,8 @@ PRIVATE int _link_nodes(
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "Cannot link self node",
-            "parent_node",  "%j", parent_node,
+            "parent_topic", "%s", node_md_str(parent_node, "topic_name"),
+            "parent_id",    "%s", kw_get_str(gobj, parent_node, "id", "", 0),
             NULL
         );
         return -1;
@@ -14041,11 +14057,12 @@ PRIVATE int _link_nodes(
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "hook field not found",
-            "parent_node",  "%j", parent_node,
+            "parent_topic", "%s", node_md_str(parent_node, "topic_name"),
+            "parent_id",    "%s", kw_get_str(gobj, parent_node, "id", "", 0),
             "hook_name",    "%s", hook_name,
             NULL
         );
-        gobj_trace_json(gobj, parent_node, "hook field not found");
+        trace_node(tranger, parent_node, "hook field not found");
         return -1;
     }
 
@@ -14104,9 +14121,9 @@ PRIVATE int _link_nodes(
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "Parent 'id' not found",
             "parent_topic", "%s", parent_topic_name,
-            "parent",       "%j", parent_node,
             NULL
         );
+        trace_node(tranger, parent_node, "Parent 'id' not found");
         return -1;
     }
     const char *child_id = kw_get_str(gobj, child_node, "id", 0, 0);
@@ -14116,9 +14133,9 @@ PRIVATE int _link_nodes(
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "Child 'id' not found",
             "child_topic",  "%s", child_topic_name,
-            "child",        "%j", child_node,
             NULL
         );
+        trace_node(tranger, child_node, "Child 'id' not found");
         return -1;
     }
 
@@ -14149,7 +14166,7 @@ PRIVATE int _link_nodes(
             "field",        "%s", child_field,
             NULL
         );
-        gobj_trace_json(gobj, child_node, "field not found in the node 5");
+        trace_node(tranger, child_node, "field not found in the node 5");
         return -1;
     }
 
@@ -14656,7 +14673,7 @@ PRIVATE int _unlink_nodes(
             "msg",          "%s", "Cannot unlink nodes, Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, parent_node, "Not a pure node");
+        trace_node(tranger, parent_node, "Not a pure node");
         return -1;
     }
 
@@ -14670,7 +14687,7 @@ PRIVATE int _unlink_nodes(
             "msg",          "%s", "Cannot unlink nodes, Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, child_node, "Not a pure node");
+        trace_node(tranger, child_node, "Not a pure node");
         return -1;
     }
 
@@ -14682,7 +14699,8 @@ PRIVATE int _unlink_nodes(
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "Cannot unlink self node",
-            "parent_node",  "%j", parent_node,
+            "parent_topic", "%s", node_md_str(parent_node, "topic_name"),
+            "parent_id",    "%s", kw_get_str(gobj, parent_node, "id", "", 0),
             NULL
         );
         return -1;
@@ -14714,11 +14732,12 @@ PRIVATE int _unlink_nodes(
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "hook field not found",
-            "parent_node",  "%j", parent_node,
+            "parent_topic", "%s", node_md_str(parent_node, "topic_name"),
+            "parent_id",    "%s", kw_get_str(gobj, parent_node, "id", "", 0),
             "hook_name",    "%s", hook_name,
             NULL
         );
-        gobj_trace_json(gobj, parent_node, "hook field not found");
+        trace_node(tranger, parent_node, "hook field not found");
         return -1;
     }
 
@@ -14777,9 +14796,9 @@ PRIVATE int _unlink_nodes(
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "Parent 'id' not found",
             "parent_topic", "%s", parent_topic_name,
-            "parent",       "%j", parent_node,
             NULL
         );
+        trace_node(tranger, parent_node, "Parent 'id' not found");
         return -1;
     }
     const char *child_id = kw_get_str(gobj, child_node, "id", 0, 0);
@@ -14789,9 +14808,9 @@ PRIVATE int _unlink_nodes(
             "msgset",       "%s", MSGSET_TREEDB,
             "msg",          "%s", "Child 'id' not found",
             "child_topic",  "%s", child_topic_name,
-            "child",        "%j", child_node,
             NULL
         );
+        trace_node(tranger, child_node, "Child 'id' not found");
         return -1;
     }
 
@@ -14825,7 +14844,7 @@ PRIVATE int _unlink_nodes(
             "field",        "%s", child_field,
             NULL
         );
-        gobj_trace_json(gobj, child_node, "field not found in the node 6");
+        trace_node(tranger, child_node, "field not found in the node 6");
         return -1;
     }
 
@@ -15334,7 +15353,7 @@ PRIVATE int clean_node_in_memory(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         return -1;
     }
 
@@ -15466,7 +15485,7 @@ PRIVATE int autolink_in_memory(
                 "topic_name",   "%s", topic_name,
                 "treedb_name",  "%s", treedb_name,
                 "col",          "%s", col_name,
-                "record",       "%j", kw,
+                "id",           "%s", kw_get_str(gobj, kw, "id", "", 0),
                 NULL
             );
             continue;
@@ -15544,7 +15563,7 @@ PUBLIC int treedb_autolink( // use fkeys fields of kw to auto-link
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(kw)
         return -1;
     }
@@ -15985,7 +16004,7 @@ PUBLIC int treedb_replace_links(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(kw)
         return -1;
     }
@@ -16757,7 +16776,7 @@ PUBLIC json_t *node_collapsed_view( // Return MUST be decref
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(jn_options)
         return 0;
     }
@@ -17843,7 +17862,7 @@ PUBLIC json_t *treedb_parent_refs( // Return MUST be decref
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(jn_options)
         return 0;
     }
@@ -17896,7 +17915,7 @@ PUBLIC json_t *treedb_parent_refs( // Return MUST be decref
             "fkey",         "%s", fkey,
             NULL
         );
-        gobj_trace_json(gobj, node, "fkey data not found in the node");
+        trace_node(tranger, node, "fkey data not found in the node");
         JSON_DECREF(jn_options)
         json_decref(cols);
         return 0;
@@ -17932,7 +17951,7 @@ PUBLIC json_t *treedb_list_parents( // Return MUST be decref
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(jn_options)
         return 0;
     }
@@ -18023,7 +18042,7 @@ PRIVATE json_t *_list_children(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         return 0;
     }
 
@@ -18073,7 +18092,7 @@ PRIVATE json_t *_list_children(
             "hook",         "%s", hook,
             NULL
         );
-        gobj_trace_json(gobj, node, "hook data not found in the node");
+        trace_node(tranger, node, "hook data not found in the node");
         json_decref(cols);
         return 0;
     }
@@ -18237,7 +18256,7 @@ PUBLIC json_t *treedb_node_children(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(jn_filter)
         JSON_DECREF(jn_options)
         return 0;
@@ -18453,7 +18472,7 @@ PUBLIC json_t *treedb_node_jtree(
             "msg",          "%s", "Not a pure node",
             NULL
         );
-        gobj_trace_json(gobj, node, "Not a pure node");
+        trace_node(tranger, node, "Not a pure node");
         JSON_DECREF(jn_filter)
         JSON_DECREF(jn_options)
         return 0;

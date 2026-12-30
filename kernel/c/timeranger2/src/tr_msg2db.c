@@ -1202,9 +1202,10 @@ PRIVATE int load_record_callback(
                     "path",         "%s", path,
                     "topic_name",   "%s", topic_name,
                     "pkey2",        "%s", pkey2_col,
-                    "jn_record",    "%j", jn_record,
+                    "id",           "%s", key,
                     NULL
                 );
+                tranger2_trace_record(tranger, topic_name, jn_record, "Field 'pkey2' required, record NOT loaded");
             }
 
             JSON_DECREF(jn_record);
@@ -1301,9 +1302,9 @@ PUBLIC json_t *msg2db_append_message( // Return is NOT YOURS
                 "msg",          "%s", "Field 'id' required",
                 "path",         "%s", path,
                 "topic_name",   "%s", topic_name,
-                "kw",           "%j", kw,
                 NULL
             );
+            tranger2_trace_record(tranger, topic_name, kw, "Field 'id' required");
             JSON_DECREF(kw)
             return 0;
         }
@@ -1356,9 +1357,10 @@ PUBLIC json_t *msg2db_append_message( // Return is NOT YOURS
             "path",         "%s", path,
             "topic_name",   "%s", topic_name,
             "pkey2",        "%s", pkey2_col,
-            "kw",           "%j", kw,
+            "id",           "%s", id,
             NULL
         );
+        tranger2_trace_record(tranger, topic_name, kw, "Field 'pkey2' required, message NOT saved");
         JSON_DECREF(kw)
         return 0;
     }

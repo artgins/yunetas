@@ -979,7 +979,6 @@ PUBLIC json_t *trq_answer(
             "msg",          "%s", "queue message without metadata",
             NULL
         );
-        gobj_trace_json(gobj, jn_message, "queue message without metadata");
     }
 
     return kw_response;
