@@ -117,7 +117,8 @@ say what there is at the end of the round, so a path that was renamed has its ne
 - The first thing that the store writes after a round starts a timer of `journal_period` (1000 ms). **A
   store that nobody writes makes no rounds.**
 - The end of a round does this in one go: it closes the files open to write, looks at each path that was noted
-  (`stat()`), writes its lines with one `write()`, and makes the mark again. The next write of each file opens
+  (`stat()`), writes its lines, and makes the mark again. One `write()` has 64 KB of lines at most, so a round of thousands
+  of files is several of them. The last line of a round says that it is whole, and nobody reads a round without it. The next write of each file opens
   it, and that notes it for the next round. The copy and `sync_period` do the same.
 - **An append has no new step.** The note is at the open of the file. The open to append notes the size of the
   file, and that is the `from` of the line. All the other notes mean "the whole file".
@@ -164,12 +165,16 @@ An epoch is a base and the rounds after it. A new one begins:
 - **When the yuno starts.** Nobody knows what another program, or an older SDK, wrote in the store when no
   journal was there, or what a crash left after the last round.
 - **When the segments are more than `journal_max_bytes`** (256 MB, in 16 segments). The epoch of before stays until the next change, because the sender
-  can have its last round still to read. So the disk of a journal has a limit, two times that number, also when nobody reads it.
+  can have its last round still to read. So the rounds of a journal have a limit in the disk, two times that number, also when nobody reads it.
+  Two things are not in that number: the list of files of each epoch (some 100 MB for each million of files), and the rounds that are written while the store walks its tree.
   `journal_max_bytes` is 1 MB at least. With less, a store with many keys lists all its files again in each round.
 
 In the second case nothing was lost between the two, so `epoch.json` says `"after": {"epoch", "round"}`. **A
 replica that is up to date goes on with the new epoch and does not look at the base.** Only one that was behind
 compares its files with the list.
+
+`epoch.json` says also if the store is encrypted, and which SDK can read it. A store can begin to encrypt or to compress its files in the
+middle of an epoch. The round that has it writes `epoch.json` again (SDK later than 7.44.5).
 
 The journal removes an old epoch with its `epoch.json` first. A sender that is still in that epoch finds that a round or a segment is
 missing. It then looks for that file. With no `epoch.json` the epoch is an old one, and the replica gets a base. With it, the journal is damaged,
@@ -198,7 +203,7 @@ the round 1234 comes"*. The keeper gives no instant between the two.
 **In the base** it is the same: a file that is gone is said (`gone`), and the first rounds after the base go up to `until`.
 
 **A file that no round explains** was removed by a person, or by a program that is not the yuno of the store. The sender waits 60 seconds for a
-round, and then it fails and says the file. The program must call `tranger2_file_replaced()` for each file that it changes by itself.
+round, and then it fails and says the file. With the window full that time does not run out: the sender waits for its keeper then. The program must call `tranger2_file_replaced()` for each file that it changes by itself.
 
 **A journal that is damaged** in one line cannot be read after it. The sender says it, and waits for the next epoch. A start of the yuno of the store
 makes one. The first line of a segment, and the `after` of an epoch, say which round goes before. If the sender reads that round nowhere, the journal is damaged
@@ -229,11 +234,13 @@ They are as the ones of a copy: a compact json, and with bytes a NUL and the byt
 | `replica-want` | keeper | As `copy-want` | `replica-data` |
 | `replica-data` | sender | As `copy-data`. `gone`: the file is not there any more | `replica-ack` with `bytes` |
 | `replica-whole` | keeper | It has all the files of the base | `replica-round` with `base` |
-| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base` | |
+| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base`. `renames`: how many renamed names its list has | |
 | `replica-bytes` | sender | `offset`, then NUL and the bytes. The last one has `end`: `size`, `list` (where the list begins), `sha256`, `until`, `even` | `replica-ack` |
 | `replica-even` | sender | The journal has nothing more | |
 | `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, or of this base, for the window. One each 256 KB | |
 | `replica-refused` | keeper | `msg`, `promoted` | tried again after `retry_period` |
+| `replica-check` | keeper | `number`, `files`: `[path, size]` of each one (§7.4) | `replica-checked` |
+| `replica-checked` | sender | `number`, `epoch`, `round`: the last round that it read. `files`: `[path, size, text, ctime]` of each one, in the same order | |
 
 The files of a round have no frame of their own. A round of 10,000 files with 200 bytes more each is 2 MB in 40
 frames, and not 10,000 frames.
@@ -248,7 +255,7 @@ One line of the list for each name and each file, in this order:
 ```
 
 A file has its size before and after, its `mtime`, a 1 when it is a new one, where its bytes begin in the stream, and the ranges that were written in
-place before the old size. First go the bytes from the old size to the new one, and then the ones of the ranges.
+place before the old size. First go the bytes of the ranges, and then the ones from the old size to the new one.
 
 ## 7. The keeper
 
@@ -336,13 +343,16 @@ A comparison of the list looks at the size and the `mtime`, and not at the bytes
 `check_days` (30, as in the copies), or with `check-replica`, the keeper compares the bytes (`tr2_compare.c`):
 
 - It walks the tree of the replica in slices, and rests between two of them. The rounds go first. It asks the sender for the same paths
-  (`replica-check`, at most 100 of them and 64 MB in a frame), and each side reads its own disk.
+  (`replica-check`, at most 100 of them and 64 MB in a frame), and each side reads its own disk. The sender takes a frame of up to 1000 paths
+  and 640 MB, for a keeper of another SDK. The last file of a frame can be larger. It refuses more than that, and it says nothing of a path that no replica has (`disks/`, a `.new`).
 - Of a file, each side says the `sha256` of its first bytes, up to the size that it has in the replica. Of a directory, it says how many
   files and directories it has. So a file that is missing in the replica is found too, because its directory has another number.
 - **What is different one time is not a difference.** The store goes on while the two sides read. The keeper looks at that path again, after
   one minute and when the replica has the rounds that the store had written in the first look. It is a difference when each side says two times
-  the same, and nobody wrote that path between the two looks. Keys that come and go can leave the same number of them in a directory, so
+  the same, and nobody wrote the bytes that were compared between the two looks. Keys that come and go can leave the same number of them in a directory, so
   each side says the time of its last change too (`ctime`, because timeranger2 gives its files the `mtime` that it wants). A file or a directory that changes in each look, 5 times, goes to `changing_files` and has no result.
+- **A file that cannot be read is a difference**, also when the two sides give the same error. So is a path of the replica that
+  no copy can have (more than 30 directories, for example), because no frame can ask for it.
 - **A difference is not repaired alone.** Nobody knows which of the two disks is the damaged one, and to bring the file of the store can remove the only
   good one. The alert `replica_differs` says it, and `list-replicas` has the first 20 names. `check-replica repair=1` brings them again from
   the store, with a base that asks only for them. Another check comes after it.

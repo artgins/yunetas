@@ -138,6 +138,8 @@ struct tranger2_journal_s {
     json_int_t lines;
 
     BOOL failed;
+    BOOL said_encrypted;        // in epoch.json, with the next one
+    char said_min_read[32];
     char comment[PATH_MAX + 256];
     json_int_t round_files;
     uint64_t round_us;
@@ -221,6 +223,13 @@ PRIVATE int journal_failed(tranger2_journal_t *journal, const char *msg, const c
     snprintf(journal->comment, sizeof(journal->comment), "%s: '%s'%s%s",
         msg, path, err? ", ": "", err? strerror(err): ""
     );
+    json_t *jn_comment = json_string(journal->comment);
+    if(!jn_comment) {
+        for(char *p = journal->comment; *p; p++) {      // a name that is not UTF-8: the report is json
+            *p = (*p < 0x20 || *p > 0x7e)? '?': *p;
+        }
+    }
+    JSON_DECREF(jn_comment)
     return -1;
 }
 
@@ -871,19 +880,34 @@ PRIVATE void say_round_ready(tranger2_journal_t *journal)
 
 
 /***************************************************************************
+ *  What epoch.json says of the store, and can change with the store open
+ ***************************************************************************/
+PRIVATE BOOL is_encrypted(const tranger2_journal_t *journal)
+{
+    return json_is_true(json_object_get(journal->tranger, "cipher_required"))? TRUE: FALSE;
+}
+
+PRIVATE const char *min_read_version(const tranger2_journal_t *journal)
+{
+    const char *min_read = json_string_value(json_object_get(journal->tranger, "min_read_version"));
+    return min_read? min_read: "";
+}
+
+/***************************************************************************
  *  epoch.json, whole or as it was
  ***************************************************************************/
 PRIVATE int write_epoch(tranger2_journal_t *journal)
 {
     char path[PATH_MAX];
     char new_path[PATH_MAX];
-    const char *min_read = json_string_value(json_object_get(journal->tranger, "min_read_version"));
+    journal->said_encrypted = is_encrypted(journal);
+    snprintf(journal->said_min_read, sizeof(journal->said_min_read), "%s", min_read_version(journal));
     json_t *jn_epoch = json_pack("{s:I, s:s, s:s, s:b, s:s, s:s}",
         "epoch", journal->epoch,
         "database", json_string_value(json_object_get(journal->tranger, "database")),
         "directory", journal->store,
-        "encrypted", json_is_true(json_object_get(journal->tranger, "cipher_required"))? 1: 0,
-        "min_read_version", min_read? min_read: "",
+        "encrypted", journal->said_encrypted,
+        "min_read_version", journal->said_min_read,
         "sdk", YUNETA_VERSION
     );
     if(journal->after_epoch) {
@@ -1405,6 +1429,10 @@ PUBLIC int tranger2_journal_round(tranger2_journal_t *journal)
             "round", journal->round, "t", journal->t, "lines", journal->lines)) < 0 ||
             flush_lines(journal) < 0) {
         return -1;  // Error already logged
+    }
+    if(journal->said_encrypted != is_encrypted(journal) ||
+            strncmp(journal->said_min_read, min_read_version(journal), sizeof(journal->said_min_read) - 1) != 0) {
+        write_epoch(journal);   // Error already logged. The store began to encrypt, or to compress
     }
     say_round_ready(journal);
     if(!journal->failed && renamed && journal->walking) {

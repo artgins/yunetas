@@ -38,7 +38,8 @@
  *         takes them, and writes nothing out of its directory. After them, a good node
  *         has its replica again.
  *      5. The sender, with a keeper that says what is not for its moment, and with a file
- *         of the store that is not there and no round says it. A journal that is there
+ *         of the store that is not there and no round says it, or a later one does, with
+ *         the window full too. A journal that is there
  *         and cannot be read, one with an old epoch, and thousands of files that are gone.
  *      6. The check of its bytes (tr2_replica_keeper_check()): each damage of the two disks
  *         is found, only it, and it is repaired when it is asked for. A node that does
@@ -2318,6 +2319,28 @@ PRIVATE const char *next_cmd(world_t *world)
     return cmd;
 }
 
+PRIVATE json_t *next_frame_with(world_t *world, const char *field)     // yours, NULL if there is none
+{
+    static char bf[4000];
+    size_t size;
+    tr2_ship_t state;
+    for(int turn = 0; turn < 10000; turn++) {
+        json_t *jn_frame = tr2_replica_sender_frame(world->sender, bf, sizeof(bf), &size, SLICE_MS, &state);
+        if(json_object_get(jn_frame, field)) {
+            return jn_frame;
+        }
+        JSON_DECREF(jn_frame)
+    }
+    return NULL;
+}
+
+PRIVATE const char *path_kept(void)     // out of the store
+{
+    static char path[PATH_MAX];
+    build_path(path, sizeof(path), path_test, "kept", NULL);
+    return path;
+}
+
 PRIVATE int answer_sender(world_t *world, json_t *jn_answer)    // owned
 {
     int ret = tr2_replica_sender_take(world->sender, jn_answer);
@@ -2424,6 +2447,69 @@ PRIVATE int test_sender(void)
     result += expect_int("5. the keeper has all", kw_get_bool(0, jn_report, "even", 0, KW_REQUIRED), TRUE);
     result += expect_int("5. it waits for nobody", empty_string(kw_get_str(0, jn_report, "waits", "x", 0)), TRUE);
     JSON_DECREF(jn_report)
+    close_world(&world);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  A file that is missing behind bytes that fill the window: no time runs until the keeper
+ *  takes some. And the round that says why it is missing is read before the last frame,
+ *  that does not say that the keeper has everything
+ ***************************************************************************/
+PRIVATE int test_missing_file(void)
+{
+    char path[PATH_MAX];
+    int result = 0;
+    set_expected_results("5. a file that is missing", NULL, NULL, NULL, 1);
+    world_t world = {.what = "a file that is missing", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 18;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    cut_link(&world);
+    json_int_t epoch = world.picture_epoch;
+    json_int_t round = world.picture_round;
+
+    result += expect_int("5. a file as large as the window", in_root("head -c 525000 /dev/zero > store/tracks/large"), 0);
+    build_path(path, sizeof(path), path_store, "tracks", "large", NULL);
+    tranger2_file_replaced(path);
+    append(world.tranger, "tracks", "K000", DAY1);
+    tranger2_journal_round(world.journal);
+    build_path(path, sizeof(path), path_store, "tracks", "keys", "K000", "2000-01-01.json", NULL);
+    result += expect_int("5. the other one is missing", rename(path, path_kept()), 0);
+    result += expect_answer("5. it begins", next_cmd(&world), "replica-begin");
+    result += expect_int("5. it goes on", answer_sender(&world, at_frame(epoch, round)), 0);
+    result += expect_answer("5. the round", next_cmd(&world), "replica-round");
+    int frames = 0;
+    while(strcmp(next_cmd(&world), "replica-bytes") == 0) {
+        frames++;
+    }
+    result += expect_int("5. all the large one went", frames, 525000/4000 + 1);
+    result += expect_waits(&world, "5. for the room of the window", "keeper");
+    result += expect_int("5. it has no time", tr2_replica_sender_wait_ms(world.sender) == -1, TRUE);
+    all_timers_over = TRUE;
+    result += expect_answer("5. nor does it end", next_cmd(&world), "nothing");
+    all_timers_over = FALSE;
+    result += expect_int("5. the keeper takes them", answer_sender(&world,
+        json_pack("{s:s, s:i, s:i}", "cmd", "replica-ack", "try", 1, "bytes", 525000)), 0);
+    result += expect_answer("5. the file is not there", next_cmd(&world), "nothing");
+    result += expect_waits(&world, "5. for the round that says it", "journal");
+    json_int_t wait_ms = tr2_replica_sender_wait_ms(world.sender);
+    result += expect_int("5. with a time", wait_ms > 1000 && wait_ms <= 60*1000, TRUE);
+
+    tranger2_file_replaced(path);
+    tranger2_journal_round(world.journal);
+    take_picture(&world);
+    json_t *jn_last = next_frame_with(&world, "end");
+    result += expect_int("5. the round ends", jn_last? TRUE: FALSE, TRUE);
+    result += expect_int("5. there is another round", kw_get_bool(0, jn_last, "end`even", 1, KW_REQUIRED), FALSE);
+    JSON_DECREF(jn_last)
+
+    result += expect_int("5. the file is there again", rename(path_kept(), path), 0);
+    tranger2_file_replaced(path);
+    cut_link(&world);
+    to_the_end(&world, FALSE);
+    result += expect_int("5. the replica is the store", world.broken, FALSE);
     close_world(&world);
     result += test_json(NULL);
     return result;
@@ -3120,6 +3206,7 @@ PRIVATE int test_check_frames(void)
         {"an absolute path", "/etc/passwd", 0, FALSE},
         {"two bars", "//", 0, FALSE},
         {"a size that is not one", "tracks/x", -1, FALSE},
+        {"a file larger than what a frame can ask for", "tracks/x", 1LL << 40, TRUE},
     };
     int result = 0;
     set_expected_results("6. the frames of a check", NULL, NULL, NULL, 1);
@@ -3297,6 +3384,30 @@ PRIVATE int test_check_frames(void)
             cut_link(&world);
         }
     }
+
+    /*
+     *  Bytes that no sender would read in one answer, and what no replica has
+     */
+    some_turns(&world, 400);
+    result += expect_int("6. too many bytes", answer_sender(&world, json_pack("{s:s, s:I, s:i, s:[[s, I], [s, i]]}",
+        "cmd", "replica-check", "try", world.last_try + 1, "number", 1,
+        "files", "tracks/x", (json_int_t)1 << 40, "tracks/y", 1)), -1);
+    cut_link(&world);
+    some_turns(&world, 400);
+    result += expect_int("6. what no replica has", in_root(
+        "echo x | tee store/tracks/a.new store/tracks/a.tmp store/tracks/disks/a store/tracks/a >/dev/null"), 0);
+    result += expect_int("6. it asks for it", answer_sender(&world, json_pack("{s:s, s:I, s:i, s:[[s, i], [s, i], [s, i], [s, i]]}",
+        "cmd", "replica-check", "try", world.last_try + 1, "number", 1,
+        "files", "tracks/a.new", 2, "tracks/a.tmp", 2, "tracks/disks/a", 2, "tracks/a", 2)), 0);
+    json_t *jn_said = next_frame_with(&world, "files");
+    for(int i = 0; i < 4; i++) {
+        json_t *jn_line = json_array_get(json_object_get(jn_said, "files"), (size_t)i);
+        const char *text = json_string_value(json_array_get(jn_line, 2));
+        result += expect_int("6. it gets it", text && *text, i == 3);
+    }
+    JSON_DECREF(jn_said)
+    in_root("rm store/tracks/a store/tracks/a.new store/tracks/a.tmp store/tracks/disks/a");
+
     result += expect_int("6. it is good", world.broken, FALSE);
     close_world(&world);
     result += test_json(NULL);
@@ -3391,6 +3502,9 @@ PRIVATE int test_comes_and_goes(world_t *world)
 
 PRIVATE int test_check(void)
 {
+    #define DEEP_5 "d/d/d/d/d/"
+    #define DEEP DEEP_5 DEEP_5 DEEP_5 DEEP_5 DEEP_5 DEEP_5 "d"
+    #define DEEP_LEVELS 31          // one more than a path of a copy can have
     #define CANNOT_READ "Cannot read a file or a directory, to compare a store with its replica"
     #define KEYS "tracks/keys/K000/"
     #define IN_KEYS "cd node/store/tree-*/store/" KEYS " && "
@@ -3402,29 +3516,32 @@ PRIVATE int test_check(void)
         const char *command;
         const char *different;
         const char *back;           // the repair of the disk of the store
-        BOOL cannot_read;
+        int cannot_read;            // sides
     } cases[] = {
-        {"another byte, with its size and its time", IN_KEYS CHANGE_BYTE("2000-01-01.json"), KEYS "2000-01-01.json", NULL, FALSE},
+        {"another byte, with its size and its time", IN_KEYS CHANGE_BYTE("2000-01-01.json"), KEYS "2000-01-01.json", NULL, 0},
         {"another byte in the store", IN_STORE "cp -p 2000-01-01.md2 $OLDPWD/kept && " CHANGE_BYTE("2000-01-01.md2"),
-            KEYS "2000-01-01.md2", IN_STORE "cat $OLDPWD/kept > 2000-01-01.md2 && touch -r $OLDPWD/kept 2000-01-01.md2 && rm $OLDPWD/kept", FALSE},
-        {"less bytes", IN_KEYS "truncate -s -1 2000-01-01.md2", KEYS "2000-01-01.md2", NULL, FALSE},
-        {"no bytes", IN_KEYS "truncate -s 0 2000-01-01.json", KEYS "2000-01-01.json", NULL, FALSE},
-        {"more bytes", IN_KEYS "echo >> 2000-01-01.json", KEYS "2000-01-01.json", NULL, FALSE},
-        {"a file that is not there", IN_KEYS "rm 2000-01-01.json", KEYS, NULL, FALSE},
-        {"a directory that is not there", IN_KEYS "cd .. && rm -r K000", "tracks/keys/", NULL, FALSE},
-        {"a file of nobody", IN_KEYS "touch x", KEYS " " KEYS "x", NULL, FALSE},
-        {"a directory of nobody", IN_KEYS "cd ../../.. && mkdir -p x/y", "/ x/ x/y/", NULL, FALSE},
-        {"a file that is a directory", IN_KEYS "rm 2000-01-01.json && mkdir 2000-01-01.json", KEYS "2000-01-01.json/", NULL, FALSE},
-        {"a file with another name", IN_KEYS "mv 2000-01-01.json x", KEYS "x", NULL, FALSE},
+            KEYS "2000-01-01.md2", IN_STORE "cat $OLDPWD/kept > 2000-01-01.md2 && touch -r $OLDPWD/kept 2000-01-01.md2 && rm $OLDPWD/kept", 0},
+        {"less bytes", IN_KEYS "truncate -s -1 2000-01-01.md2", KEYS "2000-01-01.md2", NULL, 0},
+        {"no bytes", IN_KEYS "truncate -s 0 2000-01-01.json", KEYS "2000-01-01.json", NULL, 0},
+        {"more bytes", IN_KEYS "echo >> 2000-01-01.json", KEYS "2000-01-01.json", NULL, 0},
+        {"a file that is not there", IN_KEYS "rm 2000-01-01.json", KEYS, NULL, 0},
+        {"a directory that is not there", IN_KEYS "cd .. && rm -r K000", "tracks/keys/", NULL, 0},
+        {"a file of nobody", IN_KEYS "touch x", KEYS " " KEYS "x", NULL, 0},
+        {"a directory of nobody", IN_KEYS "cd ../../.. && mkdir -p x/y", "/ x/ x/y/", NULL, 0},
+        {"a file that is a directory", IN_KEYS "rm 2000-01-01.json && mkdir 2000-01-01.json", KEYS "2000-01-01.json/", NULL, 0},
+        {"a file with another name", IN_KEYS "mv 2000-01-01.json x", KEYS "x", NULL, 0},
         {"two of them", IN_KEYS "echo >> 2000-01-01.json && echo >> ../../topic_desc.json",
-            KEYS "2000-01-01.json tracks/topic_desc.json", NULL, FALSE},
-        {"a file that cannot be read", IN_KEYS "chmod 0 2000-01-01.json", KEYS "2000-01-01.json", NULL, TRUE},
+            KEYS "2000-01-01.json tracks/topic_desc.json", NULL, 0},
+        {"a file that cannot be read", IN_KEYS "chmod 0 2000-01-01.json", KEYS "2000-01-01.json", NULL, 1},
         {"a file of the store that cannot be read", IN_STORE "chmod 0 2000-01-01.md2", KEYS "2000-01-01.md2",
-            IN_STORE "chmod 0660 2000-01-01.md2", TRUE},
+            IN_STORE "chmod 0660 2000-01-01.md2", 1},
+        {"a file that no side can read", "chmod 0 store/" KEYS "2000-01-01.md2 node/store/tree-*/store/" KEYS "2000-01-01.md2",
+            KEYS "2000-01-01.md2",
+            "chmod 0660 store/" KEYS "2000-01-01.md2 node/store/tree-*/store/" KEYS "2000-01-01.md2", 2},
         {"a file of the store that is a fifo", IN_STORE "mv 2000-01-01.md2 $OLDPWD/kept && mkfifo 2000-01-01.md2",
-            KEYS " " KEYS "2000-01-01.md2", IN_STORE "rm 2000-01-01.md2 && mv $OLDPWD/kept 2000-01-01.md2", FALSE},
+            KEYS " " KEYS "2000-01-01.md2", IN_STORE "rm 2000-01-01.md2 && mv $OLDPWD/kept 2000-01-01.md2", 0},
         {"what no replica has", IN_STORE "touch x.new x.tmp && ln -s x y && mkdir -p ../../disks/z", "",
-            IN_STORE "rm -r x.new x.tmp y ../../disks/z", FALSE},
+            IN_STORE "rm -r x.new x.tmp y ../../disks/z", 0},
     };
     int result = 0;
     uint64_t t0 = time_in_milliseconds_monotonic();
@@ -3453,15 +3570,15 @@ PRIVATE int test_check(void)
         char title[200];
         snprintf(title, sizeof(title), "6. %s", cases[i].what);
         json_t *jn_logs = json_array();
-        for(int look = 0; look < (cases[i].cannot_read? 2: 0); look++) {
+        for(int look = 0; look < 2*cases[i].cannot_read; look++) {
             json_array_append_new(jn_logs, json_pack("{s:s}", "msg", CANNOT_READ));
         }
         for(const char *p = cases[i].different; p && *p; p = strchr(p, ' ')? strchr(p, ' ') + 1: NULL) {
             json_array_append_new(jn_logs, json_pack("{s:s}", "msg", DIFFERS));
             json_array_append_new(jn_logs, json_pack("{s:s}", "msg", DIFFERS));
         }
-        for(int look = 0; look < (cases[i].cannot_read? 2: 0); look++) {
-            json_array_insert_new(jn_logs, 3, json_pack("{s:s}", "msg", CANNOT_READ));
+        for(int look = 0; look < 2*cases[i].cannot_read; look++) {
+            json_array_insert_new(jn_logs, 2*cases[i].cannot_read + 1, json_pack("{s:s}", "msg", CANNOT_READ));
         }
         set_expected_results(title, jn_logs, NULL, NULL, 1);
         result += expect_int("6. it is spoiled", in_root(cases[i].command), 0);
@@ -3536,6 +3653,22 @@ PRIVATE int test_check(void)
     result += expect_int("6. it has its name", in_root("test ! -e node/store/77 && test -d node/store/tree-*/store"), 0);
     result += expect_int("6. a check now", tr2_replica_keeper_check(world.keeper, FALSE), 1);
     cut_link(&world);
+    result += test_json(NULL);
+
+    /*
+     *  A path with more directories than a copy can have: no frame can ask for it
+     */
+    json_t *jn_deep = json_array();
+    for(int i = 0; i < 20; i++) {
+        json_array_append_new(jn_deep, json_pack("{s:s}", "msg", DIFFERS));
+    }
+    set_expected_results("6. a path too deep", jn_deep, NULL, NULL, 1);
+    result += expect_int("6. a path too deep", in_root("cd node/store/tree-*/store && mkdir -p " DEEP " && touch " DEEP "/x"), 0);
+    jn_checked = check_now(&world, FALSE);
+    result += expect_answer("6. the check goes to its end", kw_get_str(0, jn_checked, "cause", "", 0), "");
+    result += expect_int("6. all of them", (int)json_integer_value(json_object_get(jn_checked, "different_files")), DEEP_LEVELS + 2);
+    JSON_DECREF(jn_checked)
+    in_root("rm -r node/store/tree-*/store/d");
     result += test_json(NULL);
 
     /*
@@ -3701,6 +3834,7 @@ int main(int argc, char *argv[])
         result += test_refused();
         result += test_bad_lists();
         result += test_sender();
+        result += test_missing_file();
         result += test_journal_not_read();
         result += test_damaged_segment();
         result += test_segment_while_read();

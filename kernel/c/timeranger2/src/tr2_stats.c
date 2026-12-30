@@ -40,6 +40,7 @@
 #define RETRY_TURNS         10              /* the longest wait of a group that fails, in RETRY_MS */
 #define FAILED_STOP         3               /* groups that begin to fail with no good write between: it is the store */
 #define LAST_RECORDS        60              /* where the names of the variables are read */
+#define FORGET_MS           (3600*1000)     /* and three units: what is known of a group with no more readings */
 
 enum {
     R_MIN = 0,
@@ -75,17 +76,22 @@ struct wstats_s {
      *  [{id, seconds, groups: {<group>: {t, values: {<name>: [n,min,max,sum,last]}}}}]
      */
     json_t *metrics;
-    json_t *too_many;               // groups whose WARNING is said
     /*
-     *  {<metric>: {<group>: {t_retry, lost}}}: the groups that cannot be
-     *  written. t_retry (msectimer): that group is not tried before
+     *  {"many": {<group>: t_forget}, "long": {...}}: the groups whose WARNING is
+     *  said. t_forget (msectimer): no reading was so since long ago
+     */
+    json_t *warned;
+    /*
+     *  {<metric>: {<group>: {t_retry, lost, t_forget}}}: the groups that cannot
+     *  be written. t_retry (msectimer): that group is not tried before
      */
     json_t *failing;
     int n_failing;                  // groups in it, of all the metrics
     int failed_in_a_row;            // groups that began to fail since the last good write
     uint64_t t_retry;               // msectimer: the store is stopped, no group is tried before
     json_int_t lost;                // records not tried by it
-    json_t *in_purged;              // {<metric>: {<group>: lost}}: records of a purged period
+    json_int_t lost_of_gone;        // of groups that are not known any more
+    json_t *in_purged;              // {<metric>: {<group>: {lost, t_forget}}}: records of a purged period
 };
 
 typedef struct {
@@ -395,7 +401,7 @@ PUBLIC wstats_t *wstats_open(
     stats->gobj = gobj;
     stats->tranger = tranger;
     stats->metrics = metrics;
-    stats->too_many = json_object();
+    stats->warned = json_object();
     stats->failing = json_object();
     stats->in_purged = json_object();
     return stats;
@@ -412,6 +418,22 @@ PRIVATE json_t *groups_of_metric(json_t *jn_metrics, const char *metric_id)
         json_object_set_new(jn_metrics, metric_id, jn_groups);
     }
     return jn_groups;
+}
+
+/***************************************************************************
+ *  Until when something is known of a group with no more readings (a yuno that
+ *  was deleted). `metric_id` NULL: it is of no metric
+ ***************************************************************************/
+PRIVATE json_t *time_to_forget(wstats_t *stats, const char *metric_id)
+{
+    json_int_t seconds = 0;
+    int idx; json_t *jn_metric;
+    json_array_foreach(stats->metrics, idx, jn_metric) {
+        if(metric_id && strcmp(json_string_value(json_object_get(jn_metric, "id")), metric_id) == 0) {
+            seconds = json_integer_value(json_object_get(jn_metric, "seconds"));
+        }
+    }
+    return json_integer((json_int_t)start_msectimer((uint64_t)(FORGET_MS + 3*seconds*1000)));
 }
 
 /***************************************************************************
@@ -440,6 +462,7 @@ PRIVATE void record_lost(wstats_t *stats, const char *metric_id, const char *gro
     json_object_set_new(jn_failing, "lost",
         json_integer(json_integer_value(json_object_get(jn_failing, "lost")) + 1)
     );
+    json_object_set_new(jn_failing, "t_forget", time_to_forget(stats, metric_id));
     if(!failed) {
         return;
     }
@@ -483,7 +506,7 @@ PRIVATE void record_in_purged(wstats_t *stats, const char *metric_id, const char
     hgobj gobj = stats->gobj;
 
     json_t *jn_groups = groups_of_metric(stats->in_purged, metric_id);
-    json_int_t lost = json_integer_value(json_object_get(jn_groups, group));
+    json_int_t lost = json_integer_value(json_object_get(json_object_get(jn_groups, group), "lost"));
     if(lost == 0) {
         char t2[90];
         t2timestamp(t2, sizeof(t2), (time_t)t, FALSE);
@@ -497,7 +520,9 @@ PRIVATE void record_in_purged(wstats_t *stats, const char *metric_id, const char
             NULL
         );
     }
-    json_object_set_new(jn_groups, group, json_integer(lost + 1));
+    json_object_set_new(jn_groups, group, json_pack("{s:I, s:o}",
+        "lost", lost + 1, "t_forget", time_to_forget(stats, metric_id)
+    ));
 }
 
 /***************************************************************************
@@ -549,7 +574,7 @@ PRIVATE void record_written(wstats_t *stats, const char *metric_id, const char *
     }
 
     jn_groups = json_object_get(stats->in_purged, metric_id);
-    json_int_t lost = json_integer_value(json_object_get(jn_groups, group));
+    json_int_t lost = json_integer_value(json_object_get(json_object_get(jn_groups, group), "lost"));
     if(lost > 0) {
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -645,8 +670,10 @@ PRIVATE void merge_reading(
         }
         if(!fits || (!json_object_get(jn_unit_values, name) &&
                 json_object_size(jn_unit_values) >= STATS_MAX_VARIABLES)) {
-            if(!json_object_get(stats->too_many, group)) {
-                json_object_set_new(stats->too_many, group, json_true());
+            json_t *jn_warned = groups_of_metric(stats->warned, fits? "many" : "long");
+            BOOL said = json_object_get(jn_warned, group)? TRUE : FALSE;
+            json_object_set_new(jn_warned, group, time_to_forget(stats, NULL));
+            if(!said) {
                 gobj_log_warning(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_PARAMETER,
@@ -738,6 +765,31 @@ PRIVATE int write_units(wstats_t *stats, time_t t, BOOL all)
 }
 
 /***************************************************************************
+ *  The groups with no more readings: the ones that fail make the others wait
+ ***************************************************************************/
+PRIVATE void forget_gone_groups(wstats_t *stats)
+{
+    json_t *lists[] = {stats->warned, stats->failing, stats->in_purged};
+    for(size_t i = 0; i < ARRAY_SIZE(lists); i++) {
+        const char *id; json_t *jn_groups;
+        json_object_foreach(lists[i], id, jn_groups) {
+            void *n; const char *group; json_t *jn_group;
+            json_object_foreach_safe(jn_groups, n, group, jn_group) {
+                json_t *jn_time = json_is_object(jn_group)? json_object_get(jn_group, "t_forget") : jn_group;
+                if(!test_msectimer((uint64_t)json_integer_value(jn_time))) {
+                    continue;
+                }
+                stats->lost_of_gone += json_integer_value(json_object_get(jn_group, "lost"));
+                if(lists[i] == stats->failing) {
+                    stats->n_failing--;
+                }
+                json_object_del(jn_groups, group);
+            }
+        }
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC int wstats_save_ended(wstats_t *stats, time_t t)
@@ -751,7 +803,9 @@ PUBLIC int wstats_save_ended(wstats_t *stats, time_t t)
         );
         return -1;
     }
-    return write_units(stats, t, FALSE);
+    int ret = write_units(stats, t, FALSE);
+    forget_gone_groups(stats);
+    return ret;
 }
 
 /***************************************************************************
@@ -763,7 +817,7 @@ PUBLIC void wstats_close(wstats_t *stats)
         return;
     }
     write_units(stats, 0, TRUE);
-    json_int_t lost = stats->lost;
+    json_int_t lost = stats->lost + stats->lost_of_gone;
     const char *metric_id; json_t *jn_groups;
     json_object_foreach(stats->failing, metric_id, jn_groups) {
         const char *group; json_t *jn_failing;
@@ -774,7 +828,7 @@ PUBLIC void wstats_close(wstats_t *stats)
     json_object_foreach(stats->in_purged, metric_id, jn_groups) {
         const char *group; json_t *jn_lost;
         json_object_foreach(jn_groups, group, jn_lost) {
-            lost += json_integer_value(jn_lost);
+            lost += json_integer_value(json_object_get(jn_lost, "lost"));
         }
     }
     if(lost > 0) {
@@ -787,7 +841,7 @@ PUBLIC void wstats_close(wstats_t *stats)
         );
     }
     JSON_DECREF(stats->metrics)
-    JSON_DECREF(stats->too_many)
+    JSON_DECREF(stats->warned)
     JSON_DECREF(stats->failing)
     JSON_DECREF(stats->in_purged)
     GBMEM_FREE(stats)

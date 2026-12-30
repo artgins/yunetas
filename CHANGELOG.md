@@ -33,6 +33,19 @@
   10 minutes it reads each journal, with or without a mark. `rescan` does it too.
 - **`can-execute` of the agent answers a repeated name once, and takes 500 names at most in each list.** The answer has a row for each command
   and each inner command, so now its size has a limit. With more names it answers *"too many names"*.
+- **The check of a live replica found less than it had to.** A file that no side was able to read, with the same error, was *"the same
+  bytes"*. A path of the replica that no copy can have, for example with more than 30 directories, was not said. Now each one is a
+  difference. And the sender refuses a question of more than 640 MB, and says nothing of what no replica has (`disks/`, a `.new`).
+  Changes `archive_sender` and `archive_keeper`.
+- **A sender of a live replica used a whole CPU when a file of the store was missing and its keeper was slow.** With the window full it
+  asked for its next turn with no wait. It also said to its keeper that it had everything when another round waited, for a moment. Only
+  `archive_sender` changes.
+- **`epoch.json` of a journal says that the store is encrypted, or compressed, also when it began in the middle of an epoch.** Its live
+  replica said that it was not until the next start of the yuno. And the report of a journal that failed has its cause when the name of the
+  file is not UTF-8. Each yuno with a journal takes the fix with its next build.
+- **The history of the statistics forgets a group with no more readings.** If a yuno was deleted while the writes of its history failed, the
+  other groups waited more, until the next start. It is forgotten after one hour and three units. And a group with too many variables
+  and one with a name too long have one WARNING each, not one for the two. The agent changes, and each yuno that writes a history.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

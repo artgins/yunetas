@@ -968,6 +968,18 @@ PRIVATE void forget_link(tr2_replica_sender_t *sender)
 }
 
 /***************************************************************************
+ *  No more bytes go until the keeper says that it took some. One of an SDK up
+ *  to 7.44.5 does not say it of a base
+ ***************************************************************************/
+PRIVATE BOOL is_window_full(const tr2_replica_sender_t *sender)
+{
+    if(sender->state == SEND_BASE && !sender->acks_base) {
+        return FALSE;
+    }
+    return sender->sent - sender->taken >= sender->window? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The journal does not go on from where it was read: its store began another one
  ***************************************************************************/
 PRIVATE tr2_ship_t begin_again(tr2_replica_sender_t *sender)
@@ -1159,7 +1171,7 @@ PRIVATE tr2_ship_t send_base(
     }
     tr2_chunk_t chunk;
     tr2_ship_t ret = TR2_SHIP_IDLE;
-    if(!sender->acks_base || sender->sent - sender->taken < sender->window) {
+    if(!is_window_full(sender)) {
         ret = tr2_outgoing_read(sender->out, bf, bfsize, max_ms, &chunk);
     }
     if(sender->lost) {
@@ -1292,7 +1304,7 @@ PRIVATE tr2_ship_t send_data(tr2_replica_sender_t *sender, char *bf, size_t bfsi
 {
     size_t used = 0;
     BOOL wait = FALSE;
-    if(sender->sent - sender->taken >= sender->window) {
+    if(is_window_full(sender)) {
         return TR2_SHIP_IDLE;
     }
     while(used < bfsize && sender->iter && !wait) {
@@ -1410,7 +1422,7 @@ PRIVATE json_t *next_list_line(tr2_replica_sender_t *sender)
 PRIVATE tr2_ship_t send_list(tr2_replica_sender_t *sender, char *bf, size_t bfsize, size_t *size, json_t **pjn_frame)
 {
     size_t used = 0;
-    if(sender->sent - sender->taken >= sender->window) {
+    if(is_window_full(sender)) {
         return TR2_SHIP_IDLE;
     }
     while(used < bfsize) {
@@ -1445,7 +1457,8 @@ PRIVATE tr2_ship_t send_list(tr2_replica_sender_t *sender, char *bf, size_t bfsi
     char hex[SHA256_HEX_LEN + 1];
     sha256_final_hex(&sender->hash, hex, sizeof(hex));
     read_round_t ret = read_round(sender, sender->next);
-    sender->even = ret == ROUND_NONE? TRUE: FALSE;
+    sender->even = (ret == ROUND_NONE &&        // nor one read before, when a file was not there
+        compare_places(sender->next->epoch, sender->next->round, sender->going->epoch, sender->going->round) == 0)? TRUE: FALSE;
     sender->lost = ret == ROUND_LOST? TRUE: FALSE;
     json_object_set_new(*pjn_frame, "end", json_pack("{s:I, s:I, s:s, s:[I, I], s:b}",
         "size", sender->sent,
@@ -1639,7 +1652,8 @@ PUBLIC json_t *tr2_replica_sender_frame(
 }
 
 /***************************************************************************
- *  See the header
+ *  See the header. With the window full the time of a file that is missing
+ *  does not count: nothing looks for it until the keeper takes something
  ***************************************************************************/
 PUBLIC json_int_t tr2_replica_sender_wait_ms(tr2_replica_sender_t *sender)
 {
@@ -1647,7 +1661,7 @@ PUBLIC json_int_t tr2_replica_sender_wait_ms(tr2_replica_sender_t *sender)
         return -1;
     }
     json_int_t now = (json_int_t)time_in_milliseconds_monotonic();
-    json_int_t missing = sender->t_missing? MAX((json_int_t)sender->t_missing - now, 0): -1;
+    json_int_t missing = (sender->t_missing && !is_window_full(sender))? MAX((json_int_t)sender->t_missing - now, 0): -1;
     json_int_t check = (sender->answering && sender->state == SEND_NEXT)? MAX((json_int_t)sender->t_answering - now, 0): -1;
     return (missing >= 0 && check >= 0)? MIN(missing, check): MAX(missing, check);
 }
@@ -1752,7 +1766,7 @@ PUBLIC json_t *tr2_replica_sender_report(tr2_replica_sender_t *sender)
         state = "base";
     }
     const char *waits = "";
-    if(sender->state == SEND_BEGIN || sender->state == SEND_BASE_WAIT || sender->t_missing ||
+    if(sender->state == SEND_BEGIN || sender->state == SEND_BASE_WAIT || (sender->t_missing && !is_window_full(sender)) ||
             (sender->state == SEND_NEXT && !sender->even)) {
         waits = "journal";
     } else if(sender->state == SEND_WAIT_AT || sender->state == SEND_BASE || sender->state == SEND_DATA ||

@@ -293,7 +293,7 @@ int wstats_add_values(
 - Nothing is written while the unit goes on. The first reading of another unit writes the
   one before, also when the clock went back.
 - A group with more than `STATS_MAX_VARIABLES` (1000) variables keeps the first ones, with
-  one WARNING.
+  one WARNING. A name longer than `NAME_MAX` (255 bytes) is not kept, with another WARNING.
 - When the write of a group fails there is one ERROR. That group is not tried again for
   some minutes, and its units that end in that time are lost. When it works again, an INFO says how
   many were lost. The other groups are written.
@@ -307,6 +307,10 @@ int wstats_add_values(
   group has one WARNING, *"The time of the statistics is in a period that was purged: the
   records are lost until a later one, look at the clock"*. When its time is out of that
   period, an INFO says how many records were lost.
+- What is known of a group that fails is forgotten one hour and three units after its last
+  reading. So a yuno that was deleted does not make the other groups wait. The WARNING of a
+  group with too many variables, or with a long name, is forgotten in one hour. The WARNING of
+  [`wstats_close()`](#wstats_close) counts the lost records of the forgotten groups too.
 
 **Example**
 

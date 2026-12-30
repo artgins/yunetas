@@ -45,6 +45,7 @@
 #define BATCH_BYTES         (64*1024*1024)
 #define BATCH_TEXT          (64*1024)       // of its paths
 #define MAX_ASKED_FILES     (10*BATCH_FILES)    // of a frame of another SDK
+#define MAX_ASKED_BYTES     (10LL*BATCH_BYTES)  // before its last file, that can be larger
 #define MAX_DOUBTS          1000            // then the walk waits for them
 #define MAX_LOOKS           5
 #define MAX_DIFFERENT       10000           // the check ends there
@@ -184,8 +185,19 @@ PRIVATE void end_look(look_t *look)
 }
 
 /***************************************************************************
- *  What cannot be read is as other bytes: the disk is damaged
+ *  What cannot be read is as other bytes: the disk is damaged. Not even the
+ *  same as a side that cannot read it either
  ***************************************************************************/
+#define CANNOT_BE_READ  "error "
+
+PRIVATE BOOL is_same_text(json_t *jn_looked)
+{
+    const char *here = json_string_value(json_object_get(jn_looked, "here"));
+    const char *there = json_string_value(json_object_get(jn_looked, "there"));
+    return (here && there && strcmp(here, there) == 0 &&
+        strncmp(here, CANNOT_BE_READ, strlen(CANNOT_BE_READ)) != 0)? TRUE: FALSE;
+}
+
 PRIVATE look_result_t cannot_look(hgobj gobj, look_t *look, const char *path, int err)
 {
     gobj_log_error(gobj, 0,
@@ -197,7 +209,7 @@ PRIVATE look_result_t cannot_look(hgobj gobj, look_t *look, const char *path, in
         "serrno",       "%s", strerror(err),
         NULL
     );
-    snprintf(look->text, sizeof(look->text), "error %d: %s", err, strerror(err));
+    snprintf(look->text, sizeof(look->text), CANNOT_BE_READ "%d: %s", err, strerror(err));
     end_look(look);
     return LOOK_OVER;
 }
@@ -214,8 +226,9 @@ PRIVATE look_result_t begin_look(hgobj gobj, look_t *look, int root, const char 
     look->entries = 0;
     look->offset = 0;
     look->text[0] = 0;
-    if(!take_path(path, look->rel, sizeof(look->rel))) {
-        return LOOK_ABSENT;
+    if(!take_path(path, look->rel, sizeof(look->rel)) || tr2_is_never_copied(look->rel) ||
+            (!is_directory_path(path) && tr2_is_unfinished_file(look->rel))) {
+        return LOOK_ABSENT;     // no replica has it: a keeper that asks for it gets nothing
     }
     look->fd = tr2_open_inside(root, look->rel, &st);
     if(look->fd < 0) {
@@ -396,6 +409,30 @@ PRIVATE tr2_ship_t look_at(tr2_comparing_t *comparing, json_t *jn_looked, json_i
 }
 
 /***************************************************************************
+ *  A path of the replica that its store has not, or has with other bytes
+ ***************************************************************************/
+PRIVATE void say_different(tr2_comparing_t *comparing, const char *path, json_t *jn_looked)
+{
+    json_array_append_new(comparing->different, json_string(path));
+    if(json_array_size(comparing->different) > DIFFERENT_SAID) {
+        return;     // the report says how many
+    }
+    gobj_log_warning(comparing->gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "The replica of a store has something that is not what its store has",
+        "tree",         "%s", comparing->tree,
+        "path",         "%s", path,
+        "size",         "%lld", (long long)number_of(jn_looked, "size"),
+        "size_here",    "%lld", (long long)number_of(jn_looked, "size_here"),
+        "size_there",   "%lld", (long long)number_of(jn_looked, "size_there"),
+        "here",         "%s", text_of(jn_looked, "here"),
+        "there",        "%s", text_of(jn_looked, "there"),
+        NULL
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE tr2_ship_t walk_unit(tr2_comparing_t *comparing)
@@ -438,6 +475,11 @@ PRIVATE tr2_ship_t walk_unit(tr2_comparing_t *comparing)
     if(!jn_path) {
         return comparing_failed(comparing, "the replica has a name that no store can have", path, 0);
     }
+    if(!tr2_is_good_path(walk->rel)) {
+        say_different(comparing, path, NULL);   // no frame can name it, so its store did not bring it
+        JSON_DECREF(jn_path)
+        return TR2_SHIP_BUSY;
+    }
     return look_at(comparing, json_pack("{s:o}", "path", jn_path), -1);
 }
 
@@ -473,8 +515,7 @@ PRIVATE tr2_ship_t look_again(tr2_comparing_t *comparing, json_t *jn_doubt)     
     json_int_t size = number_of(jn_doubt, "size");
     if(!is_directory_path(path) && take_path(path, rel, sizeof(rel)) &&
             fstatat(comparing->root, rel, &st, AT_SYMLINK_NOFOLLOW) == 0) {
-        if(strcmp(text_of(jn_doubt, "here"), text_of(jn_doubt, "there")) == 0 &&
-                (json_int_t)st.st_size >= number_of(jn_doubt, "size_there")) {
+        if(is_same_text(jn_doubt) && (json_int_t)st.st_size >= number_of(jn_doubt, "size_there")) {
             JSON_DECREF(jn_doubt)       // it only was behind
             return TR2_SHIP_BUSY;
         }
@@ -520,28 +561,12 @@ PRIVATE BOOL nothing_changed(json_t *jn_looked, json_t *jn_before, BOOL same_byt
 PRIVATE void compare(tr2_comparing_t *comparing, json_t *jn_looked, json_int_t epoch, json_int_t round)
 {
     const char *path = text_of(jn_looked, "path");
-    BOOL same_bytes = strcmp(text_of(jn_looked, "here"), text_of(jn_looked, "there")) == 0? TRUE: FALSE;
+    BOOL same_bytes = is_same_text(jn_looked);
     if(same_bytes && number_of(jn_looked, "size_there") <= number_of(jn_looked, "size_here")) {
         return;
     }
     if(nothing_changed(jn_looked, json_object_get(jn_looked, "before"), same_bytes)) {
-        json_array_append_new(comparing->different, json_string(path));
-        if(json_array_size(comparing->different) > DIFFERENT_SAID) {
-            return;     // the report says how many
-        }
-        gobj_log_warning(comparing->gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The replica of a store has something that is not what its store has",
-            "tree",         "%s", comparing->tree,
-            "path",         "%s", path,
-            "size",         "%lld", (long long)number_of(jn_looked, "size"),
-            "size_here",    "%lld", (long long)number_of(jn_looked, "size_here"),
-            "size_there",   "%lld", (long long)number_of(jn_looked, "size_there"),
-            "here",         "%s", text_of(jn_looked, "here"),
-            "there",        "%s", text_of(jn_looked, "there"),
-            NULL
-        );
+        say_different(comparing, path, jn_looked);
         return;
     }
     if(number_of(jn_looked, "looks") >= MAX_LOOKS) {
@@ -952,13 +977,16 @@ PUBLIC tr2_answering_t *tr2_open_answering(hgobj gobj, int store, json_t *kw)
     if(!json_is_integer(jn_number) || !json_is_array(jn_files) || json_array_size(jn_files) > MAX_ASKED_FILES) {
         return NULL;
     }
+    json_int_t bytes = 0;
     size_t idx; json_t *jn_line;
     json_array_foreach(jn_files, idx, jn_line) {
         const char *path = json_string_value(json_array_get(jn_line, 0));
         json_t *jn_size = json_array_get(jn_line, 1);
-        if(!path || !json_is_integer(jn_size) || json_integer_value(jn_size) < 0 || !take_path(path, rel, sizeof(rel))) {
+        if(!path || !json_is_integer(jn_size) || json_integer_value(jn_size) < 0 || !take_path(path, rel, sizeof(rel)) ||
+                bytes >= MAX_ASKED_BYTES) {
             return NULL;
         }
+        bytes += MIN(json_integer_value(jn_size), MAX_ASKED_BYTES);
     }
     tr2_answering_t *answering = GBMEM_MALLOC(sizeof(tr2_answering_t));
     if(!answering) {

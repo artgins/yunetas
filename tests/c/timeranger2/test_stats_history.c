@@ -22,13 +22,16 @@
  *         one and ONE for the store, and nobody is tried for a minute. Then
  *         the good groups are written, also when the three fail again: each
  *         one waits for itself. An INFO says how many were lost.
- *      9. a group with too many variables keeps the first ones, ONE WARNING.
- *         A sum of integers that does not fit is a real.
+ *      9. a group with too many variables keeps the first ones, ONE WARNING,
+ *         and another one for a name that is too long. A sum of integers that
+ *         does not fit is a real.
  *     10. a group with no more readings: wstats_save_ended() writes its unit.
  *     11. a store that cannot be written, with twelve groups: one write is
  *         tried in each minute, and all are written when one of them can.
  *     12. a time in a period that was purged is not a fault of the store: ONE
  *         WARNING for each group, and the hours of the same groups go on.
+ *     13. a group that fails and has no more readings is forgotten after an
+ *         hour and three units, and its lost records are said at the close.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -58,7 +61,7 @@
 PRIVATE yev_loop_h yev_loop;
 PRIVATE char path_root[PATH_MAX];
 PRIVATE char path_database[PATH_MAX];
-PRIVATE BOOL wait_is_over = FALSE;
+PRIVATE BOOL wait_is_over = FALSE;  // of the groups that fail, not the time to forget them
 PRIVATE int looks_in_time = 0;      // the time is over after so many looks
 PRIVATE uint64_t clock_ms = 0;      // the time of the msectimers, 0: the one of the machine
 PRIVATE int appends = 0;
@@ -68,6 +71,8 @@ PRIVATE int appends = 0;
  ***************************************************************/
 BOOL __real_test_msectimer(uint64_t value);
 BOOL __wrap_test_msectimer(uint64_t value);
+uint64_t __real_start_msectimer(uint64_t milliseconds);
+uint64_t __wrap_start_msectimer(uint64_t milliseconds);
 BOOL __wrap_test_msectimer(uint64_t value)
 {
     if(value && looks_in_time > 0) {
@@ -77,11 +82,12 @@ BOOL __wrap_test_msectimer(uint64_t value)
     if(clock_ms) {
         return (value && clock_ms >= value)? TRUE : FALSE;
     }
-    return (value && wait_is_over)? TRUE : __real_test_msectimer(value);
+    if(wait_is_over) {
+        return (value && value <= __real_start_msectimer(30*60*1000))? TRUE : FALSE;
+    }
+    return __real_test_msectimer(value);
 }
 
-uint64_t __real_start_msectimer(uint64_t milliseconds);
-uint64_t __wrap_start_msectimer(uint64_t milliseconds);
 uint64_t __wrap_start_msectimer(uint64_t milliseconds)
 {
     return clock_ms? clock_ms + milliseconds : __real_start_msectimer(milliseconds);
@@ -453,9 +459,14 @@ PRIVATE int test_faults(void)
         " [86700, {\"v\": 5.0}]]");
     result += test_json(NULL);
 
-    /*  9. Too many variables, and a sum that does not fit  */
-    set_expected_results("9. too many", json_pack("[{s:s, s:s}]",
-        "msg", "A group of statistics has too many variables: the rest are not kept", "group", "big"
+    /*  9. Too many variables, one with a name too long, and a sum that does not fit  */
+    #define TOO_LONG "A variable of statistics has a name too long: it is not kept"
+    char long_name[NAME_MAX + 2];
+    memset(long_name, 'n', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = 0;
+    set_expected_results("9. too many", json_pack("[{s:s, s:s}, {s:s, s:s}]",
+        "msg", "A group of statistics has too many variables: the rest are not kept", "group", "big",
+        "msg", TOO_LONG, "group", "big"
     ), NULL, NULL, 1);
     for(int i=0; i<2; i++) {
         json_t *jn_values = json_object();
@@ -464,6 +475,7 @@ PRIVATE int test_faults(void)
             snprintf(name, sizeof(name), "v%04d", n);
             json_object_set_new(jn_values, name, json_integer(n == 0? INT64_MAX : n));
         }
+        json_object_set_new(jn_values, long_name, json_integer(1));
         result += wstats_add_values(stats, "big", T0 + i, jn_values);
     }
     result += wstats_save_ended(stats, T0 + 60);
@@ -563,8 +575,39 @@ PRIVATE int test_faults(void)
             "[[0, {\"v\": 0}], [86400, {\"v\": 16}], [172800, {\"v\": 2}], [259200, {\"v\": 10}], [262800, {\"v\": 8}]]");
     }
     wstats_close(stats);
+    result += test_json(NULL);
+
+    /*  13. Groups with no more readings: nothing is known of them after a time  */
+    #define CANNOT_WRITE "msg", "Cannot create json file", "msg", "Cannot open file to write"
+    set_expected_results("13. groups that are gone", json_pack(
+        "[{s:s, s:s}, {s:s}, {s:s}, {s:s, s:s}, {s:s}, {s:s}, {s:s, s:s}, {s:s}, {s:s}, {s:s, s:s}, {s:s, s:i}]",
+        "msg", TOO_LONG, "group", "f1",
+        NOT_WRITTEN("f1"),
+        CANNOT_WRITE,
+        "msg", TOO_LONG, "group", "f1",
+        NOT_WRITTEN("f1"),
+        "msg", "The history of statistics is closed with records lost", "lost", 3
+    ), NULL, NULL, 1);
+    static const char *gone[] = {"f1", 0};
+    clock_ms = 1000;
+    stats = wstats_open(0, tranger, json_pack("[{s:s, s:s}]", "id", "minutes", "units", "MIN"));
+    result += wstats_add_values(stats, "f1", T0, json_pack("{s:i}", "v", 0));
+    result += wstats_save_ended(stats, T0 + 60);
+    make_writable(gone, 1, FALSE);
+    static const int waits[] = {0, 59, 64, 64};     // minutes. The WARNING of a name is forgotten in an hour
+    for(size_t i=0; i<ARRAY_SIZE(waits); i++) {
+        clock_ms += (uint64_t)waits[i]*60*1000;
+        result += wstats_save_ended(stats, T0 + 86400 + (int)i*60);
+        if(i < 3) {
+            wstats_add_values(stats, "f1", T0 + 86400 + (int)i*60, json_pack("{s:i, s:i}", "v", i, long_name, 1));
+            result += expect("13. lost", json_integer(wstats_save_ended(stats, T0 + 86460 + (int)i*60)), "-1");
+        }
+    }
+    wstats_close(stats);
+    make_writable(gone, 1, TRUE);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
+    clock_ms = 0;
     return result;
 }
 

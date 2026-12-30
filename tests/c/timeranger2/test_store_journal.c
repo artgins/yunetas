@@ -279,6 +279,15 @@ PRIVATE json_t *read_epoch(json_int_t epoch)
     return json_load_file(path, 0, &error);
 }
 
+PRIVATE int expect_epoch(const char *what, json_int_t epoch, const char *min_read_version, BOOL encrypted)
+{
+    json_t *jn_epoch = read_epoch(epoch);
+    int ret = expect_int(what, strcmp(kw_get_str(0, jn_epoch, "min_read_version", "x", 0), min_read_version), 0);
+    ret += expect_int(what, kw_get_bool(0, jn_epoch, "encrypted", !encrypted, 0), encrypted);
+    JSON_DECREF(jn_epoch)
+    return ret;
+}
+
 PRIVATE json_t *read_line(FILE *file)
 {
     static char line[LINE_SIZE];
@@ -1100,6 +1109,7 @@ PRIVATE int test_what_is_said(void)
         result += expect_int("9. its ranges", reader.ranges - before, runs[i].ranges);
     }
 
+    result += expect_epoch("9. a store that any SDK reads", reader.epoch, "", FALSE);
     age_key("K001");
     json_t *jn_zip = tranger2_compress_key_files(tranger, "tracks", "K001", DAY1 + N_DAYS*ONE_DAY);
     result += expect_int("9. files compressed", kw_get_int(0, jn_zip, "files", 0, 0) > 0, TRUE);
@@ -1110,6 +1120,7 @@ PRIVATE int test_what_is_said(void)
     result += expect_int("9. they are read", read_rounds(&reader, reader.epoch), 0);
     result += expect_int("9. it is the store", same_as_store("replica", TRUE), 0);
     result += expect_int("9. a file with a hole", reader.holes, 1);
+    result += expect_epoch("9. it began to compress", reader.epoch, "7.36.0", FALSE);
 
     /*
      *  Names that end as a file that is not whole yet
@@ -1147,6 +1158,12 @@ PRIVATE int test_what_is_said(void)
     result += expect_int("9. it is the store", same_as_store("replica", TRUE), 0);
     result += expect_int("9. what the renamed one has goes from its last size", reader.grown - grown, 2);
     result += expect_int("9. only what is new goes whole", reader.whole - whole, 10);   // 3 files of data, and the topic
+
+    tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", KEY_1));
+    append(tranger, "tracks", "RANGES", DAY1);
+    result += expect_int("9. a store that begins to encrypt", tranger2_journal_round(journal), 1);
+    result += expect_int("9. it is read", read_rounds(&reader, reader.epoch), 0);
+    result += expect_epoch("9. it began to encrypt", reader.epoch, "7.36.0", TRUE);
     close_reader(&reader);
     tranger2_close_journal(journal);
     close_store(tranger);
@@ -1245,11 +1262,12 @@ PRIVATE int test_link_in_store(void)
 {
     #define MSG_LINK "The journal of the store cannot be written, the store has something that is neither a file nor a directory"
     int result = 0;
-    set_expected_results("12. a link in the store", json_pack("[{s:s, s:s}, {s:s, s:s}]",
+    set_expected_results("12. a link in the store", json_pack("[{s:s, s:s}, {s:s, s:s}, {s:s}]",
         "msg", MSG_LINK,
         "path", "tracks",
         "msg", MSG_LINK,
-        "path", "alarms/keys/AWAY"
+        "path", "alarms/keys/AWAY",
+        "msg", MSG_LINK
     ), NULL, NULL, 1);
     json_t *tranger = fill_store(FALSE, FALSE);
     in_root("mv store/tracks tracks.away && ln -s ../tracks.away store/tracks");
@@ -1268,6 +1286,15 @@ PRIVATE int test_link_in_store(void)
     result += expect_int("12. a new directory with a link in it", tranger2_journal_round(journal), -1);
     tranger2_close_journal(journal);
     in_root("rm store/alarms/keys/AWAY");
+
+    in_root("ln -s /tmp store/alarms/keys/$(printf 'A\\377')");
+    journal = tranger2_open_journal(tranger, path_journals, BIG, NULL, NULL);
+    result += expect_int("12. a name that is not UTF-8", tranger2_journal_step(journal, 0), -1);
+    json_t *jn_report = tranger2_journal_report(journal);
+    result += expect_int("12. its report", strstr(kw_get_str(0, jn_report, "comment", "", 0), "'alarms/keys/A?'")? 1: 0, 1);
+    JSON_DECREF(jn_report)
+    tranger2_close_journal(journal);
+    in_root("rm store/alarms/keys/A*");
     close_store(tranger);
     result += test_json(NULL);
     return result;
