@@ -1202,7 +1202,9 @@ be weighed again, not as settled. The first one was measured and settled on
   `/yuneta/bin/yuneta-webserver` and nginx at boot
   (`yuneta-webserver.service` has no `User=`), their `-s reload` in the
   certbot hook, and `/yuneta/store/certs/copy-certs.sh` (the hook, and the
-  agent's `cert_sync_copy_cmd` with `sudo`). All of them are in the tree that
+  agent's `cert_sync_copy_cmd` with `sudo`). `install.sh` runs two more after each
+  install: `/yuneta/bin/install-certbot.sh` and
+  `/yuneta/bin/install-yuneta-dev-deps.sh`. All of them are in the tree that
   `yuneta` owns, so removing `sudo` does not make `yuneta` a privilege
   boundary (said in `files-outside-yuneta.md`, "Files of /yuneta that root
   runs"). The designed fix (user, 2026-11-21: document and harden now, this

@@ -3087,6 +3087,34 @@ PRIVATE const char *store_name(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The copies of THIS store, the oldest first: in a copy_directory that two
+ *  stores share by mistake there are copies of another one with a database
+ *  of the same name, and those are not listed, nor deleted, nor the last
+ *  copy of this one. A store that did not open has no directory to compare:
+ *  all of them, somebody is looking for the one to restore.
+ ***************************************************************************/
+PRIVATE json_t *own_copies(hgobj gobj, int *of_others)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    *of_others = 0;
+    json_t *jn_copies = tranger2_list_copies(gobj,
+        gobj_read_str_attr(gobj, "copy_directory"), store_name(gobj)
+    );
+    if(priv->tranger) {
+        const char *directory = kw_get_str(gobj, priv->tranger, "directory", "", KW_REQUIRED);
+        for(size_t i = json_array_size(jn_copies); i > 0; i--) {
+            json_t *jn_copy = json_array_get(jn_copies, i - 1);
+            if(strcmp(kw_get_str(gobj, jn_copy, "directory", "", 0), directory) != 0) {
+                json_array_remove(jn_copies, i - 1);
+                (*of_others)++;
+            }
+        }
+    }
+    return jn_copies;
+}
+
+/***************************************************************************
  *  An alert of the store, of its copies or its retention: on at a work that
  *  fails, over at one that is good. `said` is what was said last.
  ***************************************************************************/
@@ -3268,10 +3296,9 @@ PRIVATE void look_at_copy_time(hgobj gobj)
     }
 
     json_int_t newest = 0;
+    int of_others = 0;
     int idx; json_t *jn_copy;
-    json_t *jn_copies = tranger2_list_copies(gobj,
-        gobj_read_str_attr(gobj, "copy_directory"), store_name(gobj)
-    );
+    json_t *jn_copies = own_copies(gobj, &of_others);
     json_array_foreach(jn_copies, idx, jn_copy) {
         json_int_t t = kw_get_int(gobj, jn_copy, "t", 0, 0);
         if(t <= (json_int_t)now && t > newest) {
@@ -5135,14 +5162,16 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             next = (json_int_t)copy_time(gobj, now, 1);
         }
     }
+    int of_others = 0;
+    json_t *jn_copies = empty_string(copy_directory)? json_array(): own_copies(gobj, &of_others);
     return msg_iev_build_response(
         gobj,
         0,
-        0,
+        of_others? json_sprintf("%s: %d copies of another store are in copy_directory too: give each store its own",
+            gobj_yuno_role_plus_name(), of_others): 0,
         0,
         json_pack("{s:o, s:o, s:O, s:s, s:I, s:s, s:I}",
-            "copies", empty_string(copy_directory)? json_array():
-                tranger2_list_copies(gobj, copy_directory, store_name(gobj)),
+            "copies", jn_copies,
             "working", priv->copy_job && !priv->copy_cleans?
                 tranger2_copy_report(priv->copy_job): json_null(),
             "last", priv->copy_report? priv->copy_report: json_null(),
@@ -5170,8 +5199,9 @@ PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *copy_directory = gobj_read_str_attr(gobj, "copy_directory");
     const char *database = store_name(gobj);
     BOOL found = FALSE;
+    int of_others = 0;
     int idx; json_t *jn_copy;
-    json_t *jn_copies = tranger2_list_copies(gobj, copy_directory, database);
+    json_t *jn_copies = own_copies(gobj, &of_others);
     json_array_foreach(jn_copies, idx, jn_copy) {
         if(strcmp(kw_get_str(gobj, jn_copy, "copy_id", "", 0), copy_id) == 0) {
             found = TRUE;

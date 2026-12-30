@@ -219,7 +219,8 @@ with stubs for `curl`, `systemd-run`, `systemctl`, `apt-get`, `dpkg-deb`,
 store. For the downloads that are cut, it runs the real `curl` against
 `tests/cutting-https-server.py`, an `https` server on the same machine that does
 not finish its answers. `tests/test-install-sh.sh` does the same with the
-download of `install.sh`:
+download of `install.sh`. It tests its check of the sha256 and its install too, with
+stubs for the package managers:
 
 ```bash
 packages/tests/test-install-package.sh

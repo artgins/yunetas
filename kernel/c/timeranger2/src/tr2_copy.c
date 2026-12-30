@@ -1006,6 +1006,11 @@ PRIVATE void write_copy_line(tranger2_copy_t *job, const char *name, json_int_t 
     }
     job->files++;
     job->bytes += size;
+    /*
+     *  The directories of the copy are not synced one by one, there can be a
+     *  million: ext4 and XFS write the names in the order they were made, so
+     *  with the manifest, the last one, all of them are in the disk
+     */
     if(mtime/1000000000 >= job->t1 - COPY_RECENT_S) {
         char path[PATH_MAX];
         if(tr2_join_path(path, sizeof(path), job->tree, name) < 0 ||

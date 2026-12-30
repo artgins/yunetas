@@ -120,6 +120,9 @@ after its time.
 5. **List.** Write `files.jsonl`: the lines of the walk, with the changes of the rounds.
 6. **Sync.** Write `manifest.json`, and wait until the disk has it, the list, and each file of
    the copy that the store wrote in the last minute. The kernel already wrote the older ones.
+   The directories inside the copy have no sync of their own. ext4 and XFS write the changes of names
+   in their order, so the disk has all of them when it has the manifest, that is the last one. btrfs does not
+   promise that order.
    The event loop of the yuno does it (`tr2_sync.h`), so the job has nothing to do meanwhile.
 7. **End.** `rename()` `.new-<t0>` to `<copy_id>`, and wait until the disk has the name.
    Only then the copies that are more than `copies_kept` go to `.old-*`, and *Clean* removes them.

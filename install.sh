@@ -435,6 +435,23 @@ if [ ! -e /etc/yuneta/webserver ]; then
     echo "[i] Seeded /etc/yuneta/webserver: nginx"
 fi
 
+# The version of the package that the node has, and the one of a package file.
+installed_version() {
+    if [ "$FAMILY" = "debian" ]; then
+        dpkg-query -W -f='${db:Status-Status} ${Version}\n' yuneta-agent 2>/dev/null |
+            sed -n -e 's/^installed //p' -e 's/^triggers-[a-z]* //p'
+    else
+        rpm -q --qf '%{VERSION}-%{RELEASE}\n' yuneta-agent 2>/dev/null | grep -v ' '
+    fi
+}
+version_of_file() {
+    if [ "$FAMILY" = "debian" ]; then
+        dpkg-deb -f "$1" Version
+    else
+        rpm -qp --qf '%{VERSION}-%{RELEASE}\n' "$1" 2>/dev/null
+    fi
+}
+
 echo "[i] Installing $(basename "$PKG")"
 if [ "$FAMILY" = "debian" ]; then
     # Refresh the package index FIRST. A freshly imaged node carries whatever
@@ -484,6 +501,17 @@ if [ "$FAMILY" = "debian" ]; then
 else
     # dnf resolves the package's deps from the now-enabled repos.
     dnf -y install "$PKG"
+fi
+
+# Ask the node, not the exit code. With nothing broken, `apt-get install -f`
+# ends well although `dpkg -i` failed (a preinst that refuses, a full disk), and
+# dnf ends well when the node has a newer version: the old one goes on.
+WANTED=$(version_of_file "$PKG") || WANTED=""
+HAVE=$(installed_version) || HAVE=""
+if [ -z "$WANTED" ] || [ "$HAVE" != "$WANTED" ]; then
+    echo "ERROR: $(basename "$PKG") is NOT installed: the cause is above." >&2
+    echo "       The node has yuneta-agent ${HAVE:-none, or half installed}." >&2
+    exit 1
 fi
 echo "[✓] Yuneta runtime installed."
 

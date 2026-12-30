@@ -9914,8 +9914,9 @@ PUBLIC BOOL tranger2_record_in_purged_period(
  *      %H      %M
  *      %M %R   %S
  *  and any of them may end the mask, except %G. %s is refused: the epoch
- *  has no fixed width (9 digits before 2001-09-09). So is a modifier (%E,
- *  %O): glibc prints most pairs as literal text ("%OY", "%Em"), and in
+ *  has no fixed width (9 digits before 2001-09-09). The year has four
+ *  digits from 1000 to 9999, and no store has another one. A modifier (%E,
+ *  %O) is refused too: glibc prints most pairs as literal text ("%OY", "%Em"), and in
  *  another LC_TIME the others give alternative digits.
  ***************************************************************************/
 PUBLIC BOOL tranger2_mask_sorts_as_time(const char *filename_mask)

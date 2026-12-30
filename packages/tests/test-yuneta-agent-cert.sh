@@ -538,8 +538,18 @@ agent_exe() {    # form name
             ;;
     esac
 }
+#   A path that the sed of a fake root did not see is the one of this machine:
+#   the script does not run
+real_paths() {    # what file
+    if grep -vE '^[[:space:]]*#' "$2" | sed -e "s#${SROOT}/##g" -e 's#//##g' |
+            grep -nE '(^|[^A-Za-z0-9_}.*/-])/(run|usr|lib|etc|yuneta|proc)(/|$|[^A-Za-z0-9_-])'; then
+        echo "FAIL - $1 has a path of this machine: nothing run" >&2
+        exit 1
+    fi
+}
 run_helper() {    # helper [args]; FAIL_RESTART: the units whose (re)start fails
-    sed "s#\([ \"'(=]\)/\(run\|usr\|lib\|etc\|yuneta\|proc\)/#\1${SROOT}/\2/#g" "$1" > "${WORK}/helper.sh"
+    sed "s#\([ \"'(=]\)/\(run\|usr\|lib\|etc\|yuneta\|proc\)/#\1${SROOT}/\2/#g; s#=\"/yuneta\"#=\"${SROOT}/yuneta\"#" "$1" > "${WORK}/helper.sh"
+    real_paths "$1" "${WORK}/helper.sh"
     shift
     : > "$SLOG"
     if [ "$SYSV_TOOLS" = "rpm" ]; then

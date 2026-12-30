@@ -25,6 +25,9 @@
  *         alert know its name. In 7.39.0 they looked for the copies in
  *         copy_directory itself, so there was never one, and the next copy
  *         began as the last ended.
+ *      9. Two stores with a database of the same name in one copy_directory:
+ *         the second one does not list the copy of the first, nor deletes it,
+ *         nor takes it for its last one.
  *
  *  The C_TRANGER is a service of a C_YUNO, whose loop is run by hand. The
  *  waits of the timer over 100 ms are of 100 ms (__wrap_set_timeout0()). In 7
@@ -121,10 +124,10 @@ PRIVATE int in_root(const char *command)
     return system(cmd);
 }
 
-PRIVATE hgobj create_store(const char *name, BOOL master, const char *copy_directory, int copies_kept, const char *copy_at, hgobj yuno)
+PRIVATE hgobj create_store_in(const char *path, const char *name, BOOL master, const char *copy_directory, int copies_kept, const char *copy_at, hgobj yuno)
 {
     return gobj_create_service(name, C_TRANGER, json_pack("{s:s, s:s, s:b, s:i, s:s, s:i, s:s}",
-        "path", path_test,
+        "path", path,
         "database", STORE_NAME,
         "master", master,
         "on_critical_error", 0,
@@ -132,6 +135,11 @@ PRIVATE hgobj create_store(const char *name, BOOL master, const char *copy_direc
         "copies_kept", copies_kept,
         "copy_at", copy_at
     ), yuno);
+}
+
+PRIVATE hgobj create_store(const char *name, BOOL master, const char *copy_directory, int copies_kept, const char *copy_at, hgobj yuno)
+{
+    return create_store_in(path_test, name, master, copy_directory, copies_kept, copy_at, yuno);
 }
 
 PRIVATE hgobj create_store_by_path(const char *copy_at, hgobj yuno)
@@ -430,6 +438,30 @@ PRIVATE void do_test(hgobj yuno)
     gobj_stop(store);
     check_int("8. it ends with the store", alerts(yuno, ""), 0);
     gobj_destroy(store);
+
+    /*----------------------------------*/
+    in_root("mv away2 copies; rm -rf copies/" STORE_NAME "; mkdir -p other");
+    store = create_store("store", TRUE, path_copies, 1, "", yuno);
+    gobj_start(store);
+    check_int("9. the copy of the first store", command(store, "copy-store", json_object()), 0);
+    wait_copy(store);
+    jn_data = list_copies(store);
+    snprintf(first_id, sizeof(first_id), "%s", kw_get_str(0, jn_data, "last`copy_id", "", KW_REQUIRED));
+    JSON_DECREF(jn_data)
+    gobj_stop(store);
+    gobj_destroy(store);
+
+    build_path(path, sizeof(path), path_test, "other", NULL);
+    store = create_store_in(path, "store", TRUE, path_copies, 1, at_minutes(-2), yuno);
+    gobj_start(store);
+    check_int("9. the second one lists none", n_copies(store), 0);
+    check_int("9. nor deletes it", command(store, "delete-copy", json_pack("{s:s}", "copy_id", first_id)), -1);
+    run_loop(300);
+    check_int("9. its copy is refused, and it has an alert", alerts(yuno, "are of another store"), 1);
+    check_int("9. the first one has its copy",
+        in_root("test $(ls copies/" STORE_NAME "/*/manifest.json | wc -l) = 1"), 0);
+    gobj_stop(store);
+    gobj_destroy(store);
     if(global_result == 0) {
         rmrdir(path_test);
     }
@@ -448,7 +480,7 @@ PRIVATE int run(void)
     }
 
     set_expected_results(APP,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
@@ -456,6 +488,8 @@ PRIVATE int run(void)
             "msg", "Alert: somebody has to look at it",
             "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
             "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
+            "msg", "Alert: somebody has to look at it",
+            "msg", "Cannot copy the store, the copies of this directory are of another store: give each store its copy_directory",
             "msg", "Alert: somebody has to look at it"
         ),
         NULL, NULL, 1

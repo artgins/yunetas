@@ -268,6 +268,8 @@ copy is coherent has its own test, `tests/c/timeranger2/test_store_copy.c`:
 - A store given by its `path` alone, with no `database`, as the one of every treedb:
   `copy_at` makes one copy and no other, `list-copies` and `delete-copy` find it, and the
   alert has the name of the store. In 7.39.0 one copy followed another with no end.
+- Two stores with a database of the same name and the same `copy_directory`: the second one does not
+  list the copy of the first one, and cannot delete it.
 
 `test_c_tranger_journal` is a `C_TRANGER` with the attributes of the journal. That a replica
 made with the journal is the store has its own test,

@@ -171,8 +171,9 @@ of the default list. To add the groups that its yunos need, use
 `YUNETA_GROUPS`. The `sudo` of `yuneta` does not change, because it comes
 from `/etc/sudoers.d/90-yuneta`.
 
-Two helpers in `/yuneta/bin` change the system, but only when an operator
-runs them as root:
+Two helpers in `/yuneta/bin` change the system. The packages do not run them. Two
+others do, as root: an operator, and `install.sh` after each install (with
+`--runtime-only`, only the first one):
 
 - `install-certbot.sh` installs certbot from snap and makes the link
   `/usr/bin/certbot` to `/snap/bin/certbot`.

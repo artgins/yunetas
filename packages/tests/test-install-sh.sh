@@ -1,10 +1,14 @@
 #!/bin/bash
 #
-#   Test of download() of install.sh, the loop that continues a download
-#   that is cut: with the real curl, against cutting-https-server.py.
-#   install.sh installs a package as root, so only that function runs here,
-#   taken from the script, under the same `set -eu` and with sh. Runs as a
-#   normal user.
+#   Test of three parts of install.sh, taken from the script, under the same
+#   `set -eu` and with sh. The script installs a package as root, so the
+#   rest does not run here. Runs as a normal user.
+#
+#   - download(), the loop that continues a download that is cut: with the
+#     real curl, against cutting-https-server.py.
+#   - The check of the package against the SHA256SUMS of its release.
+#   - The install, with stubs for apt-get, dpkg and dnf: it ends well only
+#     when the node has the version of the package.
 #
 #   Copyright (c) 2026, ArtGins.
 #
@@ -39,6 +43,139 @@ check() {
         FAILED=1
     fi
 }
+
+#
+#   The check of the sha256: the part of the script, with a download() that
+#   copies SHA256SUMS from a file, and fails with no file
+#
+{
+    cat <<'EOF'
+set -eu
+REPO=artgins/yunetas
+TAG=9.9.9
+TMP="$1"
+PKG="$1/yuneta-agent-9.9.9-1-amd64.deb"
+JSON="$2"
+download() {
+    cp "$TMP/SUMS" "$2" 2>/dev/null
+}
+EOF
+    sed -n '/^PKG_NAME=/,/^fi$/p' "$INSTALL_SH"
+    echo 'echo went-on'
+} > "${WORK}/sums.sh"
+mkdir "${WORK}/sums"
+echo "a package" > "${WORK}/sums/yuneta-agent-9.9.9-1-amd64.deb"
+GOOD="$(sha256sum "${WORK}/sums/yuneta-agent-9.9.9-1-amd64.deb" | awk '{print $1}')"
+WITH_SUMS='"https://github.com/artgins/yunetas/releases/download/9.9.9/SHA256SUMS"'
+
+sums() {    # what expected-rc expected-text json content-of-SUMS [require]
+    rm -f "${WORK}/sums/SUMS" "${WORK}/sums/SHA256SUMS"
+    if [ -n "$5" ]; then
+        printf '%s\n' "$5" > "${WORK}/sums/SUMS"
+    fi
+    out="$(YUNETA_REQUIRE_SHA256="${6:-0}" sh "${WORK}/sums.sh" "${WORK}/sums" "$4" 2>&1)"
+    check "sha256: $1: exit $2" "$?" "$2"
+    check "sha256: $1: says it" "$(printf '%s\n' "$out" | grep -cF -- "$3")" "1"
+    check "sha256: $1: goes on only with 0" "$(printf '%s\n' "$out" | grep -c '^went-on$')" "$((1 - $2))"
+}
+sums "the right one" 0 "matches the SHA256SUMS" "$WITH_SUMS" \
+    "$(printf 'aaaa  yuneta-agent-9.9.9-1-arm64.deb\n%s  yuneta-agent-9.9.9-1-amd64.deb' "$GOOD")"
+sums "another one" 1 "does NOT have the sha256" "$WITH_SUMS" "aaaa  yuneta-agent-9.9.9-1-amd64.deb"
+sums "no line of the package" 1 "has no line for" "$WITH_SUMS" "${GOOD}  yuneta-agent-9.9.9-1-arm64.deb"
+sums "SHA256SUMS does not come" 1 "cannot download" "$WITH_SUMS" ""
+sums "a release with no SHA256SUMS" 0 "WITHOUT a check" '"no-sums"' ""
+sums "the same, and it is required" 1 "publishes no SHA256SUMS (YUNETA_REQUIRE_SHA256=1)" '"no-sums"' "" 1
+
+#
+#   The install. The stubs: `has` is the version of the node, and a tool
+#   whose name is in FAILS fails and changes nothing
+#
+{
+    cat <<'EOF'
+set -eu
+FAMILY="$1"
+PKG=/nowhere/yuneta-agent-9.9.9-1.pkg
+EOF
+    sed -n '/^installed_version() {/,/^echo "\[✓\] Yuneta runtime installed/p' "$INSTALL_SH"
+} > "${WORK}/install.sh"
+mkdir "${WORK}/tools"
+cat > "${WORK}/tools/tool" <<'EOF'
+#!/bin/sh
+name=$(basename "$0")
+case "$name:$*" in
+    apt-get:update*)
+        exit 0
+        ;;
+    apt-get:*" -f "*)
+        exit 0          # nothing is broken, so nothing to do
+        ;;
+    apt-get:*|dpkg:*|dnf:*)
+        case " $FAILS " in
+            *" $name "*)
+                exit 100
+                ;;
+            *" $name-does-nothing "*)
+                exit 0
+                ;;
+        esac
+        echo "9.9.9-1" > "$HAS"
+        ;;
+    dpkg-deb:*|rpm:-qp*)
+        echo "9.9.9-1"
+        ;;
+    dpkg-query:*Conffiles*)
+        ;;
+    dpkg-query:*)
+        if [ ! -s "$HAS" ]; then
+            exit 1
+        fi
+        echo "${STATUS:-installed} $(cat "$HAS")"
+        ;;
+    rpm:-q*)
+        if [ ! -s "$HAS" ]; then
+            echo "package yuneta-agent is not installed"
+            exit 1
+        fi
+        cat "$HAS"
+        ;;
+esac
+EOF
+chmod 0755 "${WORK}/tools/tool"
+for tool in apt-get dpkg dpkg-deb dpkg-query dnf rpm; do
+    ln -s tool "${WORK}/tools/${tool}"
+done
+
+install() {    # what family fails has expected-rc [status]
+    printf '%s' "$4" > "${WORK}/has"
+    out="$(PATH="${WORK}/tools:${PATH}" FAILS="$3" HAS="${WORK}/has" STATUS="${6:-installed}" \
+        sh "${WORK}/install.sh" "$2" 2>&1)"
+    check "install: $1: exit $5" "$?" "$5"
+    check "install: $1: 'installed' only with 0" \
+        "$(printf '%s\n' "$out" | grep -c 'Yuneta runtime installed')" "$((1 - $5))"
+}
+install "a new node" debian "" "" 0
+install "an upgrade" debian "" "9.9.8-1" 0
+install "apt-get cannot take a file: dpkg does it" debian "apt-get" "9.9.8-1" 0
+install "the preinst refuses, apt-get -f has nothing to do" debian "apt-get dpkg" "9.9.8-1" 1
+check "install: it says the version of the node" "$(printf '%s\n' "$out" | grep -c 'The node has yuneta-agent 9.9.8-1')" "1"
+install "the same on a new node" debian "apt-get dpkg" "" 1
+install "half installed" debian "" "" 1 "half-configured"
+install "waiting for the triggers" debian "" "" 0 "triggers-awaited"
+install "a .rpm" rhel "" "9.9.8-1" 0
+install "dnf has nothing to do, the node has a newer one" rhel "dnf-does-nothing" "9.10.0-1" 1
+install "the same on a new node, .rpm" rhel "dnf-does-nothing" "" 1
+
+#
+#   The failures that are tried again are the same in the two programs that
+#   download a package
+#
+failures() {    # function file: "22:408" is http 408, and a number alone an exit code of curl
+    sed -n "/^$1() {/,/^}/p" "$2" | grep -E '^ *[0-9:*|]+\)$' | tr -d ' )*' | tr '|' '\n' |
+        sed -e 's/^22:\(.\)/\1/' -e 's/:$//' | grep -vE '^(22)?$' | sort -n | paste -sd, -
+}
+check "install.sh and install-package try the same failures again" \
+    "$(failures download "$INSTALL_SH")" \
+    "$(failures failure_can_pass "${HERE}/../templates/install-package")"
 
 #
 #   The two functions of install.sh, and a sleep that only writes its pause

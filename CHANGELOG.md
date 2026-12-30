@@ -55,6 +55,13 @@
   whole `answer_timeout`, tried again, and the cause said only that the keeper did not answer.
 - **`archive_sender` with only live replicas needs no `archive_directory`.** It logged an ERROR when it started. And a directory of copies or of
   journals with more than 255 bytes in its path is refused with its cause, because no watch can start on it.
+- **`delete-copy` of a store deleted the copy of another store.** Two stores with a database of the same name and the same `copy_directory`
+  are a mistake, and `copy-store` refuses the second one. But `list-copies` of the second one gave the copies of the first one, `delete-copy`
+  deleted them, and `copy_at` took them for its own. Now each store sees only its copies, and `list-copies` says how many are of another store.
+- **`install.sh` said that the package was installed when it was not.** When `apt-get install` failed with nothing left to repair, for example
+  because the package refused the node or the disk was full, the script went on. It ended with *"Yuneta runtime installed"* and exit 0, with the
+  old version on the node. Now it asks the node for the version that it has, and ends with an ERROR and exit 1 if it is not the one of the
+  package. It is the same with `dnf` when the node has a newer version.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the
