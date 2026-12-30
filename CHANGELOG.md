@@ -143,7 +143,8 @@
   and each inner command, so now its size has a limit. With more names it answers *"too many names"*.
 - **The check of a live replica found less than it had to.** A file that no side was able to read, with the same error, was *"the same
   bytes"*. A path of the replica that no copy can have, for example with more than 30 directories, was not said. Now each one is a
-  difference. And the sender refuses a question of more than 640 MB, and says nothing of what no replica has (`disks/`, a `.new`).
+  difference. And the sender refuses to answer more than 640 MB to one question, and the last file can take it a little over. It says
+  nothing of what no replica has (`disks/`, a `.new`).
   Changes `archive_sender` and `archive_keeper`.
 - **A sender of a live replica used a whole CPU when a file of the store was missing and its keeper was slow.** With the window full it
   asked for its next turn with no wait. It also said to its keeper that it had everything when another round waited, for a moment. Only
@@ -732,6 +733,9 @@
 - **C_TRANGER: a client does not write in the topics of a closed treedb.** `add-record`, `delete-key` and `delete-topic` of a client are
   refused in a topic of a treedb or of a msg2db. But when the treedb was closed and its tranger went on, they were done. Now they are refused
   there too, with a new `topic_version` in `create-topic`.
+- **archive_sender: a batch that the backup always refuses does not go again each minute.** It went whole each time. Now it waits two times longer
+  after each failure, up to one hour, and the other batches go. `list-pending` says when it goes again (`next_try_s`), and `rescan` or a
+  new link ends the wait.
 
 ### JavaScript
 

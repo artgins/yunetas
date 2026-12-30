@@ -38,9 +38,12 @@
  *            polled by the event loop: nothing blocks.
  *
  *          A batch that fails goes to the back of the queue, and nothing is
- *          tried for `retry_period` seconds. A link that closes while
- *          shipping is not a failure of the batch: it is shipped again when
- *          the link opens.
+ *          tried for `retry_period` seconds. The batch itself waits twice as
+ *          long after each failure, up to an hour, and the others go on: one
+ *          that the backup always refuses does not go whole each minute. The
+ *          waits end when the link opens, and with the command `rescan`.
+ *          A link that closes while shipping is not a failure of the batch:
+ *          it is shipped again when the link opens.
  *
  *          `max_archive_bytes` (0: no limit): above it the OLDEST batches
  *          are removed without being shipped, each one with a WARNING. A
@@ -81,6 +84,7 @@
 #define RSYNC_OUTPUT        ".rsync.out"
 #define MANIFEST            "manifest.json"
 #define RSYNC_OUTPUT_LOGGED 1024    // bytes of the output of a failed rsync put in the log
+#define MAX_RETRY_S         (60*60)
 
 extern char **environ;
 
@@ -95,6 +99,7 @@ PRIVATE int scan_archive(hgobj gobj);
 PRIVATE int add_pending(hgobj gobj, const char *relpath);
 PRIVATE void remove_batch(hgobj gobj, const char *relpath, BOOL shipped);
 PRIVATE void enforce_limit(hgobj gobj);
+PRIVATE void end_waits(hgobj gobj);
 PRIVATE void ship_next(hgobj gobj);
 PRIVATE void finish_batch(hgobj gobj, BOOL shipped, const char *reason);
 PRIVATE int start_native(hgobj gobj, const char *relpath);
@@ -156,7 +161,7 @@ SDATA (DTP_STRING,  "rsync_destination",SDF_RD,             "",         "rsync: 
 SDATA (DTP_LIST,    "rsync_options",    SDF_RD,             "[]",       "rsync: more arguments, before the paths, e.g. [\"-e\", \"ssh -i /yuneta/store/certs/private/backup_key\"]"),
 SDATA (DTP_INTEGER, "rsync_timeout",    SDF_RD,             "300",      "rsync: --timeout, seconds without I/O before rsync gives up"),
 SDATA (DTP_INTEGER, "max_archive_bytes",SDF_WR,             "0",        "Above these bytes pending, the OLDEST batches are removed without being shipped, each one with a WARNING. 0: no limit"),
-SDATA (DTP_INTEGER, "retry_period",     SDF_WR,             "60",       "Seconds without trying anything after a batch failed"),
+SDATA (DTP_INTEGER, "retry_period",     SDF_WR,             "60",       "Seconds without trying anything after a batch failed. The batch itself waits twice as many each time, an hour at most"),
 
 SDATA (DTP_INTEGER, "batches_pending",  SDF_RD|SDF_STATS,   "0",        "Batches waiting to be shipped"),
 SDATA (DTP_INTEGER, "bytes_pending",    SDF_RD|SDF_STATS,   "0",        "Bytes of the batches waiting to be shipped"),
@@ -211,7 +216,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t max_archive_bytes;
     json_int_t retry_period;
 
-    json_t *jn_pending;     // relpath -> {t, bytes, failures}
+    json_t *jn_pending;     // relpath -> {t, bytes, failures, retry (msectimer)}
     json_int_t bytes_pending;
 
     /*
@@ -449,6 +454,7 @@ PRIVATE int mt_play(hgobj gobj)
         gobj_start(priv->gobj_fs);
     }
     scan_archive(gobj);     // Errors already logged
+    end_waits(gobj);
 
     if(priv->native) {
         gobj_start_tree(priv->gobj_output_side);
@@ -600,6 +606,13 @@ PRIVATE json_t *cmd_list_pending(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             json_array_remove(list, json_array_size(list) - 1);
         }
     }
+    json_int_t now_ms = (json_int_t)time_in_milliseconds_monotonic();
+    size_t idx; json_t *row;
+    json_array_foreach(list, idx, row) {
+        json_int_t wait_ms = json_integer_value(json_object_get(row, "retry")) - now_ms;
+        json_object_del(row, "retry");
+        json_object_set_new(row, "next_try_s", json_integer(wait_ms > 0? (wait_ms + 999)/1000: 0));
+    }
 
     return msg_iev_build_response(
         gobj,
@@ -645,6 +658,7 @@ PRIVATE json_t *cmd_rescan(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     int before = (int)json_object_size(priv->jn_pending);
     scan_archive(gobj);     // Errors already logged
     int found = (int)json_object_size(priv->jn_pending) - before;
+    end_waits(gobj);
     if(gobj_current_state(gobj) == ST_IDLE) {
         ship_next(gobj);
     }
@@ -989,10 +1003,11 @@ PRIVATE int add_pending(hgobj gobj, const char *relpath)
 
     const char *at = strrchr(relpath, '@');
     json_int_t t = at? (json_int_t)strtoll(at + 1, NULL, 10) : 0;
-    json_object_set_new(priv->jn_pending, relpath, json_pack("{s:I, s:I, s:i}",
+    json_object_set_new(priv->jn_pending, relpath, json_pack("{s:I, s:I, s:i, s:i}",
         "t", t,
         "bytes", bytes,
-        "failures", 0
+        "failures", 0,
+        "retry", 0
     ));
     priv->bytes_pending += bytes;
 
@@ -1133,7 +1148,21 @@ PRIVATE void update_pending_stats(hgobj gobj)
 }
 
 /***************************************************************************
- *  In ST_IDLE: the next batch, if there is one and a way to ship it
+ *  Every batch that failed can go now
+ ***************************************************************************/
+PRIVATE void end_waits(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *relpath; json_t *jn_item;
+    json_object_foreach(priv->jn_pending, relpath, jn_item) {
+        json_object_set_new(jn_item, "retry", json_integer(0));
+    }
+}
+
+/***************************************************************************
+ *  In ST_IDLE: the next batch, if there is one and a way to ship it. If all
+ *  of them wait after a failure, the timer has the first one that ends
  ***************************************************************************/
 PRIVATE void ship_next(hgobj gobj)
 {
@@ -1150,8 +1179,14 @@ PRIVATE void ship_next(hgobj gobj)
     char relpath[PATH_MAX] = {0};
     json_int_t bytes = 0;
     BOOL gone = FALSE;
+    json_int_t first_retry = 0;
     size_t idx; json_t *jn_item;
     json_array_foreach(list, idx, jn_item) {
+        json_int_t retry = json_integer_value(json_object_get(jn_item, "retry"));
+        if(retry > 0 && !test_msectimer((uint64_t)retry)) {
+            first_retry = first_retry? MIN(first_retry, retry): retry;
+            continue;
+        }
         snprintf(relpath, sizeof(relpath), "%s", json_string_value(json_object_get(jn_item, "batch")));
         bytes = json_integer_value(json_object_get(jn_item, "bytes"));
         char path[PATH_MAX];
@@ -1172,8 +1207,12 @@ PRIVATE void ship_next(hgobj gobj)
         update_pending_stats(gobj);
     }
     if(!relpath[0]) {
-        return;     // nothing pending
+        if(first_retry) {
+            set_timeout(priv->timer, MAX(first_retry - (json_int_t)time_in_milliseconds_monotonic(), 1));
+        }
+        return;     // nothing that can go now
     }
+    clear_timeout(priv->timer);
 
     priv->jn_batch = json_pack("{s:s, s:I, s:[], s:i, s:I, s:i}",
         "relpath", relpath,
@@ -1231,9 +1270,15 @@ PRIVATE void finish_batch(hgobj gobj, BOOL shipped, const char *reason)
 
     json_t *jn_item = json_object_get(priv->jn_pending, relpath);
     json_int_t failures = 0;
+    json_int_t next_try_s = MAX(priv->retry_period, 1);
     if(jn_item) {
         failures = json_integer_value(json_object_get(jn_item, "failures")) + 1;
         json_object_set_new(jn_item, "failures", json_integer(failures));
+        for(json_int_t i = 1; i < failures && next_try_s < MAX_RETRY_S; i++) {
+            next_try_s *= 2;
+        }
+        next_try_s = MIN(next_try_s, MAX_RETRY_S);
+        json_object_set_new(jn_item, "retry", json_integer((json_int_t)start_msectimer((uint64_t)next_try_s*1000)));
     }
     gobj_write_integer_attr(gobj, "batches_failed",
         gobj_read_integer_attr(gobj, "batches_failed") + 1);
@@ -1245,10 +1290,11 @@ PRIVATE void finish_batch(hgobj gobj, BOOL shipped, const char *reason)
         "reason",       "%s", reason,
         "failures",     "%ld", (long)failures,
         "retry_period", "%ld", (long)priv->retry_period,
+        "next_try_s",   "%ld", (long)next_try_s,
         NULL
     );
     gobj_change_state(gobj, ST_RETRY_WAIT);
-    set_timeout(priv->timer, (priv->retry_period > 0? priv->retry_period : 1) * 1000);
+    set_timeout(priv->timer, MAX(priv->retry_period, 1) * 1000);
 }
 
 
@@ -1884,6 +1930,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->link_open = TRUE;
+    end_waits(gobj);
     if(gobj_current_state(gobj) == ST_IDLE) {
         ship_next(gobj);
     }
@@ -2005,7 +2052,7 @@ PRIVATE int ac_rsync_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  The wait after a failure is over
+ *  The wait after a failure is over, the one of the queue or of a batch
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -2073,6 +2120,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                ac_on_open,             0},
         {EV_ON_CLOSE,               ac_on_close,            0},
         {EV_ON_MESSAGE,             ac_on_message,          0},
+        {EV_TIMEOUT,                ac_timeout,             0},
         {0,0,0}
     };
     ev_action_t st_shipping[] = {

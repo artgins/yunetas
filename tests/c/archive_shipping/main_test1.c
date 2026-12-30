@@ -327,7 +327,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
@@ -343,6 +343,12 @@ static int register_yuno_and_more(void)
         "msg", "Batch NOT shipped: tried again later, after the others",
         "msg", "Batch refused",
         "msg", "Batch NOT shipped: tried again later, after the others",
+        "msg", "rsync of a batch FAILED",
+        "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 1,
+        "msg", "rsync of a batch FAILED",
+        "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 2,
+        "msg", "rsync of a batch FAILED",
+        "msg", "Batch NOT shipped: tried again later, after the others", "next_try_s", 4,
         "msg", "Exit to die",
         "msg", "Pausing yuno",
         "msg", "Yuno stopped, gobj end"

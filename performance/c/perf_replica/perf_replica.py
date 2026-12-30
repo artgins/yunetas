@@ -24,6 +24,7 @@ import time
 
 NODE = "perf_node"
 STORE = "tr_perf_replica"
+MARKER = ".perf_replica"     # in a directory that this benchmark can remove
 
 
 #
@@ -241,12 +242,28 @@ def roles_of(args):
     return ["keeper", "sender", "store"]
 
 
+def prepare_directory(directory):
+    """Empty the directory of the last run. One that this benchmark did not make is not touched"""
+    marker = os.path.join(directory, MARKER)
+    if os.path.isdir(directory) and os.listdir(directory):
+        if not os.path.isfile(marker):
+            sys.exit(f"{directory} is not empty and it is not of this benchmark, which removes what is there: "
+                     "give another --directory")
+        shutil.rmtree(directory)
+    os.makedirs(directory, exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write("perf_replica.py removes this directory\n")
+    for name in ("store", "journals", "replicas"):
+        os.makedirs(os.path.join(directory, name))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Benchmark of a live replica")
     parser.add_argument("--program", default=shutil.which("perf_replica") or
                         os.path.join(os.environ.get("YUNETAS_OUTPUTS", "/yuneta/development/yunetas/outputs"),
                                      "bin", "perf_replica"))
-    parser.add_argument("--directory", default=os.path.expanduser("~/tests_yuneta/perf_replica"))
+    parser.add_argument("--directory", default=os.path.expanduser("~/tests_yuneta/perf_replica"),
+                        help="each run removes it and makes it again. One that is not empty must be of another run")
     parser.add_argument("--url", default="tcp://127.0.0.1:7971", help="of the keeper")
     parser.add_argument("--keys", type=int, default=10000)
     parser.add_argument("--rate", type=int, default=10000, help="records in each second")
@@ -259,10 +276,7 @@ def main():
     parser.add_argument("--verbose", action="store_true", help="show the line that each process says each second")
     args = parser.parse_args()
 
-    shutil.rmtree(args.directory, ignore_errors=True)
-    os.makedirs(f"{args.directory}/store")
-    for name in ("journals", "replicas"):
-        os.makedirs(f"{args.directory}/{name}")
+    prepare_directory(args.directory)
 
     processes = {}
     good = False

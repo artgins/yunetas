@@ -1333,18 +1333,53 @@ PRIVATE BOOL is_inside(const char *directory, const char *of)
 }
 
 /***************************************************************************
+ *  The real path that a directory not made yet will have: the one of its
+ *  deepest part that is there, and the rest as it is written
+ ***************************************************************************/
+PRIVATE BOOL real_path_to_be(hgobj gobj, const char *directory, char *real, size_t realsize)
+{
+    char there[PATH_MAX];
+    char real_there[PATH_MAX];
+    if(directory[0] == '/' && build_path(there, sizeof(there), directory, NULL)) {
+        size_t len = strlen(there);
+        struct stat st;
+        BOOL known = TRUE;
+        while(known && !realpath(len? there: "/", real_there)) {
+            char *name = strrchr(there, '/');
+            known = errno == ENOENT && name && lstat(there, &st) < 0 &&     // not a link to nothing
+                strcmp(name, "/..") != 0 && strcmp(name, "/.") != 0;
+            if(known) {
+                *name = 0;
+                len = strlen(there);
+            }
+        }
+        if(known) {
+            return build_path(real, realsize, real_there, directory + len, NULL)? TRUE: FALSE;  // Error already logged
+        }
+    }
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "Cannot know the real path of a directory that is not made yet",
+        "directory",    "%s", directory,
+        NULL
+    );
+    return FALSE;
+}
+
+/***************************************************************************
  *  A test begins with the removal of what the one before left: `tests` is a
  *  real path, and these names are the ones of `tr2restore --test`
  ***************************************************************************/
-PRIVATE BOOL is_removed_by_tests(const char *tests, const char *directory)
+PRIVATE BOOL is_removed_by_tests(hgobj gobj, const char *tests, const char *directory)
 {
     const char *names[] = {".restore-test", ".restore-test.new", NULL};
     char real[PATH_MAX];
     if(empty_string(directory)) {
         return FALSE;
     }
-    if(!realpath(directory, real)) {
-        snprintf(real, sizeof(real), "%s", directory);  // it is not made yet
+    if(!realpath(directory, real) && !real_path_to_be(gobj, directory, real, sizeof(real))) {
+        return TRUE;    // Error already logged
     }
     for(int i = 0; names[i]; i++) {
         char removed[PATH_MAX];
@@ -1377,14 +1412,14 @@ PRIVATE BOOL is_good_for_tests(hgobj gobj, const char *directory)
         refused = "restore_test_directory cannot be read: NO copy is tested";
     } else if(is_inside(tests, priv->copies_directory)) {
         refused = "restore_test_directory is inside copies_directory: NO copy is tested";
-    } else if(is_removed_by_tests(tests, priv->copies_directory)) {
+    } else if(is_removed_by_tests(gobj, tests, priv->copies_directory)) {
         refused = "copies_directory is where the tests restore a copy, and they remove it: NO copy is tested";
     } else {
         size_t idx; json_t *jn_other;
         json_array_foreach(gobj_read_json_attr(gobj, "other_directories"), idx, jn_other) {
             if(is_inside(tests, json_string_value(jn_other))) {
                 refused = "restore_test_directory is inside backup_directory or replicas_directory: NO copy is tested";
-            } else if(is_removed_by_tests(tests, json_string_value(jn_other))) {
+            } else if(is_removed_by_tests(gobj, tests, json_string_value(jn_other))) {
                 refused = "backup_directory or replicas_directory is where the tests restore a copy, and they remove it: NO copy is tested";
             }
         }

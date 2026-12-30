@@ -39,7 +39,9 @@ The run has three parts:
 
 The exit code is not 0 if the replica is not the store, if the replica was
 more than `--max-behind` seconds behind (10), or if a process logs an ERROR.
-The files are in `~/tests_yuneta/perf_replica`. A good run removes them.
+The files are in `~/tests_yuneta/perf_replica`, or in `--directory`. A good run removes them, and each run
+begins with an empty directory. The benchmark removes only a directory that it made. If the one that you
+give has other files, the benchmark stops and says so.
 
 ## Output
 

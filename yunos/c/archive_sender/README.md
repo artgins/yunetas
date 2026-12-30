@@ -57,7 +57,9 @@ a sealed node can also ship.
   watch lost events, and with the command `rescan`. The yuno removes a mark of
   a batch that is not there.
 - Order: the oldest batch first (the `<t>` of its name). A batch that
-  failed goes to the back of the queue.
+  failed goes to the back of the queue. It waits `retry_period` seconds, and two times longer
+  after each failure, up to one hour (after 7.44.5). Thus a batch that the keeper always refuses does
+  not go whole each minute. The wait ends when the link opens, and with `rescan`.
 
 ## The two transports
 
@@ -69,6 +71,8 @@ a batch here only when the backup has all of it.
 The batches go to an `archive_keeper` (`yunos/c/archive_keeper/`) over the
 `C_IOGATE` that `output_service` names:
 `C_CHANNEL` → `C_PROT_TCP4H` → `C_TCP`, with TLS when the url is `tcps://`.
+Use `tcps://` in production. With `tcp://` the sender cannot know who answers `stored`, and it
+removes a batch when it gets that answer.
 There is one batch in flight. Its data goes in frames of `chunk_size` bytes,
 with at most `window` frames not yet acknowledged. Thus the yuno never holds a
 whole file in memory.
@@ -161,7 +165,7 @@ it before it happens.
 | `rsync_options` | `[]` | rsync: more arguments, before the paths |
 | `rsync_timeout` | 300 | rsync: `--timeout`, seconds with no I/O |
 | `max_archive_bytes` | 0 | Pending bytes above which the yuno drops the oldest batches. 0: no limit. Writable |
-| `retry_period` | 60 | Seconds with no new try after a batch failed. Writable |
+| `retry_period` | 60 | Seconds with no new try after a batch failed. The batch that failed waits two times longer after each failure, up to one hour, and the others go. Writable |
 
 Native, in the batch configuration of the node:
 
@@ -251,8 +255,8 @@ for example `raw_events_archive_directory` in the configuration of an applicatio
 
 | Command | Does |
 |---|---|
-| `list-pending limit=100` | The batches waiting, the oldest first, with `t`, `bytes` and `failures` |
-| `rescan` | Scan the archive tree again, and ship what it finds |
+| `list-pending limit=100` | The batches waiting, the oldest first, with `t`, `bytes`, `failures`, and `next_try_s`: the seconds until its next try, 0 if it can go now |
+| `rescan` | Scan the archive tree again, and ship what it finds. A batch that waits after a failure can go now |
 
 ## Stats
 

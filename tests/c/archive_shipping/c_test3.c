@@ -36,7 +36,9 @@
  *             restore_late, until a good test, also while a newer copy is
  *             arriving, and the one with no known time begins to count. A
  *             keeper with its copies, or its batches, where a test restores
- *             one, and removes it, tests nothing. The name has to be the one
+ *             one, and removes it, tests nothing, also when the directory of
+ *             the batches is not made yet and its path goes through a link,
+ *             or cannot be known. The name has to be the one
  *             of the tests, and not only begin as it.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
@@ -1203,13 +1205,25 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 gobj_destroy(keeper);
                 // not made yet: the tests would remove it too
                 in_base(gobj, "rm -rf tests/.restore-test");
-                keeper = create_keeper(gobj, "archive_keeper_new", "other_node", "__input_full__", "copies_of_other", 10);
-                json_t *jn_batches = json_pack("[o]", json_sprintf("%s/tests/.restore-test.new/batches", priv->base));
-                gobj_write_new_json_attr(gobj_find_child(keeper, json_pack("{s:s}", "__gclass_name__", "C_COPY_KEEPER")),
-                    "other_directories", jn_batches);   // owned
-                gobj_start(keeper);
-                gobj_stop(keeper);
-                gobj_destroy(keeper);
+                // also through a link to tests, and where it cannot be known
+                in_base(gobj, "ln -s tests link_to_tests");
+                const char *batches[] = {
+                    "tests/.restore-test.new/batches",
+                    "link_to_tests/.restore-test/batches",
+                    "not_made/../tests/batches"
+                };
+                for(int i = 0; i < (int)ARRAY_SIZE(batches); i++) {
+                    char name[NAME_MAX];
+                    snprintf(name, sizeof(name), "archive_keeper_new%d", i);
+                    keeper = create_keeper(gobj, name, "other_node", "__input_full__", "copies_of_other", 10);
+                    json_t *jn_batches = json_pack("[o]", json_sprintf("%s/%s", priv->base, batches[i]));
+                    gobj_write_new_json_attr(gobj_find_child(keeper, json_pack("{s:s}", "__gclass_name__", "C_COPY_KEEPER")),
+                        "other_directories", jn_batches);   // owned
+                    gobj_start(keeper);
+                    gobj_stop(keeper);
+                    gobj_destroy(keeper);
+                }
+                in_base(gobj, "rm link_to_tests");
                 // a name that only begins as theirs is of another
                 keeper = create_keeper(gobj, "archive_keeper_old", "other_node", "__input_full__", "tests/.restore-test-old", 10);
                 gobj_start(keeper);

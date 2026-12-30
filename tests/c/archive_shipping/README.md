@@ -39,6 +39,9 @@ with two stores. Each store is archived into its own archive under
   the name of its client certificate"*, then *"no verified client
   certificate"*), and each keeps it. Nothing of it is in the backup. Without
   the check, this case fails.
+- **a batch that is always refused**: `rsync_path` is a script that fails with
+  one batch. The batch waits 1, 2 and 4 seconds after its failures
+  (`retry_period` 1). Another batch goes meanwhile, and `rescan` ends the wait.
 
 At the end:
 

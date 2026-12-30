@@ -63,6 +63,12 @@ section "Configuration" below has a full example.
 - A channel that closes takes its `.part-` with it. If the `.part-` of a batch
   is there when its `begin` comes, a crash left it and no channel receives it.
   The `begin` removes it first.
+- If that batch never comes again (for example, the disk of the node was lost), its `.part-` stays. A
+  reader ignores it, but it takes disk space. This command removes the ones with no change in 7 days:
+
+  ```bash
+  find <backup_directory> -depth -type d -name '.part-*' -mtime +7 -exec rm -r {} +
+  ```
 - The files of a `begin` must fit in the free space of the filesystem of
   `backup_directory`, together with what the other batches in flight still
   must write. The keeper reserves those bytes. It refuses a batch that does
