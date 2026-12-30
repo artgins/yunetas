@@ -7767,7 +7767,8 @@ PRIVATE json_t *fetch_node(
             continue;
         }
 
-        const char *pkey2_value = kw_get_str(gobj, kw, pkey2_name, "", 0);
+        // of a peer, and not declared: what is not a string is none, as in the filter
+        const char *pkey2_value = json_string_value(json_object_get(kw, pkey2_name));
 
         node = treedb_get_instance( // WARNING Return is NOT YOURS, pure node
             priv->tranger,
@@ -7775,7 +7776,7 @@ PRIVATE json_t *fetch_node(
             topic_name,
             pkey2_name, // required
             id,         // primary key
-            pkey2_value // secondary key
+            pkey2_value? pkey2_value: ""    // secondary key
         );
 
         if(node && kw_match_simple(node, json_incref(jn_filter))) {

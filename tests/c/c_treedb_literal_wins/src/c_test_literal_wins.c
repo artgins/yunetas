@@ -7929,7 +7929,7 @@ PRIVATE int scenario_kw_gbuffer_every_treedb(hgobj gobj)
 
 /***************************************************************************
  *  EV: EV_OPEN_TREEDB and EV_CLOSE_TREEDB are public and NOT implemented:
- *  each one is refused, and says it (an ERROR).
+ *  each one is refused, and says it (a WARNING: any peer can send them).
  *
  *  Red before: the open answered 0 and the close -1, and neither said
  *  anything.
@@ -7946,14 +7946,14 @@ PRIVATE int scenario_public_events_not_implemented(hgobj gobj)
                 json_string(events[i]));
             continue;
         }
-        json_int_t e0 = log_count(gobj, "error");
+        json_int_t w0 = log_count(gobj, "warning");
         int ret = gobj_send_event(priv->gobj_treedbs, event,
             json_pack("{s:s}", "treedb_name", "tw_ev"), gobj);
-        if(ret != -1 || log_count(gobj, "error") - e0 != 1) {
+        if(ret != -1 || log_count(gobj, "warning") - w0 != 1) {
             result += test_fail(gobj, "tw_ev",
                 "TEST FAIL: EV, a public event that is not implemented was not refused loudly",
                 json_pack("{s:s, s:i, s:I}", "event", events[i], "result", ret,
-                    "errors", log_count(gobj, "error") - e0));
+                    "warnings", log_count(gobj, "warning") - w0));
         }
     }
     return result;

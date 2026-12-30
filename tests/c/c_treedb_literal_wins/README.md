@@ -151,7 +151,7 @@ places of the schema agree: what the store RUNS (the open topics, their
 | BH | `tw_bh` | The store runs `users` AHEAD of its file: an apply raised it to 2 (with `email`), then a newer literal declares it at 1 without `email`, installed whole. tranger2 keeps its own. Every open that runs the file says it (ONE WARNING). A save with no edit has nothing to save (`__system__` holds the file's columns) and names `users` in `store_ahead` (`{"topic_version": 1, "running_version": 2, ...}`) with what to do. A save of `users` edited publishes it at 3, past what runs, and the apply installs it: the store runs the saved `users`, the next open says nothing, and `store_ahead` is `{}`. Red before: nothing said, the save published 2, and the apply reached nothing. The no-edit save named nothing. |
 | SW | `tw_sw` | `save-schema` writes the saved schema whole: a new inode, no `.new` left. A save that cannot write (the directory read-only) answers `-1` and leaves the pending save. Red before: the file was rewritten in place (same inode). |
 | GB | `tw_gb1`, `tw_gb2` | `saved-schema` with no `treedb_name` over two treedbs, its kw carrying a `gbuffer`: the caller keeps its reference, no error. Red before: *"BAD gbuf_decref()"* and the gbuffer freed. |
-| EV | (none) | `EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB`, public and not implemented, answer `-1` with ONE ERROR each. Red before: nothing was said. |
+| EV | (none) | `EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB`, public and not implemented, answer `-1` with ONE WARNING each. Red before: nothing was said. |
 
 An unfinished projection is RECORDED in
 `saved_schemas/<treedb>.unfinished.json` under the `__system__` tranger. The

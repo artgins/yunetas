@@ -331,6 +331,23 @@ PRIVATE void do_test(hgobj yuno)
         command(store, "compress-key-files", json_pack("{s:s, s:f}", "topic_name", TOPIC_NAME, "before", 1.5)), -1);
     check_int("5. a time that is a boolean",
         command(store, "compress-key-files", json_pack("{s:s, s:b}", "topic_name", TOPIC_NAME, "before", 0)), -1);
+    tranger2_create_topic(tranger, "short", "id", "tm", 0, sf_string_key, json_pack("{s:s}", "id", ""), 0);
+    add_records(tranger, "short", "A", 1, 10);
+    add_records(tranger, "short", "B", 1, 10);
+    age_files();
+    check_int("5. a key that waits", command(store, "compress-key-files", json_pack("{s:s, s:s}", "topic_name", "short", "key", "A")), 0);
+    check_int("5. a topic that waits", command(store, "compress-key-files", json_pack("{s:s}", "topic_name", "short")), 0);
+    check_int("5. the key is deleted", command(store, "delete-key",
+        json_pack("{s:s, s:s, s:b}", "topic_name", "short", "key", "A", "force", 1)), 0);
+    jn_info = compress_info(store);
+    check_int("5. its work too", kw_get_int(0, jn_info, "waiting", 0, KW_REQUIRED), 1);
+    JSON_DECREF(jn_info)
+    check_int("5. the topic is deleted", command(store, "delete-topic",
+        json_pack("{s:s, s:b}", "topic_name", "short", "force", 1)), 0);
+    jn_info = compress_info(store);
+    check_int("5. and its work", kw_get_int(0, jn_info, "waiting", 0, KW_REQUIRED), 0);
+    JSON_DECREF(jn_info)
+    run_until_done(store);
     check_int("5. a queue", command(store, "compress-key-files", json_pack("{s:s}", "topic_name", "queue")), -1);
     hgobj replica = create_store("replica", FALSE, json_pack("{s:i}", TOPIC_NAME, 0), yuno);
     gobj_start(replica);

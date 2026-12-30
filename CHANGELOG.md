@@ -694,6 +694,9 @@
 - **The old files of a topic stay while its treedb is closed.** A treedb that closes leaves its topics open in the tranger. Then `keep_days`,
   `delete-key-files` and `archive-key-files` took them for plain topics, and deleted files with the records of its nodes and its
   snapshots. Now the purge is refused until the treedb, or the msg2db, opens again.
+- **`delete-topic` and `delete-key` of `C_TRANGER` forget the compression that waits for them.** The work began later and logged an ERROR,
+  because its topic or its key was not there.
+- **`EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB` of `C_TREEDB` log a WARNING, and not an ERROR.** The two events do nothing, and any peer can send them.
 
 ### JavaScript
 

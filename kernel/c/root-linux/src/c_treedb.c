@@ -14318,12 +14318,13 @@ PRIVATE int ac_open_treedb(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
      *  opened nothing and said nothing. Said now, and refused: the command
      *  open-treedb is the way in, and it asks its permission first
      */
-    gobj_log_error(gobj, 0,
+    const char *treedb_name = kw_get_str(gobj, kw, "treedb_name", "", 0);
+    gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_PARAMETER,
         "msg",          "%s", "EV_OPEN_TREEDB is not implemented: nothing opened, use the command open-treedb",
         "src",          "%s", gobj_full_name(src),
-        "treedb_name",  "%s", kw_get_str(gobj, kw, "treedb_name", "", 0),
+        "treedb_name",  "%.*s", utf8_prefix_len(treedb_name, 64), treedb_name,
         NULL
     );
     KW_DECREF(kw)
@@ -14339,12 +14340,13 @@ PRIVATE int ac_close_treedb(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
      *  Not implemented, as EV_OPEN_TREEDB: the command close-treedb is the
      *  way in
      */
-    gobj_log_error(gobj, 0,
+    const char *treedb_name = kw_get_str(gobj, kw, "treedb_name", "", 0);
+    gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_PARAMETER,
         "msg",          "%s", "EV_CLOSE_TREEDB is not implemented: nothing closed, use the command close-treedb",
         "src",          "%s", gobj_full_name(src),
-        "treedb_name",  "%s", kw_get_str(gobj, kw, "treedb_name", "", 0),
+        "treedb_name",  "%.*s", utf8_prefix_len(treedb_name, 64), treedb_name,
         NULL
     );
     KW_DECREF(kw)

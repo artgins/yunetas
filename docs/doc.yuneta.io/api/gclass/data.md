@@ -770,6 +770,15 @@ ls -l /proc/<pid>/fd | grep -c inotify
 | `check-json` | Check the refcounts of the tranger's json, and ANSWER what it finds ([`json_refcounts_report()`](<#json_refcounts_report>)): `data` holds the counts -- `jsons` walked, `corrupted`, `over_max`, `truncated` -- and the first 20 with their path, and the answer is `0` *"\<role^name>: check refcounts of tranger: 0 corrupted"*, or `-1` for a FAULT: a corrupted json, or a walk that stopped short with no memory left (`truncated`, and the comment says so). The jsons held more than `max_refcount` times are the answer to what was asked, a `0` (up to 7.26.9 they answered `-1`, so a sound treedb asked with `max_refcount=1` read as an error). By default (`max_refcount=0`) it looks only for CORRUPTED jsons (a refcount of 0), which are also logged, an ERROR (our own invariant is broken). `max_refcount=N` also reports the jsons held more than N times, in the answer only. Permission `read`, as `print-tranger`. A tranger with treedbs holds each node in more than one place (its indexes, its parents' hooks), so ask with the count it is expected to have: `command-yuno id=<id> service=<tranger> command=check-json max_refcount=2`. Up to 7.26.9 it asked no permission, its default was `1`, and every json held more often was an ERROR in the log, with a trace -- every node of a treedb, for any peer. |
 | `desc` | Describe topic schema. A topic that is not there answers `-1` *"\<role^name>: Topic not found: '\<topic>'"*. |
 
+**The names of the handles are of the service, not of the session.** Two sessions that open an iterator
+with the same `iterator_id` (or a list, or a feed) ask for the same handle, and the second one gets
+`-1` *"Iterator is already open"*. With no `iterator_id` the name is the `key`. So give a name of your own,
+with something of your session in it:
+
+```bash
+command-yuno id=1911 service=tranger command=open-iterator iterator_id=ana-7f3c topic_name=pp key=1
+```
+
 **Who gets the realtime feed.** `EV_TRANGER_RECORD_ADDED` is published to
 every subscriber: a remote one keeps to its own feed with a `__filter__` on its
 `rt_id`. The appends a LIVE list pushes (`open-list` without `return_data`)
@@ -1247,7 +1256,7 @@ command-yuno id=<id> service=treedbs command=reload-keys
 
 **Events.** `EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB` are public events of
 `C_TREEDB`, and they are NOT implemented: each one answers `-1` and logs an
-ERROR, *"EV_OPEN_TREEDB is not implemented: nothing opened, use the command
+WARNING, *"EV_OPEN_TREEDB is not implemented: nothing opened, use the command
 open-treedb"* (and the same for `EV_CLOSE_TREEDB`), with `src` and
 `treedb_name`. In 7.25.4 the open did nothing and answered `0`, and neither
 said anything. Open and close a treedb with the commands, which
@@ -1688,6 +1697,10 @@ matters only in a yuno with an authz checker (`C_AUTHZ`).
 | `read` and `create` | `export-db` (it writes a file on the node) |
 | `create` and `update` | `import-db` |
 | `delete` and `create` | `delete-node` with `options.ignore_snaps=1`, `delete-node` on `__snaps__`, `remove-snap` |
+
+`delete-node` with `force` unlinks the children of the node, and saves each one. It asks only
+for `delete` on the node, and not for `update` on the children: who can delete a node can
+take it out of its links.
 
 **A column flagged `hidden` is not read with `read`.** A view answers
 `null` for it (the `credentials` of a user of `treedb_authzs`), and the

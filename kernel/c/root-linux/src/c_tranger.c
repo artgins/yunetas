@@ -485,6 +485,7 @@ PRIVATE void end_journal(hgobj gobj, BOOL timer_too);
 PRIVATE int parse_copy_at(const char *copy_at);
 PRIVATE void end_copy(hgobj gobj, BOOL timer_too);
 PRIVATE void stop_compress(hgobj gobj);
+PRIVATE void forget_compress_waiting(hgobj gobj, const char *topic_name, const char *key);
 PRIVATE void start_retention_timer(hgobj gobj, int ms);
 PRIVATE void stop_retention(hgobj gobj);
 PRIVATE void end_store_alerts(hgobj gobj);
@@ -3028,6 +3029,22 @@ PRIVATE void stop_compress(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The works that wait for a topic, or a key of it, that was deleted
+ ***************************************************************************/
+PRIVATE void forget_compress_waiting(hgobj gobj, const char *topic_name, const char *key)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    for(size_t idx = json_array_size(priv->compress_waiting); idx > 0; idx--) {
+        json_t *jn_work = json_array_get(priv->compress_waiting, idx - 1);
+        if(strcmp(kw_get_str(gobj, jn_work, "topic_name", "", KW_REQUIRED), topic_name) == 0 &&
+                (empty_string(key) || strcmp(kw_get_str(gobj, jn_work, "key", "", KW_REQUIRED), key) == 0)) {
+            json_array_remove(priv->compress_waiting, idx - 1);
+        }
+    }
+}
+
+/***************************************************************************
  *  The retention of the old files works on a timer too
  ***************************************************************************/
 PRIVATE void start_retention_timer(hgobj gobj, int ms)
@@ -4720,6 +4737,9 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 
     int ret = tranger2_delete_topic(priv->tranger, topic_name);
     drop_handles_of_topic(gobj, topic_name);    // the topic was closed, deleted or not
+    if(ret >= 0) {
+        forget_compress_waiting(gobj, topic_name, "");
+    }
 
     return msg_iev_build_response(gobj,
         ret,
@@ -4871,6 +4891,9 @@ PRIVATE json_t *cmd_delete_key(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     }
 
     int ret = tranger2_delete_key(priv->tranger, topic_name, key);
+    if(ret >= 0) {
+        forget_compress_waiting(gobj, topic_name, key);
+    }
 
     return msg_iev_build_response(gobj,
         ret,
@@ -9036,14 +9059,14 @@ PRIVATE int ac_tranger_add_record(hgobj gobj, gobj_event_t event, json_t *kw, hg
          */
         json_t *topic = tranger2_topic(priv->tranger, topic_name);
         if(!topic) {
-           jn_comment = json_sprintf("Topic not found: '%s'", topic_name);
-           result = -1;
-           break;
+            jn_comment = json_sprintf("%s: Topic not found: '%s'", gobj_yuno_role_plus_name(), topic_name);
+            result = -1;
+            break;
         }
         if(!record) {
-           jn_comment = json_sprintf("What record?");
-           result = -1;
-           break;
+            jn_comment = json_sprintf("%s: What record?", gobj_yuno_role_plus_name());
+            result = -1;
+            break;
         }
 
         /*
@@ -9064,7 +9087,7 @@ PRIVATE int ac_tranger_add_record(hgobj gobj, gobj_event_t event, json_t *kw, hg
                 gobj_yuno_role_plus_name(), topic_name);
             break;
         } else {
-           jn_comment = json_sprintf("Record added");
+            jn_comment = json_sprintf("%s: Record added", gobj_yuno_role_plus_name());
         }
     } while(0);
 
