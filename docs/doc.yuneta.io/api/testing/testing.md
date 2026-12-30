@@ -50,6 +50,10 @@ WARNING: {..., "function": "yev_loop_create", "msg": "io_uring_queue_init_params
 <-- OK   "test_yevent_listen1"
 ```
 
+The same is true of *"No memory for the io_uring ring asked: the yuno starts
+with a smaller one"*, which follows it when the five tries fail (see
+[`yev_loop_create()`](#yev_loop_create)).
+
 Neither is *"Hard limit of open files above fs.nr_open: lowered to it"*, the
 INFO of a yuno that was started with a hard limit above `fs.nr_open` (see
 [`cap_open_files_limit_to_nr_open()`](#cap_open_files_limit_to_nr_open)). It

@@ -338,6 +338,12 @@
   ended or the broker started again. Now the broker asks the read ACL again when a group or its clients change, and when
   `enable_acl` becomes `true`. It removes the subscriptions that it refuses, with one WARNING. The guide also had a wrong example of how to link a client to a
   group. See [A change of the ACL with the clients connected](https://doc.yuneta.io/mqtt-broker#mqtt-acl).
+- **A yuno starts with a smaller io_uring ring when the memory of the machine is fragmented.** The kernel wants each ring in contiguous
+  memory: 2400 entries are two blocks of 256 KB. A machine with gigabytes free can have no block so large, and then the yuno aborted after five
+  tries (*"Linux io_uring_queue_init_params() FAILED, cannot run yunetas"*). Its watcher started it again, so it was seen as a yuno that aborts
+  some times. Now, after the five tries, the loop takes a ring of half of the entries, and half again, down to 256, with one WARNING (*"No
+  memory for the io_uring ring asked: the yuno starts with a smaller one"*). The queue of the completions stays as large as the memory allows.
+  Test: `test_yevent_small_ring`.
 
 ### JavaScript
 

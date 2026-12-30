@@ -926,6 +926,26 @@ or later, or the 5.14 of RHEL/Rocky/Alma 9. Without them it logs a CRITICAL
 and aborts: *"Linux kernel too old for yunetas: ..."*, with `lacks` and
 `kernel`. See [Linux kernel](#kernel-required).
 
+The kernel wants each ring in one block of contiguous memory: 2400 entries are
+two blocks of 256 KB. If the kernel gives no such block (`ENOMEM`), the loop
+tries five times in 3 seconds, with a WARNING for each try. Since 7.44.6 the
+loop then takes a smaller ring: half of the entries, and half again, down to
+256. It says it with one WARNING, *"No memory for the io_uring ring asked: the
+yuno starts with a smaller one"*:
+
+| Field of the WARNING | Meaning |
+|---|---|
+| `entries` | The entries asked (`io_uring_entries` of the yuno). |
+| `entries_got` | The entries of the ring that the loop has. |
+| `sq_entries` | The submission queue that the kernel gave (a power of 2). |
+| `cq_entries` | The completion queue that the kernel gave. It is as large as the memory allows, up to the one of the ring asked. |
+
+A yuno with a smaller ring does all its work. When more operations start in one
+cycle than the ring holds, the loop keeps the rest for the next cycle. The next
+start of the yuno asks for the full ring again. If the kernel does not give the
+smallest ring either, the loop logs a CRITICAL and aborts, as before: *"Linux
+io_uring_queue_init_params() FAILED, cannot run yunetas"*, with a `hint`.
+
 ---
 
 (yev_loop_destroy)=

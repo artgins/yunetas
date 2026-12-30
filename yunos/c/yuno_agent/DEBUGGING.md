@@ -1825,7 +1825,7 @@ of the yuno (see below) with a single call to the command that builds it.
 the yuno's config layers, point `environment.work_dir` at the scratch root,
 add `"yuno": {"autoplay": true}` — nothing plays a yuno without the agent —
 move the listening ports, and lower `io_uring_entries` (a second yuno of the
-same size fails `io_uring_queue_init_params()` with ENOMEM). **Validate the
+same size can find no memory for its ring, and starts with a smaller one). **Validate the
 copy before believing a negative**: plant a `gbmem_malloc(1234)` in `main()`
 and check the report prints it. A copy that does not leak is then a fact
 about the difference between it and production, and that difference is the

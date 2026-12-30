@@ -111,6 +111,12 @@ int multishot_available = 0; // Available since kernel 5.19 NOT TESTED!! DONT'US
  */
 #define YEV_ZC_NOTIF_WAIT_MS        5000
 
+/*
+ *  The smallest ring a loop takes in place of the one asked, when the
+ *  memory of the machine gives no more (create_smaller_ring)
+ */
+#define YEV_MIN_SMALLER_ENTRIES     256
+
 /***************************************************************
  *              Structures
  ***************************************************************/
@@ -282,6 +288,50 @@ PRIVATE const char *io_uring_lacks(struct io_uring *ring)
 }
 
 /***************************************************************************
+ *  Create the ring with fewer entries than asked, when the memory of the
+ *  machine gives no block for the ring asked.
+ *
+ *  The kernel wants each ring in contiguous memory: 2400 entries are two
+ *  blocks of 256 KB. A machine with gigabytes free can have none so large
+ *  (its memory is fragmented), and a yuno with a smaller ring does its work,
+ *  while a yuno that does not start does none. The kernel looks for a block
+ *  with force only up to 32 KB (512 entries): the last steps are the ones
+ *  that are nearly always given.
+ *
+ *  The ring of the completions stays as large as the memory gives: a
+ *  completion that the kernel cannot keep ends the yuno (EBADR), while a full
+ *  submission queue only makes the loop keep the submissions (kept_sqes).
+ *
+ *  Return the entries of the ring created, 0 when the ring asked is already
+ *  too small to try with less, or the error of the kernel (negative). The
+ *  caller logs them.
+ ***************************************************************************/
+PRIVATE int create_smaller_ring(
+    struct io_uring *ring,
+    unsigned entries,
+    unsigned flags,
+    struct io_uring_params *params  // out: what the kernel gave
+)
+{
+    int err = 0;
+    for(unsigned sq = entries/2; sq >= YEV_MIN_SMALLER_ENTRIES; sq /= 2) {
+        for(unsigned cq = entries*2; cq >= sq*2; cq /= 2) {
+            memset(params, 0, sizeof(*params));
+            params->flags = flags | IORING_SETUP_CQSIZE;
+            params->cq_entries = cq;
+            err = io_uring_queue_init_params(sq, ring, params);
+            if(err >= 0) {
+                return (int)sq;
+            }
+            if(err != -ENOMEM && err != -EAGAIN) {
+                return err;
+            }
+        }
+    }
+    return err;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC int yev_loop_create(
@@ -392,7 +442,9 @@ retry:
      *  with SIGABRT. Exponential backoff caps the wait at ~3 s total.
      *
      *  This absorbs a BURST, never a ceiling: if memlock is simply too low
-     *  for the configured io_uring_entries, all five attempts fail and the
+     *  for the configured io_uring_entries, or the memory of the machine is
+     *  fragmented, all five attempts fail. Then the loop takes a smaller
+     *  ring (create_smaller_ring()), and only when there is none either the
      *  abort below fires with the diagnostics gathered above.
      *
      *  Non-transient errors (EINVAL, ENOSYS, EPERM, …) skip the retry and
@@ -428,6 +480,30 @@ retry:
         nanosleep(&ts, NULL);
         retry_delay_ms *= 2;
     }
+
+    unsigned entries_got = entries;
+    if(err == -ENOMEM || err == -EAGAIN) {
+        int smaller = create_smaller_ring(&yev_loop->ring, entries, params.flags, &params);
+        if(smaller > 0) {
+            err = 0;
+            entries_got = (unsigned)smaller;
+            gobj_log_warning(yuno, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_YEV_LOOP,
+                "msg",          "%s", "No memory for the io_uring ring asked: the yuno starts with a smaller one",
+                "entries",      "%d", (int)entries,
+                "entries_got",  "%d", (int)entries_got,
+                "sq_entries",   "%d", (int)params.sq_entries,
+                "cq_entries",   "%d", (int)params.cq_entries,
+                "ring_bytes",   "%lu", ring_bytes,
+                "memlock",      "%s", memlock_limit,
+                NULL
+            );
+        } else if(smaller < 0) {
+            err = smaller;
+        }
+    }
+
     if (err < 0) {
         GBMEM_FREE(yev_loop)
         const char *hint = "";
@@ -457,7 +533,7 @@ retry:
     }
 
     yev_loop->yuno = yuno;
-    yev_loop->entries = entries;
+    yev_loop->entries = entries_got;
 
     struct io_uring_probe *probe = io_uring_get_probe_ring(&yev_loop->ring);
     if(probe) {

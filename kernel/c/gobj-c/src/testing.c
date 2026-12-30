@@ -78,11 +78,15 @@ PUBLIC int capture_log_write(void* v, int priority, const char* bf, size_t len)
     /*
      *  A retry of the io_uring ring on pinned-memory pressure speaks of
      *  the MACHINE (other processes holding locked pages at that moment),
-     *  not of the code under test: the loop retries and goes on. It is
-     *  still printed by the other log handlers.
+     *  not of the code under test: the loop retries and goes on, with a
+     *  smaller ring at the end. They are still printed by the other log
+     *  handlers.
      */
     if(strcmp(kw_get_str(0, msg, "msg", "", 0),
-            "io_uring_queue_init_params() pinned-memory pressure, retrying")==0) {
+            "io_uring_queue_init_params() pinned-memory pressure, retrying")==0 ||
+        strcmp(kw_get_str(0, msg, "msg", "", 0),
+            "No memory for the io_uring ring asked: the yuno starts with a smaller one")==0
+    ) {
         JSON_DECREF(msg)
         return 0;
     }

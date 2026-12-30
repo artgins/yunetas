@@ -136,18 +136,6 @@ application's gate (one application).
   spawning yunos, `/var/crash`). An OCI image as the build environment is the
   portable form of the matrix option. Not urgent while every node is ours.
 
-- **A yuno does not start when the memory of the machine is fragmented.** `io_uring_setup()` answers `ENOMEM`, and after five tries in 3 s
-  the yuno aborts (*"io_uring_queue_init_params() FAILED"*). Seen in two agents of the suite (2026-12-05, 2026-12-30), with 20 GB
-  available and `memlock` unlimited. Seen also in 1 of 150 runs of `c_tcp/test10` while four jobs wrote files of 1.5 GB (2026-12-30), and it
-  is probably why that test failed once before. The cause is in the kernel (read in 7.0, `io_uring/memmap.c` and `mm/page_alloc.c`): the rings of
-  2400 entries need two blocks of 256 KB in contiguous memory. When there is none, the kernel asks for the pages one by one with
-  `alloc_pages_bulk()`. That function gives one page only when the memory is accounted to a cgroup, which is always so with systemd. A
-  daemon starts again with its watcher, so it is seen as a yuno that aborts some times. Proposal: after the five tries, try with half the
-  entries, and again with half, down to 256, with one WARNING. The kernel looks for free memory with force only up to 32 KB, which are 512
-  entries: so the last steps are the ones that help. The ring of the answers must keep its size (`IORING_SETUP_CQSIZE`) while it can: a small
-  one overflows before, and an answer that the kernel cannot keep ends the yuno (`EBADR`). The other way is a ring on memory of the yuno
-  (`IORING_SETUP_NO_MMAP`, kernel 6.5). It must be tried in the old kernels of the nodes.
-
 - **`logcenter`: the summary of the previous file** (asked by the deploy center, 2026-12-30). The counters begin again with each log
   file. A reader that asks `display-summary` each few hours loses what came between its last read and the change of the file. Proposal: keep
   the summary before the reset, and `display-summary previous=1` answers it, with the time of its start and of its end. It goes with the

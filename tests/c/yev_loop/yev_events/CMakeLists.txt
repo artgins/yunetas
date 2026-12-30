@@ -85,6 +85,7 @@ set(SRCS
     test_yevent_kept_after_post
     test_yevent_close_fd_kept
     test_yevent_stop_stale_sqe
+    test_yevent_small_ring
 )
 
 ##############################################
@@ -118,6 +119,11 @@ endforeach()
 target_link_options(test_yevent_sq_retry PRIVATE "-Wl,--wrap=io_uring_submit")
 target_link_options(test_yevent_sq_nomem PRIVATE "-Wl,--wrap=io_uring_submit")
 target_link_options(test_yevent_stop_nomem PRIVATE "-Wl,--wrap=io_uring_submit")
+
+#   This test is a machine with no contiguous memory for the ring
+target_link_options(test_yevent_small_ring PRIVATE
+    "-Wl,--wrap=io_uring_queue_init_params,--wrap=nanosleep"
+)
 
 # Alone under ctest -j: it asserts a time window of the wall clock, and a
 # stall of the machine under the load of the tests running at once breaks it
