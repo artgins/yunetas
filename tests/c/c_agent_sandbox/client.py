@@ -97,7 +97,8 @@
 #      agent-read is cut down to `help` and a realm is given a range; with
 #      --after-restart (run_test.sh restarts the agent on the same store)
 #      agent-read grants the commands of the binary again, and the range
-#      was kept on disk. Up to 7.34.45 neither one came back.
+#      was kept on disk. Up to 7.34.45 neither one came back. The same
+#      with agent-deploy-configs-store, a child role that names commands.
 #  20-22. See the comment of each one in main().
 #
 #   kill-yuno answers when the yuno left the agent, and its watcher ends
@@ -201,6 +202,13 @@ async def agent_read_commands(ws):
         " node_id=agent-read", {})
     data = r.get("data") or {}
     return (data.get("parameters") or {}).get("command") or []
+
+
+async def configs_store_permissions(ws):
+    """The permissions that the stored agent-deploy-configs-store grants (19)"""
+    r = await ask(ws, "command-agent service=treedb_authzs command=get-node topic_name=roles"
+        " node_id=agent-deploy-configs-store", {})
+    return [x.get("permission") for x in (r.get("data") or {}).get("permissions") or []]
 
 
 async def connect():
@@ -1200,6 +1208,14 @@ async def main():
         r.get("result") == 0)
     commands = await agent_read_commands(ws)
     check("the stored agent-read grants only help: %s" % commands, commands == ["help"])
+    permissions = await configs_store_permissions(ws)
+    check("19. agent-deploy-configs-store grants the commands of its snaps: %s" % permissions,
+        "__execute_command__" in permissions)
+    r = await ask(ws, "command-agent service=treedb_authzs command=update-node topic_name=roles",
+        {"record": {"id": "agent-deploy-configs-store", "permissions": [{"permission": "create"}]}})
+    permissions = await configs_store_permissions(ws)
+    check("the stored agent-deploy-configs-store grants only create: %s" % permissions,
+        r.get("result") == 0 and permissions == ["create"])
     r = await ask(ws, "update-realm", {"id": "x.prod.test", "range_ports": [[12300, 12301]]})
     check("update-realm x.prod.test range_ports=[[12300, 12301]]: %s" % r.get("comment"),
         r.get("result") == 0)
@@ -1294,6 +1310,9 @@ async def after_restart():
     commands = await agent_read_commands(ws)
     check("19. after the restart agent-read grants the commands of the binary again: %d commands" % len(
         commands), "list-listening-ports" in commands and "help" in commands and len(commands) > 1)
+    permissions = await configs_store_permissions(ws)
+    check("19. ... and agent-deploy-configs-store the ones of the binary: %s" % permissions,
+        permissions == ["create", "update", "__execute_command__"])
     r = await ask(ws, "list-realms", {"id": "x.prod.test"})
     rows = r.get("data") or []
     check("after the restart list-realms gives the range kept on disk: %s" % [

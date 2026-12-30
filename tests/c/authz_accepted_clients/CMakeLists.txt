@@ -49,14 +49,23 @@ endif()
 
 ##############################################
 #   Tests
-#   The list set (test_authz_accepted_clients) and not set (_any), each
-#   with its own store
+#   The list set (test_authz_accepted_clients), not set (_any), a text
+#   (_text) and a wrong type (_wrong), each with its own store
 ##############################################
-foreach(binary test_authz_accepted_clients test_authz_accepted_clients_any)
+foreach(binary
+    test_authz_accepted_clients
+    test_authz_accepted_clients_any
+    test_authz_accepted_clients_text
+    test_authz_accepted_clients_wrong
+)
     add_yuno_executable(${binary} test_authz_accepted_clients.c)
 
     if(binary STREQUAL "test_authz_accepted_clients_any")
         target_compile_definitions(${binary} PRIVATE ANY_CLIENT)
+    elseif(binary STREQUAL "test_authz_accepted_clients_text")
+        target_compile_definitions(${binary} PRIVATE ONE_CLIENT)
+    elseif(binary STREQUAL "test_authz_accepted_clients_wrong")
+        target_compile_definitions(${binary} PRIVATE WRONG_CLIENTS)
     endif()
 
     if(CONFIG_FULLY_STATIC)
@@ -77,7 +86,7 @@ foreach(binary test_authz_accepted_clients test_authz_accepted_clients_any)
     )
 
     add_test("${current_directory_name}/${binary}" ${binary})
-    # one .c names both stores (#ifdef): the checker sees both in each
+    # one .c names the four stores (#ifdef): the checker sees all in each
     set_tests_properties("${current_directory_name}/${binary}" PROPERTIES
         TIMEOUT 60 RESOURCE_LOCK authz_accepted_clients_store)
 endforeach()

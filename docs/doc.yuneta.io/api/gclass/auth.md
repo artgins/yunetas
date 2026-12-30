@@ -82,7 +82,8 @@ A credential imported with more than 2000000 rounds no longer logs in
 set the password again. `tests/c/authz_login`, case 18.
 
 When a command gives no `hashIterations` or no `algorithm`, it takes the
-attribute of the service. Up to 7.44.5 it always took 27500 and `sha256`:
+attribute of the service. An empty attribute `algorithm` is `sha512`. Up to
+7.44.5 a command always took 27500 and `sha256`:
 
 ```json
 "global": {
@@ -607,7 +608,7 @@ user.
 
 | Attribute | Default | Meaning |
 |-----------|---------|---------|
-| `accepted_clients` | `[]` | Clients of the identity provider whose login tokens open a session. The client of a token is its `azp`. Empty: any client of an issuer of `jwks`. |
+| `accepted_clients` | `[]` | Clients of the identity provider whose login tokens open a session: a list, or a text for only one. The client of a token is its `azp`. Empty: any client of an issuer of `jwks`. |
 
 Example: the SPA, and the client that `ycommand` uses (`-Z`):
 
@@ -630,6 +631,10 @@ What the list does:
   the same tokens, without a log.
 - Only the login is checked. A login by password or by the address has no
   token, so the list does not apply to it.
+- A value that is not a list or a text (a number, a dict) refuses every login
+  token. The start of the yuno logs the ERROR *"accepted_clients is not a list
+  of clients: no login token opens a session"*, and the client gets the comment
+  *"The accepted clients are not well configured here"*.
 
 Before you set it, find every client that logs in to the yuno: the SPA, the
 CLI tools, and other yunos with a token. If you forget one, its users cannot
@@ -1043,7 +1048,7 @@ never goes into code or committed configuration.
 |---------|------------|-------------|
 | `set-kc-config` | `configure-kc` | Set and save the connection. Only the parameters passed change. |
 | `view-kc-config` | `configure-kc` | Show it, secret masked. |
-| `register-idp-user` | `register-idp-user` | Create an account (`email` required, used as username, and `firstName`, `lastName`). The user gets the email to set the password. Publishes `EV_IDP_USER_CREATED`. `role` is legacy: roles belong to the authorization plane, which applies its `default_role`. A `role` given by a peer needs, besides `register-idp-user`, the `update` of `treedb_authzs` that `create-user` asks to link one (else `-403`). |
+| `register-idp-user` | `register-idp-user` | Create an account (`email` required, used as username, and `firstName`, `lastName`). The user gets the email to set the password. Publishes `EV_IDP_USER_CREATED`. If the email has a disabled record here, the record stays disabled (up to 7.44.5 the command enabled it). `role` is legacy: roles belong to the authorization plane, which applies its `default_role`. A `role` given by a peer needs, besides `register-idp-user`, the `update` of `treedb_authzs` that `create-user` asks to link one (else `-403`). |
 | `list-idp-users` | `manage-idp-users` | List the accounts: `search` (username, names, email), paging `first` / `max` (default 50, ceiling 500), `brief=0` for the full representation. |
 | `get-idp-user` | `manage-idp-users` | One account, by `user_id` (the uuid Keycloak gives, not the email). |
 | `update-idp-user` | `manage-idp-users` | Change `firstName`, `lastName`, `enabled`, `emailVerified`, `requiredActions`. An absent parameter is left unchanged. |

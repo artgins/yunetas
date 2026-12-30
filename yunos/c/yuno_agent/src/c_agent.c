@@ -19009,6 +19009,7 @@ PRIVATE int refresh_leaf_roles(hgobj gobj)
         "agent-console-agent22",
         "agent-deploy",
         "agent-deploy-configs",
+        "agent-deploy-configs-store",
         "agent-operate",
         "agent-read",
         "agent-read-copies",

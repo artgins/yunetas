@@ -191,8 +191,9 @@ PRIVATE char fixed_config[]= "\
  *  it and set-leaf does not link it. Nobody has these two until an
  *  administrator links them.
  *  With the gate off they grant what they name and change nothing else. What
- *  all of these but the ones of a treedb grant (`permission`, `permissions`,
- *  `parameters`) follows this binary (7.34.46+): the seeds never rewrite a
+ *  all of these but `agent-deploy-store` and `agent-read-store` grant
+ *  (`permission`, `permissions`, `parameters`: the ones that the seed names)
+ *  follows this binary (7.34.46+): the seeds never rewrite a
  *  role that the store has, so the agent writes these fields over the stored
  *  ones at each start when they differ (refresh_leaf_roles() of c_agent.c).
  *  A command added to one of them reaches every node with its next agent.

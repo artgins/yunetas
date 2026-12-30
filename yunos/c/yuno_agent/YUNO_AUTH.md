@@ -725,7 +725,9 @@ only the tokens of the clients in its list:
 
 Put in the list each client that logs in to that yuno: the SPA, and the
 client of the CLI tools. If you forget one, its users cannot log in. By
-default the list is empty, and any client of the issuer is taken. Details in
+default the list is empty, and any client of the issuer is taken. A text is
+a list of one client. A value of another type refuses every login token, and
+an ERROR says it at the start. Details in
 the [`C_AUTHZ` reference](#gclass-c-authz).
 
 In the versions of the BFF before 2026-04-30, the attribute `client_id` had
@@ -868,7 +870,9 @@ a key of its scope with a value out of it. So `{"permission":
 plain `run-scenarios` lets the role run everything but `s1`, and a check that
 names no `scenario_id` is denied. A `parameters` that is not a dict grants
 nothing, denies everything, and logs an ERROR (*"parameters of a role is not
-a dict: its grant is left out"* / *"... its deny applies to all"*). `deny` of an
+a dict: its grant is left out"* / *"... its deny applies to all"*). It is the
+same for a key whose value is a null or a dict, or a list with one of them
+inside (after 7.44.5): `"parameters": {"treedb_name": null}`. `deny` of an
 entry is optional (false). Up to 7.27.13, an entry without it logged *"path NOT
 FOUND"* on every check.
 
@@ -938,13 +942,19 @@ The runtime services build these keys (after 7.44.5):
 | `C_TREEDB` | `create-delete`, `write`, `read` | `treedb_name` |
 | `C_AUTHZ` (its users) | `create`, `read`, `update`, `delete` | those of the treedb of the users: `users` and the `username`, `roles` and the role |
 
-Five rules follow from this:
+Seven rules follow from this:
 
 - A command that acts on a whole topic (a list, a snap) has no `id` to give,
   so a permission scoped to some ids does not let it run.
 - A link changes its two ends. `link-nodes`, `unlink-nodes`, the links inside
   an `update-node` with `autolink`, and the `role` of `create-user` and
   `update-user` ask `update` on the parent and on the child.
+- A child with an fkey of one value has only one parent. A `link-nodes` that
+  gives it another one takes it away from the first, so it asks `update` on
+  the first too.
+- A `delete-node` with `force` unlinks the children of the node. It asks only
+  `delete`, on the node: who can delete a node can leave its children without
+  that parent.
 - A `role` replaces the roles that the user has. So it also asks `update` on
   each role that the user loses. `register-idp-user` with a `role` does the
   same for an email that has a record here.
@@ -952,6 +962,15 @@ Five rules follow from this:
   each topic that they show.
 - A `C_TRANGER` command that names an open list or an iterator is asked on the
   topic of that list.
+
+Two services find a treedb by its name, and the scope is asked with the name
+that they use:
+
+- `C_TREEDB` finds an open treedb in any case of letters. So a `deny` on
+  `treedb_x` is also a deny for a request that says `TREEDB_X`.
+- `topics` and `treedb-info` of a `C_NODE` can name another treedb of the same
+  tranger. Then the permission `read` is asked in the service of that treedb,
+  and with no such service the answer is -403.
 
 Pinned by `tests/c/authz_scoped_commands`. This role edits one department and
 reads all of them, and it cannot give a user a role:
@@ -1448,7 +1467,7 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 | `Authz.authz_service`     | preferred             | Service name under which to build/look up the authz tree. Empty → defaults to `yuno_role`. |
 | `Authz.authz_yuno_role`   | **`SDF_DEPRECATED`**  | Legacy alias for `Authz.authz_service`. Fallback at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_authz.c) — only read if `authz_service` is empty. New configs must use `Authz.authz_service`. |
 | `Authz.tranger_path`      | optional              | External tranger storage path (when sharing the authz treedb across instances).          |
-| `Authz.accepted_clients`  | list, default `[]`    | Clients of the identity provider (the token's `azp`) whose login tokens open a session. Empty: any. New after 7.44.5. See §3.4. |
+| `Authz.accepted_clients`  | list (or a text), default `[]` | Clients of the identity provider (the token's `azp`) whose login tokens open a session. Empty: any. New after 7.44.5. See §3.4. |
 | `Authz.max_token_age`     | int, default `0`      | The maximum age, in seconds (`now - iat`), of a login token that opens a session. `0`: no limit (7.30.14+). |
 | `Authz.token_age_exempt_users` | list, default `[]` | Users (the token's `email`) whose token `max_token_age` does not check (7.30.14+). |
 | `Authz.trust_peer_ip`     | bool, default `true`  | A peer with no token and no password logs in by its address (`127.0.0.*` as `yuneta`, or `allowed_ips`). `false` in a yuno behind a proxy on the same host (7.30.15+). See [§4.2](#yuno-auth-login-by-address). |
@@ -1560,7 +1579,7 @@ users reaching it, and they are the **only** hook it gets on the login path:
 | `EV_AUTHZ_USER_LOGIN`  | `mt_authenticate()`, authenticated| `username`, `dst_service`, `user`, `session`, `services_roles`, `jwt_payload` |
 | `EV_AUTHZ_USER_LOGOUT` | the session's `EV_ON_CLOSE`       | `username`, `user`, `session`                                   |
 
-Two keys are not always there:
+Three keys are not always there:
 
 - **`jwt_payload`** is present only when the login came with a token. A login
   by password, or by the peer address alone (`allowed_ips`), has no payload,
@@ -1569,6 +1588,9 @@ Two keys are not always there:
 - **`session`** of `EV_AUTHZ_USER_LOGOUT` is left out when the session was
   dropped before its channel closed (`max_sessions` reached, `logout-user`).
   Up to 7.30.26 that close also published an EMPTY kw.
+- **`user`** and **`session`** of `EV_AUTHZ_USER_LOGOUT` are left out when the
+  user was deleted with the session open (after 7.44.5). Up to 7.44.5 that
+  close published nothing, and it logged the ERROR *"User not found"*.
 - **`session`** is `{"id", "channel_gobj"}`, with `"sid"` (the session of the
   IdP, `""` when the token names none) for a login with a token. Its `id` is
   the session of ONE connection, the `__session_id__` of its channel, not the
@@ -2266,7 +2288,8 @@ An account that `register-idp-user` creates can therefore authenticate against
 every client of the realm. The authorization does not travel with it. Each
 `C_AUTHZ` refuses a JWT when its username has no node in the local `users`
 topic, and it answers *"User does not exist"*. `register-idp-user` writes that
-local node only in the yuno that runs the command.
+local node only in the yuno that runs the command. If the node is there and
+disabled, it stays disabled: use `enable-user` to enable it.
 
 Give one client to each consumer, and name it `user-provisioner-<consumer>`.
 The name starts with the function, because the scope is the realm. The suffix

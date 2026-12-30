@@ -36,6 +36,11 @@ GOBJ_DECLARE_GCLASS(C_ACL_LIVE);
  ***************************************************************/
 PUBLIC int register_c_acl_live(void);
 
+/***************************************************************
+ *              Data
+ ***************************************************************/
+extern int checks_traced;   // EV_CHECK_SUBSCRIPTIONS in the machine trace of the broker, counted by the main
+
 
 #ifdef __cplusplus
 }

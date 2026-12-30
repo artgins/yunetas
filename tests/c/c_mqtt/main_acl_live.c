@@ -170,6 +170,20 @@ PRIVATE BOOL test_authz_checker(hgobj gobj, const char *authz, json_t *kw, hgobj
     return TRUE;
 }
 
+/***************************************************************************
+ *  The checks of the broker, by its machine trace, that c_acl_live.c arms
+ ***************************************************************************/
+#define CHECK_POSTED_MARK "ev: EV_CHECK_SUBSCRIPTIONS"      // the line of its post, one for each check
+int checks_traced = 0;
+
+static int checks_log_write(void *v, int priority, const char *bf, size_t len)
+{
+    if(memmem(bf, len, CHECK_POSTED_MARK, strlen(CHECK_POSTED_MARK))) {
+        checks_traced++;
+    }
+    return 0;
+}
+
 time_measure_t time_measure;
 
 /***************************************************************************
@@ -205,7 +219,7 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}, {s:s, s:i, s:i}, {s:s, s:i, s:i}]",
+        json_pack("[{s:s}, {s:s, s:i, s:i}, {s:s, s:i, s:i}, {s:s, s:i, s:i}]",
             "msg", "No authz db, authz only to local access",   // C_AUTHZ of the test, without a db
 
             /*
@@ -221,7 +235,14 @@ static int register_yuno_and_more(void)
              */
             "msg", "Subscriptions refused now by the ACL, which changed: removed",
             "clients", 4,
-            "subscriptions", 5
+            "subscriptions", 5,
+
+            /*
+             *  4. `a/x`, `a/+` and the shared `a/x` of live_moved
+             */
+            "msg", "Subscriptions refused now by the ACL, which changed: removed",
+            "clients", 1,
+            "subscriptions", 3
         ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys
@@ -267,6 +288,13 @@ int main(int argc, char *argv[])
         0                   // fwrite_fn
     );
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
+    gobj_log_register_handler(
+        "checks",           // handler_name
+        0,                  // close_fn
+        checks_log_write,   // write_fn
+        0                   // fwrite_fn
+    );
+    gobj_log_add_handler("checks", "checks", LOG_OPT_ALL, 0);
 
     /*------------------------------------------------*
      *  Fresh treedb store every run

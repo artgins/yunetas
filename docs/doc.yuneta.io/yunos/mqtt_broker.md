@@ -655,8 +655,10 @@ subscriptions that it refuses now. It does this after each of these changes:
 
 | Change | Clients that the broker asks |
 |---|---|
-| A record of `client_groups` is created, updated or deleted | All |
-| A client is linked to a group, or unlinked from it | That client |
+| `subscribe_acl` of a record of `client_groups` changes, or a group is created with one | The clients of that group |
+| Another column of a group changes | None. All, if `set-link-events` of the treedb is off |
+| A group is deleted | All |
+| A client is linked to a group, or unlinked from it | That client. All, if `set-link-events` of the treedb is off |
 | A record of `clients` is deleted | That client. An unknown client holds nothing |
 | `enable_acl` is written `true` | All |
 
@@ -670,6 +672,8 @@ What a removed subscription means:
   "clients": 2, "subscriptions": 3, "first": "['gw1 sensors/+/cmd', ...]"
   ```
 - A persistent session loses the filter in its record too.
+- The filter still counts in `max_subscriptions_per_client` until the client
+  sends its UNSUBSCRIBE or closes the connection.
 - The messages that are already in the queue of the client are delivered.
 - If you give the permission back, the client must subscribe again.
 
@@ -684,6 +688,13 @@ ycommand -c 'command-yuno id=<id> service=treedb_mqtt_broker command=unlink-node
 In the other order, the client has no group between the two commands. A client
 with no patterns has all the topics allowed. The other groups of the client
 can also refuse a filter for that moment, and then its subscription is lost.
+
+Two changes do not reach the subscriptions that are alive:
+
+- `deny_subscribes` is configuration of the broker. A new value starts to work
+  at the next start.
+- `activate-snap` changes what the treedb loads the next time that it is
+  opened. Then the broker asks the ACL for each session that it loads.
 
 `tests/c/c_mqtt/acl_live` does each one of these changes with raw clients.
 

@@ -22,7 +22,8 @@
  *            7. the master creates bob with the role: he logs in and may
  *               execute commands
  *            8. the master deletes bob: his peer is dropped, and he cannot
- *               log in
+ *               log in. The close of his channel, after he is gone,
+ *               publishes his logout and is no error
  *            9. the master deletes the role: alice is refused
  *          and no error is logged, and no memory is left.
  *
@@ -75,6 +76,7 @@ PRIVATE const char *LOGIN_JWK =
 PRIVATE int s_result = 0;       /* accumulated check result, read after entry_point */
 PRIVATE int s_warnings = 0;     /* logs of priority WARNING and up */
 PRIVATE int s_errors = 0;       /* logs of priority ERROR and up */
+PRIVATE int s_logouts_of_bob = 0;   /* his EV_AUTHZ_USER_LOGOUT */
 PRIVATE char *s_tokens[MAX_TOKENS] = {0};
 PRIVATE json_t *s_master = NULL;    /* the tranger of the master */
 PRIVATE hgobj s_peer_a = NULL;      /* closes when the check says */
@@ -526,12 +528,14 @@ PRIVATE void delete_the_role(hgobj gobj)
     check_int("8. bob's peer dropped, once", drops_of(s_peer_b), 1);
     check_int("8. alice's not", drops_of(s_peer_a), 0);
     /*
-     *  The channel of a deleted user closes with "User not found", an ERROR
-     *  of always, on the master too, and not the subject here
+     *  The channel closes after its user is gone: the logout is published,
+     *  and it is no error
      */
-    gobj_unsubscribe_event(s_peer_b, EV_ON_CLOSE, 0, gobj_find_service("authz", TRUE));
-    gobj_write_str_attr(s_peer_b, "__session_id__", "");
+    int errors = s_errors;
+    int logouts = s_logouts_of_bob;
     close_peer(s_peer_b);
+    check_int("8. the close of bob's channel: its logout published", s_logouts_of_bob - logouts, 1);
+    check_int("8. and no error", s_errors - errors, 0);
     s_peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002", FALSE);
     int warnings = s_warnings;
     check_int("8. bob, deleted: refused", login(s_peer_b, s_tokens[1]), -1);
@@ -566,6 +570,7 @@ PRIVATE const step_t steps[] = {
 
 PRIVATE void begin(hgobj gobj)
 {
+    gobj_subscribe_event(gobj_find_service("authz", TRUE), EV_AUTHZ_USER_LOGOUT, 0, gobj);
     user_token(0, ALICE, "sid-of-alice");
     user_token(1, BOB, "sid-of-bob");
     s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
@@ -688,6 +693,18 @@ PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /*
+ *  A session ended
+ */
+PRIVATE int ac_authz_user_logout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    if(strcmp(kw_get_str(gobj, kw, "username", "", KW_REQUIRED), BOB)==0) {
+        s_logouts_of_bob++;
+    }
+    JSON_DECREF(kw)
+    return 0;
+}
+
+/*
  *  A peer whose session C_AUTHZ drops
  */
 PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -735,6 +752,7 @@ PRIVATE int register_yuno_and_more(void)
         {EV_TIMEOUT,            ac_timer,               0},
         {EV_DROP,               ac_drop,                0},
         {EV_STOPPED,            ac_stopped,             0},
+        {EV_AUTHZ_USER_LOGOUT,  ac_authz_user_logout,   0},
         {0, 0, 0}
     };
     states_t states[] = {
@@ -745,6 +763,7 @@ PRIVATE int register_yuno_and_more(void)
         {EV_TIMEOUT,            0},
         {EV_DROP,               0},
         {EV_STOPPED,            0},
+        {EV_AUTHZ_USER_LOGOUT,  0},
         {EV_ON_CLOSE,           EVF_OUTPUT_EVENT},
         {0, 0}
     };

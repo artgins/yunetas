@@ -30,7 +30,16 @@ issuer `https://idp.test.example/realms/test`. Its users are alice and bob
 `test_authz_accepted_clients_any` (no list, the default): the same eight, all
 good, no warning.
 
-In both, no log line carries a token of the test, and no memory is left.
+`test_authz_accepted_clients_text` (`accepted_clients` `"app-one"`, a text): it
+is a list of one. Bob by app-three is refused too.
+
+`test_authz_accepted_clients_wrong` (`accepted_clients` is a dict): one ERROR at
+the start, *"accepted_clients is not a list of clients: no login token opens a
+session"*. The eight are refused, *"The accepted clients are not well configured
+here"*. Up to 7.44.5 a text and a dict were an empty list, and any client logged
+in.
+
+In all, no log line carries a token of the test, and no memory is left.
 
 ```bash
 ctest -R authz_accepted_clients --output-on-failure --test-dir build

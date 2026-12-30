@@ -63,6 +63,11 @@ close-console name=c1
 Up to 7.32.4 `write-tty` asked no permission, and the key of that operator
 reached the console.
 
+Then an operator whose only role is `agent-console` (7.44.6+), with the child
+role `agent-console-agent22` as the main agent seeds it, opens a console, types
+in it and closes it. `upgrade-agent` answers it *"No permission to
+'upgrade-agent'"*.
+
 Then the control center opens a console that floods (`open-console name=f1
 process=yes`, and the principal of the link, `controlcenter`, is given the role
 `root` in the agent22's json) and does not read its link for 8 s:

@@ -534,7 +534,7 @@ SDATA (DTP_LIST,    "token_age_exempt_users",SDF_RD,        "[]",   "Users (the 
  *  roles of the user decide what the session can do; this decides which
  *  applications can bring the user.
  */
-SDATA (DTP_LIST,    "accepted_clients",     SDF_RD,         "[]",       "Clients of the identity provider (the azp of a token, the client that asked for it) whose login tokens open a session here. Empty: any client of an issuer of jwks. With a list, a token with no azp is refused. Set in the config only"),
+SDATA (DTP_JSON,    "accepted_clients",     SDF_RD,         "[]",       "Clients of the identity provider (the azp of a token, the client that asked for it) whose login tokens open a session here: a list, or a text for only one. Empty: any client of an issuer of jwks. With a list, a token with no azp is refused. Another type is a mistake of the config, and no login token opens a session. Set in the config only"),
 SDATA (DTP_JSON,    "initial_load",         SDF_RD,         "{}",       "Initial data for treedb"),
 SDATA (DTP_BOOLEAN, "with_link_events", SDF_RD,     "1",        "Copied to the C_NODE of treedb_authzs: a link/unlink publishes EV_TREEDB_NODE_LINKED/UNLINKED, 0 the parent's EV_TREEDB_NODE_UPDATED (what the v1 SPAs read). Set in the config only"),
 
@@ -920,6 +920,17 @@ PRIVATE int mt_start(hgobj gobj)
      *  applies it when it opens the treedb. It was the same loop written
      *  once for one treedb; every treedb needs it.
      */
+
+    json_t *accepted = gobj_read_json_attr(gobj, "accepted_clients");
+    if(!json_absent(accepted) && !json_is_array(accepted) && !json_is_string(accepted)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "accepted_clients is not a list of clients: no login token opens a session",
+            "accepted_clients", "%j", accepted,
+            NULL
+        );
+    }
 
     return 0;
 }
@@ -5256,6 +5267,25 @@ PRIVATE BOOL scope_key_is_a_value(json_t *jn_param)
 }
 
 /***************************************************************************
+ *  Can the value that a scope gives to a key be equal to the one of a
+ *  check? A value is, and a list of values. A null, a dict or a list with
+ *  one of them inside is equal to nothing.
+ ***************************************************************************/
+PRIVATE BOOL scope_value_is_a_value(json_t *allowed)
+{
+    if(!json_is_array(allowed)) {
+        return !json_is_null(allowed) && !json_is_object(allowed);
+    }
+    size_t idx; json_t *one;
+    json_array_foreach(allowed, idx, one) {
+        if(json_is_null(one) || json_is_object(one) || json_is_array(one)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  Does the kw of a check fall in the scope of a grant? `parameters` is
  *  the scope (see the header): an absent or empty one is no scope. A key
  *  and a value come from data: the kw is read with json_object_get(),
@@ -5263,7 +5293,8 @@ PRIVATE BOOL scope_key_is_a_value(json_t *jn_param)
  *  Both fail CLOSED: a grant needs every key of its scope in the kw, with
  *  a value of the scope; a DENY applies unless the kw carries a key of
  *  its scope with a value out of it -- a check that does not say the key
- *  is denied. A scope that is not a dict grants nothing and denies all.
+ *  is denied. A scope that is not a dict, or with a value that can be equal
+ *  to none, grants nothing and denies all.
  ***************************************************************************/
 PRIVATE BOOL kw_in_scope(
     hgobj gobj,
@@ -5313,6 +5344,19 @@ PRIVATE BOOL kw_in_scope(
                 "msg",          "%s", deny?
                     "a role scopes a permission on a key that is not a value (the request the client sends): its deny applies to all" :
                     "a role scopes a permission on a key that is not a value (the request the client sends): its grant is left out",
+                "role",         "%s", kw_get_str(gobj, role, "id", "", 0),
+                "key",          "%s", key,
+                NULL
+            );
+            return deny;
+        }
+        if(!scope_value_is_a_value(allowed)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", deny?
+                    "a role scopes a permission with something that is not a value or a list of them: its deny applies to all" :
+                    "a role scopes a permission with something that is not a value or a list of them: its grant is left out",
                 "role",         "%s", kw_get_str(gobj, role, "id", "", 0),
                 "key",          "%s", key,
                 NULL
@@ -5779,11 +5823,24 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             gobj
         );
         if(!user) {
-            gobj_log_error(gobj, 0,
+            /*
+             *  The user was deleted with this session open, here
+             *  (delete-user) or by the master of this replica, which dropped
+             *  it: the channel closes later. Its `__sessions` went with it.
+             */
+            add_user_logout(gobj, username);
+            gobj_publish_event(
+                gobj,
+                EV_AUTHZ_USER_LOGOUT,
+                json_pack("{s:s}", "username", username)
+            );
+            gobj_log_info(gobj, 0,
                 "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "User not found",
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "Logout of a deleted user",
                 "username",     "%s", username,
+                "session_id",   "%s", session_id,
+                "peername",     "%s", peername,
                 NULL
             );
         } else {
@@ -6313,7 +6370,9 @@ PRIVATE json_t *lmt_has_role(hgobj gobj, const char *lmethod, json_t *kw, hgobj 
  *  Why a login token comes from a client that this yuno does not accept, or
  *  NULL when it does. The client is the azp, the one the token was issued
  *  to; the aud is who it is for, and an access token of Keycloak does not
- *  name there the client that asked for it.
+ *  name there the client that asked for it. A wrong type of the attribute
+ *  refuses every token (mt_start() says it): up to 7.44.5 it was a list, the
+ *  read of the config left it empty, and an empty one is any client.
  ***************************************************************************/
 PRIVATE const char *login_token_client_refusal(
     hgobj gobj,
@@ -6321,13 +6380,23 @@ PRIVATE const char *login_token_client_refusal(
 )
 {
     json_t *accepted = gobj_read_json_attr(gobj, "accepted_clients");
-    if(json_array_size(accepted) == 0) {
+    const char *only_one = json_string_value(accepted);
+    if(json_absent(accepted) ||
+        (json_is_array(accepted) && json_array_size(accepted) == 0) ||
+        (json_is_string(accepted) && empty_string(only_one))
+    ) {
         return NULL;
+    }
+    if(!json_is_array(accepted) && !only_one) {
+        return "The accepted clients are not well configured here";
     }
 
     const char *azp = json_string_value(json_object_get(jwt_payload, "azp"));
     if(empty_string(azp)) {
         return "The token does not say its client (azp)";
+    }
+    if(only_one && strcmp(only_one, azp)==0) {
+        return NULL;
     }
     size_t idx; json_t *jn_client;
     json_array_foreach(accepted, idx, jn_client) {
@@ -6589,7 +6658,7 @@ PRIVATE int ac_idp_user_created(hgobj gobj, gobj_event_t event, json_t *kw, hgob
     }
 
     /*  id=email, chosen role, NO local credentials — the IdP authenticates. */
-    json_t *jn_add = json_pack("{s:s, s:b}", "username", username, "disabled", 0);
+    json_t *jn_add = json_pack("{s:s}", "username", username);  // no `disabled`: a user disabled here stays so
     if(!empty_string(role)) {
         json_object_set_new(jn_add, "role", json_sprintf("roles^%s^users", role));
     }

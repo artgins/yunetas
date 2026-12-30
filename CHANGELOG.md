@@ -278,10 +278,13 @@
   gate is one of them. The only sign was the ERROR *"tranger2_close_rt_mem(): mem NULL"* of the master, at the next start of the replica. Now the
   watch is set first. The master is the only one that needs this version. Test: `test_rt_disk_feed_at_open`.
 
-- **`C_IEVENT_CLI`: an event of the server that a subscriber does not take now is dropped with a WARNING.** An event with no `dst_service` goes
-  to the subscribers of the link. When one of them does not declare it in its state, it gave the ERROR *"Event NOT DEFINED in state"*, with a stack,
+- **`C_IEVENT_CLI`: an event of the server that no subscriber takes now is dropped with a WARNING.** An event with no `dst_service` goes
+  to the subscribers of the link. When none of them declared it in its state, it gave the ERROR *"Event NOT DEFINED in state"*, with a stack,
   for each frame: the fault of a peer looked like a defect of the yuno. Now the link says it at most each 10 seconds, as `C_IOGATE` does, and
   the channel stays. The client of gobj-js does the same. Test: `c_ievent_cli_peer_faults`.
+- **`C_IOGATE`: one subscriber that does not take an event of a peer does not stop it for the others.** Since 7.30.27 the gate dropped the event
+  for all of them. Now it drops only an event that no subscriber takes. The others get it, and the one that does not declare it logs its ERROR.
+  Test: `test_gobj_dispatch`.
 
 - **The control center says when a node knocks with another key.** The table of the nodes that knock keeps the first key of each uuid. A second
   key set a mark and nothing said it. Now a WARNING gives the two keys and the two addresses, and `list-nodes` gives the last other key in
@@ -311,7 +314,8 @@
   the name of the last one. And `add-shortkey` leaked memory, and saved all the attributes and not only its own.
 - **A permission scoped by a role is asked on what the command acts on.** The services of the runtime (`C_NODE`, `C_TRANGER`, `C_TREEDB` and
   `C_AUTHZ`) now build the scope themselves, and nothing else in the request counts for it. A link asks `update` on its two ends, a
-  `role` that replaces the roles of a user asks it on each of them, and `children` and `jtree` ask `read` on each topic that they show. A role with no `parameters` works as before. A role with `parameters` on one
+  `role` that replaces the roles of a user asks it on each of them, and `children` and `jtree` ask `read` on each topic that they show. A link that takes a node away from its
+  parent asks it on that parent too. A role with no `parameters` works as before. A role with `parameters` on one
   of these services can see now a refusal that is right: look at its scope after the update. New C function
   [`gobj_user_has_authz_on()`](https://doc.yuneta.io/authz#gobj_user_has_authz_on) for the services of the applications. See
   [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).
@@ -331,9 +335,14 @@
   in a file system with no blocks does not stop the yuno.
 - **A yuno can say which applications of the identity provider can log in to it.** New attribute `accepted_clients` of `C_AUTHZ`, a list of
   the `azp` of the tokens that it takes. It is empty by default, and then any client of the realm logs in, as before. The guide said that the
-  `azp` was checked, and it was not. See [The client of a login token](https://doc.yuneta.io/auth#gclass-c-authz).
+  `azp` was checked, and it was not. A value that is not a list or a text refuses every token, with an ERROR at the start. See
+  [The client of a login token](https://doc.yuneta.io/auth#gclass-c-authz).
 - **`default_role` of `C_AUTHZ` is only for a user with no record.** `register-idp-user` with no `role`, for an email that already had a record
-  in the yuno, replaced the roles of that user with the default one. Now the user keeps its roles.
+  in the yuno, replaced the roles of that user with the default one. Now the user keeps its roles. And a user that is disabled in the yuno
+  stays disabled: the command enabled it.
+- **The close of a session whose user was deleted is not an error.** It logged the ERROR *"User not found"*, and nobody heard of the logout.
+  Now `C_AUTHZ` publishes `EV_AUTHZ_USER_LOGOUT` with only the `username`, and logs an INFO. It is the same in a replica whose master deleted
+  the user. See [the events of `C_AUTHZ`](https://doc.yuneta.io/yuno-auth).
 - **A change of an MQTT ACL reaches the clients that are connected.** A pattern that you took from a group went on delivering until the session
   ended or the broker started again. Now the broker asks the read ACL again when a group or its clients change, and when
   `enable_acl` becomes `true`. It removes the subscriptions that it refuses, with one WARNING. The guide also had a wrong example of how to link a client to a
@@ -344,6 +353,14 @@
   some times. Now, after the five tries, the loop takes a ring of half of the entries, and half again, down to 256, with one WARNING (*"No
   memory for the io_uring ring asked: the yuno starts with a smaller one"*). The queue of the completions stays as large as the memory allows.
   Test: `test_yevent_small_ring`.
+- **What the TLS engine answers by itself goes to the peer at once.** A peer can ask for a change of keys or for a renegotiation after the
+  handshake. The engine answered in its memory, and the answer waited for the next write of the yuno, so that memory grew with each request.
+  Now `ytls` sends it while it reads, with OpenSSL and with mbedTLS. And a record that does not decrypt is a WARNING with the name of
+  the peer, not an ERROR. Each yuno with TLS takes the fix with its next build. Test: `ytls/test_control_answers`.
+- **Three more traces hide the credentials.** The level `messages2` of `C_TASK` showed the data of the task: in a `C_AUTH_BFF`, the password of
+  a login, the code or the refresh token. A message sent through `C_PROT_TCP4H` with `"__secret__": true` lost that mark. And the traces of
+  the nodes in `C_NODE` showed each column. These levels are off by default. If one was on in a yuno with logins, look at its old
+  logs. See [the trace levels of `C_TASK`](https://doc.yuneta.io/task-timer#gclass-c-task).
 
 ### JavaScript
 

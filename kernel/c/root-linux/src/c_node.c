@@ -1020,7 +1020,7 @@ PRIVATE json_t *mt_create_node( // Return is YOURS
             gobj_short_name(src)
         );
         if(gobj_trace_level(gobj) & (TRACE_EV_KW)) {
-            gobj_trace_json(gobj, kw, "method create_node kw");
+            gobj_trace_json_masked(gobj, kw, "method create_node kw");
         }
     }
 
@@ -1119,7 +1119,7 @@ PRIVATE json_t *mt_update_node( // Return is YOURS
             gobj_short_name(src)
         );
         if(gobj_trace_level(gobj) & (TRACE_EV_KW)) {
-            gobj_trace_json(gobj, kw, "method update_node kw");
+            gobj_trace_json_masked(gobj, kw, "method update_node kw");
         }
     }
 
@@ -1363,7 +1363,7 @@ PRIVATE int mt_delete_node(
             gobj_short_name(src)
         );
         if(gobj_trace_level(gobj) & (TRACE_EV_KW)) {
-            gobj_trace_json(gobj, kw, "method delete_node kw");
+            gobj_trace_json_masked(gobj, kw, "method delete_node kw");
         }
     }
 
@@ -1560,8 +1560,8 @@ PRIVATE int mt_link_nodes(
             gobj_short_name(src)
         );
         if(gobj_trace_level(gobj) & (TRACE_EV_KW)) {
-            gobj_trace_json(gobj, parent_record, "method link_nodes parent");
-            gobj_trace_json(gobj, child_record, "method link_nodes child");
+            gobj_trace_json_masked(gobj, parent_record, "method link_nodes parent");
+            gobj_trace_json_masked(gobj, child_record, "method link_nodes child");
         }
     }
 
@@ -1738,8 +1738,8 @@ PRIVATE int mt_unlink_nodes(
             gobj_short_name(src)
         );
         if(gobj_trace_level(gobj) & (TRACE_EV_KW)) {
-            gobj_trace_json(gobj, parent_record, "method unlink_nodes parent");
-            gobj_trace_json(gobj, child_record, "method unlink_nodes child");
+            gobj_trace_json_masked(gobj, parent_record, "method unlink_nodes parent");
+            gobj_trace_json_masked(gobj, child_record, "method unlink_nodes child");
         }
     }
 
@@ -2649,6 +2649,85 @@ PRIVATE json_t *refuse_link_without_authz(
     }
     ends_of_ref(parent_ref, TRUE, topic_name, sizeof(topic_name), id, sizeof(id));
     return refuse_without_authz(gobj, "update", topic_name, id, kw, src);
+}
+
+/***************************************************************************
+ *  A link through an fkey of one value takes the child away from the parent
+ *  it hangs from now (treedb: a single-valued fkey does not add, it
+ *  replaces). That is an unlink, so it asks what unlink-nodes asks: `update`
+ *  of that parent. The response of the refusal, or NULL (kw untouched).
+ ***************************************************************************/
+PRIVATE json_t *refuse_replace_parent_without_authz(
+    hgobj gobj,
+    const char *parent_ref,         // the new parent, "topic^id^hook"
+    const char *parent_topic_name,
+    const char *hook_name,
+    const char *child_topic_name,
+    const char *child_id,
+    json_t *kw,     // owned only when refused
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *cols = tranger2_dict_topic_desc_cols(priv->tranger, parent_topic_name);
+    json_t *hook = json_object_get(json_object_get(cols, hook_name), "hook");
+    const char *fkey = json_string_value(json_object_get(hook, child_topic_name));
+    json_t *child = treedb_get_node(    // NOT yours
+        priv->tranger,
+        priv->treedb_name,
+        child_topic_name,
+        child_id
+    );
+    const char *cur_ref = fkey? json_string_value(json_object_get(child, fkey)) : NULL;
+
+    json_t *refused = NULL;
+    if(!empty_string(cur_ref) && strcmp(cur_ref, parent_ref)!=0) {
+        char topic_name[NAME_MAX];
+        char id[NAME_MAX];
+        ends_of_ref(cur_ref, TRUE, topic_name, sizeof(topic_name), id, sizeof(id));
+        if(!user_may_in(gobj, "update", NULL, topic_name, id, kw, src)) {
+            refused = msg_iev_build_response(
+                gobj,
+                -403,
+                json_sprintf("No permission to 'update' in service '%s' the parent that '%s^%s' has: this link replaces it",
+                    gobj_name(gobj), child_topic_name, child_id),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+    }
+    JSON_DECREF(cols)
+    return refused;
+}
+
+/***************************************************************************
+ *  Has the user of the kw `read` on the treedb that `topics` and
+ *  `treedb-info` ask for? A treedb of the same tranger that is not this one
+ *  has its own service: its permission is asked there. With no such service
+ *  only the yuno's own code gets it.
+ ***************************************************************************/
+PRIVATE BOOL user_may_read_treedb(
+    hgobj gobj,
+    const char *treedb_name,    // empty: this one
+    json_t *kw,                 // NOT owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(treedb_name) || strcmp(treedb_name, priv->treedb_name)==0 ||
+            empty_string(kw_get_str(gobj, kw, "__username__", "", 0))) {
+        return user_may_in(gobj, "read", treedb_name, NULL, NULL, kw, src);
+    }
+
+    hgobj gobj_other = gobj_find_service(treedb_name, FALSE);
+    if(!gobj_other || !gobj_typeof_gclass(gobj_other, C_NODE) ||
+            strcmp(gobj_read_str_attr(gobj_other, "treedb_name"), treedb_name)!=0) {
+        return FALSE;
+    }
+    return user_may_in(gobj_other, "read", NULL, NULL, NULL, kw, src);
 }
 
 /***************************************************************************
@@ -3980,6 +4059,15 @@ PRIVATE json_t *cmd_link_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         );
     }
 
+    refused = refuse_replace_parent_without_authz(
+        gobj, parent_ref, parent_topic_name, hook_name, child_topic_name, child_id, kw, src
+    );
+    if(refused) {
+        JSON_DECREF(parent_node)
+        JSON_DECREF(child_node)
+        return refused;
+    }
+
     BOOL peer_data_ = treedb_set_peer_data(TRUE);   // the refs are a peer's
     int result = gobj_link_nodes(
         gobj,
@@ -4258,7 +4346,7 @@ PRIVATE json_t *cmd_treedb_info(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *treedb_name = kw_get_str(gobj, kw, "treedb_name", "", 0);
-    if(!user_may_in(gobj, "read", treedb_name, NULL, NULL, kw, src)) {
+    if(!user_may_read_treedb(gobj, treedb_name, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -4328,7 +4416,7 @@ PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *treedb_name = kw_get_str(gobj, kw, "treedb_name", "", 0);
-    if(!user_may_in(gobj, "read", treedb_name, NULL, NULL, kw, src)) {
+    if(!user_may_read_treedb(gobj, treedb_name, kw, src)) {
         return msg_iev_build_response(
             gobj,
             -403,
@@ -6806,7 +6894,7 @@ PRIVATE int treedb_callback(
     }
 
     if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
-        gobj_trace_json(gobj, kw, "🔝🔝 publish_event %s %s", operation, topic_name);
+        gobj_trace_json_masked(gobj, kw, "🔝🔝 publish_event %s %s", operation, topic_name);
     }
 
     gobj_publish_event(gobj, operation, kw);
@@ -8120,7 +8208,7 @@ PRIVATE int ac_treedb_update_node(hgobj gobj, gobj_event_t event, json_t *kw, hg
     json_t *_jn_options = kw_get_dict(gobj, kw, "options", 0, 0); // "create", "auto-link"
 
     if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
-        gobj_trace_json(gobj, kw, "⏩ treedb_update_node topic %s", topic_name);
+        gobj_trace_json_masked(gobj, kw, "⏩ treedb_update_node topic %s", topic_name);
     }
 
     /*
@@ -8147,7 +8235,7 @@ PRIVATE int ac_treedb_update_node(hgobj gobj, gobj_event_t event, json_t *kw, hg
     );
 
     if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
-        gobj_trace_json(gobj, node, "⏪ treedb_update_node topic %s", topic_name);
+        gobj_trace_json_masked(gobj, node, "⏪ treedb_update_node topic %s", topic_name);
     }
 
     int ret = node? 0 : -1;   // Error already logged when -1

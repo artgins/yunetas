@@ -581,15 +581,15 @@ PRIVATE void run_checks(hgobj gobj)
     check_int("7. peer a dropped", drops_of(peer_a), 1);
     check_int("7. peer b dropped", drops_of(peer_b), 1);
     /*
-     *  The channel of a deleted user closes with "User not found", an
-     *  ERROR of always and not the subject here: the peers go without it
+     *  Their channels close after the user is gone: each logout is
+     *  published, and it is no error (up to 7.44.5, "User not found")
      */
-    gobj_unsubscribe_event(peer_a, EV_ON_CLOSE, 0, authz);
-    gobj_unsubscribe_event(peer_b, EV_ON_CLOSE, 0, authz);
-    gobj_stop(peer_a);
-    gobj_destroy(peer_a);
-    gobj_stop(peer_b);
-    gobj_destroy(peer_b);
+    JSON_DECREF(s_logout_kw)
+    close_peer(peer_a);
+    check_str("7. the close of peer a: EV_AUTHZ_USER_LOGOUT of the deleted user",
+        kw_get_str(gobj, s_logout_kw, "username", "(none)", 0), BOB);
+    close_peer(peer_b);
+    check_int("7. and no error", s_errors - errors_before, 0);
 
     /*
      *  8. The driver, a subscriber of EV_AUTHZ_USER_LOGIN, refuses

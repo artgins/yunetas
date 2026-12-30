@@ -46,6 +46,16 @@
  *           12. a `filter` that is not a dict is refused (it was ignored, and
  *               the command answered the whole list)
  *
+ *          And (review of the scoped commands):
+ *           13. a link that replaces the parent of a node (an fkey of one
+ *               value) asks `update` of the parent that it leaves
+ *           14. a deny on a treedb of C_TREEDB holds for its name in any
+ *               case, as the command finds it
+ *           15. a deny whose scope has something that is not a value applies
+ *               to all, and the log says the role
+ *           16. `topics` and `treedb-info` of C_NODE of another treedb ask
+ *               the service of that treedb
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -225,6 +235,70 @@ PRIVATE char variable_config[]= "\
                             ]                                       \n\
                         },                                          \n\
                         {                                           \n\
+                            'id': 'parent_a',                       \n\
+                            'description': 'has the role child',    \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'elsewhere',                 \n\
+                            'permissions': [{'permission': 'read'}] \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'parent_b',                       \n\
+                            'description': 'gets the role child',   \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'elsewhere',                 \n\
+                            'permissions': [{'permission': 'read'}] \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'child',                          \n\
+                            'description': 'changes its parent',    \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'elsewhere',                 \n\
+                            'permissions': [{'permission': 'read'}] \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'moves_child',                    \n\
+                            'description': 'updates child, parent_b',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'treedb_authzs',             \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'update',         \n\
+                                    'parameters': {                 \n\
+                                        'topic_name': 'roles',      \n\
+                                        'id': ['child', 'parent_b'] \n\
+                                    }                               \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'not_the_two',                    \n\
+                            'description': 'all but treedb_two',    \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'treedbs',                   \n\
+                            'permissions': [                        \n\
+                                {'permission': 'create-delete'},    \n\
+                                {                                   \n\
+                                    'permission': 'create-delete',  \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'treedb_name': 'treedb_two'}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'bad_deny',                       \n\
+                            'description': 'a deny with no value',  \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'treedb_authzs',             \n\
+                            'permissions': [                        \n\
+                                {'permission': 'read'},             \n\
+                                {                                   \n\
+                                    'permission': 'read',           \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {'topic_name': {'not': 'roles'}}\n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
                             'id': 'of_one_treedb',                  \n\
                             'description': 'reads one treedb',      \n\
                             'realm_id': '*',                        \n\
@@ -269,6 +343,18 @@ PRIVATE char variable_config[]= "\
                         {                                           \n\
                             'id': 'records_op',                     \n\
                             'roles': ['roles^records_of_users^users']\n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'mover',                          \n\
+                            'roles': ['roles^moves_child^users']    \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'not_two_op',                     \n\
+                            'roles': ['roles^not_the_two^users']    \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'bad_deny_op',                    \n\
+                            'roles': ['roles^bad_deny^users']       \n\
                         },                                          \n\
                         {                                           \n\
                             'id': 'treedbs_op',                     \n\
@@ -413,6 +499,61 @@ PRIVATE json_t *link_of(const char *role, const char *username)
     json_object_set_new(kw, "parent_ref", json_sprintf("roles^%s^users", role));
     json_object_set_new(kw, "child_ref", json_sprintf("users^%s", username));
     return kw;
+}
+
+/*
+ *  The link of the role `child` under another role: an fkey of one value
+ */
+PRIVATE json_t *link_of_child(const char *parent)
+{
+    json_t *kw = json_object();
+    json_object_set_new(kw, "parent_ref", json_sprintf("roles^%s^roles", parent));
+    json_object_set_new(kw, "child_ref", json_string("roles^child"));
+    return kw;
+}
+
+PRIVATE int child_hangs_from(hgobj gobj, const char *parent)
+{
+    json_t *role = gobj_get_node(
+        gobj_find_service("treedb_authzs", TRUE),
+        "roles",
+        json_pack("{s:s}", "id", "child"),
+        json_pack("{s:b}", "fkey_only_id", 1),
+        gobj
+    );
+    json_t *jn_parent = json_object_get(role, "parent_role_id");
+    if(json_is_array(jn_parent)) {
+        jn_parent = json_array_get(jn_parent, 0);
+    }
+    const char *id = json_string_value(jn_parent);
+    int hangs = id && strcmp(id, parent)==0? 1 : 0;
+    JSON_DECREF(role)
+    return hangs;
+}
+
+/*
+ *  The kw that opens a treedb with one topic
+ */
+PRIVATE json_t *small_treedb(const char *treedb_name)
+{
+    return json_pack("{s:s, s:s, s:{s:s, s:i, s:[{s:s, s:s, s:s, s:i, s:{s:{s:s, s:i, s:s, s:[s,s]}}}]}}",
+        "filename_mask", "%Y",
+        "treedb_name", treedb_name,
+        "treedb_schema",
+            "id", treedb_name,
+            "schema_version", 1,
+            "topics",
+                "id", "notes",
+                "pkey", "id",
+                "system_flag", "sf_string_key",
+                "topic_version", 1,
+                "cols",
+                    "id",
+                        "header", "Id",
+                        "fillspace", 10,
+                        "type", "string",
+                        "flag", "persistent", "required"
+    );
 }
 
 /*
@@ -577,6 +718,29 @@ PRIVATE void check_nodes(hgobj gobj)
         json_deep_copy(roles_of_admin), 0);
     JSON_DECREF(users_of_admin)
     JSON_DECREF(roles_of_admin)
+
+    /*  13  */
+    check_command(gobj, "the first parent", db, "admin", "link-nodes", link_of_child("parent_a"), 0);
+    check_command(gobj, "a parent of its scope, the one it leaves is not", db, "mover", "link-nodes",
+        link_of_child("parent_b"), REFUSED);
+    check_int("the child keeps its parent", child_hangs_from(gobj, "parent_a"), 1);
+    check_command(gobj, "another parent", db, "admin", "link-nodes", link_of_child("parent_b"), 0);
+    check_int("the child has the other parent", child_hangs_from(gobj, "parent_b"), 1);
+    check_command(gobj, "the parent that it has", db, "mover", "link-nodes", link_of_child("parent_b"), 0);
+
+    /*  15  */
+    int errors = s_errors;
+    check_command(gobj, "a deny with a scope that is no value", db, "bad_deny_op", "nodes",
+        with_scope(json_object(), "users", NULL), REFUSED);
+    check_int("and the role is said", s_errors > errors? 1 : 0, 1);
+
+    /*  16  */
+    check_command(gobj, "its own treedb, by its name", db, "admin", "topics",
+        json_pack("{s:s}", "treedb_name", db), 0);
+    check_command(gobj, "a treedb of no service", db, "admin", "topics",
+        json_pack("{s:s}", "treedb_name", "treedb_none"), REFUSED);
+    check_command(gobj, "a treedb of no service", db, "admin", "treedb-info",
+        json_pack("{s:s}", "treedb_name", "treedb_none"), REFUSED);
 }
 
 PRIVATE void check_users(hgobj gobj)
@@ -676,6 +840,21 @@ PRIVATE void check_records(hgobj gobj)
     check_command(gobj, "all of them, with the scope added", "treedbs", "treedbs_op", "treedbs",
         json_pack("{s:s}", "treedb_name", "treedb_one"), REFUSED);
     check_command(gobj, "no scope", "treedbs", "admin", "treedbs", json_object(), 0);
+
+    /*  14  */
+    const char *names[] = {"treedb_two", "TREEDB_TWO", 0};
+    check_command(gobj, "no scope", "treedbs", "admin", "open-treedb", small_treedb("treedb_two"), 0);
+    check_command(gobj, "no scope", "treedbs", "admin", "open-treedb", small_treedb("treedb_three"), 0);
+    for(int i=0; names[i]; i++) {
+        check_command(gobj, names[i], "treedbs", "not_two_op", "delete-topic",
+            json_pack("{s:s, s:s, s:b}", "treedb_name", names[i], "topic_name", "notes", "force", 1), REFUSED);
+    }
+    check_command(gobj, "out of its deny", "treedbs", "not_two_op", "delete-topic",
+        json_pack("{s:s, s:s, s:b}", "treedb_name", "treedb_three", "topic_name", "notes", "force", 1), 0);
+    check_command(gobj, "no scope", "treedbs", "admin", "close-treedb",
+        json_pack("{s:s, s:b}", "treedb_name", "TREEDB_TWO", "force", 1), 0);
+    check_command(gobj, "no scope", "treedbs", "admin", "close-treedb",
+        json_pack("{s:s, s:b}", "treedb_name", "treedb_three", "force", 1), 0);
 }
 
 PRIVATE void check_credentials_and_keys(hgobj gobj)

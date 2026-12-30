@@ -694,7 +694,13 @@ and to its own one again, and the node of `live_gone` is deleted. The second
 round shows what each one holds: `live_moved` lost nothing, `live_left` keeps
 `b/x`, and `live_gone` holds nothing. The broker says it in one WARNING, with
 4 clients and 5 subscriptions. The saved session keeps the marker alone. Red
-on 7.44.5: each one goes on receiving `a/x`. About 1.1 s.
+on 7.44.5: each one goes on receiving `a/x`.
+
+Then another column of a group is written: the broker makes no check (the
+`machine` trace shows no `EV_CHECK_SUBSCRIPTIONS`). At the end
+`with_link_events` of the treedb is turned off and `live_moved` is unlinked
+from its group: the broker makes one check of all the clients, and
+`live_moved` loses `a/x`, `a/+` and `$share/s/a/x`. About 1.5 s.
 
 `test_mqtt_qos0_not_read` (`main_qos0_not_read.c` + `c_qos0_not_read.c`,
 port 18152) pins `max_qos0_unwritten_bytes` (1000000 on the broker's side).

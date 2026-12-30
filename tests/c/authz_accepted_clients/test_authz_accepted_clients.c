@@ -24,7 +24,14 @@
  *            8. verify_jwt, alice by app-one: good
  *          test_authz_accepted_clients_any (no accepted_clients, the
  *            default): the same eight, all good, no warning.
- *          In both, no log line carries a token of the test, and every
+ *          test_authz_accepted_clients_text (accepted_clients "app-one", a
+ *            text): a list of one. The same eight, and bob by app-three is
+ *            refused too.
+ *          test_authz_accepted_clients_wrong (accepted_clients a dict): one
+ *            ERROR at the start, and the eight are refused, "The accepted
+ *            clients are not well configured here". Up to 7.44.5 a text and
+ *            a dict were an empty list: any client.
+ *          In all, no log line carries a token of the test, and every
  *          session opened is closed (EV_ON_CLOSE) before the end.
  *
  *          A real C_AUTHZ service over a temp tranger store, its role and
@@ -39,6 +46,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <syslog.h>
 #include <jwt.h>
 #include <yunetas.h>
 
@@ -46,6 +54,14 @@
     #define APP         "test_authz_accepted_clients_any"
     #define ACCEPTED    ""
     #define STORE       "/tmp/test_authz_accepted_clients_any_store"
+#elif defined(ONE_CLIENT)
+    #define APP         "test_authz_accepted_clients_text"
+    #define ACCEPTED    "'accepted_clients': 'app-one',"
+    #define STORE       "/tmp/test_authz_accepted_clients_text_store"
+#elif defined(WRONG_CLIENTS)
+    #define APP         "test_authz_accepted_clients_wrong"
+    #define ACCEPTED    "'accepted_clients': {'app-one': true},"
+    #define STORE       "/tmp/test_authz_accepted_clients_wrong_store"
 #else
     #define APP         "test_authz_accepted_clients"
     #define ACCEPTED    "'accepted_clients': ['app-one', 'app-three'],"
@@ -81,6 +97,7 @@ PRIVATE int s_result = 0;       /* accumulated check result, read after entry_po
 PRIVATE int s_refused = 0;      /* warnings of a client not accepted */
 PRIVATE int s_named = 0;        /* those that name app-two */
 PRIVATE int s_warnings = 0;     /* logs of priority WARNING and up */
+PRIVATE int s_misconfigured = 0;    /* errors of an attribute of a wrong type */
 PRIVATE int s_token_logged = 0; /* log lines that carry a token of the test */
 PRIVATE char *s_tokens[MAX_TOKENS] = {0};
 
@@ -194,6 +211,10 @@ PRIVATE void check_str(const char *name, const char *got, const char *expected)
 PRIVATE int count_logs(void *h, int priority, const char *bf, size_t len)
 {
     s_warnings++;
+    const char *misconfigured = "accepted_clients is not a list of clients";
+    if(priority == LOG_ERR && memmem(bf, len, misconfigured, strlen(misconfigured))) {
+        s_misconfigured++;
+    }
     const char *refused = "Authentication failed: token of a client not accepted here";
     if(memmem(bf, len, refused, strlen(refused))) {
         s_refused++;
@@ -384,16 +405,27 @@ PRIVATE void check_verify(
 
 PRIVATE void run_checks(hgobj gobj)
 {
-#ifdef ANY_CLIENT
-    const int limited = 0;
-#else
-    const int limited = 1;
-#endif
+    int limited = 1;            // app-two, and a token with no client
+    int one = 0;                // app-one
+    int three = 0;              // app-three
+    int misconfigured = 0;
     const char *not_accepted = "The token is of a client not accepted here";
     const char *no_client = "The token does not say its client (azp)";
+#ifdef ANY_CLIENT
+    limited = 0;
+#endif
+#ifdef ONE_CLIENT
+    three = 1;
+#endif
+#ifdef WRONG_CLIENTS
+    one = three = misconfigured = 1;
+    not_accepted = no_client = "The accepted clients are not well configured here";
+#endif
     const int refused = limited? -1 : 0;
 
-    check_login(gobj, "1. alice by app-one", 0, ALICE, "app-one", "", 0, "", 0, 0);
+    check_int("0. errors of the attribute", s_misconfigured, misconfigured);
+    check_login(gobj, "1. alice by app-one", 0, ALICE, "app-one", "",
+        one? -1 : 0, not_accepted, one, 0);
     check_login(gobj, "2. alice by app-two", 1, ALICE, "app-two", "",
         refused, not_accepted, limited, limited);
     check_login(gobj, "3. alice by app-two, for app-one", 2, ALICE, "app-two", "app-one",
@@ -402,10 +434,12 @@ PRIVATE void run_checks(hgobj gobj)
         refused, no_client, limited, 0);
     check_login(gobj, "5. alice, the azp a number", 4, ALICE, AZP_NUMBER, "",
         refused, no_client, limited, 0);
-    check_login(gobj, "6. bob by app-three", 5, BOB, "app-three", "", 0, "", 0, 0);
+    check_login(gobj, "6. bob by app-three", 5, BOB, "app-three", "",
+        three? -1 : 0, not_accepted, three, 0);
     check_verify(gobj, "7. verify_jwt, alice by app-two", 6, ALICE, "app-two",
         refused, not_accepted);
-    check_verify(gobj, "8. verify_jwt, alice by app-one", 7, ALICE, "app-one", 0, "");
+    check_verify(gobj, "8. verify_jwt, alice by app-one", 7, ALICE, "app-one",
+        one? -1 : 0, not_accepted);
 }
 
 /***************************************************************

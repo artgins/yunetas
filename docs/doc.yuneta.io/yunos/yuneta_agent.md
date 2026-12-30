@@ -1457,14 +1457,16 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | `agent-reset-log-counters` | (7.44.4+) `command-yuno` for `reset-counters` of the yuno `logcenter`, and nothing else ([below](#agent-read-log-summary)). |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
-What these roles, `agent-read-copies`, `agent-read-log-summary` and `agent-console-agent22` grant follows the binary (7.34.46+). The seeds of
+What these roles, `agent-read-copies`, `agent-read-log-summary`, `agent-deploy-configs-store` and `agent-console-agent22` grant follows the binary (7.34.46+). The seeds of
 `Authz.initial_load` create a role that is missing and never rewrite a role
 that the store has. So at each start the agent compares the fields of the
 grant of each of these roles (`permission`, `permissions` and
 `parameters`, the ones that its seed names) with the stored role. If they
 differ, the agent writes the fields of its binary over them, and logs an
 INFO. It changes nothing else of the role: not its description, not
-`disabled` and not its links. Up to 7.34.45 a command added to one of these
+`disabled` and not its links. A field that the seed does not name stays too:
+a list `permissions` that you wrote in `agent-read` still gives what it says.
+To give more, it is better to write a role with a name of your own. Up to 7.34.45 a command added to one of these
 roles did not reach a node whose store had the role. `list-listening-ports`
 of `agent-read` was refused on a closed leaf for that reason.
 
@@ -1525,6 +1527,23 @@ promotes them with `shoot-snap` and `deactivate-snap`. It gets -403 for
 `install-binary`, `run-yuno`, `kill-yuno` and all the deletes. A new record
 of a yuno uses a binary that the node has already. `set-leaf` can link this
 role.
+
+`find-new-yunos` and `update-config` answer -403 too. So this user cannot run
+`yunetas upgrade-yunos`, and `yunetas sync-configs` can create a new version of
+a configuration but not change one with the same version. Change the
+`__version__` of the configuration, and create the record of the yuno with it:
+
+```bash
+ycommand -c 'shoot-snap name=before-config-7'
+ycommand -c 'create-config id=<role>.<name> content64=$$(<role>.<name>.json)'
+ycommand -c 'create-yuno realm_id=<realm> yuno_role=<role> yuno_name=<name>'
+ycommand -c 'deactivate-snap'
+```
+
+`deactivate-snap` restarts the yunos whose record changed. With `all=1` it
+restarts all of them, and with `ignore_busy=1` the busy ones too. Always use
+the command of the agent. The command with the same name in the service
+`treedb_yuneta_agent` changes only the records, and restarts nothing.
 
 Link this role only to a deploy center that you trust with the node. The role
 keeps the binaries of the node as they are. It does not protect the node from

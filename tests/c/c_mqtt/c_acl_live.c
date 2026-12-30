@@ -22,7 +22,8 @@
  *          The clients are RAW: C_TCPs of this gclass that write the MQTT
  *          3.1.1 packets by hand. Each one subscribes `a/x` and the marker
  *          (live_left `b/x` too), all granted: there is no ACL yet.
- *          live_saved has a persistent session.
+ *          live_saved has a persistent session, and live_moved subscribes a
+ *          wildcard and a shared subscription too.
  *
  *              1. enable_acl is written TRUE: live_off loses `a/x`, no
  *                 pattern of its group covers it. The other ones keep it.
@@ -38,9 +39,18 @@
  *                 action, and says it in one WARNING. live_pub publishes
  *                 the same again.
  *
+ *              3. Another column of g_a is written: its ACL is the same, and
+ *                 the broker asks nobody (the machine trace of the broker
+ *                 shows its EV_CHECK_SUBSCRIPTIONS).
+ *              4. With `with_link_events` off, live_moved is unlinked from
+ *                 g_a (it stays in g_b). It arrives as the update of g_a,
+ *                 with the same ACL: all the clients are asked, once, and
+ *                 live_moved loses `a/x`, `a/+` and the shared one. live_pub
+ *                 publishes the same again.
+ *
  *          The marker is the last of each round: when a client gets it, it
- *          has got all it was going to get. live_gone has no marker in the
- *          second round, so its PINGRESP tells it.
+ *          has got all it was going to get. live_gone has no marker after
+ *          the first round, so its PINGRESP tells it.
  *
  *          Up to 7.44.5 each one went on receiving `a/x` until its session
  *          ended or the broker started again.
@@ -63,7 +73,7 @@
 #define GUARD_MSEC      5000    // a step that does not come in this time fails the test; well under the 10 s of the auto kill
 
 #define MARKER_TOPIC    "end/marker"
-#define ROUNDS          2       // the times live_pub publishes, each ended by the marker
+#define ROUNDS          3       // the times live_pub publishes, each ended by the marker
 
 /*
  *  The clients, and the index of each one's transport and receive buffer
@@ -84,21 +94,21 @@ typedef struct {
     const char *id;
     const char *groups[3];      // a NULL ends them
     BOOL persistent;            // clean session off
-    const char *filters[4];     // what it subscribes, a NULL ends them
+    const char *filters[5];     // what it subscribes, a NULL ends them
     const char *expected;       // the topics it must have got at the end, in their order
 } live_client_t;
 
 PRIVATE const live_client_t clients[CL_MAX] = {
     [CL_OFF]    = {"live_off", {"g_none"}, FALSE, {"a/x", MARKER_TOPIC},
-                    MARKER_TOPIC "," MARKER_TOPIC ","},
+                    MARKER_TOPIC "," MARKER_TOPIC "," MARKER_TOPIC ","},
     [CL_EDIT]   = {"live_edit", {"g_edit"}, FALSE, {"a/x", MARKER_TOPIC},
-                    "a/x," MARKER_TOPIC "," MARKER_TOPIC ","},
+                    "a/x," MARKER_TOPIC "," MARKER_TOPIC "," MARKER_TOPIC ","},
     [CL_SAVED]  = {"live_saved", {"g_edit"}, TRUE, {"a/x", MARKER_TOPIC},
-                    "a/x," MARKER_TOPIC "," MARKER_TOPIC ","},
+                    "a/x," MARKER_TOPIC "," MARKER_TOPIC "," MARKER_TOPIC ","},
     [CL_LEFT]   = {"live_left", {"g_a", "g_b"}, FALSE, {"a/x", "b/x", MARKER_TOPIC},
-                    "a/x,b/x," MARKER_TOPIC ",b/x," MARKER_TOPIC ","},
-    [CL_MOVED]  = {"live_moved", {"g_a"}, FALSE, {"a/x", MARKER_TOPIC},
-                    "a/x," MARKER_TOPIC ",a/x," MARKER_TOPIC ","},
+                    "a/x,b/x," MARKER_TOPIC ",b/x," MARKER_TOPIC ",b/x," MARKER_TOPIC ","},
+    [CL_MOVED]  = {"live_moved", {"g_a"}, FALSE, {"a/x", "a/+", "$share/s/a/x", MARKER_TOPIC},
+                    "a/x,a/x," MARKER_TOPIC ",a/x,a/x," MARKER_TOPIC "," MARKER_TOPIC ","},
     [CL_GONE]   = {"live_gone", {"g_a"}, FALSE, {"a/x", MARKER_TOPIC},
                     "a/x," MARKER_TOPIC ","},
     [CL_PUB]    = {"live_pub", {"g_open"}, FALSE, {NULL}, NULL},
@@ -163,6 +173,7 @@ typedef struct _PRIVATE_DATA {
     char topics[CL_SUBSCRIBERS][512];   // the topics of the PUBLISHes each subscriber got, each followed by a comma
     int markers[CL_SUBSCRIBERS];        // the markers each subscriber got
     int round;                          // the round live_pub is publishing
+    int checks;                         // the checks of the broker traced before the step that counts them
 } PRIVATE_DATA;
 
 
@@ -593,6 +604,99 @@ PRIVATE void change_acl(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A PINGREQ of live_gone, which holds nothing: its PINGRESP says that the
+ *  broker did all it had to do before it
+ ***************************************************************************/
+PRIVATE void ping_gone(hgobj gobj, const char *waiting)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const uint8_t pingreq[] = {0xC0, 0x00};
+    priv->waiting = waiting;
+    send_bytes(gobj, priv->tcp[CL_GONE], pingreq, sizeof(pingreq));
+}
+
+/***************************************************************************
+ *  3. Another column of a group: no ACL changes
+ ***************************************************************************/
+PRIVATE void change_other_column(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_set_gobj_trace(gobj_find_service(BROKER_SERVICE, TRUE), "machine", TRUE, 0);
+    priv->checks = checks_traced;
+
+    json_t *node = gobj_update_node(
+        gobj_find_service(TREEDB_SERVICE, TRUE),
+        "client_groups",
+        json_pack("{s:s, s:s}", "id", "g_a", "description", "another column"),
+        NULL,
+        gobj
+    );
+    if(!node) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "TEST: cannot write the description of a group",
+            NULL
+        );
+    }
+    JSON_DECREF(node)
+    ping_gone(gobj, "the PINGRESP of live_gone, after another column");
+}
+
+/***************************************************************************
+ *  4. The link of a client removed, with no event of its own
+ ***************************************************************************/
+PRIVATE void unlink_without_events(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj treedb = gobj_find_service(TREEDB_SERVICE, TRUE);
+    gobj_write_bool_attr(treedb, "with_link_events", FALSE);
+    priv->checks = checks_traced;
+
+    int ret = gobj_unlink_nodes(
+        treedb,
+        "clients",
+        "client_groups",
+        json_pack("{s:s}", "id", "g_a"),
+        "clients",
+        json_pack("{s:s}", "id", clients[CL_MOVED].id),
+        gobj
+    );
+    if(ret < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "TEST: cannot take a client out of a group",
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  The checks of the broker since the step began
+ ***************************************************************************/
+PRIVATE void expect_checks(hgobj gobj, int expected, const char *step)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int checks = checks_traced - priv->checks;
+    if(checks != expected) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: the broker did not ask the ACL the times expected",
+            "step",         "%s", step,
+            "checks",       "%d", checks,
+            "expected",     "%d", expected,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
  *  A PUBLISH a subscriber got: its topic is noted. With the marker of
  *  every subscriber the round is over
  ***************************************************************************/
@@ -625,14 +729,14 @@ PRIVATE void on_publish(hgobj gobj, client_t cl, const uint8_t *v, uint32_t len)
         }
     }
     priv->round++;
-    if(priv->round < ROUNDS) {
+    if(priv->round == 1) {
         change_acl(gobj);
         publish_round(gobj);
-        return;
+    } else if(priv->round == 2) {
+        change_other_column(gobj);
+    } else {
+        ping_gone(gobj, "the PINGRESP of live_gone, at the end");
     }
-    const uint8_t pingreq[] = {0xC0, 0x00};
-    priv->waiting = "the PINGRESP of live_gone";
-    send_bytes(gobj, priv->tcp[CL_GONE], pingreq, sizeof(pingreq));
 }
 
 /***************************************************************************
@@ -666,7 +770,14 @@ PRIVATE void on_packet(hgobj gobj, client_t cl, uint8_t first, const uint8_t *v,
         on_publish(gobj, cl, v, len);
 
     } else if(type == PKT_PINGRESP && cl == CL_GONE) {
-        finish(gobj);
+        if(priv->round < ROUNDS) {
+            expect_checks(gobj, 0, "another column");
+            unlink_without_events(gobj);
+            publish_round(gobj);
+        } else {
+            expect_checks(gobj, 1, "an unlink with no event");
+            finish(gobj);
+        }
     }
 }
 

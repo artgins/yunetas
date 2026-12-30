@@ -41,9 +41,10 @@
 #   install-package-status does not. Up to 7.32.4 write-tty asked no
 #   permission, and the keys of such an operator reached the console.
 #
-#   And an operator whose only role is agent-console-agent22 (7.44.6+) opens
-#   a console, types in it and closes it; upgrade-agent answers "No
-#   permission".
+#   And an operator whose only role is agent-console (7.44.6+) opens a
+#   console, types in it and closes it, with what its child role
+#   agent-console-agent22 gives it in agent22; upgrade-agent answers "No
+#   permission". The two roles are the ones that the main agent seeds.
 #
 #   And the identity card does not say where the runtime of the node comes
 #   from, nor whether it is a development machine (7.34.39+): the kind of a
@@ -152,11 +153,30 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
                     "permission": "install-package"
                 },
                 {
-                    "id": "agent-console-agent22",
+                    "id": "agent-console",
                     "disabled": false,
-                    "description": "as the main agent seeds it, with no parent here",
+                    "description": "as the main agent seeds it",
                     "realm_id": "*",
                     "parent_role_id": "",
+                    "service": "agent",
+                    "permissions": [
+                        {
+                            "permission": "__execute_command__",
+                            "parameters": {
+                                "command": ["list-consoles", "open-console", "close-console", "write-tty"]
+                            }
+                        },
+                        {"permission": "list-consoles"},
+                        {"permission": "open-console"},
+                        {"permission": "close-console"}
+                    ]
+                },
+                {
+                    "id": "agent-console-agent22",
+                    "disabled": false,
+                    "description": "as the main agent seeds it: child of agent-console",
+                    "realm_id": "*",
+                    "parent_role_id": "roles^agent-console^roles",
                     "service": "agent22",
                     "permissions": [
                         {"permission": "list-consoles"},
@@ -181,7 +201,7 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
                 {
                     "id": "console@sandbox.test",
                     "roles": [
-                        "roles^agent-console-agent22^users"
+                        "roles^agent-console^users"
                     ]
                 }
             ]
@@ -304,8 +324,9 @@ if ! grep -q "^COMMENT 'AS $D install-package-status': " "$WORK/cc.out" ||
     echo "TEST FAILED: install-package-status of $D did not run (its role grants it)"
     failed=1
 fi
-#   An operator whose only role is agent-console-agent22 (7.44.6+) opens a
-#   console, types in it and closes it, and nothing else
+#   An operator whose only role is agent-console (7.44.6+) opens a console,
+#   types in it and closes it, and nothing else: its child role
+#   agent-console-agent22 gives it here
 O="console@sandbox.test"
 if ! grep -q "^LINE 'AS $O open-console name=c3 process=cat cwd=/yuneta': .*\"EV_MT_COMMAND_ANSWER\", 0," "$WORK/cc.out" ||
         ! grep "^LINE 'AS $O write-tty name=c3 content64=Ygo=': " "$WORK/cc.out" | grep -q '"EV_TTY_DATA"' ||

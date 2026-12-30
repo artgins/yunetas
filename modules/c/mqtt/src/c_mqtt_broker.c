@@ -241,6 +241,7 @@ typedef struct _PRIVATE_DATA {
     json_t *acl_changed_clients;        // {<client id>: true}, their subscriptions wait for EV_CHECK_SUBSCRIPTIONS
     BOOL acl_changed_all;               // and those of every client
     BOOL acl_check_posted;              // EV_CHECK_SUBSCRIPTIONS is on its way
+    json_t *acl_groups;                 // {<group id>: <its subscribe_acl, the last seen>}, acl_group_changed()
 
 } PRIVATE_DATA;
 
@@ -279,6 +280,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->shared_rr = json_object();
     priv->client_subs = json_object();
     priv->acl_changed_clients = json_object();
+    priv->acl_groups = json_object();
 
     /*
      *  Do copy of heavy used parameters, for quick access.
@@ -324,6 +326,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->shared_rr)
     JSON_DECREF(priv->client_subs)
     JSON_DECREF(priv->acl_changed_clients)
+    JSON_DECREF(priv->acl_groups)
 }
 
 /***************************************************************************
@@ -1399,6 +1402,7 @@ PRIVATE int close_database(hgobj gobj)
      */
     priv->gobj_treedb_mqtt_broker = 0;
     priv->tranger_treedb_mqtt_broker = 0;
+    json_object_clear(priv->acl_groups);    // the next open can bring other groups
 
     /*-------------------------*
      *  Stop tranger_queues
@@ -2736,10 +2740,61 @@ PRIVATE int post_check_subscriptions(hgobj gobj, const char *client_id)
 }
 
 /***************************************************************************
+ *  A client_groups changed: does it change the read ACL of its clients.
+ *  Only its `subscribe_acl` does, and most writes of a group are of another
+ *  column (its place in the graph, its description): the one it had is kept
+ *  in `acl_groups`, by the id of the group. The links of its clients arrive
+ *  in their own event, but with `with_link_events` off, when a link arrives
+ *  as the update of its group and does not say of whom: then all the clients
+ *  are asked. All too when a group is deleted: its clients are out of it.
+ ***************************************************************************/
+PRIVATE int acl_group_changed(
+    hgobj gobj,
+    gobj_event_t event,
+    json_t *node    // NOT owned, its hooks as lists of {id, topic_name, hook_name}
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *group_id = json_string_value(json_object_get(node, "id"));
+    json_t *subscribe_acl = json_object_get(node, "subscribe_acl");
+
+    if(event == EV_TREEDB_NODE_DELETED || !group_id) {
+        if(group_id) {
+            json_object_del(priv->acl_groups, group_id);
+        }
+        return post_check_subscriptions(gobj, NULL);
+    }
+
+    json_t *previous = json_object_get(priv->acl_groups, group_id);
+    BOOL same_acl = previous && json_equal(previous, subscribe_acl);
+    if(!same_acl) {
+        json_object_set_new(priv->acl_groups, group_id,
+            subscribe_acl? json_deep_copy(subscribe_acl) : json_null()
+        );
+    }
+
+    if(!gobj_read_bool_attr(priv->gobj_treedb_mqtt_broker, "with_link_events")) {
+        return post_check_subscriptions(gobj, NULL);
+    }
+    if(same_acl) {
+        return 0;
+    }
+
+    int ret = 0;
+    int idx; json_t *jn_client;
+    json_array_foreach(json_object_get(node, "clients"), idx, jn_client) {
+        const char *client_id = json_string_value(json_object_get(jn_client, "id"));
+        if(client_id) {
+            ret += post_check_subscriptions(gobj, client_id);
+        }
+    }
+    return ret;
+}
+
+/***************************************************************************
  *  A client_groups or clients of the treedb changed: does it change the
- *  read ACL of somebody. A group is the ACL of every client linked to it,
- *  and with `with_link_events` off a link of a client arrives as the update
- *  of its group: then all the clients are asked
+ *  read ACL of somebody.
  ***************************************************************************/
 PRIVATE int acl_node_changed(
     hgobj gobj,
@@ -2749,7 +2804,7 @@ PRIVATE int acl_node_changed(
 )
 {
     if(strcmp(topic_name, "client_groups")==0) {
-        return post_check_subscriptions(gobj, NULL);
+        return acl_group_changed(gobj, event, node);
     }
     if(strcmp(topic_name, "clients")==0 && event == EV_TREEDB_NODE_DELETED) {
         const char *client_id = json_string_value(json_object_get(node, "id"));
@@ -2797,6 +2852,22 @@ PRIVATE int subs__remove_refused(hgobj gobj, const char *client_id, json_t *jn_s
         mqtt5_reason_codes_t reason = MQTT_RC_SUCCESS;
         if(sub__remove(gobj, filter, client_id, &reason) < 0) {
             continue;   // Error already logged
+        }
+        if(reason != MQTT_RC_SUCCESS) {
+            /*
+             *  client_subs and the trees say the same, always: sub__add()
+             *  and sub__remove() write the two
+             */
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "A filter of the client is not in the subscription trees",
+                "client_id",    "%s", client_id,
+                "filter",       "%s", filter,
+                NULL
+            );
+            json_object_del(json_object_get(priv->client_subs, client_id), filter);
+            continue;
         }
         if(removed == 0) {
             session = gobj_get_node(

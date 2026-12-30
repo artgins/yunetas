@@ -210,9 +210,10 @@ if ! grep -q "^second agent exit code 0$" "$WORK/client.rc" 2>/dev/null; then
     failed=1
 fi
 n=$(grep -a "The grant of a role of a leaf written from the binary" "$WORK/agent2.log" | grep -c '"role_id": "agent-read"')
+c=$(grep -a "The grant of a role of a leaf written from the binary" "$WORK/agent2.log" | grep -c '"role_id": "agent-deploy-configs-store"')
 m=$(grep -ac "The grant of a role of a leaf written from the binary" "$WORK/agent2.log")
-if [ "$n" != "1" ] || [ "$m" != "1" ]; then
-    echo "TEST FAILED: $m x \"The grant of a role of a leaf written from the binary\" after the restart, $n of agent-read, expected 1 of agent-read"
+if [ "$n" != "1" ] || [ "$c" != "1" ] || [ "$m" != "2" ]; then
+    echo "TEST FAILED: $m x \"The grant of a role of a leaf written from the binary\" after the restart, $n of agent-read and $c of agent-deploy-configs-store, expected one of each"
     failed=1
 fi
 n=$(grep -ac "role of a leaf is seeded but\|Cannot write the grant of a role of a leaf" "$WORK/agent2.log")

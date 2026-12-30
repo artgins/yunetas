@@ -963,6 +963,9 @@ PRIVATE json_t *mt_treedbs(
  *  every treedb. It is the treedb the command acts on, told by the command:
  *  up to 7.44.5 the scope of a role was compared with the kw of the client,
  *  who could add a `treedb_name` that the command does not read.
+ *  An open treedb answers to its name in any case, so the scope is asked
+ *  with the name it was opened with (treedb_name_here()), as the command
+ *  acts: a deny on `treedb_x` holds for `TREEDB_X` too.
  ***************************************************************************/
 PRIVATE BOOL user_may_in_treedb(
     hgobj gobj,
@@ -972,6 +975,9 @@ PRIVATE BOOL user_may_in_treedb(
     hgobj src
 )
 {
+    char name_here[NAME_MAX];
+    treedb_name = treedb_name_here(gobj, treedb_name, name_here, sizeof(name_here));
+
     return gobj_user_has_authz_on(
         gobj,
         permission,
