@@ -36,6 +36,15 @@
  *         of the key: a power cut does not reach it, and the open does not
  *         look at its content. A content cut from outside is found by the
  *         first late append into the file, which is refused.
+ *      9. The size of the two files reached the disk and their last bytes
+ *         did not: they are zeros. The last row is 32 zeros, and so is its
+ *         content. Up to 7.44.5 such a row counted as good, and each load
+ *         of the key failed. As 1, also in an old file as the one of 8.
+ *     10. Only the content is zeros, all of it or its end, and the row is
+ *         good. As 1.
+ *     11. The two together, and with the records encrypted.
+ *     12. The last record deleted, with its content zeroed: it is not one of
+ *         those, nothing is cut.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -46,6 +55,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <time.h>
 #include <sys/stat.h>
 
 #include <gobj.h>
@@ -68,6 +78,7 @@
 #define MSG_LEFT    "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: a replica does not count them, the master cuts them at its open"
 #define MSG_REFUSED "Cannot append record, the content file is shorter than what the rows of its md2 file name: those rows would read the new record as theirs. Repair the file by hand"
 #define MSG_ORDER   "md2 file of the key names contents past the end of its content file, and its rows are not in order: not cut, repair it by hand"
+#define MSG_EMPTY   "md2 file of the key with no rows and a content file that is not empty: an append that was never acknowledged, the file is ignored"
 #define MSG_RANGE   "Bad on-disk record: __offset__/__size__ out of range"
 #define MSG_ONE     "Cannot load the history of the list's key"
 
@@ -214,6 +225,43 @@ PRIVATE int cut_content(uint64_t size, BOOL from_outside)
         times[1].tv_sec++;
     }
     return utimensat(AT_FDCWD, path, times, 0);
+}
+
+/*
+ *  Write zeros from `from` to the end of a file of the key
+ */
+PRIVATE int zeros_to_the_end(const char *file_id, const char *ext, uint64_t from)
+{
+    char path[PATH_MAX];
+    file_of_a(path, sizeof(path), file_id, ext);
+    off_t size = size_of_a(file_id, ext);
+    if(truncate(path, (off_t)from) < 0 || truncate(path, size) < 0) {
+        printf("%sERROR%s --> cannot write zeros in %s\n", On_Red BWhite, Color_Off, path);
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ *  The two files of the second day were written a minute before the machine
+ *  started: the boot after a power cut. Or, with `old`, two hours ago.
+ */
+PRIVATE int written_before(BOOL old)
+{
+    struct timespec now, up;
+    clock_gettime(CLOCK_REALTIME, &now);
+    clock_gettime(CLOCK_BOOTTIME, &up);
+    now.tv_sec -= old? 2*3600: up.tv_sec + 60;
+    struct timespec times[2] = {now, now};
+    char path_md2[PATH_MAX];
+    char path[PATH_MAX];
+    file_of_a(path_md2, sizeof(path_md2), FILE2, "md2");
+    file_of_a(path, sizeof(path), FILE2, "json");
+    if(utimensat(AT_FDCWD, path_md2, times, 0) < 0 || utimensat(AT_FDCWD, path, times, 0) < 0) {
+        printf("%sERROR%s --> cannot set the times of %s\n", On_Red BWhite, Color_Off, path);
+        return -1;
+    }
+    return 0;
 }
 
 PRIVATE int expect(const char *what, const char *found, const char *expected)
@@ -512,6 +560,119 @@ PRIVATE int test_not_in_order(void)
 }
 
 /***************************************************************************
+ *  9, 10 and 11: the files have their size, and zeros at their end. The
+ *  second file has the rows 3..12. The last `rows` rows are zeros, with
+ *  their contents. The `contents` rows before them are good, and only their
+ *  contents are zeros (of the first of them, all but its first bytes).
+ ***************************************************************************/
+PRIVATE int test_zeros(const char *case_name, int rows, int contents, BOOL old, BOOL cipher)
+{
+    int result = 0;
+    char test[128];
+    uint64_t offset, end;
+    int kept = 12 - rows - contents;
+    if(build_store(12, cipher) < 0) {
+        return -1;
+    }
+    if(old) {
+        /*  FILE2 is not the last file of the key, which has the time of now  */
+        set_expected_results("zeros: setup", NULL, NULL, NULL, 0);
+        json_t *setup = startup(TRUE, cipher);
+        open_topic(setup);
+        result += expect_int("a record in a later file", append(setup, 2, 2000), 0);
+        tranger2_shutdown(setup);
+        discard_expected_results();
+    }
+    if(row_of(FILE2, kept - 2 + 1, &offset, &end) < 0 ||
+            zeros_to_the_end(FILE2, "json", contents? offset + 5: offset) < 0 ||
+            zeros_to_the_end(FILE2, "md2", (uint64_t)(10 - rows)*ROW) < 0 ||
+            written_before(old) < 0) {
+        return -1;
+    }
+
+    snprintf(test, sizeof(test), "%s: a replica", case_name);
+    json_t *jn_expected = json_pack("[{s:s}]", "msg", MSG_LEFT);
+    if(kept == 2) {     // no row of the file is left
+        json_array_append_new(jn_expected, json_pack("{s:s}", "msg", MSG_EMPTY));
+    }
+    set_expected_results(test, jn_expected, NULL, NULL, 1);
+    json_t *tranger = startup(FALSE, cipher);
+    open_topic(tranger);
+    result += expect(test, load(tranger), numbers(1, kept, old? "2000": ""));
+    result += expect_int("the md2 is not touched", size_of_a(FILE2, "md2"), 10*ROW);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    snprintf(test, sizeof(test), "%s: the master", case_name);
+    jn_expected = json_pack("[{s:s, s:i, s:i, s:I, s:I}]",
+        "msg", MSG_CUT,
+        "rows_lost", rows + contents,
+        "rows_kept", kept - 2,
+        "first_lost_t", (json_int_t)(contents? DAY1 + DAY + kept + 1: 0),
+        "last_lost_t", (json_int_t)(contents? DAY1 + DAY + 12 - rows: 0)
+    );
+    if(kept == 2) {
+        json_array_append_new(jn_expected, json_pack("{s:s}", "msg", MSG_EMPTY));
+    }
+    set_expected_results(test, jn_expected, NULL, NULL, 1);
+    tranger = startup(TRUE, cipher);
+    open_topic(tranger);
+    result += test_json(NULL);
+
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    result += expect_int("the md2 is cut", size_of_a(FILE2, "md2"), (kept - 2)*ROW);
+    result += expect(test, load(tranger), numbers(1, kept, old? "2000": ""));
+    for(int v = 1001; v <= 1004; v++) {
+        result += expect_int("append", append(tranger, 1, v), 0);
+    }
+    const char *more = old? "1001 1002 1003 1004 2000": "1001 1002 1003 1004";
+    snprintf(test, sizeof(test), "%s: new appends", case_name);
+    result += expect(test, load(tranger), numbers(1, kept, more));
+    result += expect(test, pages(tranger), numbers(1, kept, more));
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  Every content is good now: a start of the machine is not a loss
+     */
+    result += written_before(old);
+    snprintf(test, sizeof(test), "%s: after a restart", case_name);
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    tranger = startup(TRUE, cipher);
+    open_topic(tranger);
+    result += expect(test, load(tranger), numbers(1, kept, more));
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  12: the last record was deleted, and its content zeroed
+ ***************************************************************************/
+PRIVATE int test_last_deleted(const char *case_name, BOOL cipher)
+{
+    int result = 0;
+    if(build_store(12, cipher) < 0) {
+        return -1;
+    }
+    set_expected_results(case_name, NULL, NULL, NULL, 1);
+    json_t *tranger = startup(TRUE, cipher);
+    open_topic(tranger);
+    result += expect_int("delete the last record",
+        tranger2_delete_instance(tranger, TOPIC_NAME, "A", (uint64_t)(DAY1 + DAY + 12), 10, TRUE), 0);
+    tranger2_shutdown(tranger);
+    result += written_before(FALSE);
+
+    tranger = startup(TRUE, cipher);
+    open_topic(tranger);
+    result += expect_int("the md2 is not cut", size_of_a(FILE2, "md2"), 10*ROW);
+    result += expect(case_name, load(tranger), numbers(1, 11, ""));
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -531,6 +692,12 @@ PRIVATE int do_test(void)
     result += test_from_outside("5. missing", TRUE, FALSE);
     result += test_from_outside("8. an old file, cut from outside", FALSE, TRUE);
     result += test_not_in_order();
+    result += test_zeros("9. a row of zeros", 1, 0, FALSE, FALSE);
+    result += test_zeros("9. rows of zeros in an old file", 2, 1, TRUE, FALSE);
+    result += test_zeros("10. a content of zeros", 0, 1, FALSE, FALSE);
+    result += test_zeros("10. contents of zeros", 0, 10, FALSE, FALSE);
+    result += test_zeros("11. rows and contents of zeros", 3, 4, FALSE, FALSE);
+    result += test_last_deleted("12. the last record deleted", FALSE);
 
     unlink(path_keys);
     json_t *jn_keys = tranger2_keys_file_create(0, path_keys);
@@ -540,6 +707,9 @@ PRIVATE int do_test(void)
     } else {
         JSON_DECREF(jn_keys)
         result += test_tail_lost("7. encrypted", 12, 8, TRUE);
+        result += test_zeros("11. a row of zeros, encrypted", 1, 0, FALSE, TRUE);
+        result += test_zeros("11. rows and contents of zeros, encrypted", 3, 4, FALSE, TRUE);
+        result += test_last_deleted("12. the last record deleted, encrypted", TRUE);
     }
     unlink(path_keys);
 

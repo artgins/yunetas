@@ -855,7 +855,8 @@ the same and blocks: it is for the stop of a store. See
 After a power cut the rows of the last appends can be on the disk without their
 content. The first open of a master cuts those rows and says how many records
 were lost (*"Records lost in a power cut, ..."*), so no row ever reads the
-content of a later record. When the content was cut by something else than a
+content of a later record. A row that the power cut left in zeros is cut too, and
+a row whose content is zeros. When the content was cut by something else than a
 power cut, no row is cut: the loads fail, and the appends into that file are
 refused until it is repaired.
 

@@ -730,6 +730,31 @@ PRIVATE int test_later_changes(void)
     result += expect_int("12. the restore", restore(jn_report), 0);
     result += expect_int("12. it is the store of the copy", in_root("diff -r reference restored"), 0);
     JSON_DECREF(jn_report)
+    result += test_json(NULL);
+
+    /*----------------------------------*/
+    set_expected_results("12. the zeros of a power cut are cut after the copy", json_pack("[{s:s}, {s:s}]",
+        "msg", "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: the rows were cut",
+        "msg", "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: the rows were cut"
+    ), NULL, NULL, 1);
+    in_root("rm -rf copies/* restored");
+    tranger2_close_topic(tranger, "tracks");
+    result += expect_int("12. a row of zeros", in_root(
+        "cd store/tracks/keys/K001 && truncate -s -32 2000-01-04.md2 && truncate -s +32 2000-01-04.md2"), 0);
+    result += expect_int("12. a content of zeros, before the machine started", in_root(
+        "cd store/tracks/keys/K000 && truncate -s -20 2000-01-04.json && truncate -s +20 2000-01-04.json && "
+        "touch -d @$(($(date +%s) - $(cut -d. -f1 /proc/uptime) - 60)) 2000-01-04.json 2000-01-04.md2"), 0);
+    jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+    take_reference();
+    result += expect_int("12. two files of its own", in_root(
+        "test $(find copies/store/*/store/tracks/keys -name '*.md2' -links 1 | wc -l) = 2"), 0);
+    tranger2_open_topic(tranger, "tracks", TRUE);
+    result += expect_int("12. the files were cut", in_root(
+        "cmp -s store/tracks/keys/K000/2000-01-04.md2 reference/tracks/keys/K000/2000-01-04.md2 || "
+        "cmp -s store/tracks/keys/K001/2000-01-04.md2 reference/tracks/keys/K001/2000-01-04.md2"), 1);
+    result += expect_int("12. the restore", restore(jn_report), 0);
+    result += expect_int("12. it is the store of the copy", in_root("diff -r reference restored"), 0);
+    JSON_DECREF(jn_report)
     tranger2_shutdown(tranger);
     result += test_json(NULL);
     return result;

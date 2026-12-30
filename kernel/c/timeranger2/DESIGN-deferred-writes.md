@@ -278,8 +278,9 @@ Two calls, `tranger2_start_sync()` and `tranger2_sync()`, and the attribute
 An append writes the content and then its md2 row, and for the processes of the
 node that is the order. **For the disk there is no order**: they are two files,
 and the kernel can write the page of the row before the page of the content, or
-the inode of one before the other's. So a power cut can leave rows with no
-content, and `sync_ms` makes that window smaller but does not close it. The
+the inode of one before the other's. The size and the bytes of one file are two
+writes too: ext4 can leave a file with its new size and zeros at its end. So a
+power cut can leave rows with no content, or rows of zeros, and `sync_ms` makes that window smaller but does not close it. The
 master repairs it at its open: it cuts the last rows whose content is not there,
 and says how many (*Rows whose content never reached the disk*, in the API page
 of `tranger2_open_iterator()`). The test is

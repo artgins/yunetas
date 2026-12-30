@@ -17,6 +17,12 @@
 - **The keeper of a live replica refuses a file larger than its disk.** The bytes of such a file do not come, they are a hole, so the disk
   took it. Then the check of that replica read it for years, and the checks of the other replicas waited. Only a node with a damaged disk, or a
   hostile one, sends it. Only `archive_keeper` changes.
+- **A key whose file ends in zeros after a power cut loads again.** ext4 can write the size of a file and not its last bytes. Then the last
+  row of the md2 file is zeros, or its content is. A row of zeros counted as good, so each load of that key failed. Now the open of the master
+  cuts such rows, with the ERROR *"Records lost in a power cut, ..."*, and a replica does not count them. The first open also repairs the files
+  that an earlier power cut left. It costs nothing in the open of a store. The exception is a file with no new record since the machine
+  started: two reads more. Each yuno takes the fix with its next build. See
+  [Rows whose content never reached the disk](https://doc.yuneta.io/timeranger2#tranger2-open-iterator).
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

@@ -3558,6 +3558,37 @@ file of the key, and the ones whose `.md2` was written less than an hour before
 the last one. The kernel had already written the others to the disk. A copy of a
 store that does not keep the times of its files is looked at whole.
 
+**Rows and contents of zeros.** The size of a file and its bytes are two writes
+to the disk too. When only the size reached the disk, the end of the file is
+zeros. ext4 does this. The two shapes are cut as above, with the same ERROR:
+
+| What is zeros | When the open sees it |
+|---|---|
+| The last rows of the `.md2`, 32 bytes each | Always, in a file of any date. |
+| The content of the last rows, and the rows are good | The file was written before the last start of the machine, in the last hour of what it wrote. |
+
+A row of zeros has no time, so `first_lost_t` and `last_lost_t` are the times of
+the other lost rows, or 0 when there are none:
+
+```text
+ERROR: Records lost in a power cut, the content of the last rows of the md2 file
+       never reached the disk: the rows were cut
+       topic=raw_tracks key=A file_id=2026-12-22 rows_lost=1 rows_kept=2551
+       first_lost_t=0 last_lost_t=0 content_size=1597440 content_expected=0
+       old_size=81664 new_size=81632
+```
+
+The zeros at the end of the `.json` stay: they belong to no row. Up to 7.44.5
+these rows were not cut, and each load of the key failed (*"Bad on-disk record:
+\_\_offset\_\_/\_\_size\_\_ out of range"*). The first open with a later SDK
+repairs such a file. If an SDK up to 7.44.5 made appends after the zeros, the
+rows of zeros are in the middle of the file. The open does not cut them,
+because a cut removes the good rows after them too. Repair that file by hand.
+
+The open reads a content only in the case of the second line of the table. It is
+two reads for each file. In the open of 10 000 keys they are 20 ms, only until
+the key has a new record.
+
 A REPLICA writes nothing: it does not count those rows, and logs a WARNING
 (*"...: a replica does not count them, the master cuts them at its open"*).
 

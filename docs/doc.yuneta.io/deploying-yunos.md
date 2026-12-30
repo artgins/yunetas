@@ -529,8 +529,12 @@ ERROR: Records lost in a power cut, the content of the last rows of the md2 file
 
 Nothing has to be repaired: the rows with no content are gone, the others are
 whole, and the store takes new records. `first_lost_t` and `last_lost_t` say
-from when to when, to ask a device for its records again. Up to 7.35.0 there was
-no log, and those rows read the content of the records that came after.
+from when to when, to ask a device for its records again. They are 0 when the
+power cut left the rows themselves in zeros: then the lost records come after
+the last record of the file. Up to 7.35.0 there was no log, and those rows read
+the content of the records that came after. Up to 7.44.5 a file that ends in
+zeros was not repaired, and its key did not load. The first start with a later
+SDK repairs it.
 
 (dy-mark-tm-order)=
 ### The tm markers of 7.25.5..7.25.22: nothing to do

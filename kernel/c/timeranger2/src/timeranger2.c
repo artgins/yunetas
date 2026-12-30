@@ -1208,6 +1208,7 @@ PRIVATE int fsync_directory(hgobj gobj, const char *directory);
  ***************************************************************/
 PRIVATE uint64_t md_write_gen = 0;  // raised by every write of md2 rows: see md_block_t
 PRIVATE BOOL old_files_not_looked_at = FALSE;    // the open of some key skipped old files: time_of_contents_on_disk()
+PRIVATE time_t newest_write_before_start = 0;   // of the md2 files seen, the start of the machine: can_be_of_a_power_cut()
 PRIVATE BOOL content_short_seen = FALSE;    // some file of this process had less content than its rows say
 PRIVATE uint8_t small_frame[2048];  // the frame of a usual encrypted record: no block for it
 PRIVATE tranger2_store_opened_callback_t store_opened_callback = NULL;  // who wants to know the stores of this process
@@ -19602,6 +19603,120 @@ static inline BOOL row_content_is_inside(const md2_record_t *row, uint64_t conte
 }
 
 /***************************************************************************
+ *  A row of 32 zeros: no append writes one. The size of the md2 reached the
+ *  disk and the row did not, see size_of_rows_with_content().
+ ***************************************************************************/
+static inline BOOL is_row_of_zeros(const md2_record_t *row)
+{
+    return (row->__t__ == 0 && row->__tm__ == 0 && row->__offset__ == 0 && row->__size__ == 0)?
+        TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Can a power cut have lost what was written in a file at `mtime`, its time
+ *  of modification? Only if the file was not written since the machine
+ *  started, and only in the last seconds before it stopped: see
+ *  CONTENTS_ON_DISK_S. The newest file seen that was written before the
+ *  start says that the machine was alive then.
+ *
+ *  In a machine with no battery for its clock, the time is an old one until
+ *  the network gives it. So a file written "after now", and one of the first
+ *  hour after the start, are not taken as written since the start.
+ ***************************************************************************/
+PRIVATE BOOL can_be_of_a_power_cut(time_t mtime)
+{
+    struct timespec now = {0};
+    struct timespec up = {0};
+    clock_gettime(CLOCK_REALTIME, &now);
+    clock_gettime(CLOCK_BOOTTIME, &up);
+    time_t start = now.tv_sec - up.tv_sec;
+    if(mtime >= start + CONTENTS_ON_DISK_S && mtime <= now.tv_sec) {
+        return FALSE;
+    }
+    if(mtime < start && mtime > newest_write_before_start) {
+        newest_write_before_start = mtime;
+    }
+    return mtime >= newest_write_before_start - CONTENTS_ON_DISK_S? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Open a content file for content_is_zeros(). Return -1 when it is
+ *  compressed (it was read whole then, and it is on the disk), or (logged)
+ *  when it cannot be opened: its contents are taken as written.
+ ***************************************************************************/
+PRIVATE int open_content_to_look(hgobj gobj, const char *content_path)
+{
+    int fd = open(content_path, O_RDONLY|O_CLOEXEC);
+    if(fd < 0 && errno != ENOENT) {
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot look for a content that a power cut lost, open FAILED: taken as written",
+            "path",         "%s", content_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+    return fd;
+}
+
+/***************************************************************************
+ *  Is the content of `row`, that is inside the content file, one that was
+ *  never written? The size of the file reached the disk and these bytes did
+ *  not: they are zeros, all of them, or the ones at its start or at its end.
+ *  A plain content has one zero, its last byte, and a frame (tr2_cipher.h)
+ *  starts with its version and ends with its tag.
+ *  A deleted record can have its content zeroed: it was written.
+ ***************************************************************************/
+PRIVATE BOOL content_is_zeros(
+    hgobj gobj,
+    int content_fd,
+    const char *content_path,
+    const md2_record_t *row,
+    uint16_t system_flag
+)
+{
+    uint8_t first = 1;
+    uint8_t tail[16];
+    size_t want = (size_t)MIN(row->__size__, (uint64_t)sizeof(tail));
+    if(want < 2 || (system_flag & sf_deleted_instance)) {
+        return FALSE;
+    }
+    off_t tail_at = (off_t)(row->__offset__ + row->__size__ - want);
+    ssize_t ln = pread(content_fd, tail, want, tail_at);
+    if(ln == (ssize_t)want) {
+        ln = pread(content_fd, &first, 1, (off_t)row->__offset__);
+        want = 1;
+    }
+    if(ln != (ssize_t)want) {
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot look for a content that a power cut lost, read FAILED: taken as written",
+            "path",         "%s", content_path,
+            "__offset__",   "%lu", (unsigned long)row->__offset__,
+            "__size__",     "%lu", (unsigned long)row->__size__,
+            "read",         "%ld", (long)ln,
+            "errno",        "%d", ln < 0? errno : 0,
+            "serrno",       "%s", ln < 0? strerror(errno) : "short read",
+            NULL
+        );
+        return FALSE;
+    }
+    if(first == 0) {
+        return TRUE;
+    }
+    want = (size_t)MIN(row->__size__, (uint64_t)sizeof(tail));
+    for(size_t i = 0; i < want; i++) {
+        if(tail[i] != 0) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  See tr2_copy.h
  ***************************************************************************/
 PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)
@@ -19625,31 +19740,50 @@ PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)
         errno = err;
         return -1;
     }
+    if(is_row_of_zeros(&row)) {
+        return 1;
+    }
+    row.__tm__ = ntohll(row.__tm__);
     row.__offset__ = ntohll(row.__offset__);
     row.__size__ = ntohll(row.__size__);
 
     char content_path[PATH_MAX + 8];
     struct stat st;
     snprintf(content_path, sizeof(content_path), "%.*sjson", (int)(ln - strlen("md2")), md2_path);
-    return (stat_content(content_path, &st) == 0 && row_content_is_inside(&row, (uint64_t)st.st_size))? 0: 1;
+    if(stat_content(content_path, &st) < 0 || !row_content_is_inside(&row, (uint64_t)st.st_size)) {
+        return 1;
+    }
+    if(!can_be_of_a_power_cut(st.st_mtim.tv_sec)) {
+        return 0;
+    }
+    int content_fd = open_content_to_look(0, content_path);
+    if(content_fd < 0) {
+        return 0;   // Error already logged, or it is compressed
+    }
+    BOOL zeros = content_is_zeros(0, content_fd, content_path, &row, get_system_flag(&row));
+    close(content_fd);
+    return zeros? 1: 0;
 }
 
 /***************************************************************************
- *  Find the last row whose content is inside the content file. The rows
+ *  Find the last row that has its content in the content file. The rows
  *  after it are the ones a power cut left with no content: each one starts
- *  at the end of the content of the row before it, or after it.
+ *  at the end of the content of the row before it, or after it, or it is a
+ *  row of zeros.
  *
  *  Return the size of the md2 up to that row (0: no row has its content),
  *  with the first and the last of the rows after it in `first_lost` and
- *  `last_lost`. Or -1 (logged): the md2 cannot be read, or -2 (silent):
- *  the rows with no content are not in that order, so no power cut left
- *  them.
+ *  `last_lost`, the ones of zeros aside (they have no time). Or -1
+ *  (logged): the md2 cannot be read, or -2 (silent): the rows with no
+ *  content are not in that order, so no power cut left them.
  ***************************************************************************/
 PRIVATE off_t find_last_row_with_content(
     hgobj gobj,
     int fd,
     const char *md2_path,
     off_t size,
+    int content_fd,             // or -1, see open_content_to_look()
+    const char *content_path,
     uint64_t content_size,
     md2_record_t *first_lost,
     md2_record_t *last_lost
@@ -19679,16 +19813,22 @@ PRIVATE off_t find_last_row_with_content(
             return -1;
         }
         for(int i = (int)(want/row_size) - 1; i >= 0; i--) {
+            if(is_row_of_zeros(&rows[i])) {
+                continue;
+            }
             md2_record_t row;
             row.__t__ = ntohll(rows[i].__t__) & TIME_FLAG_MASK;
-            row.__tm__ = ntohll(rows[i].__tm__) & TIME_FLAG_MASK;
+            row.__tm__ = ntohll(rows[i].__tm__);
+            uint16_t system_flag = get_system_flag(&row);
+            row.__tm__ &= TIME_FLAG_MASK;
             row.__offset__ = ntohll(rows[i].__offset__);
             row.__size__ = ntohll(rows[i].__size__);
             if(some_lost && (row.__offset__ > first_lost->__offset__ ||
                     row.__size__ > first_lost->__offset__ - row.__offset__)) {
                 return -2;  // it ends after the start of the next one
             }
-            if(row_content_is_inside(&row, content_size)) {
+            if(row_content_is_inside(&row, content_size) && (content_fd < 0 ||
+                    !content_is_zeros(gobj, content_fd, content_path, &row, system_flag))) {
                 return end - want + (off_t)(i + 1) * row_size;
             }
             if(!some_lost) {
@@ -19722,13 +19862,23 @@ PRIVATE off_t find_last_row_with_content(
  *  they pointed, and a second power cut must not bring them back. A REPLICA
  *  never writes: it does not count them, with a WARNING.
  *
+ *  The size of a file and its bytes are two writes to the disk too. When the
+ *  size of a file reached the disk and its last bytes did not, they are
+ *  zeros (seen in ext4, in the bytes that shared a block with older ones).
+ *  So these rows have no content either:
+ *    - a row of 32 zeros, that says nothing of its record, and
+ *    - a good row whose content is zeros (content_is_zeros()). The content
+ *      is read only when a power cut can have reached the file
+ *      (can_be_of_a_power_cut()).
+ *
  *  They are cut only when they have the shape a power cut leaves:
  *    - they are the last rows of the file, each one after the content of
  *      the row before it (find_last_row_with_content()), and
- *    - the content file was not modified after the md2. An append writes the
- *      row last, so in a power cut the md2 is the newer one, and also in a
- *      copy of a live store (`<file>.json` is copied before `<file>.md2`).
- *      A newer content was cut from outside: a hand, a tool.
+ *    - the last one is zeros, or its content is, or the content file was not
+ *      modified after the md2. An append writes the row last, so in a power
+ *      cut the md2 is the newer one, and also in a copy of a live store
+ *      (`<file>.json` is copied before `<file>.md2`). A newer content was
+ *      cut from outside: a hand, a tool.
  *  With another shape no row is cut: `*pcontent_short` is set, a read of
  *  those rows fails (read_record_content()) and an append into the file is
  *  refused (check_content_before_append()), until the file is repaired by
@@ -19745,7 +19895,9 @@ PRIVATE off_t size_of_rows_with_content(
     int fd,
     const char *md2_path,
     off_t size,
+    time_t md2_mtime,
     const md2_record_t *md_last_record,
+    uint16_t last_system_flag,
     BOOL *pcontent_short
 )
 {
@@ -19778,8 +19930,22 @@ PRIVATE off_t size_of_rows_with_content(
         return size;
     }
     uint64_t content_size = (uint64_t)content_st.st_size;
-    if(row_content_is_inside(md_last_record, content_size)) {
-        return size;    // every healthy file ends here
+    BOOL zeros = is_row_of_zeros(md_last_record);
+    BOOL inside = row_content_is_inside(md_last_record, content_size);
+    if(!zeros && inside && !can_be_of_a_power_cut(md2_mtime)) {
+        return size;    // a healthy file ends here
+    }
+    int content_fd = open_content_to_look(gobj, content_path);
+    if(!zeros && inside) {
+        zeros = (content_fd >= 0 && content_is_zeros(
+            gobj, content_fd, content_path, md_last_record, last_system_flag
+        ))? TRUE: FALSE;
+        if(!zeros) {
+            if(content_fd >= 0) {
+                close(content_fd);
+            }
+            return size;    // or here, when the machine started after its last write
+        }
     }
 
     struct stat md2_st;
@@ -19790,21 +19956,30 @@ PRIVATE off_t size_of_rows_with_content(
          *  The key was deleted, and made again, under a replica: the
          *  content is the one of another life of the key. Its delete comes
          */
+        if(content_fd >= 0) {
+            close(content_fd);
+        }
         return size;
     }
 
-    if(content_st.st_mtim.tv_sec > md2_st.st_mtim.tv_sec ||
+    if(!zeros && (content_st.st_mtim.tv_sec > md2_st.st_mtim.tv_sec ||
             (content_st.st_mtim.tv_sec == md2_st.st_mtim.tv_sec &&
-             content_st.st_mtim.tv_nsec > md2_st.st_mtim.tv_nsec)) {
+             content_st.st_mtim.tv_nsec > md2_st.st_mtim.tv_nsec))) {
         *pcontent_short = TRUE;     // cut from outside: the read of its rows says it
+        if(content_fd >= 0) {
+            close(content_fd);
+        }
         return size;
     }
 
     md2_record_t first_lost = {0};
     md2_record_t last_lost = {0};
     off_t with_content = find_last_row_with_content(
-        gobj, fd, md2_path, size, content_size, &first_lost, &last_lost
+        gobj, fd, md2_path, size, content_fd, content_path, content_size, &first_lost, &last_lost
     );
+    if(content_fd >= 0) {
+        close(content_fd);
+    }
     if(with_content == -1) {
         return -1;  // Error already logged
     }
@@ -20214,21 +20389,26 @@ PRIVATE json_int_t load_first_and_last_record_md(
     /*---------------------------*
      *  Read first and last rows
      *---------------------------*/
+    uint16_t last_system_flag = 0;
     if(read_md2_row(gobj, fd, full_path, size - (off_t)sizeof(md2_record_t),
-            md_last_record, NULL, "last") < 0) {
+            md_last_record, &last_system_flag, "last") < 0) {
         // Error already logged
         if(own_fd) {
             close(fd);
         }
         return -1;
     }
-    if(pcontent_short && own_fd && st_md2.st_mtim.tv_sec >= written_after) {
+    if(pcontent_short && own_fd &&
+            (st_md2.st_mtim.tv_sec >= written_after || is_row_of_zeros(md_last_record))) {
         /*
          *  Asked only of a file opened by its path: a descriptor given is
-         *  the md2 a live master notifies, whose contents it wrote before
+         *  the md2 a live master notifies, whose contents it wrote before.
+         *  A row of zeros is seen with no other read, in a file of any time:
+         *  a power cut under an SDK up to 7.44.5 left it
          */
         off_t with_content = size_of_rows_with_content(
-            gobj, topic_directory, key, filename, master, fd, full_path, size, md_last_record, pcontent_short
+            gobj, topic_directory, key, filename, master, fd, full_path, size,
+            st_md2.st_mtim.tv_sec, md_last_record, last_system_flag, pcontent_short
         );
         if(with_content < 0) {
             // Error already logged
