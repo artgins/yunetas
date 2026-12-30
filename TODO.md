@@ -58,21 +58,16 @@ Severity in parentheses where one was assigned.
   more to do until then. Log: `LastTest.<node>-7.27.7.log`, `test_c_fs`
   section, kept in the release notes of 7.27.7.
 
-- **`validate-locales` cannot see 180 keys of gui_agent and 79 of
-  gui_treedb** (found 2026-10-29, in gui_agent 1.1.9). They reach `t()` as
-  backend data (auth error codes), are asked for by gobj-ui at run time, go
-  through unmarked helpers, or may be dead; a deleted one still builds. Each needs its
-  own decision (mark it with `*_I18N_KEYS` + `/* i18n */`, `/* i18n: data */`,
-  or remove it). They are frozen in `src/i18n_keys_seen.test.js` of each app:
-  no other key of the locales can become unseen, and the list may only shrink.
-  That test starts from the keys the locales HAVE, so a key handed to `t()`
-  by a variable and in NO locale is not its case: since gui_agent 1.2.0
-  `src/i18n_key_reads.test.js` freezes the reads whose value the reader cannot
-  follow and nobody marked (73 in gui_agent, 21 in gui_treedb), so no new one
-  can be added. Still invisible, and rendered as the raw key: a new VALUE
-  reaching one of those reads, or a value at run time outside the list its
-  marker names. Closing it means marking each listed read with its published
-  list, or as data.
+- **`validate-locales` cannot see 69 keys of gui_agent and 35 of
+  gui_treedb.** The apps use them (the 79 that nobody used were deleted on
+  2026-12-30), but they reach `t()` through a helper of the app
+  (`row("tenant", ...)`), so nothing defends them: a deleted one still builds.
+  They are frozen in `src/i18n_keys_seen.test.js` of each app, and the reads
+  that nobody can follow in `src/i18n_key_reads.test.js`. The two lists can only
+  shrink. The way to close it: an app declares its key functions in its
+  `package.json`, next to `attr_keys` and `array_keys` (section 5, gobj-ui), so
+  the check reads the key in each call. A list of keys written by hand for each
+  helper is the other way, and it can become old.
 
 ### Projects (code outside this repo)
 
@@ -80,25 +75,10 @@ Moved to the TODO of each project on 2026-10-02: `msg2db_id_incomplete()` in
 the db_history alarms (four applications), and the url in the logs of an
 application's gate (one application).
 
-### From the audit of 7.33.0 (2026-12)
-
-- **Sessions an older broker left connected at a crash are not repaired.**
-  After 7.33.0 a CONNECT saves time 0 and a start closes every session read
-  with time 0. A record written by a broker up to 7.33.0 for a session that
-  was connected when it died carries the time of its previous close (or of
-  its creation) and cannot be told from a closed one: its Session Expiry is
-  counted from that stale time. An orderly upgrade leaves none.
-
 ---
 
 ## 2. Missing tests
 
-- **Encryption at rest has no test of the whole path**: a browser that
-  encrypts with `e2e.js`, a yuno, and the treedb that keeps the value. The
-  two sides are tested apart, with the same values
-  (`tests/c/tr_treedb_e2e`, `tests/e2e.test.js` of gobj-js). Nor a test of a
-  replica yuno of an encrypted store on another node with keys brought by
-  `export-store-key` / `import-store-key`.
 - **`test_c_ycli_request_answers` failed once in some 30 runs of the suite**
   (2026-12-24, `yunetas test` with 8 jobs): *"the wait for the command 'help
   cmd=read-file' ended in time"*. That command got no answer in 10 seconds,
@@ -176,12 +156,9 @@ application's gate (one application).
       `test_rt_disk_overflow`, `command_shutdown`): reproduced only from the
       console of the control center of the dev machine. Run the suite from
       there after any change to those tests.
-    - The mbedTLS backend: the SDK of the audit was built with OpenSSL only.
-      `test_tls_payloads` (the two checks of the memory asked, the 200,000
-      bytes in one call) and `c_tcps/test9` ran against mbedTLS in a build of
-      the analyst's own, not in an SDK configured with
-      `CONFIG_HAVE_MBEDTLS`. Nothing ran `C_TCP` with `rx_buffer_size` above
-      32 KB over mbedTLS end to end.
+    - `C_TCP` with `rx_buffer_size` above 32 KB over mbedTLS, end to end.
+      (The whole suite passed in an SDK with the two TLS backends on
+      2026-12-30, with the `_mbedtls` twins of the TLS tests.)
     - `C_TCP` over TLS when a read does not start (`c_tcp_start_fails` is
       plain TCP).
     - More than 20 MQTT sessions with queues against the real
@@ -208,8 +185,6 @@ application's gate (one application).
   a read that does not start, under the load of four other jobs. Its output
   was not kept, and 26 more runs (20 under load) passed, as 26 of the
   original. Not tied to the change, not ruled out.
-- **`c_tcps/test9` has no `_mbedtls` twin** for a build with both backends
-  (tests 6, 7, 10, 11 and 14 have one): there it runs on OpenSSL only.
 - **`perf_mqtt_churn` has one client.** The growth with the sessions that
   stay in the broker, which the audit measured with a Python driver, has no
   permanent benchmark.

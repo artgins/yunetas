@@ -15,6 +15,8 @@ tr2list PATH [options]
 tr2list /yuneta/store/.../topic --from-rowid -10            # last 10 records
 tr2list /yuneta/store/.../topic --key mykey --mode table
 tr2list /yuneta/store/.../topic --follow                    # tail -f
+tr2list /yuneta/store/.../topic --user-flag-set=0x01        # records with that bit
+tr2list /yuneta/store/.../topic --system-flag-not-set=0x20  # records not encrypted
 ```
 
 ## Options
@@ -24,8 +26,8 @@ tr2list /yuneta/store/.../topic --follow                    # tail -f
 | `--key` / `--not-key` / `--rkey` | Match by key (exact / negated / regex). A refused `--rkey` lists nothing: see below |
 | `--from-t` / `--to-t` | Record-time range |
 | `--from-tm` / `--to-tm` | Message-time range |
-| `--from-rowid` / `--to-rowid` | Rowid range (negative = from the end) |
-| `--user-flag-set` / `--system-flag-set` (+ `…-not-set`) | Flag filters |
+| `--from-rowid` / `--to-rowid` | Rowid range (negative = from the end). A text that is not an integer is refused |
+| `--user-flag-set` / `--system-flag-set` (+ `…-not-set`) | Flag filters. A mask has 16 bits, in decimal (`32`) or in hexadecimal (`0x20`). A text that is not one is refused: *"MASK of --user-flag-set refused, it is not a number from 0 to 0xFFFF: 'zz'"*. The bits of the system flag are those of `system_flag2_t`, in `timeranger2.h` (`0x20`: the encrypted records). Up to 7.44.5 a mask in hexadecimal filtered nothing, and the two masks of the system flag filtered nothing at all |
 | `--filter` | JSON dict of field matches. Each key is a PATH (see below) |
 | `--fields` | Select output fields |
 | `--mode form\|table` | Output layout |

@@ -1120,7 +1120,7 @@ exits (see the transport gclasses, *Address in use at the start*).
   end-to-end tracing.
 - [`GOBJ.md`](GOBJ.md) — the gobj framework once `gobj_start_up()` has
   run.
-- [`kernel/c/root-linux/src/entry_point.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/entry_point.c) — 934 lines, the source.
-- [`kernel/c/root-linux/src/ydaemon.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/ydaemon.c) — 480 lines, the supervisor.
+- [`kernel/c/root-linux/src/entry_point.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/entry_point.c) — the source.
+- [`kernel/c/root-linux/src/ydaemon.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/ydaemon.c) — the supervisor.
 - `packages/deb/make-yuneta-agent-deb.sh:324-358` — the sysctl + limits
   block that enables core dumps.

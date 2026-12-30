@@ -95,6 +95,7 @@
 #define CAUSE_NO_KEY "the store has not the key of the record (tranger2_set_keys), or the group of the record is locked"
 #define CAUSE_GROUP_LOST "the store used the keys of its group, and their file is not in the directory of the groups: bring it back, no other keys are made in its place"
 #define MSG_OTHER_GROUP_KEYS "These are not the keys of this group: a version of them is another key than the one the store used. Refused"
+#define MSG_GROUP_NOT_NOTED "Cannot write what the store knows of the keys of a group: if their file is lost, other keys can be made in its place"
 #define MSG_CANNOT_LIST_GROUPS "Cannot list the directory of the keys of the groups: the records of a group not used yet are not read"
 #define MSG_GROUPS_ONLY_READ "The store does not encrypt any more: the keys of its groups only read"
 
@@ -1300,6 +1301,58 @@ PRIVATE int test_lost_keys_of_group(void)
 }
 
 /***************************************************************************
+ *  14b. What the store knows of a new group cannot be written: its first
+ *  record is refused, and the next append tries again. Up to 7.44.5 it was
+ *  written: with the file of keys lost, others were made in its place.
+ ***************************************************************************/
+PRIVATE int test_group_not_noted(void)
+{
+    int result = 0;
+    char known[PATH_MAX];
+
+    set_expected_results("14b. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(TRUE);
+    if(!tranger) {
+        return -1;
+    }
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    build_path(known, sizeof(known), path_database, ".timeranger2.groups", NULL);
+    rmrdir(known);
+    mkrdir(known, 0700);
+    result += chmod(known, 0500);
+    BOOL can_write = access(known, W_OK) == 0? TRUE: FALSE;     // root writes it all the same
+    discard_expected_results();
+    if(can_write) {
+        printf("14b. SKIPPED: this user writes a directory of mode 0500\n");
+        tranger2_shutdown(tranger);
+        return result;
+    }
+
+    set_expected_results("14b. what it knows of a new group cannot be written: its first record is refused",
+        json_pack("[{s:s}, {s:s}, {s:s, s:s}]",
+            "msg", "Keys of a group created at its first record",
+            "msg", MSG_GROUP_NOT_NOTED,
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_KEY
+        ), NULL, NULL, 1
+    );
+    result += expect_int("14b. the first record of a group", append(tranger, "dev1", 1), -1);
+    result += expect_int("14b. nothing written", content_size("dev1"), 0);
+    result += test_json(NULL);
+
+    set_expected_results("14b. the next append tries again", NULL, NULL, NULL, 1);
+    result += chmod(known, 0700);
+    result += expect_int("14b. append", append(tranger, "dev1", 1), 0);
+    char command[2*PATH_MAX];
+    snprintf(command, sizeof(command), "test \"$(ls '%s' | wc -l)\" = 1", known);
+    result += expect_int("14b. what it knows is written", system(command), 0);
+    result += check_key(tranger, "dev1", "14b. the group", "dev1@1");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  15. Keys of the store that lack a version it was written with
  ***************************************************************************/
 PRIVATE int test_lacking_versions(void)
@@ -1481,6 +1534,7 @@ PRIVATE int do_test(void)
     result += test_no_ghost_key();
     result += test_unlistable_groups();
     result += test_lost_keys_of_group();
+    result += test_group_not_noted();
     result += test_lacking_versions();
 
     rmrdir(path_groups);

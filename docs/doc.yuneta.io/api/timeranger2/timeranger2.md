@@ -3837,6 +3837,8 @@ from_t   / to_t         t:  PERSISTENCE time (when the record was appended)
 from_tm  / to_tm        tm: MESSAGE time (the record's tkey field)
 
 user_flag / not_user_flag / user_flag_mask_set / user_flag_mask_notset
+system_flag_mask_set / system_flag_mask_notset
+                        bits of system_flag2_t (0x0020: the encrypted records)
 ```
 
 **The cost of an `rkey`** is bounded, because the pattern can be a peer's (the

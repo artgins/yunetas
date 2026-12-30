@@ -167,6 +167,8 @@ cases. The report names the first 20 with the cause:
 - It does not get smaller.
 - A check of its rows, its content or its keys fails.
 - It has records of two groups of keys (§7).
+- It has plain records whose rows say `sf_cipher_record`. Only a topic that was
+  created with that flag up to 7.35.0 has them, when the flag did nothing.
 - Another job has it in hand.
 
 After an `expand-key-files`, read `files_left` before you go back to an SDK of

@@ -396,6 +396,7 @@ PRIVATE int look_at_the_loop(pid_t pid, const char *process_name)
 
     t_said = t_turn;
     BOOL restart = loop_mark->restart? TRUE : FALSE;
+    char state_text[2] = {state? state : '?', 0};   // the log has no "%c"
     gobj_log_error(0, 0,
         "gobj",             "%s", __FILE__,
         "function",         "%s", __FUNCTION__,
@@ -403,7 +404,7 @@ PRIVATE int look_at_the_loop(pid_t pid, const char *process_name)
         "msg",              "%s", "The event loop of the yuno is blocked",
         "process",          "%s", process_name,
         "blocked_pid",      "%d", (int)pid,
-        "state",            "%c", state? state : '?',
+        "state",            "%s", state_text,
         "blocked_ms",       "%ld", (long)blocked_ms,
         "limit_ms",         "%ld", (long)limit_ms,
         "then",             "%s", restart?

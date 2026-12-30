@@ -184,7 +184,10 @@ files stay in clear. The file is json and only its owner reads it (mode
 The agent makes this file with `create-store-key name=mydb`
 ([its commands](#yuneta-agent-store-keys)). The steps from a plain store to an
 encrypted one are in [the guide](#guide-encrypt-store). Put the path in the
-config, never the key. Every yuno that reads the store needs the file: the master and each
+config, never the key. A path inside the directory of the store is refused,
+because each copy of the store carries what is in it: *"The keys of a store
+cannot be inside the directory of the store, its copies would carry them:
+refused"*. The same goes for `groups_keys_dir`. Every yuno that reads the store needs the file: the master and each
 replica. A utility reads the store with `--key-file=<path>`, and the records
 of its groups with `--groups-dir=<directory>` too:
 

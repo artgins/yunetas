@@ -95,6 +95,8 @@
 #define MSG_LOAD_STOPS "Cannot load the whole history of a key of the list: the records read before the failure were handed, the list goes on with the next key"
 #define MSG_NOT_CUT "md2 file of the key ends in a part of a row, and its last whole rows cannot be checked with the keys of this process: not cut, give the store its keys and open it again"
 #define MSG_UNREADABLE_CACHE "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
+#define MSG_NO_MARKER "Cannot write the marker of a store that encrypts: its keys are not taken, its appends are refused"
+#define MSG_INSIDE "The keys of a store cannot be inside the directory of the store, its copies would carry them: refused"
 #define MSG_MIN_SDK "An SDK older than this cannot open the store from now on"
 #define CAUSE_NO_KEY_ROW "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked"
 #define CAUSE_BAD_TAG "the content of the row is the frame of an encrypted record, and its tag does not verify: the keys given are of another store, or the content is damaged"
@@ -1324,6 +1326,140 @@ PRIVATE int test_changed_time(void)
 }
 
 /***************************************************************************
+ *  15. The marker comes before the first keys: a store whose marker cannot
+ *  be written does not take them. Up to 7.44.5 it wrote encrypted records
+ *  with no marker, and opened again with no keys it wrote plain ones.
+ ***************************************************************************/
+PRIVATE int test_marker_not_written(void)
+{
+    int result = 0;
+    char marker[PATH_MAX];
+    char in_the_way[PATH_MAX];
+    char inside[PATH_MAX];
+    build_path(marker, sizeof(marker), path_database, "__timeranger2__.encrypted", NULL);
+    build_path(in_the_way, sizeof(in_the_way), path_database, "__timeranger2__.encrypted.tmp", NULL);
+    build_path(inside, sizeof(inside), in_the_way, "x", NULL);
+
+    set_expected_results("15. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(NULL, 1);
+    if(!tranger) {
+        return -1;
+    }
+    mkrdir(inside, 0770);
+    discard_expected_results();
+
+    set_expected_results("15. its marker cannot be written: the keys are not taken, the appends are refused",
+        json_pack("[{s:s}, {s:s}]", "msg", MSG_NO_MARKER, "msg", MSG_NOT_APPENDED),
+        NULL, NULL, 1
+    );
+    long size = (long)file_size_of("json");
+    result += expect_int("15. set_keys", tranger2_set_keys(tranger, keys(KEY_1, NULL, 1, -1)), -1);
+    result += expect_int("15. append", append(tranger, 2), -1);
+    result += expect_int("15. nothing written", (long)file_size_of("json"), size);
+    result += test_json(NULL);
+
+    set_expected_results("15. it can be written: the keys are taken",
+        json_pack("[{s:s}]", "msg", MSG_MIN_SDK), NULL, NULL, 1);
+    rmrdir(in_the_way);
+    result += expect_int("15. set_keys again", tranger2_set_keys(tranger, keys(KEY_1, NULL, 1, -1)), 0);
+    result += expect_int("15. the marker", access(marker, F_OK), 0);
+    result += expect_int("15. append again", append(tranger, 2), 0);
+    result += expect_int("15. marks", count_mark(), 1);
+    result += check_list(tranger, "15. the two records", "A@1 A@2");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  16. The keys are never inside the store: its copies would carry them
+ ***************************************************************************/
+PRIVATE int test_keys_inside_the_store(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    char link_path[PATH_MAX];
+    char linked[PATH_MAX];
+    char groups[PATH_MAX];
+    build_path(path, sizeof(path), path_database, "mydb.keys", NULL);
+    build_path(link_path, sizeof(link_path), path_root, "tr_cipher_records.link", NULL);
+    build_path(linked, sizeof(linked), link_path, "mydb.keys", NULL);
+    build_path(groups, sizeof(groups), path_database, "a", "groups", NULL);    // not made yet
+
+    set_expected_results("16. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(NULL, 0);
+    if(!tranger) {
+        return -1;
+    }
+    json_t *jn_info = tranger2_keys_file_create(0, path);
+    JSON_DECREF(jn_info)
+    unlink(link_path);
+    if(symlink(path_database, link_path) < 0) {
+        result += -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("16. a file of keys, or the directory of the groups, inside the store: refused",
+        json_pack("[{s:s}, {s:s}, {s:s}]",
+            "msg", MSG_INSIDE, "msg", MSG_INSIDE, "msg", MSG_INSIDE),
+        NULL, NULL, 1
+    );
+    result += expect_int("16. its path", tranger2_set_keys_from_file(tranger, path), -1);
+    result += expect_int("16. through a link", tranger2_set_keys_from_file(tranger, linked), -1);
+    result += expect_int("16. the groups", tranger2_set_groups_dir(tranger, groups, TRUE), -1);
+    result += expect_int("16. no directory made", access(groups, F_OK), -1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    unlink(link_path);
+
+    return result;
+}
+
+/***************************************************************************
+ *  17. A record that a store that encrypts refuses is not shown in the log
+ ***************************************************************************/
+PRIVATE int shown_marks;
+PRIVATE int look_for_the_mark(void *v, int priority, const char *bf, size_t len)
+{
+    if(strstr(bf, MARK)) {
+        shown_marks++;
+    }
+    return 0;
+}
+
+PRIVATE json_t *record_without_key(void)
+{
+    return json_pack("{s:I, s:I, s:s}", "tm", (json_int_t)DAY1, "v", (json_int_t)1, "text", MARK);
+}
+
+PRIVATE int test_refused_record_not_shown(void)
+{
+    int result = 0;
+    for(int encrypted = 0; encrypted < 2; encrypted++) {
+        set_expected_results("17. setup", NULL, NULL, NULL, 0);
+        json_t *tranger = build_store(encrypted? keys(KEY_1, NULL, 1, -1): NULL, 0);
+        if(!tranger) {
+            return -1;
+        }
+        shown_marks = 0;
+        gobj_log_register_handler("mark", 0, look_for_the_mark, 0);
+        gobj_log_add_handler("mark", "mark", LOG_OPT_ALL, 0);
+        md2_record_ex_t md = {0};
+        result += expect_int("17. a record with no key",
+            tranger2_append_record(tranger, TOPIC_NAME, DAY1, 0, &md, record_without_key()), -1);
+        result += expect_int("17. a topic that is not there",
+            tranger2_append_record(tranger, "no_topic", DAY1, 0, &md, record_without_key()), -1);
+        gobj_log_del_handler("mark");
+        tranger2_shutdown(tranger);
+        discard_expected_results();
+        result += expect_int(
+            encrypted? "17. encrypted: not in the log": "17. plain: in the log", shown_marks > 0, !encrypted);
+    }
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -1347,6 +1483,9 @@ PRIVATE int do_test(void)
     result += test_renamed_topic();
     result += test_many_keys();
     result += test_changed_time();
+    result += test_marker_not_written();
+    result += test_keys_inside_the_store();
+    result += test_refused_record_not_shown();
 
     return result;
 }

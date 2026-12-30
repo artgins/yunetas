@@ -180,6 +180,12 @@ int tranger2_install_groups_dir(
 );
 
 /*
+ *  In timeranger2.c: is the path of some keys outside the directory of the
+ *  store? 0, or -1 (logged)
+ */
+int tranger2_check_keys_place(json_t *tranger, const char *path);
+
+/*
  *  Is it the first byte of a frame (of the store or of a group)?
  */
 static inline BOOL tr2_is_frame_version(uint8_t first)

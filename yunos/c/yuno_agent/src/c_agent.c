@@ -24535,6 +24535,26 @@ PRIVATE BOOL path_is_under(const char *rp, const char *root)
     return rp[n] == '/' || rp[n] == 0;  // exact root or a child, not a sibling prefix
 }
 
+/***************************************************************************
+ *  Is it the name of a file of keys of a store: "<name>.keys", one being
+ *  written (".keys.tmp.<pid>"), or the private key of the node?
+ ***************************************************************************/
+PRIVATE BOOL is_name_of_keys(const char *path)
+{
+    const char *name = strrchr(path, '/');
+    name = name? name + 1: path;
+    size_t len = strlen(name);
+    size_t suffix_len = strlen(".keys");
+
+    if(len >= suffix_len && strcmp(name + len - suffix_len, ".keys") == 0) {
+        return TRUE;
+    }
+    if(strncmp(name, ".keys.tmp.", strlen(".keys.tmp.")) == 0) {
+        return TRUE;
+    }
+    return strcmp(name, "node.private") == 0? TRUE: FALSE;
+}
+
 PRIVATE int safe_read_path(hgobj gobj, const char *filename, char *resolved, size_t resolved_sz)
 {
     if(empty_string(filename)) {
@@ -24549,12 +24569,14 @@ PRIVATE int safe_read_path(hgobj gobj, const char *filename, char *resolved, siz
     }
     /*
      *  The keys of the stores leave the node only wrapped for a public key
-     *  (export-store-key): no command answers a file of theirs
+     *  (export-store-key): no command answers a file of theirs, nor one
+     *  with the name of theirs in another directory (a copy, the directory
+     *  that a yuno names in its own configuration)
      */
     char keys_dir[PATH_MAX];
     const char *store_keys_dir = gobj_read_str_attr(gobj, "store_keys_dir");
-    if(!empty_string(store_keys_dir) && realpath(store_keys_dir, keys_dir) &&
-            path_is_under(rp, keys_dir)) {
+    if((!empty_string(store_keys_dir) && realpath(store_keys_dir, keys_dir) &&
+            path_is_under(rp, keys_dir)) || is_name_of_keys(rp)) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_AUTH,

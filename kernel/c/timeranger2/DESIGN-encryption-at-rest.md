@@ -134,6 +134,7 @@ store over flat files where **the index is the file system**.
 | The md2 row | 32 bytes: `__t__`, `__tm__`, `__offset__`, `__size__`, flags | **No.** It is the index: a range of time, a page, the `g_rowid` are computed from it without reading a record. It leaks when a record was written and how long it is |
 | The key | the NAME of the directory `keys/<key>/` | **Not without losing the store.** A keyed hash in its place breaks `list-keys`, the `rkey` filters, a human who reads the directory, and in a treedb every `id` and every fkey reference |
 | `topic_desc.json`, `topic_cols.json`, `topic_var.json` | json | No: the names of the columns are the schema |
+| The files of a treedb (`.blobs`, the bytes of its `file` columns), its schema files and `saved_schemas/` | files beside the topics | **Not today**: they stay in clear (§13) |
 | The `disks/<rt_id>/` hard links | links to the same files | Nothing to do: a follower reads the same bytes, so it needs the same key (§7) |
 
 For a **treedb** there is one more constraint. A treedb loads every node into
@@ -407,7 +408,9 @@ mbedTLS) and the wiring in `src/timeranger2.c`. The test is
 
 ### How to use it
 
-The file of keys, mode `0600`, of the user that runs the yuno:
+The file of keys, mode `0600`, of the user that runs the yuno. It is never
+inside the directory of the store, because each copy of the store carries what
+is in it: a master refuses such a path, for its keys and for the ones of its groups:
 
 ```json
 {
@@ -504,7 +507,9 @@ so is a file with a version written twice:
 - **A store that encrypts cannot write plain records by accident.** The master
   leaves a marker in the store, the file `__timeranger2__.encrypted`. A
   master that opens a store with the marker and has no keys refuses every
-  append. `C_TRANGER` does the same when its `keys_file` does not load, and
+  append. The marker is written before the first keys are taken: if it cannot
+  be written, the store has no keys and refuses its appends. `C_TRANGER` does
+  the same when its `keys_file` does not load, and
   that is a critical error (`on_critical_error`). So a lost key file or a
   config without `keys_file` stops the writes. It never downgrades the store.
 - **A store knows its keys.** The marker holds the fingerprint of each key
@@ -691,6 +696,13 @@ only `min_read_version`.
 ### What it does not do
 
 - The md2 rows, the names of the keys and the topic files stay in clear (§4).
+- **The files of a treedb stay in clear.** The records of an encrypted treedb
+  are encrypted, and the bytes of its `file` columns (`.blobs`), its schema
+  files and `saved_schemas/` are not. A document that must not be read in a
+  backup does not go in a `file` column of that treedb.
+- The log does not show a record that an encrypted store refuses to append,
+  only that it was refused. A fault inside a treedb can still show a node in
+  its trace. The log is not encrypted: treat it as the store.
 - **It hides the records. It does not protect them from who can WRITE the
   disk.** The md2 row of a record is in clear and has no tag, and the row
   says whether its record is encrypted. So who writes the files of a store
@@ -736,10 +748,13 @@ The test is `tests/c/c_agent_store_keys` (the real agent in a sandbox).
 
 No answer, log or audit record has a key. The commands of the agent that
 answer a file (`read-file`, `read-json`, `read-binary-file`) refuse what is
-under `store_keys_dir`, also through a link. A file is written whole or not at
+under `store_keys_dir`, also through a link, and in any other directory a file
+with the name of keys: `*.keys`, `.keys.tmp.*` and `node.private`. A file is
+written whole or not at
 all: a file beside it (`.keys.tmp.<pid>`), synced, then put under its name. If
 the process dies before the end, the next write in that directory deletes what
-it left.
+it left. If the pid is of another process by then, it is deleted when it is
+older than one minute.
 
 `rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
 link. They act on the name, so a delete of a link takes the link away and

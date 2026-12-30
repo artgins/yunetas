@@ -43,8 +43,8 @@ so point it at a bounded range when replaying a large topic.
 | `path` / `database` / `topic` | — | TimeRanger2 replay source (records with a `frame64` field) |
 | `from_t` / `to_t` / `from_rowid` / `to_rowid` | — | Time / rowid range of the replay. A time is read as [`tranger2_time_of_text()`](<#tranger2_time_of_text>) reads a time bound, and passed to the tranger as text, which takes a date to the unit of the topic's axis: `"from_t": "2026-10-01T00:00:00+0000"`, `"from_t": "-10"` (the last 10 units of the topic's `t` axis of each key: 10 seconds, or 10 milliseconds on an `sf_t_ms` topic). A number of another shape (`"007"`, `"1,5"`) or a text that is no date stops the replay with the ERROR *"time bound refused"* (`why`, `bound`, `value`). Up to 7.29.3 `"007"` was 7, `"1,5"` or `"garbage"` selected nothing in silence, and a date stayed in seconds on a topic in milliseconds |
 | `key` / `notkey` | — | Key filters (default: all keys) |
-| `user_flag_mask_set` / `user_flag_mask_notset` | — | User-flag filters |
-| `system_flag_mask_set` / `system_flag_mask_notset` | — | System-flag filters |
+| `user_flag_mask_set` / `user_flag_mask_notset` | — | User-flag filters: a text with 16 bits, in decimal (`"32"`) or in hexadecimal (`"0x20"`). A text that is not one, or a rowid that is not an integer, stops the replay with the ERROR *"match condition refused"* (`why`, `condition`, `value`) |
+| `system_flag_mask_set` / `system_flag_mask_notset` | — | System-flag filters, written the same way |
 | `timeout` | `2000` | Timer tick (ms) |
 
 ## Commands

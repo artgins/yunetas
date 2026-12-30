@@ -2028,6 +2028,8 @@ PUBLIC int tranger2_set_rt_key_deleted_callback(
         not_user_flag
         user_flag_mask_set
         user_flag_mask_notset
+        system_flag_mask_set        // bits of system_flag2_t, 0x0020: the encrypted records
+        system_flag_mask_notset
 
     `t` and `tm` are two INDEPENDENT axes and their ranges combine (AND). Both
     are expressed in the TOPIC's own unit: seconds, or milliseconds when the

@@ -12,6 +12,7 @@
 import asyncio
 import json
 import os
+import shutil
 import stat
 import sys
 import time
@@ -296,6 +297,15 @@ async def main():
                 (r.get("result") or 0) < 0 and "not allowed" in (r.get("comment") or "") and
                 not has_a_key(r, seen_keys))
     os.unlink(link_path)
+    #   ... nor out of its directory: the name says what it is
+    for name in ["elsewhere.keys", ".keys.tmp.1", "node.private"]:
+        away = "/yuneta/agent/" + name
+        shutil.copy(path, away)
+        for cmd in ["read-file", "read-json", "read-binary-file"]:
+            r = await ask(ws, cmd, filename=away)
+            check("%s %s: refused, no key" % (cmd, away),
+                (r.get("result") or 0) < 0 and not has_a_key(r, seen_keys))
+        os.unlink(away)
     plain_path = "/yuneta/agent/not_a_key.json"
     with open(plain_path, "w") as f:
         f.write('{"plain": 1}')
@@ -329,7 +339,11 @@ async def main():
     check("a file of keys left by a process that died: deleted at the next write",
         r.get("result") == 0 and not os.path.exists(dead))
     check("the one of a process that lives: not touched", os.path.exists(alive))
-    os.unlink(alive)
+    #   ... but an old one is not of that process: its pid was given again
+    os.utime(alive, (time.time() - 3600, time.time() - 3600))
+    r = await ask(ws, "rotate-store-key", name="other")
+    check("an old one, whose pid is of another process now: deleted",
+        r.get("result") == 0 and not os.path.exists(alive))
     r = await ask(ws, "delete-store-key", name="other", force=True)
     check("delete-store-key of a store with no groups: nothing said of groups",
         r.get("result") == 0 and "GROUPS" not in (r.get("comment") or ""))

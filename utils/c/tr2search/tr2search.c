@@ -923,6 +923,39 @@ PRIVATE json_t *time_bound_of_arg(const char *option, const char *text, BOOL is_
 }
 
 /***************************************************************************
+ *  A ROWID argument: an integer, negative from the end (-10, the last 10)
+ ***************************************************************************/
+PRIVATE json_t *rowid_of_arg(const char *option, const char *text)
+{
+    const char *digits = (*text == '-')? text + 1: text;
+    char *end = NULL;
+    errno = 0;
+    long long value = strtoll(text, &end, 10);
+    if(*digits < '0' || *digits > '9' || *end || errno) {
+        fprintf(stderr, "ROWID of --%s refused, it is not an integer: '%s'\n\n", option, text);
+        exit(-1);
+    }
+    return json_integer((json_int_t)value);
+}
+
+/***************************************************************************
+ *  A MASK argument: 16 bits, in decimal or in hexadecimal (0x20). Up to
+ *  7.44.5 the hexadecimal one was read as 0, and nothing was filtered.
+ ***************************************************************************/
+PRIVATE json_t *mask_of_arg(const char *option, const char *text)
+{
+    int base = (text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))? 16: 10;
+    char *end = NULL;
+    errno = 0;
+    unsigned long value = strtoul(text, &end, base);
+    if(*text < '0' || *text > '9' || *end || errno || value > UINT16_MAX) {
+        fprintf(stderr, "MASK of --%s refused, it is not a number from 0 to 0xFFFF: '%s'\n\n", option, text);
+        exit(-1);
+    }
+    return json_integer((json_int_t)value);
+}
+
+/***************************************************************************
  *                      Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -1013,38 +1046,38 @@ int main(int argc, char *argv[])
     }
 
     if(arguments.from_rowid) {
-        json_object_set_new(match_cond, "from_rowid", json_integer(atoll(arguments.from_rowid)));
+        json_object_set_new(match_cond, "from_rowid", rowid_of_arg("from-rowid", arguments.from_rowid));
     }
     if(arguments.to_rowid) {
-        json_object_set_new(match_cond, "to_rowid", json_integer(atoll(arguments.to_rowid)));
+        json_object_set_new(match_cond, "to_rowid", rowid_of_arg("to-rowid", arguments.to_rowid));
     }
 
     if(arguments.user_flag_mask_set) {
         json_object_set_new(
             match_cond,
             "user_flag_mask_set",
-            json_integer(atol(arguments.user_flag_mask_set))
+            mask_of_arg("user-flag-set", arguments.user_flag_mask_set)
         );
     }
     if(arguments.user_flag_mask_notset) {
         json_object_set_new(
             match_cond,
             "user_flag_mask_notset",
-            json_integer(atol(arguments.user_flag_mask_notset))
+            mask_of_arg("user-flag-not-set", arguments.user_flag_mask_notset)
         );
     }
     if(arguments.system_flag_mask_set) {
         json_object_set_new(
             match_cond,
             "system_flag_mask_set",
-            json_integer(atol(arguments.system_flag_mask_set))
+            mask_of_arg("system-flag-set", arguments.system_flag_mask_set)
         );
     }
     if(arguments.system_flag_mask_notset) {
         json_object_set_new(
             match_cond,
             "system_flag_mask_notset",
-            json_integer(atol(arguments.system_flag_mask_notset))
+            mask_of_arg("system-flag-not-set", arguments.system_flag_mask_notset)
         );
     }
     if(arguments.key) {

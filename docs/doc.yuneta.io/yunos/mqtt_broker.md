@@ -250,6 +250,14 @@ kept the pointer of its destroyed treedb and read it there: a use of freed
 memory that ended the process at its stop (SIGSEGV), and that any peer was able to
 arm by not reading. Also, the queues of such a connection leaked.
 
+**The expiry of a session after a crash of the broker.** A session that is
+open has the time 0 in the store, and the next start closes it with the time
+of that start. Its Session Expiry counts from there. A broker of 7.33.0 or
+before did not write that 0. So a session that it left open in a crash keeps
+the time of its previous close, and its Session Expiry counts from that older
+time: it can expire too soon. An orderly stop before the update leaves no such
+session.
+
 A connection whose transport is STILL stopping when the yuno ends (one the
 bound on the answers dropped, waiting `timeout_stop_tx` for its write in
 flight, or a subscriber that does not read, whose `C_TCP` holds QoS 0

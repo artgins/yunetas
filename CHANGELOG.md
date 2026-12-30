@@ -137,6 +137,30 @@
   records after the first one of a file did arrive. The feed now starts before
   the record that the master links for it. No yuno of the SDK opens such a
   feed (`C_TRANGER` gives a master a feed in memory), so no yuno changes.
+- **A yuno with no name says its role in the answers of its commands.** They started with *": "* and nothing before it, as in
+  *": No permission to 'write'"*. A yuno started by the agent always has a name. In the ESP32 the attribute `yuno_role_plus_name` did not
+  exist, so each of those answers left a WARNING and `gobj_global_variables()` failed. The ESP32 part is not compiled here.
+- **An encrypted store takes its first keys only after its marker is written.** The marker is what stops plain records when the store opens
+  again with no keys. When it could not be written (a full disk), there was only an ERROR, and the store encrypted with no marker. Now the keys
+  are not taken and the appends are refused until it can be written. What a store knows of the keys of a new group works in the same way: the
+  first record of the group waits for it.
+- **An encrypted store does not show in the log the record that it refuses.** A refused append (a full disk, a record with no key) put the
+  whole record in the log, in clear. Now the log says that it was refused, with its topic and its key.
+- **The keys of a store are refused inside the directory of the store.** Each copy, archive batch and replica of the store carried them. It is
+  so for `keys_file` and for `groups_keys_dir`, also through a link. Before you update a yuno with such a configuration, move the file, for
+  example to `/yuneta/agent/keys`.
+- **`read-file`, `read-json` and `read-binary-file` of the agent refuse a file of keys in any directory.** They refused only what is in
+  `store_keys_dir`. Now a file with the name `*.keys`, `.keys.tmp.*` or `node.private` is refused everywhere.
+- **A temporary file of keys of a process that died is deleted also when its pid is of another process.** After a boot the pids are given
+  again, so the file could stay for good. Now it is deleted when it is older than one minute.
+- **`import-db` does not show in the log the record that ends the import.** The log had the whole record, and it could have in clear a value
+  of an `e2e` column. Now it has the topic and the id.
+- **The masks of the flags of `tr2list`, `tr2search` and `emu_device` can be written in hexadecimal.** `--user-flag-set=0x10` was read as 0, so
+  it filtered nothing and said nothing. A mask or a rowid that is not a number is refused now. The masks of the system flag
+  (`--system-flag-set`, `--system-flag-not-set`) filtered nothing at all, because timeranger2 did not know them. Now
+  `--system-flag-not-set=0x20` lists the records that are not encrypted. See [tr2list](https://doc.yuneta.io/tr2list).
+- **The ERROR *"The event loop of the yuno is blocked"* says the state of the process with its letter.** The field `state` had the number of
+  the letter, for example 82 for `R`.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

@@ -253,6 +253,28 @@ PRIVATE void clear_replay_resources(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A rowid (an integer, negative from the end) or a mask (16 bits, in
+ *  decimal or in hexadecimal, 0x20) written in the config. Up to 7.44.5
+ *  they were read with atoll(): a mask in hexadecimal was 0, no filter.
+ *  Return 0, or -1 with a text that is not one.
+ ***************************************************************************/
+PRIVATE int number_of_text(const char *text, BOOL is_mask, json_int_t *value)
+{
+    int base = (is_mask && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))? 16: 10;
+    const char *digits = (!is_mask && *text == '-')? text + 1: text;
+    char *end = NULL;
+    errno = 0;
+    *value = (json_int_t)strtoll(text, &end, base);
+    if(*digits < '0' || *digits > '9' || *end || errno) {
+        return -1;
+    }
+    if(is_mask && *value > UINT16_MAX) {
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *      Framework Method play
  ***************************************************************************/
 PRIVATE int mt_play(hgobj gobj)
@@ -402,23 +424,45 @@ PRIVATE int mt_play(hgobj gobj)
         }
         json_object_set_new(priv->match_cond, time_bounds[i].name, json_string(text));
     }
-    if(!empty_string(from_rowid)) {
-        json_object_set_new(priv->match_cond, "from_rowid", json_integer(atoll(from_rowid)));
-    }
-    if(!empty_string(to_rowid)) {
-        json_object_set_new(priv->match_cond, "to_rowid", json_integer(atoll(to_rowid)));
-    }
-    if(!empty_string(user_flag_mask_set)) {
-        json_object_set_new(priv->match_cond, "user_flag_mask_set", json_integer(atol(user_flag_mask_set)));
-    }
-    if(!empty_string(user_flag_mask_notset)) {
-        json_object_set_new(priv->match_cond, "user_flag_mask_notset", json_integer(atol(user_flag_mask_notset)));
-    }
-    if(!empty_string(system_flag_mask_set)) {
-        json_object_set_new(priv->match_cond, "system_flag_mask_set", json_integer(atol(system_flag_mask_set)));
-    }
-    if(!empty_string(system_flag_mask_notset)) {
-        json_object_set_new(priv->match_cond, "system_flag_mask_notset", json_integer(atol(system_flag_mask_notset)));
+    const struct {
+        const char *name;
+        const char *text;
+        BOOL is_mask;
+    } number_conds[] = {
+        {"from_rowid",              from_rowid,                 FALSE},
+        {"to_rowid",                to_rowid,                   FALSE},
+        {"user_flag_mask_set",      user_flag_mask_set,         TRUE},
+        {"user_flag_mask_notset",   user_flag_mask_notset,      TRUE},
+        {"system_flag_mask_set",    system_flag_mask_set,       TRUE},
+        {"system_flag_mask_notset", system_flag_mask_notset,    TRUE},
+    };
+    for(size_t i = 0; i < sizeof(number_conds)/sizeof(number_conds[0]); i++) {
+        const char *text = number_conds[i].text;
+        if(empty_string(text)) {
+            continue;
+        }
+        json_int_t value;
+        if(number_of_text(text, number_conds[i].is_mask, &value) < 0) {
+            const char *why = number_conds[i].is_mask?
+                "it is not a number from 0 to 0xFFFF": "it is not an integer";
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "match condition refused",
+                "why",          "%s", why,
+                "condition",    "%s", number_conds[i].name,
+                "value",        "%.*s", utf8_prefix_len(text, 64), text,
+                NULL
+            );
+            if(agent_client) {
+                clear_replay_resources(gobj);
+                gobj_send_event(agent_client, EV_PAUSE_YUNO, 0, gobj);
+                return -1;
+            }
+            fprintf(stderr, "%s refused, %s: '%s'\n", number_conds[i].name, why, text);
+            exit(-1);
+        }
+        json_object_set_new(priv->match_cond, number_conds[i].name, json_integer(value));
     }
     if(!empty_string(key)) {
         json_object_set_new(priv->match_cond, "key", json_string(key));

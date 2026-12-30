@@ -109,6 +109,7 @@
 #define NONCE_POOL_SIZE     (NONCE_SIZE * 128)
 #define KEYS_FILE_MAX       (8*1024*1024)   // 65535 keys fit
 #define KEYS_TMP_PREFIX     ".keys.tmp."    // and the pid: a file of keys being written
+#define KEYS_TMP_MAX_AGE    60              // seconds: a write of one never takes so long
 #define INFO_MAX            (5 + TR2_GROUP_ID_SIZE + 3*(NAME_MAX + 1))
 #define AAD_PLACE_SIZE      24      // offset, __t__ and __tm__, 8 bytes each
 #define AAD_MAX             (INFO_MAX + AAD_PLACE_SIZE + TR2_FRAME_GROUP_HEADER_SIZE)
@@ -406,6 +407,9 @@ PUBLIC int tranger2_set_keys_from_file(
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
 
+    if(!empty_string(path) && tranger2_check_keys_place(tranger, path) < 0) {
+        return -1;  // Error already logged
+    }
     json_t *jn_keys = load_keys_file(gobj, path);
     if(!jn_keys) {
         return -1;  // Error already logged
@@ -478,7 +482,7 @@ PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize)
 }
 
 /***************************************************************************
- *  Load a file of keys, with the checks of its owner and its mode.
+ *  Load a file of keys, with the check of its mode: only its owner reads it.
  *  Return is yours (wipe_json_keys() before its decref), or NULL (logged).
  ***************************************************************************/
 PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
@@ -568,6 +572,7 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
             "line",         "%d", error.line,
             NULL
         );
+        tr2_wipe(&error, sizeof(error));
         JSON_DECREF(jn_keys)
         return NULL;
     }
@@ -593,7 +598,9 @@ PRIVATE void directory_of(const char *path, char *bf, size_t bfsize)
 /***************************************************************************
  *  A process that died while it wrote a file of keys left its temporary
  *  one, with keys in it, and nobody else would look for it. The pid in the
- *  name says whose it is: the one of a process that lives is not touched.
+ *  name says whose it is: the one of a process that lives is not touched,
+ *  while it can be its own. An old one is of a process that died: its pid
+ *  was given again (the agent after a boot of the node has often the same).
  ***************************************************************************/
 PRIVATE void remove_dead_tmp_files(hgobj gobj, const char *directory)
 {
@@ -609,12 +616,18 @@ PRIVATE void remove_dead_tmp_files(hgobj gobj, const char *directory)
         }
         char *end = NULL;
         long pid = strtol(entry->d_name + prefix_len, &end, 10);
-        if(pid <= 0 || pid > INT_MAX || *end || kill((pid_t)pid, 0) == 0 || errno != ESRCH) {
-            continue;   // not ours to judge, or its process lives
+        if(pid <= 0 || pid > INT_MAX || *end) {
+            continue;   // not ours to judge
         }
         char path[PATH_MAX];
         if(!build_path(path, sizeof(path), directory, entry->d_name, NULL)) {
             continue;   // Error already logged
+        }
+        if(kill((pid_t)pid, 0) == 0 || errno != ESRCH) {
+            struct stat st;
+            if(lstat(path, &st) < 0 || time(NULL) - st.st_mtime <= KEYS_TMP_MAX_AGE) {
+                continue;   // its process lives, and can be writing it
+            }
         }
         int ret = unlink(path);
         gobj_log_warning(gobj, 0,
@@ -1837,6 +1850,7 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
         int ret = store_key->prk?
             hmac_sha256(gobj, zero_salt, sizeof(zero_salt), raw, sizeof(raw), store_key->prk): -1;
         tr2_wipe(raw, sizeof(raw));
+        tr2_secret_wipe_cipher_stack();     // the copy of the key that the hash left
         if(ret < 0) {
             tr2_keyring_destroy(keyring);
             return NULL;    // Error already logged

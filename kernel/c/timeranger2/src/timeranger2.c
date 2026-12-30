@@ -216,6 +216,8 @@ typedef struct {
     uint16_t not_user_flag;
     uint16_t user_flag_mask_set;
     uint16_t user_flag_mask_notset;
+    uint16_t system_flag_mask_set;
+    uint16_t system_flag_mask_notset;
 } match_cond_t;
 
 /*
@@ -2137,9 +2139,21 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
     }
     if(json_is_true(json_object_get(tranger, "master")) &&
             json_is_true(json_object_get(tranger, "cipher_records"))) {
+        BOOL first_time = (json_object_size(jn_known) == 0)? TRUE: FALSE;
         json_object_update_missing(jn_given, jn_known);
-        if(!json_equal(jn_given, jn_known)) {
-            save_known_group(gobj, tranger, id_text, jn_given);     // Error already logged
+        if(!json_equal(jn_given, jn_known) &&
+                save_known_group(gobj, tranger, id_text, jn_given) < 0 &&
+                make && first_time) {
+            /*
+             *  Error already logged. The first record of a group is not
+             *  written with keys that the store does not know: if their
+             *  file is lost, others would be made in its place. The next
+             *  append tries again.
+             */
+            JSON_DECREF(jn_given)
+            JSON_DECREF(jn_known)
+            cipher_ops->destroy(keyring);
+            return NULL;
         }
     }
     JSON_DECREF(jn_given)
@@ -2353,6 +2367,9 @@ int tranger2_install_groups_dir(
         json_object_del(tranger, "cipher_groups_dir");
         json_object_del(tranger, "cipher_groups_autocreate");
         return 0;
+    }
+    if(tranger2_check_keys_place(tranger, directory) < 0) {
+        return -1;  // Error already logged
     }
     struct stat st;
     if(stat(directory, &st) < 0 && errno == ENOENT && autocreate &&
@@ -2964,6 +2981,48 @@ PRIVATE int check_known_keys(
 }
 
 /***************************************************************************
+ *  The keys of a store are never inside its directory: each copy of the
+ *  store would carry them. `path` is the one of a file of keys or of the
+ *  directory of the groups, which can be still to be made: then its
+ *  parents are looked at. A master only: who opens a copy to read it
+ *  writes nothing there. Return 0, or -1 (logged).
+ ***************************************************************************/
+int tranger2_check_keys_place(json_t *tranger, const char *path)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    const char *directory = json_string_value(json_object_get(tranger, "directory"));
+    char real_store[PATH_MAX];
+    char real_path[PATH_MAX];
+    char parent[PATH_MAX];
+
+    if(!json_is_true(json_object_get(tranger, "master")) || empty_string(directory) ||
+            !realpath(directory, real_store) ||
+            snprintf(parent, sizeof(parent), "%s", path) >= (int)sizeof(parent)) {
+        return 0;   // nothing to compare: the open of the path says what is wrong
+    }
+    while(!realpath(parent, real_path)) {
+        char *slash = strrchr(parent, '/');
+        if(!slash || slash == parent) {
+            return 0;
+        }
+        *slash = 0;
+    }
+    size_t len = strlen(real_store);
+    if(strncmp(real_path, real_store, len) == 0 && (real_path[len] == '/' || real_path[len] == 0)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The keys of a store cannot be inside the directory of the store, its copies would carry them: refused",
+            "path",         "%s", path,
+            "directory",    "%s", directory,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  Put a keyring in a tranger, or take it away (`keyring` NULL). Called by
  *  tranger2_set_keys() (tr2_cipher.c), which made the keyring: this file
  *  reaches the cipher only through `ops`, so a binary that never gives
@@ -3005,6 +3064,28 @@ int tranger2_install_keyring(
             ops->destroy(keyring);
             return -1;
         }
+    }
+
+    /*
+     *  The first keys of a store come after its marker. With no marker the
+     *  store, opened again with no keys, would write plain records: when it
+     *  cannot be written these keys are not taken, and the appends are
+     *  refused.
+     */
+    if(encrypt && jn_given && json_is_true(json_object_get(tranger, "master")) &&
+            !file_exists(directory, CIPHER_MARKER)) {
+        if(save_marker(gobj, tranger, directory, CIPHER_MARKER,
+                "Cannot write the marker of a store that encrypts: its keys are not taken, its appends are refused",
+                json_pack("{s:O}", "fingerprints", jn_given)) < 0) {
+            // Error already logged
+            JSON_DECREF(jn_given)
+            JSON_DECREF(jn_known)
+            ops->destroy(keyring);
+            tranger2_require_keys(tranger);
+            return -1;
+        }
+        json_object_update(jn_known, jn_given);     // as the marker says them now
+        json_object_set_new(tranger, "cipher_required", json_true());
     }
 
     if(keyring) {
@@ -3084,23 +3165,25 @@ int tranger2_install_keyring(
     }
 
     /*
-     *  The marker of a store that encrypts: a master writes it with its
-     *  first keys that encrypt, and takes it away only when it is given
-     *  keys that say "encrypt": false. Keys taken away (NULL) or refused
-     *  leave it: the store then refuses its appends.
+     *  The marker of a store that encrypts: a master writes it before its
+     *  first keys that encrypt (above), and here it adds the fingerprints
+     *  of the new versions. It takes it away only when it is given keys
+     *  that say "encrypt": false. Keys taken away (NULL) or refused leave
+     *  it: the store then refuses its appends.
      */
     if(directory && json_is_true(json_object_get(tranger, "master"))) {
         char marker_path[PATH_MAX];
         if(build_path(marker_path, sizeof(marker_path), directory, CIPHER_MARKER, NULL)) {
             if(encrypt) {
                 /*
-                 *  Asked to the disk, not to "cipher_required": the handle
-                 *  can have it from tranger2_require_keys(), with no marker
+                 *  The marker is there. If the new fingerprints cannot be
+                 *  added the keys are used all the same: the store needs
+                 *  them to be read, and it does not write plain records
                  */
                 json_object_update_missing(jn_given, jn_known);
-                if(access(marker_path, F_OK) != 0 || !json_equal(jn_given, jn_known)) {
+                if(!json_equal(jn_given, jn_known)) {
                     save_marker(gobj, tranger, directory, CIPHER_MARKER,
-                        "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
+                        "Cannot write in the marker of a store that encrypts the fingerprints of its new keys: other keys of the same version would not be refused",
                         json_pack("{s:O}", "fingerprints", jn_given)
                     );  // Error already logged
                 }
@@ -6821,18 +6904,27 @@ PUBLIC uint64_t tranger2_record_tkey_time(
 
 /***************************************************************************
  *  What an append that is refused shows in the trace: the record, or
- *  the first bytes of its text (an append of a text has no json)
+ *  the first bytes of its text (an append of a text has no json).
+ *  The record of a store that encrypts is not shown: nobody asked for this
+ *  trace, and a disk that gets full would put in the log, in clear, each
+ *  record that comes.
  ***************************************************************************/
 #define REFUSED_TEXT_DUMP_SIZE (256)
 
 PRIVATE void trace_refused_record(
     hgobj gobj,
+    json_t *tranger,        // NOT owned
     json_t *record,         // NOT owned, NULL for an append of a text
     const char *content,
     size_t content_len,
     const char *msg
 )
 {
+    if(json_is_true(json_object_get(tranger, "cipher_records")) ||
+            json_is_true(json_object_get(tranger, "cipher_required"))) {
+        gobj_trace_msg(gobj, "%s (the record is not shown: its store is encrypted)", msg);
+        return;
+    }
     if(record) {
         gobj_trace_json(gobj, record, "%s", msg);
     } else {
@@ -6853,6 +6945,7 @@ PRIVATE void trace_refused_record(
  ***************************************************************************/
 PRIVATE void trace_refused_peer_record(
     hgobj gobj,
+    json_t *tranger,        // NOT owned
     json_t *record,         // NOT owned
     const char *msg
 )
@@ -6864,7 +6957,7 @@ PRIVATE void trace_refused_peer_record(
         json_dumpb(shown, bf, sizeof(bf) - 1, JSON_COMPACT|JSON_ENCODE_ANY);
         JSON_DECREF(shown)
     }   // else Error already logged
-    trace_refused_record(gobj, NULL, bf, strlen(bf), msg);
+    trace_refused_record(gobj, tranger, NULL, bf, strlen(bf), msg);
 }
 
 /***************************************************************************
@@ -7147,7 +7240,7 @@ PRIVATE int append_content(
         (system_flag & sf_t_ms)? __t__/1000:__t__
     )) {
         // Error already logged
-        trace_refused_record(gobj, record, content, content_len, "Cannot append record, cannot name its file");
+        trace_refused_record(gobj, tranger, record, content, content_len, "Cannot append record, cannot name its file");
         return -1;
     }
 
@@ -7257,11 +7350,12 @@ PRIVATE int append_content(
                 "msgset",       "%s", MSGSET_SYSTEM,
                 "msg",          "%s", "Cannot append record, lseek() FAILED",
                 "topic",        "%s", topic_name,
+                "key",          "%s", key_value,
                 "errno",        "%d", errno,
                 "serrno",       "%s", strerror(errno),
                 NULL
             );
-            trace_refused_record(gobj, record, content, content_len, "Cannot append record, lseek() FAILED");
+            trace_refused_record(gobj, tranger, record, content, content_len, "Cannot append record, lseek() FAILED");
             return -1;
         }
         md_record.__offset__ = __offset__;
@@ -7314,6 +7408,7 @@ PRIVATE int append_content(
                     "msgset",       "%s", MSGSET_SYSTEM,
                     "msg",          "%s", "Cannot append record, write FAILED",
                     "topic",        "%s", topic_name,
+                    "key",          "%s", key_value,
                     "errno",        "%d", err,
                     "serrno",       "%s", strerror(err),
                     NULL
@@ -7324,12 +7419,13 @@ PRIVATE int append_content(
                     "msgset",       "%s", MSGSET_SYSTEM,
                     "msg",          "%s", "Cannot append record, short write of its content: the file size limit or the disk is full",
                     "topic",        "%s", topic_name,
+                    "key",          "%s", key_value,
                     "written",      "%ld", (long)ln,
                     "expected",     "%ld", (long)md_record.__size__,
                     NULL
                 );
             }
-            trace_refused_record(gobj, record, content, content_len, "Cannot append record, write FAILED");
+            trace_refused_record(gobj, tranger, record, content, content_len, "Cannot append record, write FAILED");
             return -1;
         }
     } else {
@@ -7368,11 +7464,12 @@ PRIVATE int append_content(
                 "msgset",       "%s", MSGSET_SYSTEM,
                 "msg",          "%s", "Cannot append record, lseek() FAILED",
                 "topic",        "%s", topic_name,
+                "key",          "%s", key_value,
                 "errno",        "%d", err,
                 "serrno",       "%s", strerror(err),
                 NULL
             );
-            trace_refused_record(gobj, record, content, content_len, "Cannot append record, lseek() FAILED");
+            trace_refused_record(gobj, tranger, record, content, content_len, "Cannot append record, lseek() FAILED");
             return -1;
         }
 
@@ -7659,7 +7756,7 @@ PUBLIC int tranger2_append_record(
             "topic",        "%s", topic_name,
             NULL
         );
-        gobj_trace_json(gobj, record, "Cannot append record, NO master");
+        trace_refused_record(gobj, tranger, record, NULL, 0, "Cannot append record, NO master");
         JSON_DECREF(record)
         return -1;
     }
@@ -7673,7 +7770,7 @@ PUBLIC int tranger2_append_record(
             "topic",        "%s", topic_name,
             NULL
         );
-        gobj_trace_json(gobj, record, "Cannot append record, topic not found");
+        trace_refused_record(gobj, tranger, record, NULL, 0, "Cannot append record, topic not found");
         JSON_DECREF(record)
         return -1;
     }
@@ -7697,7 +7794,7 @@ PUBLIC int tranger2_append_record(
                 key_value = json_string_value(json_object_get(record, pkey));
                 if(check_string_key(gobj, topic_name, pkey, key_value) < 0) {
                     // Error already logged
-                    trace_refused_peer_record(gobj, record, "Cannot append record, bad pkey");
+                    trace_refused_peer_record(gobj, tranger, record, "Cannot append record, bad pkey");
                     JSON_DECREF(record)
                     return -1;
                 }
@@ -7729,7 +7826,7 @@ PUBLIC int tranger2_append_record(
                 "pkey",         "%s", pkey,
                 NULL
             );
-            gobj_trace_json(gobj, record, "Cannot append record, no pkey type");
+            trace_refused_record(gobj, tranger, record, NULL, 0, "Cannot append record, no pkey type");
             JSON_DECREF(record)
             return -1;
     }
@@ -7753,7 +7850,7 @@ PUBLIC int tranger2_append_record(
     );
     if(tm_not_a_date) {
         log_tkey_not_a_date(gobj, topic_name, tkey, json_object_get(record, tkey), tm_why);
-        trace_refused_peer_record(gobj, record, "Cannot append record, its tkey is no date");
+        trace_refused_peer_record(gobj, tranger, record, "Cannot append record, its tkey is no date");
         JSON_DECREF(record)
         return -1;
     }
@@ -7773,7 +7870,7 @@ PUBLIC int tranger2_append_record(
             "topic",        "%s", topic_name,
             NULL
         );
-        gobj_trace_json(gobj, record, "Cannot append record, json_dumps() FAILED");
+        trace_refused_record(gobj, tranger, record, NULL, 0, "Cannot append record, json_dumps() FAILED");
         JSON_DECREF(record)
         return -1;
     }
@@ -8191,7 +8288,7 @@ PUBLIC int tranger2_append_record_text(
             "topic",        "%s", topic_name,
             NULL
         );
-        trace_refused_record(gobj, NULL, content, content_len, "Cannot append record, NO master");
+        trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record, NO master");
         return -1;
     }
 
@@ -8204,7 +8301,7 @@ PUBLIC int tranger2_append_record_text(
             "topic",        "%s", topic_name,
             NULL
         );
-        trace_refused_record(gobj, NULL, content, content_len, "Cannot append record, topic not found");
+        trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record, topic not found");
         return -1;
     }
 
@@ -8224,7 +8321,7 @@ PUBLIC int tranger2_append_record_text(
             "system_flag",  "0x%x", (unsigned)system_flag,
             NULL
         );
-        trace_refused_record(gobj, NULL, content, content_len, "Cannot append record as text, key type");
+        trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record as text, key type");
         return -1;
     }
 
@@ -8260,7 +8357,7 @@ PUBLIC int tranger2_append_record_text(
             "len",          "%ld", (long)content_len,
             NULL
         );
-        trace_refused_record(gobj, NULL, content, content_len, "Cannot append record, not one json object");
+        trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record, not one json object");
         return -1;
     }
     if(members[1].count > 0) {
@@ -8271,7 +8368,7 @@ PUBLIC int tranger2_append_record_text(
             "topic",        "%s", topic_name,
             NULL
         );
-        trace_refused_record(gobj, NULL, content, content_len, "Cannot append record as text, __md_tranger__");
+        trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record as text, __md_tranger__");
         return -1;
     }
 
@@ -8301,13 +8398,13 @@ PUBLIC int tranger2_append_record_text(
                 "pkey",         "%s", pkey,
                 NULL
             );
-            trace_refused_record(gobj, NULL, content, content_len, "Cannot append record, pkey with a NUL");
+            trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record, pkey with a NUL");
             JSON_DECREF(jn_key)
             return -1;
         }
         if(check_string_key(gobj, topic_name, pkey, s) < 0) {
             // Error already logged
-            trace_refused_record(gobj, NULL, content, content_len, "Cannot append record, bad pkey");
+            trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record, bad pkey");
             JSON_DECREF(jn_key)
             return -1;
         }
@@ -8337,7 +8434,7 @@ PUBLIC int tranger2_append_record_text(
             log_tkey_not_a_date(
                 gobj, topic_name, json_string_value(json_object_get(topic, "tkey")), jn_tval, tm_why
             );
-            trace_refused_record(gobj, NULL, content, content_len, "Cannot append record, its tkey is no date");
+            trace_refused_record(gobj, tranger, NULL, content, content_len, "Cannot append record, its tkey is no date");
             JSON_DECREF(jn_tval)
             return -1;
         }
@@ -21367,6 +21464,7 @@ PRIVATE BOOL match_cond_selects_records(json_t *match_cond)
         "from_tm", "to_tm",
         "user_flag", "not_user_flag",
         "user_flag_mask_set", "user_flag_mask_notset",
+        "system_flag_mask_set", "system_flag_mask_notset",
         NULL
     };
     for(int i = 0; cond_keys[i] != NULL; i++) {
@@ -23554,6 +23652,18 @@ PRIVATE BOOL tranger2_match_metadata(
         }
     }
 
+    /*--------------------------*
+     *  system_flag_mask_set
+     *  system_flag_mask_notset
+     *--------------------------*/
+    uint16_t system_flag = (uint16_t)md_record_ex->system_flag;
+    if((system_flag & mc->system_flag_mask_set) != mc->system_flag_mask_set) {
+        return FALSE;
+    }
+    if(system_flag & mc->system_flag_mask_notset) {
+        return FALSE;
+    }
+
     return TRUE;
 }
 
@@ -23577,6 +23687,12 @@ PRIVATE void parse_match_cond(json_t *match_cond, match_cond_t *mc)
     );
     mc->user_flag_mask_notset = (uint16_t)json_integer_value(
         json_object_get(match_cond, "user_flag_mask_notset")
+    );
+    mc->system_flag_mask_set = (uint16_t)json_integer_value(
+        json_object_get(match_cond, "system_flag_mask_set")
+    );
+    mc->system_flag_mask_notset = (uint16_t)json_integer_value(
+        json_object_get(match_cond, "system_flag_mask_notset")
     );
 }
 

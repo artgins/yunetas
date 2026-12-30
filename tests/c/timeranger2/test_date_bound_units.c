@@ -143,6 +143,8 @@
 #define TOPIC_GBUFFER    "topic_gbuffer"
 #define DATABASE_RKEY    "tr_tools_rkey"
 #define TOPIC_RKEY       "topic_rkey"
+#define DATABASE_MASKS   "tr_tools_masks"
+#define TOPIC_MASKS      "topic_masks"
 #define DAY1        946684800       // 2000-01-01
 #define DAY_SECS    86400
 
@@ -1723,6 +1725,109 @@ PRIVATE int do_test(void)
                 result += -1;
             }
         }
+    }
+    result += test_json(NULL);
+
+    /*
+     *  The masks of the flags, in decimal and in hexadecimal. Up to 7.44.5
+     *  a mask in hexadecimal was 0 (it filtered nothing), and the ones of
+     *  the system flag filtered nothing at all.
+     */
+    set_expected_results(
+        "tr2list, tr2search: the masks of the flags",
+        json_pack("[{s:s},{s:s}]",
+            "msg", "Creating __timeranger2__.json",
+            "msg", "Creating topic"
+        ),
+        NULL, NULL, 1
+    );
+    {
+        char path_database4[PATH_MAX];
+        char path_topic[PATH_MAX];
+        build_path(path_database4, sizeof(path_database4), path_root, DATABASE_MASKS, NULL);
+        build_path(path_topic, sizeof(path_topic), path_database4, TOPIC_MASKS, NULL);
+        rmrdir(path_database4);
+        json_t *tranger4 = tranger2_startup(0,
+            json_pack("{s:s, s:s, s:b, s:i}",
+                "path", path_root,
+                "database", DATABASE_MASKS,
+                "master", 1,
+                "on_critical_error", LOG_OPT_TRACE_STACK
+            ),
+            yev_loop
+        );
+        if(!tranger4 || !create_topic(tranger4, TOPIC_MASKS, sf_int_key)) {
+            result += -1;
+        } else {
+            static const uint16_t user_flags[] = {0x00, 0x10, 0x11, 0x20};
+            for(size_t i = 0; i < sizeof(user_flags)/sizeof(user_flags[0]); i++) {
+                uint64_t secs = DAY1 + DAY_SECS + 3600 + (uint64_t)i;
+                md2_record_ex_t md = {0};
+                tranger2_append_record(tranger4, TOPIC_MASKS, secs, user_flags[i], &md,
+                    json_pack("{s:I, s:I, s:s}",
+                        "id", (json_int_t)1, "tm", (json_int_t)secs, "content", "D")
+                );
+            }
+        }
+        if(tranger4) {
+            tranger2_shutdown(tranger4);
+            for(int i = 0; i < 10; i++) {
+                yev_loop_run_once(yev_loop);
+            }
+        }
+        const struct {
+            const char *bin;
+            const char *options;
+        } tools[] = {
+            {TR2LIST_BIN,   ""},
+            {TR2SEARCH_BIN, "--search-content-key=content --search-content-text=D"},
+        };
+        const struct {
+            const char *options;
+            int count;          // -1: refused
+        } masks[] = {
+            {"--user-flag-set=16",                              2},
+            {"--user-flag-set=0x10",                            2},
+            {"--user-flag-set=0X11",                            1},
+            {"--user-flag-not-set=0x10",                        2},
+            {"--user-flag-set=0x10 --user-flag-not-set=0x01",   1},
+            {"--system-flag-set=0x4",                           4},     // sf_int_key
+            {"--system-flag-set=0x20",                          0},     // sf_cipher_record
+            {"--system-flag-not-set=0x20",                      4},
+            {"--system-flag-not-set=4",                         0},
+            {"--from-rowid=-2",                                 2},
+            {"--user-flag-set=zz",                              -1},
+            {"--user-flag-set=0x",                              -1},
+            {"--user-flag-set=16x",                             -1},
+            {"--user-flag-set=-1",                              -1},
+            {"--user-flag-set=0x10000",                         -1},
+            {"--from-rowid=0x2",                                -1},
+            {"--from-rowid=two",                                -1},
+        };
+        for(size_t t = 0; t < sizeof(tools)/sizeof(tools[0]); t++) {
+            for(size_t i = 0; i < sizeof(masks)/sizeof(masks[0]); i++) {
+                char options[256];
+                snprintf(options, sizeof(options), "%s %s", tools[t].options, masks[i].options);
+                if(masks[i].count < 0) {
+                    BOOL printed = FALSE;
+                    int status = tool_status(tools[t].bin, path_topic, options, " refused, it is not", &printed);
+                    if(status == 0 || !printed) {
+                        printf("%sERROR%s --> %s %s: exit %d, the refusal %s\n",
+                            On_Red BWhite, Color_Off, tools[t].bin, options, status,
+                            printed? "printed" : "NOT printed");
+                        result += -1;
+                    }
+                    continue;
+                }
+                int count = tool_count(tools[t].bin, path_topic, "", options, NULL);
+                if(count != masks[i].count) {
+                    printf("%sERROR%s --> %s %s: %d records, expected %d\n",
+                        On_Red BWhite, Color_Off, tools[t].bin, options, count, masks[i].count);
+                    result += -1;
+                }
+            }
+        }
+        rmrdir(path_database4);
     }
     result += test_json(NULL);
 

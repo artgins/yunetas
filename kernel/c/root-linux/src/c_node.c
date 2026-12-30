@@ -5959,6 +5959,19 @@ PRIVATE void count_import_error(json_t *jn_errores, const char *cause)
 }
 
 /***************************************************************************
+ *  The record that ends an import is named, never shown: it comes from a
+ *  peer, and it can carry in clear the value of an 'e2e' column.
+ ***************************************************************************/
+PRIVATE void trace_import_aborted(hgobj gobj, const char *topic_name, const char *id, const char *cause)
+{
+    gobj_trace_msg(gobj, "import-db aborted: %s, topic '%.*s', id '%.*s'",
+        cause,
+        utf8_prefix_len(topic_name, NAME_MAX), topic_name,
+        utf8_prefix_len(id, NAME_MAX), id
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -6168,7 +6181,7 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
                 if(if_resource_exists == 0) {
                     abort++;
                     fin = TRUE;
-                    gobj_trace_json(gobj, record, "import-db aborted: %s", IMPORT_CANNOT_CREATE);
+                    trace_import_aborted(gobj, topic_name, id, IMPORT_CANNOT_CREATE);
                     break;
                 }
             } else if(if_resource_exists==1) {
@@ -6185,7 +6198,7 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
                 // abort
                 abort++;
                 fin = TRUE;
-                gobj_trace_json(gobj, record, "import-db aborted: %s", IMPORT_NODE_EXISTS);
+                trace_import_aborted(gobj, topic_name, id, IMPORT_NODE_EXISTS);
                 break;
             }
         }

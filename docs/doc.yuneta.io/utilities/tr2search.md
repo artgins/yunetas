@@ -20,8 +20,8 @@ tr2search PATH [options]
 | `--diplay-format json\|hexdump` | Output format *(spelled as in the tool)* |
 | `--key` / `--not-key` | Key filters |
 | `--from-t` / `--to-t`, `--from-tm` / `--to-tm` | Time ranges, read as [`tranger2_time_of_text()`](<#tranger2_time_of_text>) reads a time bound and passed to the tranger as text: the text of a JSON integer in the topic's unit (`1790812800`, or ms on an `sf_t_ms` topic, and `-86400` counts back from the last record of each key), or a date (`2026-10-01`, `-1d`, `"2 hours ago"`), taken to the unit of its axis. A number of another shape (`007`, `" 5"`, `10.5`, `1,5`) or a text that is no date is refused, saying why: `tr2search ... --from-t=1,5` answers *"TIME of --from-t refused, a number that is not the text of a JSON integer: '1,5'"*. Up to 7.29.3 `007` was 7, `" 5"` and `1,5` dates, `-86400` refused, and a date stayed in seconds on a topic in milliseconds. With `--recursive` each topic reads the bound in its own unit: `tr2search <database> -r --from-t=2026-10-01 ...` lists the same records of an `sf_t_ms` topic as `tr2search <database>/<topic> --from-t=2026-10-01 ...`. Up to 7.29.3, every topic read it in the unit of the first one listed, and a topic in seconds after one in milliseconds listed nothing |
-| `--from-rowid` / `--to-rowid` | Rowid range |
-| `--user-flag-set` / `--system-flag-set` (+ `…-not-set`) | Flag filters |
+| `--from-rowid` / `--to-rowid` | Rowid range. A text that is not an integer is refused |
+| `--user-flag-set` / `--system-flag-set` (+ `…-not-set`) | Flag filters. A mask is decimal (`32`) or hexadecimal (`0x20`), as in [`tr2list`](#util-tr2list) |
 | `--fields`, `--mode form\|table`, `--show_md2`, `--recursive`, `--verbose`/`-l` | As in [`tr2list`](#util-tr2list) |
 | `--key-file=FILE` | The file of keys of an encrypted store (`keys_file` of [`C_TRANGER`](#gclass-c-tranger)). Without it the encrypted records are not read |
 | `--groups-dir=DIR` | The directory of the keys of the groups of the store (`groups_keys_dir`). It needs `--key-file`. Without it the records of the groups are not read |
