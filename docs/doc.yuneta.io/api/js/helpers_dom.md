@@ -239,6 +239,16 @@ It reads four attributes, and each one carries the key of its own text.
 | `data-i18n-aria-label` | The `aria-label` attribute, which a screen reader reads. |
 | `data-i18n-placeholder` | The `placeholder` attribute of an input or a text area. |
 
+A counted word ("1 file", "3 files") also carries its number, in
+`data-i18n-count`. The function gives the number to `t` as `{count: n}`, for each
+key of that element. Without it, `t` gives the plural, also for one. If the number
+is not a number, the function writes an ERROR and translates the key alone. It needs
+gobj-js after 7.36.0.
+
+```javascript
+["span", {i18n: "files", "data-i18n-count": n}, t("files", {count: n})]
+```
+
 :::{important}
 A text that goes through `t()` one time does **not** change language again. The
 function reaches only a node that carries its key. A string that the code builds

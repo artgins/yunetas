@@ -317,35 +317,60 @@ if(yui_shell_escape_order(shell) > priv.escape_order) {
 
 ---
 
-## Overlays and the Back button
+## Overlays, the Back button and Escape
 
 An overlay is transient. It declares itself here so the Back button closes it
-before it moves the application.
+before it moves the application. The Escape key closes it too (gobj-ui after
+7.44.0). Before, the overlay also had to push a handler in the stack of Escape.
 
 ```javascript
 let overlay = yui_shell_register_overlay(shell, close_fn);
-// … when the overlay closes by any path that is not Back:
+// … when the overlay closes by any other path:
 yui_shell_overlay_dismissed(shell, overlay);
 ```
 
 (js_yui_shell_register_overlay)=
 ### [`yui_shell_register_overlay(shell_gobj, close_fn, opts)`](https://github.com/artgins/gobj-ui.js/blob/7.44.0/src/c_yui_shell.js#L5209)
 
-Declares an overlay. `close_fn` is what the Back button calls to take the
-overlay down.
+Declares an overlay. `close_fn` is what the Back button and Escape call to take
+the overlay down.
+
+With `opts.escape` set to `false` the shell does not take Escape for it. It is for
+an overlay that hears the key itself. An overlay that pushes its own handler after
+this call keeps it, because the shell asks the last handler first.
 
 With `opts.keep_on_navigate` set to `true` the overlay is a panel of navigation,
 and it stays when the route changes. The default is off, because an overlay that
 outlives the view below it is the exception, and the exception asks for itself.
 
-**Returns** the overlay, or `null` when the integration with the history is off.
-A caller that receives `null` skips the call below.
+**Returns** the overlay. It returns `null` when there is no shell, and also when
+the shell keeps no history and `opts.escape` is `false`. A caller that receives
+`null` skips the call below.
 
 (js_yui_shell_overlay_dismissed)=
 ### [`yui_shell_overlay_dismissed(shell_gobj, overlay)`](https://github.com/artgins/gobj-ui.js/blob/7.44.0/src/c_yui_shell.js#L5213)
 
 Tells the shell that the overlay went away by a path that is not the Back
-button.
+button or Escape.
+
+---
+
+## Views on the screen
+
+(js_yui_shell_view_is_shown)=
+### `yui_shell_view_is_shown(gobj)`
+
+Says if the view of `gobj` is on the screen. `gobj` is the view, or a gobj inside
+it. A `keep_alive` view that is hidden still gets its data: it asks this before it
+draws, and draws when `EV_VIEW_SHOWN` arrives. It needs gobj-ui after 7.44.0.
+
+```javascript
+if(yui_shell_view_is_shown(gobj)) {
+    draw(gobj);
+}
+```
+
+**Returns** `true` or `false`. A view that is not in the page yet is not shown.
 
 ---
 

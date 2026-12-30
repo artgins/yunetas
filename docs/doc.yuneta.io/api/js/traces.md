@@ -157,6 +157,20 @@ gobj_set_gclass_trace("C_IEVENT_CLI", "ievents", true);
 gobj_get_gclass_trace_level2("C_IEVENT_CLI");   // ["ievents"]
 ```
 
+(js_gobj_repr_gclass_trace_levels)=
+### `gobj_repr_gclass_trace_levels(gclass_name)`
+
+Gives the levels that a gclass has of its own, with the description of each one,
+as in the C kernel. With no name, it gives those of every registered gclass. A
+gclass with no levels has an empty `trace_levels`. If the name is not registered,
+the list is empty. It needs gobj-js after 7.36.0.
+
+```javascript
+gobj_repr_gclass_trace_levels("C_TASK");
+// [{gclass: "C_TASK", trace_levels: {
+//     messages: "Trace messages", messages2: "Trace messages with data"}}]
+```
+
 (js_gobj_get_gclass_trace_no_level)=
 ### [`gobj_get_gclass_trace_no_level(gclass)`](https://github.com/artgins/gobj-js/blob/7.36.0/src/gobj.js#L753)
 

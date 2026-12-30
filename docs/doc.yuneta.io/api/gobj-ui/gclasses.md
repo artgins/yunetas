@@ -49,6 +49,11 @@ it. A move inside the view (a subpath) is not a new show.
 tree gives it to the content on the screen, and sends it when a node shows
 again a content that it made before.
 
+A view that leaves the screen gets `EV_VIEW_HIDDEN`, with kw `{route, base}`, if it
+declares it (gobj-ui after 7.44.0). It is where a view stops a player or what it
+draws all the time. To know it at any moment, ask
+[`yui_shell_view_is_shown()`](#js_yui_shell_view_is_shown).
+
 (js_register_c_yui_nav)=
 ### [`register_c_yui_nav()`](https://github.com/artgins/gobj-ui.js/blob/7.44.0/src/c_yui_nav.js#L1278)
 

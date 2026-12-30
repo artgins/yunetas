@@ -32,10 +32,10 @@ Severity in parentheses where one was assigned.
   (`row("tenant", ...)`), so nothing defends them: a deleted one still builds.
   They are frozen in `src/i18n_keys_seen.test.js` of each app, and the reads
   that nobody can follow in `src/i18n_key_reads.test.js`. The two lists can only
-  shrink. The way to close it: an app declares its key functions in its
-  `package.json`, next to `attr_keys` and `array_keys` (section 5, gobj-ui), so
-  the check reads the key in each call. A list of keys written by hand for each
-  helper is the other way, and it can become old.
+  shrink. The way to close it exists since gobj-ui after 7.44.0: an app declares
+  its key functions in its `package.json` (`"key_functions"` of
+  `"validate-locales"`), and the check reads the key in each call. It is to be done
+  in both apps when they take that gobj-ui.
 
 ### Projects (code outside this repo)
 
@@ -772,14 +772,6 @@ leaf*). What remains:
 Seen while reviewing two app SPAs; the apps were fixed on their side, the
 kernel was not touched.
 
-- **The developer panel has no chips for an app's own trace levels.**
-  `yui_dev.js` offers fixed chips for the framework's levels (automata,
-  creation, traffic…) and nothing for a gclass's `s_user_trace_level`. An app
-  that traces what happens outside its automata (both media-player apps
-  trace their stores under the root gclass's `stores` / `stores-time`) has to
-  draw its own chips in its own sheet, calling `set-gclass-trace` itself. A
-  generic section listing the user levels of the app's gclasses, set through
-  the same yuno command (so they persist), would serve every app.
 - **Tracing what is not a gobj.** Both apps grew the same `trace.js`: a
   module-level tracer bound to a gobj's user level, a `traced(store, name,
   fn)` wrapper for the functions an interface calls, a trace of each channel a
@@ -788,44 +780,6 @@ kernel was not touched.
   acceptable is that it is not a blind spot. A small gobj-js facility for it
   (named module, level, briefed arguments) would keep every app from copying
   it.
-- **`yui_shell_register_overlay()` buys Back but not Escape.** Escape is a
-  separate stack (`yui_shell_push_escape` / `yui_shell_pop_escape`), and
-  forgetting it is silent: the music player's four dialogs (welcome, install,
-  the replace question, a track's card) never closed with Escape. Either let the
-  overlay registration take the Escape handler too, or make the pairing
-  impossible to miss in the README's dialog section.
-- **No `EV_VIEW_HIDDEN`, and no "is this view shown?" query.** A
-  `keep_alive` view stays subscribed to whatever feeds it while hidden, and
-  rebuilding there was the root of a memory leak and lost focus/scroll in
-  both apps. Each view now tracks `shown` from `EV_ROUTE_CHANGED` by comparing
-  the route with its own constant. `EV_VIEW_SHOWN` exists (sent on a
-  re-show); its counterpart, or `yui_shell_view_is_shown(gobj)`, would replace
-  that bookkeeping.
-- **`validate-locales` cannot follow an app's own key helpers.** An app that
-  names its controls through a helper (`named(key)`, `named_for(key, id)`)
-  cannot mark a key it hands to one: the marker is refused unless the
-  function is in gobj-ui's `I18N_KEY_FUNCTIONS`. Declaring app key functions
-  in `package.json` (next to `attr_keys` / `array_keys`) would let the check
-  see them.
-- **`yui_table_set_data()` keeps the page, the filters and the scroll, and
-  loses the focus of the keyboard** (deploy center, 2026-12-29). Each answer
-  draws the rows again, so a focus in a row (`on_row`) or in a button of a
-  cell goes to `<body>`. It is also lost when Tabulator draws again because
-  the size changed (`follow_box`). The deploy center solves it for one table:
-  it keeps the key of the row that had the focus, and at each
-  `renderComplete`, only if the focus is in `<body>`, gives it back to the row
-  with that key. Here the key can be the `index` of Tabulator.
-- **The title of a dialog of the shell can lose its end on a phone.** The title
-  of a `yui_shell_show_modal()` dialog (`.yui-dialog-title`) is one line that
-  ends with an ellipsis. With a long `title_prefix`, the reader does not see
-  what the dialog is about. `C_YUI_WINDOW` shows its title in several lines
-  since gobj-ui 7.44.0. The same rule can go here.
-- **A plural noun cannot change language in place.** `refresh_language()`
-  re-translates by key and cannot pass a count, so the count nouns
-  (`t(key, {count})`) carry no key and their views re-render on
-  `EV_LANGUAGE_CHANGED`; a dialog open across a language change keeps the old
-  word. A `data-i18n-count` (read back by `refresh_language`) would make them
-  ordinary.
 
 ### Memory and jansson (from the performance round of 7.28.0)
 
