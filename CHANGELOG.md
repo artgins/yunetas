@@ -217,6 +217,29 @@
 - **A `C_GSS_UDP_S` can be stopped inside its own events.** If its host stopped it in its `EV_ON_OPEN`, its `EV_ON_MESSAGE` or its `EV_ON_CLOSE`,
   it went on with the peer that the stop freed. `logcenter` does not do it. Test: `test_c_gss_udp_s_self_stop`.
 
+- **A login that loses its browser in the moment of the answer does not free its task while it runs.** When the write of the answer to the
+  browser fails, the connection closes in that write. `C_AUTH_BFF` then destroyed the `C_TASK` of the login, which was still running that
+  write, and the task went on with freed memory. Now the BFF stops the task and destroys it in the next turn. Nobody saw it, because it needs a
+  failure of TLS or of memory. Test: `c_closed_inside`.
+- **A `C_TASK` that its owner stops inside the action of a job says nothing more.** The time of the job started on the stopped task, and later its
+  `output_data` said *"Task failed by timeout"*. Test: `test_c_task`.
+- **An identity card that was refused does not close the door to the next connection.** If the connection closed in the send of the refusal,
+  `C_IEVENT_SRV` kept the mark of the refused card. On a static channel, the good card of the next connection was refused too. And if a
+  connection closed in the send of the acceptance, the gate published its `EV_ON_OPEN` all the same, for a client that was gone. Test:
+  `c_closed_inside`.
+- **A `C_IEVENT_CLI` that is closed in its `EV_ON_OPEN` sends no subscriptions.** It sent all of them to a connection that was closed. It was the
+  same when the send of one of them closed the connection. Test: `c_closed_inside`.
+- **A `C_WEBSOCKET` that closes on a frame with no payload reads no more frames.** After an empty ping whose pong closed the connection, it sent a
+  Close and started a timer on the closed connection. Test: `c_closed_inside`.
+- **A `C_PROT_HTTP_SR` that is closed in its `EV_ON_OPEN`, or in the write of an answer, leaves no timer.** The timer ended later with the ERROR
+  *"Event NOT DEFINED in state"*. Test: `c_closed_inside`.
+- **An M-Bus or a Modbus gobj that is closed in its own message sends nothing more.** `C_PROT_MBUS_M` asked the next slave, and `C_PROT_MODBUS_M`
+  polled the next block or started a timer, on a connection that was gone. On M-Bus, the next connection was then refused with *"Event NOT
+  DEFINED in state"*. And an operation of M-Bus that was asked for in the `EV_ON_OPEN` lost its telegram, because the cycle of readings started over it.
+  Test: `c_closed_inside`.
+- **`ycli` does not read the name of a window that it closed.** When a connection closed, it said the name of its window after the window was
+  freed.
+
 ### JavaScript
 
 - **gobj-js: a subscriber can change the subscriptions, or the link, inside an event.** A subscription removed during a publication gets nothing,
@@ -225,6 +248,8 @@
   release of gobj-js.
 - **gobj-ui 7.44.0**: on a phone, the title of a window is whole. It was one line that scrolled sideways, and the end of a long name
   was off the screen. gui_agent 1.9.5, gui_treedb 1.6.9 and the project templates take it.
+- **gui_agent: `exit` in a Terminal tab closes the tab with no error.** The view of the tab was destroyed inside its own action. And in
+  gui_treedb, nothing arrives at a Connections page that is gone, and its dialogs close with it. They come with the next release of the two.
 
 ## v7.44.5 (2026-12-29)
 

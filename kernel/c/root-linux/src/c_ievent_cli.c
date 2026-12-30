@@ -1237,6 +1237,9 @@ PRIVATE int resend_subscriptions(hgobj gobj)
 
     size_t idx; json_t *subs;
     json_array_foreach(dl_subs, idx, subs) {
+        if(gobj_current_state(gobj) != ST_SESSION) {
+            break;  // a send closed the session: the next one sends them all
+        }
         send_remote_subscription(gobj, subs);
     }
     json_decref(dl_subs);
@@ -1476,6 +1479,11 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
         );
 
         gobj_publish_event(gobj, EV_ON_OPEN, kw_on_open);
+
+        if(gobj_current_state(gobj) != ST_SESSION) {
+            KW_DECREF(kw);
+            return 0;   // closed by who was told of the session: nothing to send in it
+        }
 
         /*
          *  Resend subscriptions

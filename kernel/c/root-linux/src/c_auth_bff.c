@@ -451,6 +451,8 @@ typedef struct _IDP_SLOT {
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+GOBJ_DECLARE_EVENT(EV_DESTROY_LEFT_TASKS);  // defined with the gclass, below
+
 PRIVATE BOOL stats_match(const char *stats, const char *name);
 PRIVATE const char *action_name(bff_action_t a);
 PRIVATE void process_next(hgobj gobj);
@@ -4980,6 +4982,9 @@ PRIVATE void process_next(hgobj gobj)
     gobj_set_volatil(priv->gobj_task, TRUE);
 
     gobj_start(priv->gobj_task);
+    if(!priv->gobj_task) {
+        return;     // the browser went inside the job of the task: ac_on_close() left it
+    }
     if(!gobj_is_running(priv->cur->gobj_idprovider)) {
         gobj_start(priv->cur->gobj_idprovider);
     }
@@ -5120,7 +5125,12 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
              *  processing=TRUE and block any request from the next
              *  browser for the full timeout window.  Stopped, a task
              *  publishes no end (an end already decided included), and
-             *  nothing destroys it but its owner, here.
+             *  nothing destroys it but its owner.
+             *
+             *  Destroyed in the next turn: the close can come inside the
+             *  task, when its answer to the browser is what fails to be
+             *  written, and the task goes on after it (up to 7.44.5 with
+             *  its memory freed).
              */
             if(priv->gobj_task) {
                 hgobj task = priv->gobj_task;
@@ -5129,7 +5139,9 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 if(gobj_is_running(task)) {
                     gobj_stop(task);
                 }
-                gobj_destroy(task);
+                if(gobj_post_event(gobj, EV_DESTROY_LEFT_TASKS, 0, gobj) < 0) {
+                    // Error already logged: the task stays, destroyed with this gobj
+                }
             }
         }
 
@@ -5929,6 +5941,29 @@ PRIVATE int ac_end_task(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  The tasks left by a browser that closed (ac_on_close), stopped there:
+ *  every C_TASK that is not one in flight. One that ended by itself, and
+ *  waits for its own destroy, goes here too.
+ ***************************************************************************/
+PRIVATE int ac_destroy_left_tasks(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj child = gobj_first_child(gobj);
+    while(child) {
+        hgobj next = gobj_next_child(child);
+        if(gobj_gclass_name(child) == C_TASK &&
+                child != priv->gobj_task && child != priv->gobj_discovery_task) {
+            gobj_destroy(child);
+        }
+        child = next;
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -5976,6 +6011,7 @@ GOBJ_DEFINE_GCLASS(C_AUTH_BFF);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_DESTROY_LEFT_TASKS);   // private: posted to itself, the tasks of a browser that went
 
 /***************************************************************************
  *          Create the GClass
@@ -6003,6 +6039,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_END_TASK,   ac_end_task,        0},
         {EV_TIMEOUT,    ac_timeout,         0},
         {EV_STOPPED,    ac_stopped,         0},
+        {EV_DESTROY_LEFT_TASKS, ac_destroy_left_tasks, 0},
         {0, 0, 0}
     };
 
@@ -6021,6 +6058,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_END_TASK,   0},
         {EV_TIMEOUT,    0},
         {EV_STOPPED,    0},
+        {EV_DESTROY_LEFT_TASKS, 0},
         {0, 0}
     };
 

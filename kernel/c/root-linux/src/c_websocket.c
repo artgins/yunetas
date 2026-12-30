@@ -2381,6 +2381,17 @@ PRIVATE int ac_process_frame_header(hgobj gobj, gobj_event_t event, json_t *kw, 
                     ret = -1;
                     break;
                 }
+                /*
+                 *  An empty frame can close the session too (a Close,
+                 *  its RSV bits, what its message did above): the same as
+                 *  after a payload
+                 */
+                if(gobj_current_state(gobj) != ST_WAIT_FRAME_HEADER) {
+                    if(gbuffer_leftbytes(gbuf)) {
+                        return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
+                    }
+                    break;
+                }
             }
         }
     }

@@ -656,8 +656,9 @@ PRIVATE int execute_action(hgobj gobj)
         }
     }
 
-    if(priv->run != run || priv->idx_job != idx_job || !gobj_in_this_state(gobj, ST_IDLE)) {
-        return 0;   // the result came inside the action, or a new run: the task went on without this call
+    if(!gobj_is_running(gobj) || priv->run != run || priv->idx_job != idx_job ||
+            !gobj_in_this_state(gobj, ST_IDLE)) {
+        return 0;   // stopped in the action, the result came inside it, or a new run: the task went on without this call
     }
 
     if(ret < 0) {

@@ -430,6 +430,7 @@ PRIVATE BOOL frame_is_hidden(hgobj gobj);
 PRIVATE int drop_noise(hgobj gobj, gbuffer_t *gbuf, size_t len, BOOL hidden, const char *msg);
 PRIVATE int drop_broadcast_bytes(hgobj gobj, gbuffer_t *gbuf, size_t len);
 PRIVATE int finish_answer(hgobj gobj);
+PRIVATE BOOL can_go_on(hgobj gobj);
 
 PRIVATE cell_control_t *get_cell_control(
     hgobj gobj,
@@ -2133,8 +2134,8 @@ PRIVATE int next_map(hgobj gobj)
      *  End of cycle, publish variables
      */
     build_message_to_publish(gobj);
-    if(!gobj_is_running(gobj)) {
-        return -1;  // its subscriber stopped the gobj on the message: no next cycle
+    if(!can_go_on(gobj)) {
+        return -1;  // no next cycle
     }
 
     priv->idx_slaves = 0; // Begin cycle
@@ -2286,6 +2287,17 @@ PRIVATE BOOL send_request(hgobj gobj)
 }
 
 /***************************************************************************
+ *  What this gobj publishes (a message, an answer, its open) and what it
+ *  writes can end what it was doing: its subscriber stops it, or the
+ *  connection is closed on the spot. Nothing more is sent nor timed then:
+ *  the next connection starts from its open.
+ ***************************************************************************/
+PRIVATE BOOL can_go_on(hgobj gobj)
+{
+    return (gobj_is_running(gobj) && !gobj_in_this_state(gobj, ST_DISCONNECTED))? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  What comes after an answer or a timeout: a queued request first; else,
  *  when requests went out instead of the wait between two cycles, back to
  *  that wait; else the next block of the cycle, or the wait of wait_ms when
@@ -2303,8 +2315,8 @@ PRIVATE int continue_polling(hgobj gobj, int wait_ms)
     if(send_request(gobj)) {
         return 0;
     }
-    if(!gobj_is_running(gobj)) {
-        return 0;   // the answer of a request that could not be framed stopped it
+    if(!can_go_on(gobj)) {
+        return 0;   // on the answer of a request that could not be framed, or in the write of one
     }
 
     if(priv->resume_wait_ms > 0) {
@@ -2320,8 +2332,8 @@ PRIVATE int continue_polling(hgobj gobj, int wait_ms)
         }
         next_map(gobj);     // a block that cannot be polled: the next one, after the wait
     }
-    if(!gobj_is_running(gobj)) {
-        return 0;   // the message of the cycle stopped it
+    if(!can_go_on(gobj)) {
+        return 0;   // on the message of the cycle
     }
 
     /*
@@ -2331,6 +2343,9 @@ PRIVATE int continue_polling(hgobj gobj, int wait_ms)
     if(send_request(gobj)) {
         priv->resume_wait_ms = wait_ms;
         return 0;
+    }
+    if(!can_go_on(gobj)) {
+        return 0;   // in the write of the request
     }
     set_timeout(priv->gobj_timer, wait_ms);
     priv->waiting = TRUE;
@@ -2353,12 +2368,12 @@ PRIVATE int finish_answer(hgobj gobj)
     /*
      *  The request in flight, if it was one, is answered. Its subscriber
      *  may send another on the answer: send_request() then finds it in
-     *  flight, and the polling waits for it. Or stop the gobj: nothing
-     *  more is polled then.
+     *  flight, and the polling waits for it. Or stop the gobj, or drop
+     *  the connection: nothing more is polled then.
      */
     if(priv->jn_current_request) {
         answer_current_request(gobj);
-        if(!gobj_is_running(gobj)) {
+        if(!can_go_on(gobj)) {
             return 0;
         }
     }
@@ -4908,8 +4923,10 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->inform_on_close = TRUE;
     gobj_publish_event(gobj, EV_ON_OPEN, 0);
 
-    set_timeout(priv->gobj_timer, 1*1000);
-    priv->waiting = TRUE;
+    if(can_go_on(gobj)) {
+        set_timeout(priv->gobj_timer, 1*1000);
+        priv->waiting = TRUE;
+    }
 
     JSON_DECREF(kw)
     return 0;
@@ -5158,7 +5175,7 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                  *  Its subscriber may have stopped the gobj, or dropped the
                  *  connection, on the answer: nothing is read for it then
                  */
-                if(!gobj_is_running(gobj) || gobj_in_this_state(gobj, ST_DISCONNECTED)) {
+                if(!can_go_on(gobj)) {
                     fin = TRUE;
                 }
                 stale = TRUE;
@@ -5300,9 +5317,9 @@ PRIVATE int ac_timeout_response(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 
     if(priv->jn_current_request) {
         answer_current_request(gobj);
-        if(!gobj_is_running(gobj)) {
+        if(!can_go_on(gobj)) {
             JSON_DECREF(kw)
-            return 0;   // its subscriber stopped the gobj on the answer
+            return 0;   // its subscriber stopped the gobj, or dropped the connection, on the answer
         }
     }
 

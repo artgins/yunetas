@@ -141,7 +141,8 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_mqtt` | Embedded MQTT broker + client round-trip. The ACL, `list-queues` / `clean-queues` of a store that cannot be listed, malformed packets, incoming QoS 2 messages queued at a session reload. The out window (the client's Receive Maximum), `list-queues qos=`, an ack of the wrong type. An MQTT client with persistent queues (a QoS 2 dup, an expired queued message) |
 | `c_auth_bff` | BFF HTTP auth flow (mock Keycloak + signed JWTs) |
 | `c_auth_bff_browser_limits` | The limits `C_AUTH_BFF` gives to the `C_PROT_HTTP_SR` of its browser side: a body over `browser_max_body_size` (16384 by default) gets `413`, a request that drips gets `408` at `browser_timeout_request` while its channel, the only one, refuses a second peer, a connection that sends nothing is dropped at it with no answer, an idle one at `browser_timeout_inactivity`, and a second request has its deadline from its first byte |
-| `c_task` | `C_TASK`: every end runs on the next turn (a timeout -2, an answer 0, once), a late answer is not processed, an answer inside the job's action is processed once |
+| `c_closed_inside` | A connection closed INSIDE what its own gobj writes or publishes, on a fake transport: `C_WEBSOCKET`, `C_PROT_HTTP_SR`, `C_IEVENT_SRV`, `C_IEVENT_CLI`, `C_AUTH_BFF`, `C_PROT_MBUS_M` and `C_PROT_MODBUS_M` send nothing more, leave no timer and touch nothing that the close freed |
+| `c_task` | `C_TASK`: every end runs on the next turn (a timeout -2, an answer 0, once), a late answer is not processed, an answer inside the job's action is processed once, and a task stopped inside its action says nothing more |
 | `c_task_authenticate` | `C_TASK_AUTHENTICATE`, the OIDC password-grant task |
 | `c_llhttp_parser` | The vendored llhttp and `ghttp_parser` |
 | `msg_interchange` | `msg_ievent` / `iev_msg` conversion |

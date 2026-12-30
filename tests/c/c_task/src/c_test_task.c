@@ -67,6 +67,12 @@
  *         result 0 and two results processed. Up to 7.34.57 the result that
  *         returned moved the new run to the next job: here, to its end.
  *
+ *      K) The owner stops the task inside its job's action (what the action
+ *         writes fails, and the owner lets the task go). Nothing more comes
+ *         of it: no EV_END_TASK, and no timeout. Up to 7.44.5 the action
+ *         that returned armed the time of the job on the stopped task, which
+ *         said "Task failed by timeout" in its output_data later.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -103,6 +109,7 @@ PRIVATE int start_case_g(hgobj gobj);
 PRIVATE int start_case_h(hgobj gobj);
 PRIVATE int start_case_i(hgobj gobj);
 PRIVATE int start_case_j(hgobj gobj);
+PRIVATE int start_case_k(hgobj gobj);
 PRIVATE int check_case(
     hgobj gobj,
     const char *case_name,
@@ -145,9 +152,9 @@ SDATA_END()
 typedef struct _PRIVATE_DATA {
     hgobj results;              // the gobj_results of every task
     hgobj local_results;        // case I: a gobj_results with no attr "connected"
-    hgobj timer;                // case G: the connection that opens again
+    hgobj timer;                // case G: the connection that opens again. Case K: the wait
 
-    char cur_case[2];           // "A" ... "J"
+    char cur_case[2];           // "A" ... "K"
     int ends;                   // EV_END_TASK of the current case
     int last_result;
     int last_job;
@@ -253,6 +260,9 @@ PRIVATE json_t *job_action(hgobj gobj, const char *lmethod, json_t *kw, hgobj sr
 
     if(priv->answer_in_action) {
         gobj_send_event(priv->results, EV_TEST_ANSWER, 0, gobj);
+    }
+    if(strcmp(priv->cur_case, "K")==0) {
+        gobj_stop(src);
     }
     CONTINUE_TASK()
 }
@@ -594,6 +604,23 @@ PRIVATE int start_case_j(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Case K: stopped inside its job's action (job_action). The check comes
+ *  after the time that the job had.
+ ***************************************************************************/
+PRIVATE int start_case_k(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    snprintf(priv->cur_case, sizeof(priv->cur_case), "%s", "K");
+    if(!create_task(gobj, "task_k", SHORT_TIMEOUT_MS, FALSE)) {
+        // Error already logged
+        return -1;
+    }
+    set_timeout_periodic(priv->timer, 3*SHORT_TIMEOUT_MS);
+    return 0;
+}
+
+/***************************************************************************
  *  What the end of a case must have left.
  ***************************************************************************/
 PRIVATE int check_case(
@@ -715,13 +742,20 @@ PRIVATE int ac_end_task(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  Case G: the connection of the job opens again
+ *  Case G: the connection of the job opens again. Case K: the time of the
+ *  job has passed
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     KW_DECREF(kw)
+
+    if(strcmp(priv->cur_case, "K")==0) {
+        clear_timeout(priv->timer);
+        gobj_post_event(gobj, EV_TEST_CHECK, 0, gobj);
+        return 0;
+    }
 
     priv->reopens++;
     if(priv->reopens >= REOPENS_MAX) {
@@ -889,7 +923,7 @@ PRIVATE int ac_check(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         );
         start_case_j(gobj);
 
-    } else {
+    } else if(strcmp(priv->cur_case, "J")==0) {
         /*
          *  Case J: one end, of the run started inside the first result
          */
@@ -904,6 +938,34 @@ PRIVATE int ac_check(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_log_info(gobj, 0,
             "msgset",       "%s", MSGSET_INFO,
             "msg",          "%s", "case J ok",
+            NULL
+        );
+        start_case_k(gobj);
+
+    } else {
+        /*
+         *  Case K: no end, and nothing said of a timeout
+         */
+        hgobj task = gobj_child_by_name(gobj, "task_k");
+        const char *comment = task?
+            kw_get_str(gobj, gobj_read_json_attr(task, "output_data"), "comment", "", 0) : "no task";
+        if(priv->ends != 0 || priv->results_processed != 0 || !empty_string(comment)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "A task stopped inside its action went on",
+                "ends",         "%d", priv->ends,
+                "results",      "%d", priv->results_processed,
+                "comment",      "%s", comment,
+                NULL
+            );
+        }
+        if(task) {
+            gobj_destroy(task);
+        }
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "case K ok",
             NULL
         );
         set_yuno_must_die();

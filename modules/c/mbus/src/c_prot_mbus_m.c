@@ -1270,6 +1270,9 @@ PRIVATE void slave_read(hgobj gobj)
     }
     gobj_publish_event(gobj, EV_ON_MESSAGE, kw);
 
+    if(!gobj_is_running(gobj) || gobj_current_state(gobj) != ST_WAIT_RESPONSE) {
+        return;     // its subscriber stopped the gobj, or closed the bus: no next slave
+    }
     next_slave(gobj);
 }
 
@@ -1838,7 +1841,11 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->inform_on_close = TRUE;
     gobj_publish_event(gobj, EV_ON_OPEN, 0);
 
-    if(priv->n_slaves > 0) {
+    /*
+     *  Its subscriber can stop the gobj or close the bus there, or ask for
+     *  an operation, which starts at once: the cycle goes after it
+     */
+    if(priv->n_slaves > 0 && gobj_is_running(gobj) && gobj_current_state(gobj) == ST_CONNECTED) {
         start_cycle(gobj);
     }
 

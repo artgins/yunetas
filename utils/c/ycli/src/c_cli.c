@@ -3884,8 +3884,13 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
 
+    /*
+     *  A copy: the name is the window's, and it is said after the window goes
+     */
     hgobj wn_disp = gobj_read_pointer_attr(src, "user_data");
-    const char *agent_name = gobj_name(wn_disp);
+    char agent_name[NAME_MAX];
+    snprintf(agent_name, sizeof(agent_name), "%s", wn_disp? gobj_name(wn_disp) : "");
+    gobj_write_pointer_attr(src, "user_data", 0);
 
     json_object_set_new(priv->jn_window_counters, agent_name, json_integer(0));
 

@@ -1301,10 +1301,14 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
 
         /*
          *  The connection takes no other card (see above): this wait is
-         *  its last one
+         *  its last one. Closed inside the ack, there is nothing to wait
+         *  for, and the mark would refuse the card of the next connection
+         *  of this channel
          */
-        priv->card_refused = TRUE;
-        set_timeout(priv->timer, gobj_read_integer_attr(gobj, "timeout_idgot"));
+        if(gobj_current_state(gobj) != ST_DISCONNECTED) {
+            priv->card_refused = TRUE;
+            set_timeout(priv->timer, gobj_read_integer_attr(gobj, "timeout_idgot"));
+        }
 
         KW_DECREF(kw)
         return 0; // Don't return -1, don't drop connection, let send negative ack. Drop by timeout.
@@ -1411,6 +1415,16 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
         kw_answer,      // own
         src
     );
+
+    if(gobj_current_state(gobj) != ST_SESSION) {
+        /*
+         *  Closed inside the ack: nobody is told of a client that is gone
+         *  (its close was not told either)
+         */
+        JSON_DECREF(identity_card)
+        KW_DECREF(kw)
+        return 0;
+    }
 
     /*-----------------------------------------------------------*
      *  Publish the new client

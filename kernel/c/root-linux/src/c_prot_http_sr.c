@@ -505,6 +505,9 @@ PRIVATE int send_refusal(hgobj gobj, const char *code)
         gobj
     );
 
+    if(!gobj_in_this_state(gobj, ST_CONNECTED)) {
+        return 0;   // closed inside the write: nothing to drop, nor to wait for
+    }
     if(priv->timeout_linger == 0) {
         return -1;
     }
@@ -795,10 +798,13 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     /*
      *  The first request has `timeout_request` from now; with none, the
-     *  connection has the inactivity
+     *  connection has the inactivity. Closed by who was told of it, it has
+     *  nothing to wait for
      */
-    set_timeout(priv->timer, priv->timeout_inactivity*1000);
-    watch_request(gobj);
+    if(gobj_in_this_state(gobj, ST_CONNECTED)) {
+        set_timeout(priv->timer, priv->timeout_inactivity*1000);
+        watch_request(gobj);
+    }
 
     KW_DECREF(kw)
     return 0;
@@ -1027,6 +1033,10 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     );
     KW_DECREF(kw)
     int ret = gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kw_response, gobj);
+
+    if(!gobj_in_this_state(gobj, ST_CONNECTED)) {
+        return built? ret : -1;     // closed inside the write: no refusal to send, no queue to watch
+    }
 
     if(priv->refusal && priv->answers_sent == priv->parsing_request->messages_published) {
         const char *code = priv->refusal;
