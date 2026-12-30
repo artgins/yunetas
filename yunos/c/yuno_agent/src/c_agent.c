@@ -88,7 +88,7 @@
 #define RESTART_CONFIRM_EXTENSIONS  2               // times that a start of the agent gives that time: the next start goes back
 #define WHY_NOT_CONFIRMED           "not confirmed in time"
 #define CC_ALERTS_DELAY             1000            // ms: the changes of the alerts that go together to the control center
-#define CC_ALERTS_MAX               100             // alerts of this node told to the control center
+#define CC_ALERTS_MAX               20              // alerts of this node told to the control center, that keeps no more
 #define LAUNCHED_FIRST_LOOK         60000           // ms: a yuno launched and not connected whose end is known has its alert then
 
 /*
@@ -20787,7 +20787,8 @@ PRIVATE hgobj controlcenter_in_session(hgobj gobj)
 }
 
 /***************************************************************************
- *  The alerts of this node that last, a list for its control center. Yours.
+ *  The alerts of this node that last, for its control center:
+ *  {"alerts": [row], "more": how many are not in the list}. Yours.
  *  Not the ones that a control center of THIS node says of other nodes
  *  (node_alert): two nodes would tell them to each other for ever.
  ***************************************************************************/
@@ -20796,12 +20797,12 @@ PRIVATE json_t *alerts_for_controlcenter(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_t *jn_alerts = json_array();
-    if(!gobj_read_bool_attr(gobj, "alerts_to_controlcenter")) {
-        return jn_alerts;
-    }
     int more = 0;
     const char *key; json_t *row;
     json_object_foreach(priv->node_alerts, key, row) {
+        if(!gobj_read_bool_attr(gobj, "alerts_to_controlcenter")) {
+            break;
+        }
         const char *why = kw_get_str(gobj, row, "why", "", 0);
         if(kw_get_int(gobj, row, "until", 0, 0) > 0 || strcmp(why, "node_alert")==0) {
             continue;
@@ -20820,15 +20821,10 @@ PRIVATE json_t *alerts_for_controlcenter(hgobj gobj)
             "since", (json_int_t)kw_get_int(gobj, row, "since", 0, 0)
         ));
     }
-    if(more > 0) {
-        json_array_append_new(jn_alerts, json_pack("{s:s, s:s, s:s, s:o}",
-            "yuno", gobj_yuno_role_plus_name(),
-            "kind", "alert",
-            "why", "more_alerts",
-            "detail", json_sprintf("%d alerts more: list-alerts of the node says them", more)
-        ));
-    }
-    return jn_alerts;
+    return json_pack("{s:o, s:i}",
+        "alerts", jn_alerts,
+        "more", more
+    );
 }
 
 /***************************************************************************
@@ -20879,19 +20875,18 @@ PRIVATE void tell_alerts_to_controlcenter(hgobj gobj)
         }
         return;
     }
-    json_t *jn_alerts = alerts_for_controlcenter(gobj);
-    if(priv->cc_alerts_told && json_equal(priv->cc_alerts_told, jn_alerts)) {
-        JSON_DECREF(jn_alerts)
+    json_t *jn_tell = alerts_for_controlcenter(gobj);
+    if(priv->cc_alerts_told && json_equal(priv->cc_alerts_told, jn_tell)) {
+        JSON_DECREF(jn_tell)
         return;
     }
     JSON_DECREF(priv->cc_alerts_told)
-    if(gobj_send_event(
-            gobj_controlcenter, EV_NODE_ALERTS, json_pack("{s:O}", "alerts", jn_alerts), gobj)<0) {
+    if(gobj_send_event(gobj_controlcenter, EV_NODE_ALERTS, json_deep_copy(jn_tell), gobj)<0) {
         // Error already logged: the next change tells them, or the next session
-        JSON_DECREF(jn_alerts)
+        JSON_DECREF(jn_tell)
         return;
     }
-    priv->cc_alerts_told = jn_alerts;
+    priv->cc_alerts_told = jn_tell;
 }
 
 /***************************************************************************
@@ -25752,7 +25747,8 @@ PRIVATE int ac_read_running_bin(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 }
 
 /***************************************************************************
- *  A text of the status of a yuno, "" when it is no text. Of the peer: capped
+ *  A text of the status of a yuno, "" when it is no text. Of the peer: capped,
+ *  and in one line (it goes in an email and to a terminal)
  ***************************************************************************/
 PRIVATE json_t *status_text(json_t *kw, const char *key)
 {
@@ -25764,7 +25760,11 @@ PRIVATE json_t *status_text(json_t *kw, const char *key)
     while(len > 0 && text[len] != 0 && ((unsigned char)text[len] & 0xC0) == 0x80) {
         len--;      // not in the middle of a UTF-8 character
     }
-    return json_stringn(text, len);
+    char line[YUNO_STATUS_TEXT_MAX + 1];
+    for(size_t i = 0; i < len; i++) {
+        line[i] = ((unsigned char)text[i] < 0x20 || text[i] == 0x7f)? ' ' : text[i];
+    }
+    return json_stringn(line, len);
 }
 
 /***************************************************************************

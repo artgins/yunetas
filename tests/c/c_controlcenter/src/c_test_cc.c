@@ -6006,22 +6006,32 @@ PRIVATE int test_nodes_lost(hgobj gobj)
  *      not there is over, one with another detail has it. Taken only from a
  *      session with the key of an accepted node. They stay when the node
  *      leaves, and they are over when its next session says that it does
- *      not tell them, when the node is refused, and with the pause.
+ *      not tell them, when the node is refused, and with the pause. What a
+ *      node says stays in one line. A node has 20 of them at most, and all
+ *      the nodes 500: the rest of a node are one that says how many.
  ***************************************************************************/
 #define UUID_ALERTS "uuid-alerts"
 #define HOST_ALERTS "host-alerts"
 #define KEY_ALERTS  "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
 
-PRIVATE hgobj open_telling_node(hgobj gobj, const char *name, BOOL tells_alerts)
+PRIVATE hgobj open_telling_node_of(hgobj gobj, const char *name, const char *uuid, const char *host,
+    const char *spki, BOOL tells_alerts)
 {
     json_t *card = json_pack("{s:s, s:b, s:{s:[{s:s}]}}",
-        "id", UUID_ALERTS,
+        "id", uuid,
         "tells_alerts", tells_alerts,
         "__md_iev__",
             "ievent_gate_stack",
-                "host", HOST_ALERTS
+                "host", host
     );
-    return open_session_card(gobj, name, card, KEY_ALERTS, "agent:" UUID_ALERTS);
+    char username[NAME_MAX];
+    snprintf(username, sizeof(username), "agent:%s", uuid);
+    return open_session_card(gobj, name, card, spki, username);
+}
+
+PRIVATE hgobj open_telling_node(hgobj gobj, const char *name, BOOL tells_alerts)
+{
+    return open_telling_node_of(gobj, name, UUID_ALERTS, HOST_ALERTS, KEY_ALERTS, tells_alerts);
 }
 
 PRIVATE json_t *alert_row(const char *yuno, const char *kind, const char *why, const char *detail)
@@ -6030,17 +6040,35 @@ PRIVATE json_t *alert_row(const char *yuno, const char *kind, const char *why, c
         "yuno", yuno, "kind", kind, "gobj", "", "why", why, "id", "", "detail", detail);
 }
 
-PRIVATE void agent_tells_alerts(hgobj gobj, hgobj channel, json_t *jn_alerts)   // jn_alerts owned
+PRIVATE json_t *many_alerts(int many)
+{
+    json_t *jn_alerts = json_array();
+    for(int i = 1; i <= many; i++) {
+        char yuno[NAME_MAX];
+        snprintf(yuno, sizeof(yuno), "gate^%d", i);
+        json_array_append_new(jn_alerts, alert_row(yuno, "alert", "disk_low", "full"));
+    }
+    return jn_alerts;
+}
+
+PRIVATE void agent_tells_alerts_and_more(
+    hgobj gobj, hgobj channel, json_t *jn_alerts, json_int_t more)   // jn_alerts owned
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_send_event(priv->cc, EV_NODE_ALERTS,
-        json_pack("{s:o, s:{s:I}}",
+        json_pack("{s:o, s:I, s:{s:I}}",
             "alerts", jn_alerts,
+            "more", more,
             "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel
         ),
         priv->input_side
     );
+}
+
+PRIVATE void agent_tells_alerts(hgobj gobj, hgobj channel, json_t *jn_alerts)   // jn_alerts owned
+{
+    agent_tells_alerts_and_more(gobj, channel, jn_alerts, 0);
 }
 
 /*  The details of the alerts node_alert of the yuno, joined by a '|'  */
@@ -6056,6 +6084,76 @@ PRIVATE int check_node_alerts(hgobj gobj, const char *expected, const char *what
         }
     }
     return strcmp(details, expected)==0? 0 : fail(gobj, what, details);
+}
+
+/*  How many alerts node_alert of `host` the yuno has (NULL: of all), and its last one  */
+PRIVATE int check_many_alerts(hgobj gobj, const char *host, int expected, const char *last, const char *what)
+{
+    char prefix[NAME_MAX] = "";
+    if(host) {
+        snprintf(prefix, sizeof(prefix), "node '%s': ", host);
+    }
+    int found = 0;
+    const char *detail = "";
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(gobj_read_json_attr(gobj_yuno(), "alerts"), idx, jn_alert) {
+        const char *text = kw_get_str(gobj, jn_alert, "detail", "", 0);
+        if(strcmp(kw_get_str(gobj, jn_alert, "why", "", 0), "node_alert")==0 &&
+                strncmp(text, prefix, strlen(prefix))==0) {
+            found++;
+            detail = text + strlen(prefix);
+        }
+    }
+    if(found != expected || (last && strcmp(detail, last)!=0)) {
+        char got[NAME_MAX];
+        snprintf(got, sizeof(got), "%d, the last one '%.200s'", found, detail);
+        return fail(gobj, what, got);
+    }
+    return 0;
+}
+
+/*  27 nodes with 20 alerts more than one: the ones with no room say how many they have  */
+PRIVATE int test_alerts_of_many_nodes(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+    enum {NODES = 27};
+    hgobj channels[NODES];
+    char uuids[NODES][32], hosts[NODES][32], keys[NODES][65];
+
+    for(int i = 0; i < NODES; i++) {
+        snprintf(uuids[i], sizeof(uuids[i]), "uuid-many-%d", i + 1);
+        snprintf(hosts[i], sizeof(hosts[i]), "host-many-%d", i + 1);
+        snprintf(keys[i], sizeof(keys[i]), "%064x", 0x7000 + i);
+        ret += accept_node_with(gobj, priv->client1, uuids[i], keys[i], 0, "accepted", "62: accept-node of many");
+    }
+    for(int i = 0; i < NODES; i++) {
+        ret += set_lost_alert(gobj, uuids[i], FALSE);
+    }
+    for(int i = 0; i < NODES; i++) {
+        channels[i] = open_telling_node_of(gobj, uuids[i], uuids[i], hosts[i], keys[i], TRUE);
+        agent_tells_alerts(gobj, channels[i], many_alerts(i < NODES - 1? 20 : 1));
+    }
+    ret += check_many_alerts(gobj, hosts[0], 20, "gate^20: alert (disk_low): full", "62: the first of many nodes");
+    ret += check_many_alerts(gobj, hosts[23], 20, "gate^20: alert (disk_low): full", "62: the 24th node");
+    ret += check_many_alerts(gobj, hosts[24], 19,
+        "2 alerts more: list-alerts of the node says them", "62: the 25th node, with room for 19");
+    ret += check_many_alerts(gobj, hosts[25], 1,
+        "20 alerts more: list-alerts of the node says them", "62: the 26th node, with no room");
+    ret += check_many_alerts(gobj, hosts[26], 1, "gate^1: alert (disk_low): full",
+        "62: the 27th node, with no room and one alert");
+    ret += check_many_alerts(gobj, NULL, 502, NULL, "62: all the nodes");
+
+    agent_tells_alerts(gobj, channels[0], many_alerts(20));
+    ret += check_many_alerts(gobj, hosts[0], 20, "gate^20: alert (disk_low): full",
+        "62: with no room, a node keeps the ones it had");
+
+    for(int i = 0; i < NODES; i++) {
+        agent_tells_alerts(gobj, channels[i], json_array());
+        agent_channel_closes(gobj, channels[i]);
+        close_session(channels[i]);
+    }
+    return ret;
 }
 
 PRIVATE int test_alerts_of_a_node(hgobj gobj)
@@ -6090,6 +6188,26 @@ PRIVATE int test_alerts_of_a_node(hgobj gobj)
         alert_row("gate^two", "alert", "disk_low", "less than 5% free"),
         "not a dict"));
     ret += check_node_alerts(gobj, disk_5, "62: rows that no agent tells");
+    agent_tells_alerts(gobj, channel, json_pack("[o, o]",
+        alert_row("gate^two", "alert", "disk_low", "less\r\n- db^one: down\x1b[2J"),
+        alert_row("gate^two", "Started", "disk_low", "")));
+    ret += check_node_alerts(gobj,
+        "node 'host-alerts': gate^two: alert (disk_low): less  - db^one: down [2J",
+        "62: in one line, and a kind that is none");
+
+    agent_tells_alerts(gobj, channel, many_alerts(20));
+    ret += check_many_alerts(gobj, HOST_ALERTS, 20, "gate^20: alert (disk_low): full", "62: 20 alerts");
+    agent_tells_alerts(gobj, channel, many_alerts(31));
+    ret += check_many_alerts(gobj, HOST_ALERTS, 20,
+        "12 alerts more: list-alerts of the node says them", "62: 31 alerts");
+    agent_tells_alerts_and_more(gobj, channel, many_alerts(20), 5);
+    ret += check_many_alerts(gobj, HOST_ALERTS, 20,
+        "6 alerts more: list-alerts of the node says them", "62: 20 alerts, and its agent says 5 more");
+    agent_tells_alerts(gobj, channel, json_pack("[o]",
+        alert_row("gate^two", "alert", "disk_low", "less than 5% free")));
+    ret += check_node_alerts(gobj, disk_5, "62: one again");
+    ret += test_alerts_of_many_nodes(gobj);
+    ret += check_node_alerts(gobj, disk_5, "62: the alerts of the other nodes are over");
     agent_tells_alerts(gobj, channel, json_string("none"));
     agent_tells_alerts(gobj, channel, json_string("none"));     // one WARNING for each session
     ret += check_node_alerts(gobj, disk_5, "62: not a list");

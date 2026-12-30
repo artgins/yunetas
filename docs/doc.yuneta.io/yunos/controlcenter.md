@@ -735,8 +735,18 @@ ycommand -c 'list-alerts'
 ```
 
 The control center takes them only from a session that presents the key of an accepted node. From any other session it
-ignores them, with one WARNING for the session. It takes 128 alerts from a node, with a `detail` of 1024 bytes, and it
-ignores the rest with one WARNING.
+ignores them, with one WARNING for the session.
+
+No node can hide the alerts of the others:
+
+- A node has 20 alerts at most. When it has more, the last one says how many:
+  *"node 'web-02': 12 alerts more: list-alerts of the node says them"*.
+- All the nodes have 500. When there is no more room, each new node has one alert, which says how many it has.
+- In the email, the alerts of the node of the control center go before the ones of the other nodes. A section of the email
+  has 100 lines.
+- Each text is one line: a control character (a line break, for example) is a space.
+- An alert that names no `why`, or with a `kind` that is not `down`, `degraded` or `alert`, is ignored, with one WARNING
+  for the session.
 
 An alert is over in these cases:
 

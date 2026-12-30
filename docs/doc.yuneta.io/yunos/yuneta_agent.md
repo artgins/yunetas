@@ -2904,8 +2904,8 @@ ycommand -c 'list-alerts'
 - The control center takes the alerts only from [a node accepted by its key](#controlcenter-node-keys).
 - The control center must be 7.44.6 or later. An older one does not say that it takes the alerts, and the agent does not
   send them to it. The agent logs one WARNING in each session.
-- The agent sends the whole list one second after a change, and again at each new session. It sends 100 alerts at most,
-  and one more row says how many it left out.
+- The agent sends the whole list one second after a change, and again at each new session. It sends 20 alerts at most
+  and how many it left out, and the control center says that number.
 - When the node disconnects, its alerts do not end, because nobody knows if they did. The agent says its list when it is
   back. [`node_lost`](#controlcenter-node-lost) says that the node is lost.
 - When you turn it off, or somebody refuses the node, the control center ends the alerts of the node.

@@ -94,7 +94,9 @@ PRIVATE void format_time(char *bf, size_t bfsize, json_int_t epoch)
 
 /***************************************************************************
  *  A section of the email: the alerts of `rows` (a list), a line for each
- *  why and detail, with the yunos that have it
+ *  why and detail, with the yunos that have it. The ones of other nodes
+ *  (node_alert, in the node of a control center) after the others: they are
+ *  the ones that do not fit.
  ***************************************************************************/
 PRIVATE void add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL ended)
 {
@@ -105,17 +107,22 @@ PRIVATE void add_section(gbuffer_t *gbuf, const char *title, json_t *rows, BOOL 
 
     json_t *lines = json_object();  // {"kind`why`detail": [row]}
     size_t idx; json_t *row;
-    json_array_foreach(rows, idx, row) {
-        json_t *jn_line = json_sprintf("%s`%s`%s",
-            text_of(row, "kind"), text_of(row, "why"), text_of(row, "detail")
-        );
-        json_t *same = json_object_get(lines, json_string_value(jn_line));
-        if(!same) {
-            same = json_array();
-            json_object_set_new(lines, json_string_value(jn_line), same);
+    for(int of_other_nodes = 0; of_other_nodes < 2; of_other_nodes++) {
+        json_array_foreach(rows, idx, row) {
+            if((strcmp(text_of(row, "why"), "node_alert")==0) != of_other_nodes) {
+                continue;
+            }
+            json_t *jn_line = json_sprintf("%s`%s`%s",
+                text_of(row, "kind"), text_of(row, "why"), text_of(row, "detail")
+            );
+            json_t *same = json_object_get(lines, json_string_value(jn_line));
+            if(!same) {
+                same = json_array();
+                json_object_set_new(lines, json_string_value(jn_line), same);
+            }
+            json_array_append(same, row);
+            JSON_DECREF(jn_line)
         }
-        json_array_append(same, row);
-        JSON_DECREF(jn_line)
     }
 
     int n = 0;

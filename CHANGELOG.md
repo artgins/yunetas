@@ -36,7 +36,8 @@
 - **agent, control center: a node with no `emailsender` tells its alerts to its control center.** With the new attribute
   `alerts_to_controlcenter` of the agent, off by default, the control center says each alert of the node as its own alert `node_alert`, and the
   agent of the node of the control center lists it and sends the email. The `alert_to` of that node decides who gets it: the remote node says no
-  address. The control center takes the alerts only from a node accepted by its key. It says in its answer to the identity card that it takes them
+  address. The control center takes the alerts only from a node accepted by its key, 20 from each node and 500 from all of them: with more, one
+  alert says how many the node has. It says in its answer to the identity card that it takes them
   (`takes_node_alerts`), and the agent does not send them to an older one, which closes the channel of an event that it does not know:
   ```bash
   ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alerts_to_controlcenter value=1'
@@ -455,6 +456,9 @@
   connection goes on, and the log has one WARNING every 10 seconds at most. A
   retained message with that topic from a broker of before is not sent. Test:
   `c_mqtt/broker_answers`.
+- **The texts of an alert are one line.** A yuno says the cause and the detail of its alerts, and `yuneta_agent` puts them in its email and in
+  `list-alerts`. Text after a line break looked like another alert. Now a control character is a space. In the node of a control center,
+  the email says the alerts of that node before the ones of other nodes, because a section of it has 100 lines.
 
 ### JavaScript
 

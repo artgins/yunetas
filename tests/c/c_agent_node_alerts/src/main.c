@@ -216,6 +216,22 @@ PRIVATE void test_email(void)
         "100 lines, and how many are left out"
     );
     JSON_DECREF(alerts)
+
+    /*
+     *  The alerts of other nodes, that a control center says, are the ones that do not fit
+     */
+    alerts = json_object();
+    for(int i = 1; i <= 110; i++) {
+        snprintf(name, sizeof(name), "n^%d", i);
+        start(alerts, name, name);
+        json_object_set_new(json_object_get(alerts, name), "why", json_string("node_alert"));
+    }
+    start(alerts, "db^x", "of this node");
+    check_email(alerts, "node1: 111 alerts started, 0 over",
+        (const char *[]){"Started:\n- db^x: ", "- n^1: ", "- n^99: ", "- ... and 11 more\n", NULL},
+        "the alerts of this node go before the ones of other nodes"
+    );
+    JSON_DECREF(alerts)
 }
 
 /***************************************************************************

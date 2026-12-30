@@ -557,7 +557,17 @@ PRIVATE const char *expected_msgs[] = {
     "Alert: somebody has to look at it||||WARNING",                                 // 62: two alerts
     "Alert: somebody has to look at it||||WARNING",
     "Alert over",                                                                   // 62: one of them
-    "The agent of a node tells too many alerts, or too long, or with no why: ignored||||WARNING",
+    "The agent of a node tells alerts too long, or with no known kind, or no why: ignored||||WARNING",
+    "20 x Alert: somebody has to look at it||||WARNING",                            // 62: 20 alerts
+    "Alert over",
+    "Alert: somebody has to look at it||||WARNING",                                 // 62: 31, one says how many more
+    "Alert over",
+    "Alert: somebody has to look at it||||WARNING",                                 // 62: one again
+    "20 x Alert over",
+    "27 x Node key decided",                                                        // 62: many nodes
+    "27 x Alert node_lost of a node decided",
+    "501 x Alert: somebody has to look at it||||WARNING",
+    "501 x Alert over",
     "The alerts of a node are not a list: ignored||||WARNING",
     "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 62: with no key
     "The alerts of a node are ignored: it is not accepted with its key||||WARNING",
@@ -611,10 +621,17 @@ static int register_yuno_and_more(void)
     for(int i=0; expected_msgs[i]; i++) {
         /*
          *  "msg" alone, or "msg|when|dropped|refusal|priority|previous|not_said":
-         *  an empty field is not checked
+         *  an empty field is not checked. "3 x msg|...": 3 times
          */
         int n = 0;
-        const char **parts = split3(expected_msgs[i], "|", &n);
+        int times = 1;
+        const char *expected = expected_msgs[i];
+        const char *x = strstr(expected, " x ");
+        if(x && atoi(expected) > 0) {
+            times = atoi(expected);
+            expected = x + 3;
+        }
+        const char **parts = split3(expected, "|", &n);
         json_t *jn_msg = json_pack("{s:s}", "msg", n > 0? parts[0] : "");
         if(n > 1 && !empty_string(parts[1])) {
             json_object_set_new(jn_msg, "when", json_string(parts[1]));
@@ -635,7 +652,10 @@ static int register_yuno_and_more(void)
             json_object_set_new(jn_msg, "not_said", json_integer(atoll(parts[6])));
         }
         split_free3(parts);
-        json_array_append_new(jn_expected, jn_msg);
+        for(int j = 0; j < times; j++) {
+            json_array_append(jn_expected, jn_msg);
+        }
+        JSON_DECREF(jn_msg)
     }
     set_expected_results(
         APP_NAME,
