@@ -26,21 +26,6 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-- **A knocking node that comes back with another key: the control center
-  keeps the first one** (`c_controlcenter.c`, seen 2026-11-14 at the node
-  uuid change of 7.31.3). Done since: the agent logs the comment of a
-  refused card (7.31.9), the WARNING *"A node knocking"* is repeated every
-  `knocking_warning_period` (7.31.10), `list-nodes` gives the `key` presented
-  and the mark `other_keys`, and `accept-node presented=<start>` refuses a
-  uuid that knocked with two keys (7.31.13); `open-enrollment` refuses such a
-  uuid, a full knocking table evicts it last (while those are half the table
-  at most), and evicting one closes the enrollment and keeps it shut for an
-  hour (7.31.15/7.31.16). Still open: the knocking record
-  keeps the FIRST key (a later one only sets `other_keys`, `last_seen`
-  stops), and no log line says that a second key came. Proposed: a WARNING
-  once per new key (`node_id`, both keys), and decide whether the record
-  should show the last key. Propose before touching (consolidated).
-
 - **`validate-locales` cannot see 69 keys of gui_agent and 35 of
   gui_treedb.** The apps use them (the 79 that nobody used were deleted on
   2026-12-30), but they reach `t()` through a helper of the app

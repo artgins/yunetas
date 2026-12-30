@@ -268,6 +268,8 @@ PRIVATE const char *expected_msgs[] = {
     "Creating topic",       // nodes (7.30.10)
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-node1, by a token
     "A node to accept: its agent presents a key never accepted (accept-node)",     // 22: uuid-keyed
+    "A node not accepted presents another key: the record keeps the last one||||WARNING", // 22: uuid-keyed, KEY_C
+    "A node not accepted presents another key: the record keeps the last one||||WARNING", // 22: uuid-keyed, KEY_A again
     "Node key decided",                                                             // 22: accept-node
     "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 22: KEY_B, recording
     "Agent refused: its node key is not the one accepted",                          // 22: KEY_B, enforcing
@@ -290,6 +292,7 @@ PRIVATE const char *expected_msgs[] = {
     "Node key decided",                                                             // 22: accept uuid-auth
     "An accepted node knocking with another key (reinstalled? compare it with the one the node gives, yuneta-agent-cert key, then accept-node presented=<its start>)", // 22: uuid-auth, KEY_B: kept (other-key), said once
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-new
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22: uuid-new, its second key (the third, at once, is not said)
     "Node key decided",                                                             // 22: accept uuid-new
     "Node key decided",                                                             // 22: accept uuid-unseen
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-pres
@@ -306,7 +309,8 @@ PRIVATE const char *expected_msgs[] = {
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-k3
     "Node deleted",                                                                 // 22: delete-node of uuid-old, pending
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-en1, closed
-    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-en4, its first key (the second is not said)
+    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-en4, its first key
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22b: uuid-en4, its second key
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-en-old, by a token
     "Node enrollment open: the key that an agent of a node with no key accepted presents is accepted by itself||||WARNING", // 22b
     "Node key decided",                                                             // 22b: uuid-en1
@@ -355,6 +359,7 @@ PRIVATE const char *expected_msgs[] = {
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-tx3
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-tx4
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-ec, its first key
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22b: uuid-ec, its second key
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-ed1
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-ed2
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-ed3
@@ -366,9 +371,13 @@ PRIVATE const char *expected_msgs[] = {
     "Node enrollment closed",                                                       // 22b: a mark evicted
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-en-old2
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-ca
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22b: uuid-ca, its second key
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-cb
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22b: uuid-cb, its second key
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-cc
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22b: uuid-cc, its second key
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-cd
+    "A node knocking came with another key: the first one is kept (list-nodes shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)||||WARNING", // 22b: uuid-cd, its second key
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-s1, in a table full of uuids of two keys
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-s2
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22b: uuid-tv, KEY_T1

@@ -2582,6 +2582,16 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
         "a node never seen is recorded with the key it presented");
 
     /*
+     *  Another key while it is pending: let in and recorded, and said
+     */
+    close_session(ch);
+    ch = open_keyed_session(gobj, "keyed-0", "uuid-keyed", "keyed", KEY_C);
+    ret += check_node_field(gobj, client, "uuid-keyed", "presented_spki", KEY_C,
+        "a pending node keeps the last key presented");
+    close_session(ch);
+    ch = open_keyed_session(gobj, "keyed-1b", "uuid-keyed", "keyed", KEY_A);
+
+    /*
      *  accept-node pins the key it presented
      */
     json_t *kw = client_kw(gobj_name(client));
@@ -2766,11 +2776,19 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
     JSON_DECREF(auth)
     ret += check_node_field(gobj, client, "uuid-new", "spki_sha256", KEY_B,
         "a second key of a knocking node does not replace the first");
+    ret += check_node_field(gobj, client, "uuid-new", "other_spki", KEY_G,
+        "list-nodes gives the second key of a knocking node");
+    auth = authenticate_by_key(gobj, "auth-5b", "uuid-new", "newhost", KEY_H,
+        username, sizeof(username));
+    JSON_DECREF(auth)
+    ret += check_node_field(gobj, client, "uuid-new", "other_spki", KEY_H,
+        "list-nodes gives the last other key of a knocking node");
     {
         /*  The knocks are counted; the order and the timer of the WARNING are not shown  */
         json_t *node = node_record(gobj, client, "uuid-new");
-        if(!node || kw_get_int(gobj, node, "knocks", 0, 0) != 2 ||
-                kw_has_key(node, "seq") || kw_has_key(node, "next_warning")) {
+        if(!node || kw_get_int(gobj, node, "knocks", 0, 0) != 3 ||
+                kw_has_key(node, "seq") || kw_has_key(node, "next_warning") ||
+                kw_has_key(node, "next_key_warning")) {
             char *dump = node? json_dumps(node, JSON_COMPACT) : 0;
             ret += fail(gobj, "list-nodes counts the knocks of a knocking node, and nothing internal",
                 dump? dump : "(no record)");

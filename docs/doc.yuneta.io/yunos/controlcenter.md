@@ -243,6 +243,30 @@ it does not start the same, and the control center refuses it with a WARNING
 when the node presented none, and together with `spki_sha256`. Each decision
 is an INFO, *"Node key decided"*.
 
+**A uuid that knocks with another key (after 7.44.5).** The control center keeps
+the first key that a uuid knocked with, so nobody can put another key in its
+place. A second key is one of two things: the node made a new pair, or another
+machine knocks with the uuid of the node. A WARNING says it with the two keys and
+the two addresses. `list-nodes` gives the last other key in `other_spki`, with
+its address and its time:
+
+```text
+WARNING "A node knocking came with another key: the first one is kept (...)",
+    "node": "0f1e2d3c-...", "hostname": "box-a", "peername": "10.0.0.9:40122",
+    "spki_sha256": "a1a1a1...", "first_spki": "654874...", "first_peername": "10.0.0.7:51200"
+
+list-nodes uuid=^0f1e2d3c
+# "id": "0f1e2d3c-...", "state": "knocking", "key": "654874...", "knocks": 12,
+# "other_keys": true, "other_spki": "a1a1a1...", "other_peername": "10.0.0.9:40122", "other_seen": 1798618000
+```
+
+Read the key on the node, and accept it whole:
+`accept-node node_id=<uuid> spki_sha256=<the key the node gives>`. The WARNING
+comes with the first other key. For more keys of the same uuid, it comes at most
+once per `knocking_warning_period`. If `enforce_node_keys` is off, a node that is
+not accepted is in the store. Its record keeps the last key, and the WARNING is
+*"A node not accepted presents another key: the record keeps the last one"*.
+
 **A node reinstalled (7.31.26+).** A node that is installed again from
 scratch keeps its uuid, because its hardware gives the uuid. But its
 agent makes a new key pair, and the control center refuses the new key: the

@@ -779,7 +779,7 @@ typedef struct _PRIVATE_DATA {
     BOOL drops_timer_armed;
     uint64_t drops_timer_end;       // msectimer the drops timer is armed for
 
-    json_t *knocking;               // node uuid -> {spki_sha256, hostname, peername, first_seen, last_seen, seq}: not authenticated, in memory only
+    json_t *knocking;               // node uuid -> {spki_sha256, hostname, peername, first_seen, last_seen, seq, and of the last OTHER key: other_spki, other_peername, other_seen}: not authenticated, in memory only
     json_int_t knock_seq;           // order of the last knock of each entry, for the eviction
     json_t *evicted;                // node uuid -> {spki_sha256, other_keys, hostname, first_seen, knocks, slot, said, next_warning, enrollment_said}: evicted from `knocking`, in memory only
     json_t *evicted_ring;           // the uuids of `evicted` by slot, the oldest at evicted_next once full (max_evicted_knocks)
@@ -2141,6 +2141,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             json_t *jn = json_deep_copy(jn_knock);
             json_object_del(jn, "seq");
             json_object_del(jn, "next_warning");
+            json_object_del(jn, "next_key_warning");
             json_object_del(jn, "accepted_node");
             json_object_set_new(jn, "id", json_string(node_id));
             json_object_set_new(jn, "state", json_string(row_state));
@@ -4378,11 +4379,67 @@ PRIVATE BOOL knock_is_contested(hgobj gobj, json_t *knock)
 }
 
 /***************************************************************************
+ *  A knock with a key that is not the first one of its uuid (`entry`, of the
+ *  knocking table). The first stays, the last other one is kept beside it for
+ *  list-nodes, and a key not seen in the knock before is said with both keys:
+ *  a node made a new pair, or somebody knocks with its uuid. The first time
+ *  at once, then one per `knocking_warning_period` at most (0: the first
+ *  only), and within the bound of the agents not authenticated
+ *  (knock_warning_due()): anyone can alternate keys. Up to 7.44.5 the second
+ *  key set `other_keys` and nothing else.
+ ***************************************************************************/
+PRIVATE void note_other_key(
+    hgobj gobj,
+    const char *node_id,
+    json_t *entry,
+    const char *hostname,
+    const char *peername,
+    const char *spki
+)
+{
+    json_int_t period = gobj_read_integer_attr(gobj, "knocking_warning_period");
+    BOOL new_key = strcmp(kw_get_str(gobj, entry, "other_spki", "", 0), spki)!=0;
+    BOOL said = json_object_get(entry, "next_key_warning")? TRUE : FALSE;
+
+    json_object_set_new(entry, "other_keys", json_true());
+    json_object_set_new(entry, "other_spki", json_string(spki));
+    json_object_set_new(entry, "other_peername", json_string(peername? peername : ""));
+    json_object_set_new(entry, "other_seen", json_integer((json_int_t)time(NULL)));
+
+    if(!new_key) {
+        return;
+    }
+    if(said && !(period > 0 &&
+            test_msectimer((uint64_t)kw_get_int(gobj, entry, "next_key_warning", 0, 0)))) {
+        return;
+    }
+    if(!knock_warning_due(gobj)) {
+        return;
+    }
+    json_object_set_new(entry, "next_key_warning", json_integer(period > 0?
+        (json_int_t)start_msectimer((uint64_t)period * 1000) : 0));
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_AUTH,
+        "msg",          "%s", "A node knocking came with another key: the first one is kept (list-nodes "
+            "shows both; accept-node spki_sha256= with the one the node gives: yuneta-agent-cert key)",
+        "node",         "%s", node_id,
+        "hostname",     "%s", hostname? hostname : "",
+        "peername",     "%s", peername? peername : "",
+        "spki_sha256",  "%s", spki,
+        "first_spki",   "%s", kw_get_str(gobj, entry, "spki_sha256", "", 0),
+        "first_peername", "%s", kw_get_str(gobj, entry, "peername", "", 0),
+        NULL
+    );
+}
+
+/***************************************************************************
  *  An agent that presents a key not accepted and no token: not
  *  authenticated, so nothing of it goes to the store. It is kept in memory
  *  (`knocking`, the first key of a uuid kept: a later one does not replace
  *  it, and each knock with that key writes its hostname and address, the
- *  ones accept-node takes), said with a WARNING the first time and again every
+ *  ones accept-node takes; a later key is kept apart, the last one, in
+ *  `other_spki`, and said: note_other_key()), said with a WARNING the first time and again every
  *  `knocking_warning_period` while it goes on knocking (a WARNING per knock
  *  would let anyone flood the log), and shown by list-nodes. At most
  *  `max_knocking_nodes`: a new one evicts the one knocked least recently, so
@@ -4475,7 +4532,7 @@ PRIVATE const char *note_knocking_node(
             json_object_set_new(entry, "hostname", json_string(hostname? hostname : ""));
             json_object_set_new(entry, "peername", json_string(peername? peername : ""));
         } else {
-            json_object_set_new(entry, "other_keys", json_true());
+            note_other_key(gobj, node_id, entry, hostname, peername, spki);
         }
         json_int_t knocks = kw_get_int(gobj, entry, "knocks", 0, 0) + 1;
         json_object_set_new(entry, "knocks", json_integer(knocks));
@@ -4935,6 +4992,26 @@ PRIVATE const char *record_node_key(
                 json_object_del(update, "last_seen");
             }
         } else {
+            const char *before = kw_get_str(gobj, node, "presented_spki", "", 0);
+            if(!enforce && !empty_string(before) && !empty_string(spki) && strcmp(before, spki)!=0) {
+                /*
+                 *  The record keeps the last key presented: the change is
+                 *  said, as many lines as records written
+                 */
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_AUTH,
+                    "msg",          "%s", "A node not accepted presents another key: the record keeps the last one",
+                    "node",         "%s", node_id,
+                    "state",        "%s", state,
+                    "hostname",     "%s", hostname? hostname : "",
+                    "username",     "%s", username? username : "",
+                    "peername",     "%s", peername? peername : "",
+                    "spki_sha256",  "%s", spki,
+                    "previous_spki", "%s", before,
+                    NULL
+                );
+            }
             json_object_set_new(update, "presented_spki", json_string(spki));
             if(strcmp(state, "refused")==0) {
                 refusal = "The node is refused";

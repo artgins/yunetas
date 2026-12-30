@@ -251,6 +251,11 @@
   for each frame: the fault of a peer looked like a defect of the yuno. Now the link says it at most each 10 seconds, as `C_IOGATE` does, and
   the channel stays. The client of gobj-js does the same. Test: `c_ievent_cli_peer_faults`.
 
+- **The control center says when a node knocks with another key.** The table of the nodes that knock keeps the first key of each uuid. A second
+  key set a mark and nothing said it. Now a WARNING gives the two keys and the two addresses, and `list-nodes` gives the last other key in
+  `other_spki`, `other_peername` and `other_seen`. A node of the store that is not accepted, and that presents another key, is said too. Test:
+  `c_controlcenter`.
+
 ### JavaScript
 
 - **gobj-js: a subscriber can change the subscriptions, or the link, inside an event.** A subscription removed during a publication gets nothing,
