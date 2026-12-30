@@ -62,6 +62,7 @@ SET(SRCS
     gate_acks
     client_pubrec
     closed_in_send
+    packet_edges
     will_acl
     gate_limits
     client_noqueue

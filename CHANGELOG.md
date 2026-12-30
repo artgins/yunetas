@@ -390,6 +390,18 @@
 - **`create-realm` and `create-yuno` refuse a name that is not one file name.** The names of a realm and of a yuno build the directories where
   the agent writes. Now they have no `/`, quotes, `\`, `` ` ``, `$` nor control characters, and they are not `.` nor `..`. See
   [the names of a realm](https://doc.yuneta.io/realms#realm-names).
+- **MQTT: a reconnection with a smaller window sends again every message with no ack.** The messages that did not fit in the new window took a slot
+  when an ack freed it, but they were not sent until the next connection. It was so in the broker and in the client. See
+  [the limits of the queues](https://doc.yuneta.io/mqtt-broker#mqtt-broker-queue-limits).
+- **MQTT: a QoS 2 message is not delivered twice in two more cases.** The first one is a message sent again without DUP before its PUBREL. The
+  second one is a message whose delivery closed the connection of its own client. The message stayed in the queue, and a later PUBREL delivered it
+  again.
+- **MQTT: the dumps of the traffic hide a CONNECT that carries a password.** The traces `traffic` and `traffic-payload` of `C_PROT_MQTT2` showed it,
+  and so did `traffic` of `C_TCP` in the client. In a server, the trace of `C_TCP` still shows what it reads.
+- **MQTT: with no `max_packet_size`, a packet larger than the largest memory block of the yuno is refused at its header**, with one WARNING, and
+  DISCONNECT 0x95 in MQTT 5. It cost three ERRORs, two of them with a stack.
+- **MQTT: small corrections of the parser.** The properties of a CONNECT with the version byte 0x85 are read. A property that does not fit in the
+  length of the properties is named in its WARNING.
 
 ### JavaScript
 

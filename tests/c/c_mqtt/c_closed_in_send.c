@@ -28,7 +28,8 @@
  *                 closes. The third is not touched.
  *              6. The delivery of a QoS 2 message to the upper level closes
  *                 the connection it came by (its client is a subscriber too).
- *                 It stays in the queue, and the next PUBREL delivers it.
+ *                 It was delivered: it leaves the queue, and the PUBREL of
+ *                 the next connection does not deliver it again.
  *
  *          Up to 7.44.5 each one went on with the freed queue, and 1 and 4
  *          opened a session with no connection.
@@ -522,7 +523,8 @@ PRIVATE void run_server(hgobj gobj)
     });
 
     /*
-     *  6. The delivery of a QoS 2 message closes: it stays in the queue
+     *  6. The delivery of a QoS 2 message closes: it is out of the queue,
+     *  and its PUBREL sent again finds nothing (a WARNING, and its PUBCOMP)
      */
     peer_connects(gobj);
     priv->close_at = "MSG";
@@ -534,8 +536,8 @@ PRIVATE void run_server(hgobj gobj)
     peer_ack(gobj, 0x62, 11);
     peer_ack(gobj, 0x62, 12);
     close_connection(gobj);
-    expect(gobj, "6. the two that stayed, in the next connection", (const char *[]){
-        "OPEN", "CONNACK 0", "MSG y", "PUBREC 12", "PUBCOMP 11", "MSG z", "PUBCOMP 12", "CLOSE", NULL
+    expect(gobj, "6. only the other, in the next connection", (const char *[]){
+        "OPEN", "CONNACK 0", "PUBCOMP 11", "MSG z", "PUBCOMP 12", "CLOSE", NULL
     });
 }
 

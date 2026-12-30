@@ -477,11 +477,12 @@ application's gate (one application).
   publishes the ordinal of the request each answer belongs to, and `C_TASK`
   drops what is not its own. It changes the `C_TASK` contract for every user
   of `C_PROT_HTTP_CL` (`C_AUTH_BFF`, `c_task_authenticate`).
-- **`mqtt_broker` sets no `max_packet_size`, and the `0` of `C_PROT_MQTT2` is no limit:**
-  a client with a session makes the broker hold a packet of up to 256 MB per connection
-  before `message_size_limit` is checked. Same family as the bytes held to be sent
-  (`max_tx_bytes` of `C_TCP`), and the case needs an authenticated client. A bound in the
-  broker's input config fixes it. Not done, by decision.
+- **`mqtt_broker` sets no `max_packet_size`:** the limit is then the one of MQTT, 256 MB (or the
+  largest memory block of the yuno, if it is smaller), so a client with a session makes the
+  broker hold a packet of that size per connection before `message_size_limit` is checked. Same family as the bytes held to be sent
+  (`max_tx_bytes` of `C_TCP`). The case needs an authenticated client, or a gate with
+  `allow_anonymous`, which must set `max_packet_size`. A bound in the broker's input config
+  fixes it. Not done, by decision.
 - **`C_PROT_HTTP_SR` reads `cur_tx_queue` of the transport by name** at each request and
   answer, about 0.35 µs of a round trip. A way to read it with no walk over the attributes
   would recover part of the price of 7.30.0. In 7.40.0 `max_tx_bytes` and

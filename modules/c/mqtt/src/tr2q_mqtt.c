@@ -1187,7 +1187,7 @@ PUBLIC int tr2q_move_from_queued_to_inflight(q2_msg_t *msg)
 PUBLIC int tr2q_unload_msg(q2_msg_t *msg, int32_t result)
 {
     int ret = 0;
-    tr2q_set_hard_flag(msg, TR2Q_MSG_PENDING, 0);
+    tr2q_set_hard_flag(msg, TR2Q_MSG_PENDING, 0);   // Error already logged: it comes again at the next load
 
     /*
      *  Its bytes leave the count; read before free_msg() clears the message

@@ -335,7 +335,8 @@ Per-connection limits live on `C_PROT_MQTT2` and apply to each client:
 | `max_queued_messages` | `0` | QoS 1 and 2 messages that wait for a client above the ones in flight. `0`, the default: no maximum, the queue is not bounded. With a maximum, one more is dropped (see [below](#mqtt-broker-queue-limits)) |
 | `max_queued_bytes` | `0` | Bytes those waiting messages can take in the store, the size of their records (0 = no limit). The first of the two limits reached drops |
 | `message_size_limit` | `0` | Max publish payload accepted (0 = MQTT max) |
-| `max_packet_size` | `0` | Max MQTT packet (v5 advertises it, 0 = no limit) |
+| `max_packet_size` | `0` | Max MQTT packet (v5 advertises it). `0`: 256 MB, the limit of MQTT, or the largest memory block of the yuno if it is smaller. It is not advertised |
+| `max_keepalive` | `60` | Highest keepalive of an MQTT 5 client: over it, or 0, the broker answers this one and applies it. An MQTT 3.1 or 3.1.1 client keeps the value it asks for, also 0 (no check of the keepalive). To close those that stay silent, set `timeout_inactivity` in their `C_TCP` |
 | `max_qos0_unwritten_bytes` | `0` | Memory that can wait in the send queue of a client (`cur_tx_bytes` of its `C_TCP`, plus about 300 bytes per packet) before the QoS 0 messages to it are dropped, with one WARNING and the count in `msgs_dropped_qos0`. `0`, the default: no limit, a subscriber that does not read its socket grows the broker with every QoS 0 message of its filters. Megabytes: `4000000`. See [a subscriber that does not read](#mqtt-qos0-not-read). |
 | `max_unwritten_bytes` | `100000` | Memory that the answers to a client (PINGRESP, PUBACK, SUBACK...) can hold in its send queue (`cur_tx_queue` of its `C_TCP`) before its reading is paused until they are written (backpressure): a client that reads is slowed, never dropped, however much it pipelines (1000 QoS 1 in one write, as a client with no in-flight window sends). One that takes nothing during `timeout_close` is dropped with the WARNING *"Mqtt: the peer does not read its answers, connection dropped"*. 0 = no limit. The messages the broker forwards to a subscriber are not answers: they do not count (see the [MQTT page](../modules/mqtt.md)) |
 
@@ -470,10 +471,13 @@ have a limit of their own, `max_qos0_unwritten_bytes`, off by default too
   a queued message: it stays queued"*, and `-1`. Up to 7.25.4 it was moved in
   flight first: an incoming QoS 2 message then stayed in flight with no content
   and no PUBREC, and nobody completed it.
-- **A QoS 2 message received again with DUP=1** (its PUBREC was lost) replaces
-  the copy that waits for its PUBREL, found by its PACKET ID in flight or
-  queued, with a WARNING *"QoS 2 message received again (dup): it replaces the
-  copy waiting for its PUBREL"*: it is delivered once. Up to 7.25.4 a client
+- **A QoS 2 message received again** (its PUBREC was lost) replaces the copy
+  that waits for its PUBREL, found by its PACKET ID in flight or queued: it is
+  delivered once [MQTT-4.3.3-10]. A client logs the WARNING *"QoS 2 message
+  received again: it replaces the copy waiting for its PUBREL"*. The broker
+  logs one per connection, only if the message came without DUP. Up to 7.44.5
+  only a message with DUP replaced the copy. Without DUP two copies waited,
+  and a later PUBREL delivered the second one. Up to 7.25.4 a client
   searched the copy by the rowid of its queue record: the old copy stayed for
   ever, and the PUBREL of the next message with that packet id delivered the
   stale copy again (an unrelated message whose rowid equalled the id was
@@ -491,6 +495,25 @@ PUBREL 5                                  PUBCOMP 5     'b' delivered (7.25.4: '
 
 `tests/c/c_mqtt` (`test_mqtt_client_queues`: a client against a raw broker)
 and `tests/c/tr_queue` (`test_tr2q_queued`).
+
+- **A QoS 2 message leaves the queue after its delivery.** The PUBREL delivers
+  the message to the subscribers, and then the broker takes it out of the
+  queue. If the process stops between the two, the message comes again after
+  the restart. The other order loses it. If the delivery closes the
+  connection of its own client, the message was delivered and leaves the queue
+  too. Up to 7.44.5 it stayed, and the next PUBREL delivered it again.
+- **A reconnection with a smaller window sends every message again.** The
+  messages with no ack that do not fit in the new window wait queued. Each
+  one is sent again, with DUP and its packet id, when an ack frees a slot. Up
+  to 7.44.5 only the ones that fitted at the CONNECT were sent. The others
+  took the slots and were not sent until the next connection.
+
+```text
+connection 1, Receive Maximum 10          connection 2, Receive Maximum 1
+PUBLISH 1 'a'      (no PUBACK)            PUBLISH 1 'a' DUP
+PUBLISH 2 'b'      (no PUBACK)            <- PUBACK 1
+                                          PUBLISH 2 'b' DUP     (7.44.5: nothing)
+```
 
 **The out window is the lower of the two maximums.** A MQTT 5 client says in
 its CONNECT how many QoS 1/2 messages it takes unacknowledged (Receive

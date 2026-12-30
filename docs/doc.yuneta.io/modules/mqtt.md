@@ -363,6 +363,18 @@ connection) are `SDF_SECRET`: `view-attrs`, `view-gobj` and
 `list-persistent-attrs` show them as `********` (an empty one stays empty).
 Up to 7.25.20 `auth_data` showed in clear.
 
+The dumps of the traffic hide a CONNECT that carries a password: the client
+marks its packet as secret ([`gbuffer_set_secret()`](#gbuffer_set_secret)),
+so its own dump and the one of its transport say `<N bytes hidden>`. The
+server hides what it reads until the CONNECT is complete. The `traffic` trace
+of the `C_TCP` of a server still shows the CONNECT, because the transport does
+not know what it reads:
+
+```text
+C_PROT_MQTT2^client ==> C_TCP^client          "data": "<56 bytes hidden>"
+HANDSHAKE C_PROT_MQTT2^server <== C_TCP^server  "data": "<56 bytes hidden>"
+```
+
 A frame the protocol refuses is dumped in the log, at every trace level
 (*"MQTT malformed packet: <command>"*, length-capped). Of a CONNECT only the
 head is dumped, the protocol name, level, flags and keep alive, and of an AUTH
@@ -443,7 +455,7 @@ of the gate's channel:
 | `max_topic_filter_length` | `256` | A filter longer than this, in bytes, gets `0x80` or `0x8F` Topic Filter invalid in the SUBACK. One WARNING per connection. An UNSUBSCRIBE is never refused by it. |
 | `max_inflight_messages` | `20` | QoS 2 packet ids that wait for their PUBREL. One more is a protocol error of the client: it is disconnected, with a WARNING. MQTT 5 clients are told it in the CONNACK (Receive Maximum). |
 | `message_size_limit` | `0` | A PUBLISH with a larger payload is not delivered. Its QoS flow is completed (MQTT 5: PUBACK or PUBREC `0x95`), and the client stays. |
-| `max_packet_size` | `0` | A packet larger than this is refused when its header arrives, before its bytes are kept, and the client is disconnected: an MQTT 5 one gets DISCONNECT `0x95` Packet too large. The size is the WHOLE packet, as MQTT 5 counts the Maximum Packet Size: the fixed header byte, the Remaining Length field and the rest (with `50`, a PUBLISH of 51 bytes is refused). Up to 7.31.1 the Remaining Length alone was compared, so 2 to 5 bytes more got in, and the DISCONNECT was `0x82`. Without it a packet is kept whole (up to 256 MB) before `message_size_limit` is checked. A CONNECT, which comes before the peer is authenticated, is refused over 64 KB whatever this says (or over this, when smaller). Up to 7.31.1, the bound was 1000 bytes, which refused an MQTT 5 CONNECT with properties or a token as its password. It also bounds how many filters one (UN)SUBSCRIBE carries to the upper level (see below). |
+| `max_packet_size` | `0` | A packet larger than this is refused when its header arrives, before its bytes are kept, and the client is disconnected: an MQTT 5 one gets DISCONNECT `0x95` Packet too large. The size is the WHOLE packet, as MQTT 5 counts the Maximum Packet Size: the fixed header byte, the Remaining Length field and the rest (with `50`, a PUBLISH of 51 bytes is refused). Up to 7.31.1 the Remaining Length alone was compared, so 2 to 5 bytes more got in, and the DISCONNECT was `0x82`. Without it a packet is kept whole (up to 256 MB, or the largest memory block of the yuno if it is smaller) before `message_size_limit` is checked. A CONNECT, which comes before the peer is authenticated, is refused over 64 KB whatever this says (or over this, when smaller). Up to 7.31.1, the bound was 1000 bytes, which refused an MQTT 5 CONNECT with properties or a token as its password. It also bounds how many filters one (UN)SUBSCRIBE carries to the upper level (see below). |
 | `max_qos` | `2` | `0` or `1`: a PUBLISH of a higher QoS disconnects the client. MQTT 5 clients are told it in the CONNACK (Maximum QoS). Up to 7.30.26 that property was not sent, and each CONNECT logged an ERROR. |
 | `timeout_close` | `3000` | Milliseconds a connection the server closes waits: in MQTT 5, after its DISCONNECT, for the client to close, and in MQTT 3.1.1, for its answers to be written. Then the transport is dropped, with a WARNING *"Timeout waiting mqtt disconnected"*. A transport whose write in flight the peer does not take waits `timeout_stop_tx` of `C_TCP` (10 s) more, and aborts with its own WARNING (see below). |
 | `max_qos0_unwritten_bytes` | `0` | Server: memory that can wait in the send queue of a client's transport before the QoS 0 messages to it are dropped (`0`: no limit, a subscriber that does not read makes the transport keep them all). See [a subscriber that does not read](#mqtt-qos0-not-read). |

@@ -120,7 +120,9 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_array(),   // no errors expected
+        json_pack("[{s:s}]",
+            "msg", "Message not found"      // 6. the PUBREL of a message already delivered
+        ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys
         TRUE            // verbose

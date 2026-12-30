@@ -260,7 +260,7 @@ SDATA (DTP_INTEGER,     "max_queued_messages",SDF_WR,       0,      "Server: the
 
 SDATA (DTP_INTEGER,     "message_size_limit",SDF_WR,        0,      "This option sets the maximum publish payload size that the broker will allow. Received messages that exceed this size will not be accepted by the broker. This means that the message will not be forwarded on to subscribing clients, but the QoS flow will be completed for QoS 1 or QoS 2 messages. MQTT v5 clients using QoS 1 or QoS 2 will receive a PUBACK or PUBREC with the 'implementation specific error' reason code. The default value is 0, which means that all valid MQTT messages are accepted. MQTT imposes a maximum payload size of 268435455 bytes."),
 
-SDATA (DTP_INTEGER,     "max_packet_size",  SDF_WR,         0,      "For MQTT v5 clients, it is possible to have the server send a 'maximum packet size' value that will instruct the client it will not accept MQTT packets with size greater than value bytes. This applies to the full MQTT packet, not just the payload. Setting this option to a positive value will set the maximum packet size to that number of bytes. If a client sends a packet which is larger than this value, it will be disconnected. This applies to all clients regardless of the protocol version they are using, but v3.1.1 and earlier clients will of course not have received the maximum packet size information. Defaults to no limit. This option applies to all clients, not just those using MQTT v5, but it is not possible to notify clients using MQTT v3.1.1 or MQTT v3.1 of the limit. Setting below 20 bytes is forbidden because it is likely to interfere with normal client operation even with small payloads. A client refuses a larger packet of its broker too, before its bytes are kept, and announces the limit in its MQTT 5 CONNECT. The size is the whole packet (fixed header, Remaining Length field and the rest); over it an MQTT 5 peer gets DISCONNECT 0x95. A CONNECT is refused over 64 KB whatever this says (or over this, when smaller): it comes before the peer is authenticated."),
+SDATA (DTP_INTEGER,     "max_packet_size",  SDF_WR,         0,      "For MQTT v5 clients, it is possible to have the server send a 'maximum packet size' value that will instruct the client it will not accept MQTT packets with size greater than value bytes. This applies to the full MQTT packet, not just the payload. Setting this option to a positive value will set the maximum packet size to that number of bytes. If a client sends a packet which is larger than this value, it will be disconnected. This applies to all clients regardless of the protocol version they are using, but v3.1.1 and earlier clients will of course not have received the maximum packet size information. Defaults to 0: the limit is the one of MQTT (256 MB) or the largest memory block of the yuno, the smaller, and it is not announced. This option applies to all clients, not just those using MQTT v5, but it is not possible to notify clients using MQTT v3.1.1 or MQTT v3.1 of the limit. Setting below 20 bytes is forbidden because it is likely to interfere with normal client operation even with small payloads. A client refuses a larger packet of its broker too, before its bytes are kept, and announces the limit in its MQTT 5 CONNECT. The size is the whole packet (fixed header, Remaining Length field and the rest); over it an MQTT 5 peer gets DISCONNECT 0x95. A CONNECT is refused over 64 KB whatever this says (or over this, when smaller): it comes before the peer is authenticated."),
 
 SDATA (DTP_BOOLEAN,     "retain_available", SDF_WR,         "1",   "If set to FALSE, then retained messages are not supported. Clients that send a message with the retain bit will be disconnected if this option is set to FALSE. Defaults to TRUE."),
 
@@ -268,7 +268,7 @@ SDATA (DTP_INTEGER,     "max_qos",          SDF_WR,         "2",      "Limit the
 
 SDATA (DTP_BOOLEAN,     "allow_zero_length_clientid",SDF_WR, "1",   "MQTT 3.1.1 and MQTT 5 allow clients to connect with a zero length client id and have the broker generate a client id for them. Use this option to allow/disallow this behaviour. Defaults to TRUE."),
 
-SDATA (DTP_INTEGER,     "max_keepalive",    SDF_WR,         "60",     "For MQTT v5 clients, the server will send a 'server keepalive' value that will override the keepalive value set by the client. Clients may only connect with keepalive less than or equal to this value, otherwise they will be sent a server keepalive telling them to use max_keepalive. Set to 0 to allow clients to set keepalive = 0 (no keepalive checks). The maximum value allowable is 65535. Defaults to 60."),
+SDATA (DTP_INTEGER,     "max_keepalive",    SDF_WR,         "60",     "For MQTT v5 clients, the server will send a 'server keepalive' value that will override the keepalive value set by the client. Clients may only connect with keepalive less than or equal to this value, otherwise they will be sent a server keepalive telling them to use max_keepalive. Set to 0 to allow clients to set keepalive = 0 (no keepalive checks). The maximum value allowable is 65535. Defaults to 60. An MQTT v3.1 or v3.1.1 client cannot be told another value: it keeps its own, also 0 (timeout_inactivity of C_TCP closes the ones that stay silent)."),
 
 SDATA (DTP_INTEGER,     "max_topic_alias",  SDF_WR,         "10",     "This option sets the maximum number topic aliases that an MQTT v5 client is allowed to create. This option applies per listener. Defaults to 10. Set to 0 to disallow topic aliases. The maximum value possible is 65535."),
 
@@ -390,6 +390,7 @@ typedef struct _PRIVATE_DATA {
     int next_outgoing_alias;            // next alias number to assign for outgoing direction
 
     json_t *tranger_queues;
+    q2_msg_t *qmsg_in_delivery;         // of trq_in_msgs: with the upper level now, still in the queue
     tr2_queue_t *trq_in_msgs;
     tr2_queue_t *trq_out_msgs;
 
@@ -448,6 +449,7 @@ typedef struct _PRIVATE_DATA {
     BOOL subscriptions_capped;      // server: max_subscriptions_per_client said on this connection
     BOOL filters_capped;            // server: max_topic_filter_length said on this connection
     BOOL unknown_ack_said;          // an ack of an unknown packet id said on this connection
+    BOOL mid_in_use_said;           // server: a QoS 2 PUBLISH with a packet id in use said on this connection
     BOOL disconnect_received;       // the peer's DISCONNECT read, nothing after it is
     BOOL send_closing_said;         // a message refused while closing said on this connection
     BOOL too_large_said;            // server: a PUBLISH past message_size_limit said on this connection
@@ -950,6 +952,11 @@ PRIVATE BOOL session_ends_with_connection(hgobj gobj)
  *  connection taken over keeping its session deleted, when it had come
  *  with Clean Start 1, the topics the new connection had open (its queue
  *  then read a freed topic every second: an ERROR, or a crash).
+ *
+ *  A close can come inside the delivery of an incoming QoS 2 message (its
+ *  client is a subscriber too, and the send to it failed): the message is
+ *  with the upper level, so it leaves the queue here, or the PUBREL of the
+ *  next connection delivers it again, as up to 7.44.5.
  ***************************************************************************/
 PRIVATE void close_queues(hgobj gobj, BOOL delete_topics)
 {
@@ -965,6 +972,10 @@ PRIVATE void close_queues(hgobj gobj, BOOL delete_topics)
     priv->queues_deferred = FALSE;
 
     if(priv->trq_in_msgs) {
+        if(priv->qmsg_in_delivery && !delete_topics) {
+            tr2q_unload_msg(priv->qmsg_in_delivery, 0);
+        }
+        priv->qmsg_in_delivery = NULL;
         tr2q_close(priv->trq_in_msgs);
 
         if(delete_topics) {
@@ -1082,6 +1093,12 @@ PRIVATE uint16_t out_msg_mid(q2_msg_t *qmsg)
  *  `redeliver`, send again the unacknowledged ones). Return how many were
  *  discarded because they expired before they were sent.
  *
+ *  A message with the state of one already sent and no packet id was sent in
+ *  another connection, not in this one: it was loaded as queued, because the
+ *  window of this connection is smaller, and it is sent again when it goes in
+ *  flight. Up to 7.44.5 only `redeliver`, once at the start, sent them: it
+ *  held its slot, never sent, to the end of the connection.
+ *
  *  A send can end the connection on the spot (a transport that fails closes
  *  inside the write), and the close frees the queues and their messages:
  *  nothing of the queue is touched after a send that left another one, or
@@ -1098,6 +1115,7 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
     Q2MSG_FOREACH_FORWARD_INFLIGHT_SAFE(trq, qmsg, next) {
         int qos = msg_flag_get_qos_level(qmsg);
         mqtt_msg_state_t state = msg_flag_get_state(qmsg);
+        BOOL send_again = redeliver || qmsg->mid == 0;
 
         if(qos > 0 && state == mqtt_ms_invalid) {
             /*
@@ -1183,7 +1201,7 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
                 tr2q_save_hard_mark(qmsg, qmsg->md_record.user_flag);
             }
 
-        } else if(redeliver && (state == mqtt_ms_wait_for_puback || state == mqtt_ms_wait_for_pubrec)) {
+        } else if(send_again && (state == mqtt_ms_wait_for_puback || state == mqtt_ms_wait_for_pubrec)) {
             /*
              *  [MQTT-4.4.0-1] Redeliver unacknowledged PUBLISH on reconnect,
              *  with its original packet id and DUP=1
@@ -1248,7 +1266,7 @@ PRIVATE int send_out_inflight(hgobj gobj, BOOL redeliver)
             }
             tr2q_save_hard_mark(qmsg, qmsg->md_record.user_flag);
 
-        } else if(redeliver && state == mqtt_ms_wait_for_pubcomp) {
+        } else if(send_again && state == mqtt_ms_wait_for_pubcomp) {
             /*
              *  [MQTT-4.4.0-1] Redeliver PUBREL on reconnect
              */
@@ -1830,9 +1848,13 @@ PRIVATE int db__message_release_incoming(hgobj gobj, uint16_t mid)
         } else {
             /*
              *  Dispatch the message to the broker (subscribers)
-             *  Here a qos 2 message is released to their subscribers
+             *  Here a qos 2 message is released to their subscribers.
+             *  First delivered and then out of the queue, as mosquitto: if
+             *  the process dies between the two, the message comes again
+             *  (the other order loses it)
              */
             tr2_queue_t *trq = priv->trq_in_msgs;
+            priv->qmsg_in_delivery = qmsg;
             json_t *kw_iev = iev_create(
                 gobj,
                 EV_MQTT_MESSAGE,
@@ -1846,10 +1868,12 @@ PRIVATE int db__message_release_incoming(hgobj gobj, uint16_t mid)
             if(priv->trq_in_msgs != trq) {
                 /*
                  *  This same client is a subscriber, and the send of the
-                 *  message to it closed the connection: the queue is gone
+                 *  message to it closed the connection: the queue is gone,
+                 *  and the message left it in close_queues()
                  */
                 return MQTT_ERR_SUCCESS;
             }
+            priv->qmsg_in_delivery = NULL;
         }
 
         db__message_remove_from_inflight(
@@ -1892,7 +1916,8 @@ PRIVATE int db__message_release_incoming(hgobj gobj, uint16_t mid)
 
 /***************************************************************************
  *  Using in handle__publish_c()
- *  An incoming QoS 2 PUBLISH sent again with DUP=1 (its PUBREC was lost):
+ *  An incoming QoS 2 PUBLISH sent again (its PUBREC was lost), with DUP or
+ *  without it (up to 7.44.5 only with it, see handle__publish_s()):
  *  the copy waiting for its PUBREL, found by its PACKET ID in flight or
  *  queued, is removed, and the new one takes its place. Up to 7.25.4 it
  *  was searched by the rowid of the queue record, which is not a packet
@@ -1913,7 +1938,7 @@ PRIVATE int db__message_remove_incoming_dup(hgobj gobj, uint16_t mid)
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_MQTT,
-        "msg",          "%s", "QoS 2 message received again (dup): it replaces the copy waiting for its PUBREL",
+        "msg",          "%s", "QoS 2 message received again: it replaces the copy waiting for its PUBREL",
         "client_id",    "%s", SAFE_PRINT(priv->client_id),
         "mid",          "%d", (int)mid,
         "inflight",     "%d", qmsg->inflight? 1: 0,
@@ -3416,7 +3441,11 @@ PRIVATE int property_read(hgobj gobj, gbuffer_t *gbuf, uint32_t *len, json_t *al
                 JSON_DECREF(property);
                 return MQTT_ERR_MALFORMED_PACKET;
             }
-            *len -= 1; /* byte */
+            if(property_len_consume(gobj, len, 1, property_name)<0) {
+                // Error already logged
+                JSON_DECREF(property);
+                return MQTT_ERR_MALFORMED_PACKET;
+            }
             json_object_set_new(property, "value", json_integer(byte));
             break;
 
@@ -3429,7 +3458,11 @@ PRIVATE int property_read(hgobj gobj, gbuffer_t *gbuf, uint32_t *len, json_t *al
                 JSON_DECREF(property);
                 return MQTT_ERR_MALFORMED_PACKET;
             }
-            *len -= 2; /* uint16 */
+            if(property_len_consume(gobj, len, 2, property_name)<0) {
+                // Error already logged
+                JSON_DECREF(property);
+                return MQTT_ERR_MALFORMED_PACKET;
+            }
             json_object_set_new(property, "value", json_integer(uint16));
             break;
 
@@ -3442,7 +3475,11 @@ PRIVATE int property_read(hgobj gobj, gbuffer_t *gbuf, uint32_t *len, json_t *al
                 JSON_DECREF(property);
                 return MQTT_ERR_MALFORMED_PACKET;
             }
-            *len -= 4; /* uint32 */
+            if(property_len_consume(gobj, len, 4, property_name)<0) {
+                // Error already logged
+                JSON_DECREF(property);
+                return MQTT_ERR_MALFORMED_PACKET;
+            }
             json_object_set_new(property, "value", json_integer(uint32));
             break;
 
@@ -3452,7 +3489,11 @@ PRIVATE int property_read(hgobj gobj, gbuffer_t *gbuf, uint32_t *len, json_t *al
                 JSON_DECREF(property);
                 return MQTT_ERR_MALFORMED_PACKET;
             }
-            *len -= byte_count;
+            if(property_len_consume(gobj, len, byte_count, property_name)<0) {
+                // Error already logged
+                JSON_DECREF(property);
+                return MQTT_ERR_MALFORMED_PACKET;
+            }
             json_object_set_new(property, "value", json_integer(varint));
             break;
 
@@ -4365,6 +4406,7 @@ PRIVATE int send__connect(
     }
     if(!empty_string(password)) {
         mqtt_write_string(gbuf, password);
+        gbuffer_set_secret(gbuf, TRUE);     // its dumps (here and in the transport) hide it
     }
 
     gobj_write_integer_attr(gobj, "keepalive", keepalive);
@@ -5433,7 +5475,7 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
      *      Properties
      *-------------------------------------------*/
     json_t *connect_properties = NULL;
-    if(version_byte == PROTOCOL_VERSION_v5) {
+    if(protocol_version == mqtt_p_mqtt5) {
         connect_properties = property_read_all(gobj, gbuf, CMD_CONNECT, 0);
         if(!connect_properties) {
             // Error already logged
@@ -8210,10 +8252,12 @@ PRIVATE int handle__publish_s(
      *      Process the message
      *-----------------------------------*/
     /*
-     *  Here mosquitto checked the inflight input queue to search repeated mid's
-     *  with db__message_store_find() and db__message_remove_incoming() functions.
-     *  Not good for performance, better to have a periodic gobj_timer that cleans incomplete mid's
-     *  and searching in the inflight queue ONLY if the message has the DUP flag.
+     *  A QoS 2 PUBLISH whose packet id waits for its PUBREL is the same
+     *  message, with DUP or without it [MQTT-4.3.3-10]: it takes the place of
+     *  the copy that waits, as in mosquitto. Up to 7.44.5 only one with DUP
+     *  was searched, and without it there were two copies of one packet id:
+     *  the PUBREL delivered the first, and the second waited for the next
+     *  message with that id, and was delivered in its place.
      */
     if(qos == 2) {
         open_deferred_queues(gobj);
@@ -8223,13 +8267,23 @@ PRIVATE int handle__publish_s(
     }
 
     if(qos == 2) {
-        if(dup) {
-            /*
-             *  Delete possible msg with same mid. The rc is not a verdict:
-             *  NOT_FOUND is the usual case, and trq_in_msgs holds only QoS 2
-             *  messages, so the QoS mismatch cannot happen.
-             */
-            message__remove(gobj, mid, mqtt_md_in, 2, NULL);
+        /*
+         *  Delete possible msg with same mid. NOT_FOUND is the usual case,
+         *  and trq_in_msgs holds only QoS 2 messages, so the QoS mismatch
+         *  cannot happen.
+         */
+        if(message__remove(gobj, mid, mqtt_md_in, 2, NULL)==MQTT_ERR_SUCCESS &&
+                !dup && !priv->mid_in_use_said) {
+            priv->mid_in_use_said = TRUE;   // once per connection
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_MQTT,
+                "msg",          "%s", "QoS 2 PUBLISH without DUP and with a packet id in use: it replaces the copy waiting for its PUBREL",
+                "client_id",    "%s", SAFE_PRINT(priv->client_id),
+                "mid",          "%d", (int)mid,
+                "peername",     "%s", peer_of(gobj),
+                NULL
+            );
         }
 
         if(!db__ready_for_flight(gobj, mqtt_md_in, qos)) {
@@ -8723,9 +8777,7 @@ PRIVATE int handle__publish_c(
      *  QoS 2: Discard incoming message with the same mid
      */
     if(qos == 2) {
-        if(dup) {
-            db__message_remove_incoming_dup(gobj, mid); // Search and remove without warning
-        }
+        db__message_remove_incoming_dup(gobj, mid); // NOT_FOUND is the usual case
 
         if(!db__ready_for_flight(gobj, mqtt_md_in, qos)) {
             /*
@@ -9331,7 +9383,8 @@ PRIVATE int handle__pubrel(hgobj gobj, gbuffer_t *gbuf)
             /* Message not found. Still send a PUBCOMP anyway because this could be
             * due to a repeated PUBREL after a client has reconnected. */
         } else if(rc != MQTT_ERR_SUCCESS) {
-            // Error already loged
+            // Error already logged
+            JSON_DECREF(properties)
             return rc;
         }
 
@@ -9748,15 +9801,22 @@ PRIVATE int framehead_consume(
     }
 
     /*
-     *  Server: reject incoming packets that exceed the configured max_packet_size
+     *  Reject incoming packets that exceed the configured max_packet_size
      *  before allocating the payload buffer (early DoS protection).
      *  v3.1.x clients have not been notified of the limit, but we still enforce it.
+     *  With no limit configured it is the biggest memory block of the yuno: up to
+     *  7.44.5 the buffer was asked for, and the 5 bytes of a header that announced
+     *  more cost three ERRORs, two with a stack.
      */
-    if(priv->max_packet_size > 0) {    // the client's too: up to 7.30.26 only the server's
+    {
         // The whole packet, as the limit is announced: fixed header + Remaining Length field + rl
         uint64_t packet_length = 1 + (uint64_t)packet__varint_bytes((uint32_t)frame->frame_length) +
             (uint64_t)frame->frame_length;
-        if(packet_length > (uint64_t)priv->max_packet_size) {
+        uint64_t limit = (uint64_t)gbmem_get_maximum_block() - 1;
+        if(priv->max_packet_size > 0) {     // the client's too: up to 7.30.26 only the server's
+            limit = MIN(limit, (uint64_t)priv->max_packet_size);
+        }
+        if(packet_length > limit) {
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_MQTT,
@@ -9765,6 +9825,7 @@ PRIVATE int framehead_consume(
                 "frame_length", "%d", (int)frame->frame_length,
                 "packet_length","%lu", (unsigned long)packet_length,
                 "max_packet_size", "%d", priv->max_packet_size,
+                "limit",        "%lu", (unsigned long)limit,
                 "peername",     "%s", peer_of(gobj),
                 NULL
             );
@@ -10317,6 +10378,7 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->subscriptions_capped = FALSE;
     priv->filters_capped = FALSE;
     priv->unknown_ack_said = FALSE;
+    priv->mid_in_use_said = FALSE;
     priv->disconnect_received = FALSE;
     priv->send_closing_said = FALSE;
     priv->too_large_said = FALSE;
@@ -10399,6 +10461,10 @@ PRIVATE int ac_process_handshake(hgobj gobj, gobj_event_t event, json_t *kw, hgo
     FRAME_HEAD *frame = &priv->frame_head;
     istream_h istream = priv->istream_frame;
 
+    if(priv->iamServer) {
+        gbuffer_set_secret(gbuf, TRUE);     // a CONNECT carries a password
+    }
+
     if(gobj_trace_level(gobj) & TRAFFIC) {
         gobj_trace_dump_gbuf(gobj, gbuf, "HANDSHAKE %s <== %s",
             gobj_short_name(gobj),
@@ -10438,6 +10504,7 @@ PRIVATE int ac_process_handshake(hgobj gobj, gobj_event_t event, json_t *kw, hgo
                         "peername",     "%s", peer_of(gobj),
                         NULL
                     );
+                    gbuffer_set_secret(gbuf, FALSE);    // no CONNECT in it
                     gobj_trace_dump_full_gbuf(gobj, gbuf, "HANDSHAKE %s <== %s",
                         gobj_short_name(gobj),
                         gobj_short_name(src)
@@ -10770,6 +10837,10 @@ PRIVATE int ac_process_payload_data(hgobj gobj, gobj_event_t event, json_t *kw, 
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, FALSE);
 
     clear_timeout(priv->gobj_timer);
+
+    if(priv->frame_head.command == CMD_CONNECT) {
+        gbuffer_set_secret(gbuf, TRUE);     // a CONNECT carries a password
+    }
 
     if(gobj_trace_level(gobj) & TRAFFIC_PAYLOAD) {
         gobj_trace_dump_gbuf(gobj, gbuf, "PAYLOAD %s <== %s (accumulated %lu)",

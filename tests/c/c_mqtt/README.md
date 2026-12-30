@@ -553,9 +553,25 @@ redelivery of a QoS 1 PUBLISH, a new one, and a PUBREL. No `EV_ON_OPEN` when
 the redelivery closes, and every message comes in the next connection.
 Server: the CONNACK (the closed connection opens no queues), the PUBREC of a
 message that waited for its turn, and the delivery of a QoS 2 message whose
-own client is a subscriber. Up to 7.44.5 it ended with a SIGSEGV. Mutants
+own client is a subscriber: the message leaves the queue, and its PUBREL sent
+again finds nothing (the WARNING *"Message not found"*). Up to 7.44.5 it ended with a SIGSEGV. Mutants
 killed: each check of the queue after a send, and the ones of the session, but
 the check of the server after its redelivery (nothing in the test shows it).
+
+`test_mqtt_packet_edges` (`main_packet_edges.c` + `c_packet_edges.c`) drives
+a client and a server of `C_PROT_MQTT2` in the same way. 1. The client leaves
+four messages with no final ack, and the next CONNACK says Receive Maximum 1:
+each one comes again when the ack of the one before frees the window. 2. A
+QoS 2 PUBLISH whose packet id waits for its PUBREL, without DUP: delivered
+once, with a WARNING. 3. A CONNECT with the version byte 0x85: its properties
+are read, and the client id is the one of the packet. 4. A PUBLISH whose
+header announces 256 MB, with no `max_packet_size`: one WARNING and
+DISCONNECT 0x95. 5. A property longer than the length of the properties: the
+WARNING *"MQTT property length underflow"* and DISCONNECT 0x81. 6. With the
+levels `traffic` and `traffic-payload` on, a CONNECT with a password in each
+side: a log handler of the main looks for the password in all the log and
+counts the dumps that say *"bytes hidden"* (3). Every step but the 5 was red
+with the module of 7.44.5.
 
 `test_mqtt_empty_property` (`main_empty_property.c` + `c_empty_property.c`,
 port 18128): a v5 client subscribes to `test/topic` and writes, below the
@@ -777,7 +793,7 @@ expiry. Every other check is green before and after. It runs alone
 (`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
 
 The tests that keep a store (`acl`, `queued_in`, `client_queues`, `qos0_not_read`,
-`out_flight`, `wrong_ack`, `client_pubrec`, `closed_in_send`, `gate_prot`, `gate_acks`, `gate_limits`,
+`out_flight`, `wrong_ack`, `client_pubrec`, `closed_in_send`, `packet_edges`, `gate_prot`, `gate_acks`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
