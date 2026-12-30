@@ -173,6 +173,13 @@
 
         {'gclass': 'C_TCP', 'kw': {'max_tx_bytes': 67108864}}
 
+    What the TLS engine sends by itself (the handshake, its answer to a
+    change of keys, the alert to a renegotiation) is no message of the host,
+    and no attribute counts it. A peer that asks for it again and again and
+    reads nothing would make it wait here with no limit, before any login.
+    Past TLS_ANSWERS_MAX bytes waiting, the connection is dropped with ONE
+    warning.
+
     A drop after what is held is sent. EV_DROP closes at once: what waits in
     the tx queue is lost, and so is what the kernel still holds, because every
     socket closes with SO_LINGER 0 (a RST). A protocol whose last message must
@@ -263,6 +270,12 @@
 #define RECONNECT_FLOOR_MS  1000
 
 /*
+ *  Most bytes that wait here of what the TLS engine sends by itself (see the
+ *  header). A handshake fits: OpenSSL takes 100 KB of certificates at most
+ */
+#define TLS_ANSWERS_MAX     (256*1024)
+
+/*
  *  The warning of a TLS handshake not ended in time is the peer's to
  *  cause, as often as it connects: one per interval for the whole yuno,
  *  with the count of the ones not written (see ac_timeout_tls_handshake()).
@@ -291,6 +304,8 @@ PRIVATE void release_the_write(hgobj gobj, yev_event_h yev_write_event);
 PRIVATE void take_the_message_to_write(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE void release_the_message_written(hgobj gobj);
 PRIVATE void flush_the_tx_queue(hgobj gobj);
+PRIVATE void flush_the_encrypted_queue(hgobj gobj);
+PRIVATE void drop_over_tls_answers(hgobj gobj);
 PRIVATE BOOL takes_writes(hgobj gobj);
 PRIVATE BOOL tx_ready_is_coming(hgobj gobj);
 PRIVATE int yev_callback(yev_event_h yev_event);
@@ -429,6 +444,8 @@ typedef struct _PRIVATE_DATA {
     json_int_t thrown_away_msgs;    // not connected, past max_tx_bytes: the first is said, and the count when it connects
     json_int_t thrown_away_bytes;
     dl_list_t dl_tx_encrypted;      // TLS output waiting for the write in flight
+    BOOL encrypting;                // inside ytls_encrypt_data(): the TLS output is of a message
+    json_int_t tls_answers_bytes;   // of dl_tx_encrypted, what the TLS engine sends by itself
 
     BOOL no_tx_ready_event;
     BOOL tx_ready_posted;           // an EV_TX_READY posted to itself (post_tx_ready())
@@ -802,7 +819,7 @@ PRIVATE int mt_stop(hgobj gobj)
 
     release_the_message_written(gobj);
     flush_the_tx_queue(gobj);
-    dl_flush(&priv->dl_tx_encrypted, (fnfree)gbuffer_decref);
+    flush_the_encrypted_queue(gobj);
 
     try_to_stop_yevents(gobj);
 
@@ -1437,7 +1454,7 @@ PRIVATE void set_disconnected(hgobj gobj)
 
     // dl_tx is kept only when its bytes never reached the wire (see the header)
     release_the_message_written(gobj);
-    dl_flush(&priv->dl_tx_encrypted, (fnfree)gbuffer_decref);
+    flush_the_encrypted_queue(gobj);
     BOOL keep_pending_tx =
         priv->timeout_inactivity > 0 &&
         !priv->inform_disconnection &&
@@ -1737,6 +1754,18 @@ PRIVATE void flush_the_tx_queue(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The TLS output waiting is dropped: it is of a session that ends
+ ***************************************************************************/
+PRIVATE void flush_the_encrypted_queue(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    dl_flush(&priv->dl_tx_encrypted, (fnfree)gbuffer_decref);
+    priv->tls_answers_bytes = 0;
+    priv->encrypting = FALSE;   // the session can end inside ytls_encrypt_data()
+}
+
+/***************************************************************************
  *  Write the current gbuffer
  ***************************************************************************/
 PRIVATE int write_data(hgobj gobj)
@@ -1764,6 +1793,7 @@ PRIVATE int write_data(hgobj gobj)
 
     if(priv->sskt) {
         GBUFFER_INCREF(gbuf)
+        priv->encrypting = TRUE;
         int ret = ytls_encrypt_data(priv->ytls, priv->sskt, gbuf);
         if(ret == -2222) {
             /*
@@ -1774,6 +1804,7 @@ PRIVATE int write_data(hgobj gobj)
              */
             return -1;
         }
+        priv->encrypting = FALSE;
         if(ret < 0) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -2488,7 +2519,7 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
          */
         if(priv->inform_disconnection) {
             flush_the_tx_queue(gobj);
-            dl_flush(&priv->dl_tx_encrypted, (fnfree)gbuffer_decref);
+            flush_the_encrypted_queue(gobj);
         }
         gobj_change_state(gobj, ST_WAIT_STOPPED);
     } else {
@@ -2734,6 +2765,11 @@ PRIVATE int ytls_on_encrypted_data_callback(hgobj gobj, gbuffer_t *gbuf)
 {
     //PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(gobj_in_this_state(gobj, ST_WAIT_STOPPED)) {
+        GBUFFER_DECREF(gbuf)    // the connection was dropped in this same read
+        return 0;
+    }
+
     uint32_t trace_level = gobj_trace_level(gobj);
     if(trace_level & TRACE_TRAFFIC) {
         gobj_trace_dump_gbuf(gobj, gbuf, "encrypted data");
@@ -2959,6 +2995,9 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                              *  clear message, which would add more behind it
                              */
                             dl_delete(&priv->dl_tx_encrypted, gbuf_encrypted, 0);
+                            if(dl_size(&priv->dl_tx_encrypted) == 0) {
+                                priv->tls_answers_bytes = 0;
+                            }
                             write_encrypted_data(gobj, gbuf_encrypted); // on failure: logged, dropped
                         } else if(gobj_in_this_state(gobj, ST_CONNECTED)) {
                             // Avoid while doing handshaking
@@ -3319,6 +3358,30 @@ PRIVATE void drop_over_max_tx_bytes(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
+ *  The peer asks the TLS engine for answers and does not read them: dropped.
+ *  The state changes, so it is said once per connection.
+ ***************************************************************************/
+PRIVATE void drop_over_tls_answers(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+        "msg",          "%s", "The peer does not read what TLS answers by itself, connection dropped",
+        "url",          "%s", gobj_read_str_attr(gobj, "url"),
+        "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
+        "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
+        "waiting",      "%d", (int)dl_size(&priv->dl_tx_encrypted),
+        "bytes",        "%ld", (long)priv->tls_answers_bytes,
+        "max",          "%ld", (long)TLS_ANSWERS_MAX,
+        NULL
+    );
+    set_disconnect_cause(gobj, "TLS: the peer does not read the answers of TLS");
+    try_to_stop_yevents(gobj);
+}
+
+/***************************************************************************
  *  Sending data, if using TLS will be encrypted, else sent as is
  ***************************************************************************/
 PRIVATE int ac_tx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -3389,6 +3452,15 @@ PRIVATE int ac_send_encrypted_data(hgobj gobj, gobj_event_t event, json_t *kw, h
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, 0);
 
     if(priv->tx_in_progress > 0 || dl_size(&priv->dl_tx_encrypted) > 0) {
+        if(!priv->encrypting) {
+            json_int_t bytes = (json_int_t)(sizeof(gbuffer_t) + gbuf->data_size); // its memory
+            if(priv->tls_answers_bytes + bytes > TLS_ANSWERS_MAX) {
+                drop_over_tls_answers(gobj);    // Warning already logged; the gobj may be gone
+                KW_DECREF(kw)
+                return 0;
+            }
+            priv->tls_answers_bytes += bytes;
+        }
         dl_add(&priv->dl_tx_encrypted, gbuffer_incref(gbuf));
         KW_DECREF(kw)
         return 0;

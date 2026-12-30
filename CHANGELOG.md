@@ -356,7 +356,8 @@
 - **What the TLS engine answers by itself goes to the peer at once.** A peer can ask for a change of keys or for a renegotiation after the
   handshake. The engine answered in its memory, and the answer waited for the next write of the yuno, so that memory grew with each request.
   Now `ytls` sends it while it reads, with OpenSSL and with mbedTLS. And a record that does not decrypt is a WARNING with the name of
-  the peer, not an ERROR. Each yuno with TLS takes the fix with its next build. Test: `ytls/test_control_answers`.
+  the peer, not an ERROR. If the peer does not read those answers, `C_TCP` drops the connection when they hold more than 256 KB. Each yuno
+  with TLS takes the fix with its next build. Tests: `ytls/test_control_answers` and `c_tcps/test16`.
 - **Three more traces hide the credentials.** The level `messages2` of `C_TASK` showed the data of the task: in a `C_AUTH_BFF`, the password of
   a login, the code or the refresh token. A message sent through `C_PROT_TCP4H` with `"__secret__": true` lost that mark. And the traces of
   the nodes in `C_NODE` showed each column. These levels are off by default. If one was on in a yuno with logins, look at its old

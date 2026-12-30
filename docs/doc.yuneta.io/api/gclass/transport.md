@@ -125,6 +125,15 @@ says it too. `EV_TX_DATA` answers `-1`.
   not connected. There is no peer to drop, so the OLDEST messages are thrown away, with an
   ERROR at the first one. A warning gives the count at the next connection.
 
+**What TLS answers by itself has a limit of its own.** After the handshake a
+peer can ask for a change of keys (TLS 1.3) or for a renegotiation (TLS 1.2).
+The TLS engine answers it, with no message of the host and before any login. If
+the peer repeats the request and does not read, its answers wait in `C_TCP`.
+When they hold more than 256 KB, `C_TCP` drops the connection (7.44.6+). The log
+has ONE warning, *"The peer does not read what TLS answers by itself, connection
+dropped"*. You do not configure this limit, and a peer that reads never gets to
+it.
+
 ### A drop after what is held is sent
 
 A plain `EV_DROP` closes at once. The peer loses the messages that wait, and also the
