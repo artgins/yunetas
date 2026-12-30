@@ -14,8 +14,7 @@ file, and a new file sends a summary.
 1. The link is down. Two new files are made. The record that begins the second
    one is a log of this yuno. Their summaries wait, and one WARNING says it.
    `send-summary` answers -1.
-2. The server refuses the first identity card. The summaries wait. `logcenter`
-   takes the events of the link (`EV_ON_OPEN_ERROR`, `EV_ON_ID_NAK`).
+2. The server refuses the first identity card. The summaries wait.
 3. The server accepts the second card. The two summaries arrive in order, each
    with the errors of its own file.
 4. In session, `send-summary` answers 0 and its email arrives. The summary of a
@@ -26,8 +25,8 @@ file, and a new file sends a summary.
 6. The session opens again. No other email arrives.
 
 The server fails the test for a frame that is not an identity card nor an email.
-So the subscription of `logcenter` to the events of the link must not reach the
-remote yuno.
+So the subscription of `logcenter` to the `EV_ON_OPEN` of the link must not reach
+the remote yuno (up to 7.44.5 `C_IEVENT_CLI` sent it).
 
 Up to 7.42.4 `logcenter` did not look at the answer of the `emailsender`: the two
 summaries of step 1 were lost, and `send-summary` answered 0.

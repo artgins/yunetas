@@ -1079,9 +1079,9 @@ oldest of more than 10, and the ones that wait when the yuno pauses. Up to
 7.42.4 the yuno did not look at the answer of `emailsender`, and the mail was
 lost.
 
-The yuno subscribes to all the events of the link, only while mails wait. The
-lookup client of `ST_LOOKING_UP` publishes `EV_ON_OPEN` and `EV_ON_CLOSE` too,
-so the actions look at `src`.
+The yuno subscribes to the `EV_ON_OPEN` of the link, only while mails wait. The
+lookup client of `ST_LOOKING_UP` publishes `EV_ON_OPEN` too, so the action looks
+at `src`.
 
 The report of a finished day is in `daily_stats` in any case. Thus you can send
 a lost mail again with `report-day report_date=… send=1`.

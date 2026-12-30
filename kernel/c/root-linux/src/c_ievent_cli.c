@@ -56,6 +56,7 @@ PRIVATE int send_remote_subscription(
     hgobj gobj,
     json_t *subs
 );
+PRIVATE BOOL is_local_subscription(hgobj gobj, gobj_event_t event);
 PRIVATE int set_operator_of_request(
     hgobj gobj,
     json_t *iev_kw,
@@ -569,9 +570,8 @@ PRIVATE int mt_subscription_deleted(
     }
 
     gobj_event_t event = (gobj_event_t)(size_t)kw_get_int(gobj, subs, "event", 0, KW_REQUIRED);
-    if(empty_string(event)) {
-        // HACK only resend explicit subscriptions
-        return -1;
+    if(is_local_subscription(gobj, event)) {
+        return 0;
     }
 
     /*
@@ -941,6 +941,20 @@ PRIVATE int send_static_iev(
 }
 
 /***************************************************************************
+ *  A subscription that does not go to the remote yuno: to all the events, or
+ *  to an event of the link itself (EV_ON_OPEN, EV_ON_CLOSE...). Only this
+ *  gobj publishes those: one that comes from the server is refused.
+ *
+ *  Up to 7.44.5 a subscription to all the events was refused when the
+ *  session was open (gobj_subscribe_event() gave NULL, with no log), and not
+ *  when the link was down. And one to EV_ON_OPEN went to the server.
+ ***************************************************************************/
+PRIVATE BOOL is_local_subscription(hgobj gobj, gobj_event_t event)
+{
+    return empty_string(event) || gobj_has_output_event(gobj, event, 0);
+}
+
+/***************************************************************************
  *  send subscription
  ***************************************************************************/
 PRIVATE int send_remote_subscription(
@@ -950,9 +964,8 @@ PRIVATE int send_remote_subscription(
 {
     // const char *event
     gobj_event_t event = (gobj_event_t)(size_t)kw_get_int(gobj, subs, "event", 0, KW_REQUIRED);
-    if(empty_string(event)) {
-        // HACK only resend explicit subscriptions
-        return -1;
+    if(is_local_subscription(gobj, event)) {
+        return 0;
     }
     /*
      *  The three of them are OPTIONAL, and a subscription that set none

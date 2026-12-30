@@ -11,8 +11,7 @@ is a real `C_IEVENT_CLI`. The server of that link is a raw websocket gate on
 1. The link is down. `q1` and `q2` alert at 10, and `q1` alerts again at 20. The
    two emails wait, and each gate says it with one WARNING.
 2. The server drops the connection at the first identity card and refuses the
-   second one. The emails wait. The gates take the events of the link
-   (`EV_ON_OPEN_ERROR`, `EV_ON_ID_NAK`).
+   second one. The emails wait.
 3. The server accepts the third card. The two emails arrive, and the one of `q1`
    is of its last alert, *"ALERT Queuing 20 msgs"*.
 4. `q3` alerts in session. Its email arrives at once.
@@ -21,8 +20,8 @@ is a real `C_IEVENT_CLI`. The server of that link is a raw websocket gate on
 6. The session opens again. No other email arrives.
 
 The server fails the test for a frame that is not an identity card nor an email.
-So the subscription of a gate to the events of the link must not reach the remote
-yuno.
+So the subscription of a gate to the `EV_ON_OPEN` of the link must not reach the
+remote yuno (up to 7.44.5 `C_IEVENT_CLI` sent it).
 
 Up to 7.42.4 the gate did not look at the answer of the `emailsender`: no email
 of steps 1 to 3 arrived.

@@ -784,12 +784,9 @@ PRIVATE int send_alert(hgobj gobj, const char *subject, const char *message)
             NULL
         );
         priv->waiting_alert_email = json_object();
-        /*
-         *  All its events, not EV_ON_OPEN by its name: C_IEVENT_CLI sends
-         *  a subscription with a name to the remote yuno too
-         */
-        priv->gobj_waited_emailsender = gobj_emailsender;
-        gobj_subscribe_event(gobj_emailsender, NULL, NULL, gobj);
+        if(gobj_subscribe_event(gobj_emailsender, EV_ON_OPEN, NULL, gobj)) {
+            priv->gobj_waited_emailsender = gobj_emailsender;
+        } // else Error already logged: the next alert tries again
     }
     json_object_set_new(priv->waiting_alert_email, "subject", json_string(subject));
     json_object_set_new(priv->waiting_alert_email, "message", json_string(message));
@@ -837,8 +834,10 @@ PRIVATE void forget_waiting_alert_email(hgobj gobj)
         return;
     }
     JSON_DECREF(priv->waiting_alert_email)
-    gobj_unsubscribe_event(priv->gobj_waited_emailsender, NULL, NULL, gobj);
-    priv->gobj_waited_emailsender = NULL;
+    if(priv->gobj_waited_emailsender) {
+        gobj_unsubscribe_event(priv->gobj_waited_emailsender, EV_ON_OPEN, NULL, gobj);
+        priv->gobj_waited_emailsender = NULL;
+    }
 }
 
 /***************************************************************************
@@ -2317,36 +2316,11 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
         priv->bottom_side_opened = FALSE;
         reset_soft_queue(gobj); // Resetea los timeout_ack y los TRQ_MSG_PENDING
-    } else if(src == priv->gobj_waited_emailsender) {
-        // The email of an alert goes on waiting
     } else {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
             "msg",          "%s", "source unknown",
-            "src",          "%s", gobj_full_name(src),
-            NULL
-        );
-    }
-
-    KW_DECREF(kw);
-    return 0;
-}
-
-/***************************************************************************
- *  The emailsender, subscribed while the email of an alert waits for it,
- *  could not be connected or refused this yuno (C_IEVENT_CLI says it)
- ***************************************************************************/
-PRIVATE int ac_emailsender_not_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(src != priv->gobj_waited_emailsender) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "source unknown",
-            "event",        "%s", event,
             "src",          "%s", gobj_full_name(src),
             NULL
         );
@@ -2593,8 +2567,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,         ac_on_message,          0},
         {EV_ON_OPEN,            ac_on_open,             0},
         {EV_ON_CLOSE,           ac_on_close,            0},
-        {EV_ON_OPEN_ERROR,      ac_emailsender_not_open, 0},
-        {EV_ON_ID_NAK,          ac_emailsender_not_open, 0},
         {EV_TIMEOUT,            ac_timeout,             0},
         {EV_SEND_FROM_QUEUE,    ac_send_from_queue,     0},
         {EV_SAVE_MESSAGES,      ac_save_messages,       0},
@@ -2613,8 +2585,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,         0},
         {EV_ON_OPEN,            0},
         {EV_ON_CLOSE,           0},
-        {EV_ON_OPEN_ERROR,      0},     // of the emailsender, as EV_ON_ID_NAK
-        {EV_ON_ID_NAK,          0},
         // bottom input
         {EV_TIMEOUT,            0},
         {EV_SEND_FROM_QUEUE,    0},

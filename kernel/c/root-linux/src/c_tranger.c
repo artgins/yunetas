@@ -5092,10 +5092,15 @@ PRIVATE json_t *refuse_copy_command(
         return NULL;
     }
 
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     json_t *jn_refusal = NULL;
     if(!gobj_is_running(gobj)) {
         jn_refusal = json_sprintf("%s: tranger '%s' is stopped: %s works on a timer of it",
             gobj_yuno_role_plus_name(), gobj_name(gobj), command);
+    } else if(!priv->tranger) {
+        // With no store, nothing says which copies are its own
+        jn_refusal = json_sprintf("%s: the store of tranger '%s' is not open: see the log",
+            gobj_yuno_role_plus_name(), gobj_name(gobj));
     } else if(!gobj_read_bool_attr(gobj, "master")) {
         jn_refusal = json_sprintf("%s: tranger '%s' is READ-ONLY, this yuno is not its master: "
             "%s runs on the master", gobj_yuno_role_plus_name(), gobj_name(gobj), command);

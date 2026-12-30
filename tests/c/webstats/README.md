@@ -170,7 +170,7 @@ days, and the day `n` has `n` requests, so the subject of each mail says its day
 1. The link is down. The reports of the days 1 and 2 wait. A WARNING says each.
 2. The report of the day 3 looks up its client in a registry that never answers
    (`127.0.0.1:7919`). So webstats is in `ST_LOOKING_UP`, where its own lookup
-   client publishes the same events as the link.
+   client publishes `EV_ON_OPEN` too.
 3. The server refuses the first identity card. The reports wait.
 4. The server accepts the second card. The mails of the days 1 and 2 arrive in
    order, with webstats still in `ST_LOOKING_UP`. The lookup ends by its timeout
@@ -181,8 +181,8 @@ days, and the day `n` has `n` requests, so the subject of each mail says its day
 6. The session opens again. No other mail arrives.
 
 The server fails the test for a frame that is not an identity card nor a mail.
-So the subscription of webstats to the events of the link must not reach the
-remote yuno. Up to 7.42.4 webstats did not look at the answer of the
+So the subscription of webstats to the `EV_ON_OPEN` of the link must not reach
+the remote yuno (up to 7.44.5 `C_IEVENT_CLI` sent it). Up to 7.42.4 webstats did not look at the answer of the
 `emailsender`, and the mails of the days 1 and 2 were lost.
 
 The logs and the store live under `/tmp/test_webstats_email_waits`, rebuilt at

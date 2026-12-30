@@ -379,6 +379,25 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     if(src == priv->gobj_cli) {
         priv->client_opens++;
+        if(priv->client_opens == 1) {
+            /*
+             *  In session, a subscription to all the events stays. The
+             *  subscriber here is one that hears nothing: it ends at once
+             */
+            check(gobj, "the client is in session", gobj_in_this_state(src, ST_SESSION));
+            check(gobj, "a subscription to all the events stays with the session open",
+                gobj_subscribe_event(src, NULL, 0, gobj_yuno()) != NULL);
+            check(gobj, "it is in the list of the client",
+                gobj_unsubscribe_event(src, NULL, 0, gobj_yuno()) == 0);
+            /*
+             *  And one to an event of the link itself does not go to the
+             *  server (see ac_on_message())
+             */
+            check(gobj, "a subscription to EV_ON_OPEN stays with the session open",
+                gobj_subscribe_event(src, EV_ON_OPEN, 0, gobj_yuno()) != NULL);
+            check(gobj, "it was in the list of the client",
+                gobj_unsubscribe_event(src, EV_ON_OPEN, 0, gobj_yuno()) == 0);
+        }
     }
 
     KW_DECREF(kw)
@@ -477,6 +496,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(iev_event == EV_IDENTITY_CARD && channel) {
         answer_card(gobj, channel, priv->step++);
+    } else {
+        check(gobj, "the server hears nothing of the subscriptions to the link itself",
+            iev_event != EV_ON_OPEN);
     }
 
     KW_DECREF(iev_kw)

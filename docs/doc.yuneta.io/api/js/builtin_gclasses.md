@@ -244,6 +244,20 @@ the C client runs them and answers, a browser client does not run what its
 server asks. Each one gives a WARNING that names what was asked, masked
 (7.26.26).
 
+A subscription to an event of the remote yuno goes to it. A subscription to an
+event that the transport publishes itself (`EV_ON_OPEN`, `EV_ON_CLOSE`,
+`EV_ON_OPEN_ERROR`, `EV_ON_ID_NAK`), or to all the events (`null`), stays in
+this yuno:
+
+```javascript
+gobj_subscribe_event(gobj_remote, "EV_ON_CLOSE", {}, gobj);            // only here
+gobj_subscribe_event(gobj_remote, "EV_TREEDB_NODE_UPDATED", {}, gobj); // goes to the backend
+```
+
+Up to 7.36.0 a subscription to all the events was refused when the session was
+open (`gobj_subscribe_event()` gave `null`, with no log), and a subscription to
+`EV_ON_OPEN` went to the backend too.
+
 ### Reconnection
 
 A dropped link tries again after `timeout_retry` (5 s). The delay doubles up to

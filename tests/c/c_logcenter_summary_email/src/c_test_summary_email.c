@@ -16,8 +16,7 @@
  *                 a log of this yuno: their summaries wait. send-summary
  *                 answers -1
  *              2. The server refuses the first identity card: they go on
- *                 waiting, and logcenter takes the events of the link
- *                 (EV_ON_OPEN_ERROR, EV_ON_ID_NAK)
+ *                 waiting
  *              3. The session opens: the two summaries arrive, in order
  *              4. In session: send-summary answers 0 and its email arrives,
  *                 and so does the one of a new log file

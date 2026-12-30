@@ -113,6 +113,30 @@ To switch it off from the agent's json file:
 }
 ```
 
+### Subscriptions that are only local
+
+A subscription to an event of the remote yuno goes to it, at once in session or
+at the next open. Two subscriptions stay in this yuno:
+
+- To an event that the link itself publishes: `EV_ON_OPEN`, `EV_ON_CLOSE`,
+  `EV_ON_OPEN_ERROR` and `EV_ON_ID_NAK`.
+- To all the events (`NULL`): the subscriber gets each event that this gobj
+  publishes, and the remote yuno knows nothing of it.
+
+Example, a gclass that waits for the link and wants no other event of it:
+
+```c
+hgobj gobj_remote = gobj_find_service("emailsender", TRUE);
+gobj_subscribe_event(gobj_remote, EV_ON_OPEN, 0, gobj);     // only here
+
+/*  When it does not wait any more  */
+gobj_unsubscribe_event(gobj_remote, EV_ON_OPEN, 0, gobj);
+```
+
+Up to 7.44.5 a subscription to all the events was refused when the session was
+open: `gobj_subscribe_event()` gave `NULL`, with no log. And a subscription to
+`EV_ON_OPEN` went to the remote yuno too.
+
 ### Stopping with remote subscriptions open
 
 `gobj_stop()` closes the transport, but the FSM stays in `ST_SESSION` until

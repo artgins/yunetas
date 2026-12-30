@@ -5697,12 +5697,9 @@ PRIVATE int send_report(hgobj gobj)
         NULL
     );
     if(!priv->gobj_waited_emailsender) {
-        /*
-         *  All its events, not EV_ON_OPEN by its name: C_IEVENT_CLI sends
-         *  a subscription with a name to the remote yuno too
-         */
-        priv->gobj_waited_emailsender = gobj_emailsender;
-        gobj_subscribe_event(gobj_emailsender, NULL, NULL, gobj);
+        if(gobj_subscribe_event(gobj_emailsender, EV_ON_OPEN, NULL, gobj)) {
+            priv->gobj_waited_emailsender = gobj_emailsender;
+        } // else Error already logged: the next report tries again
     }
     return 0;
 }
@@ -5763,7 +5760,7 @@ PRIVATE void forget_mails(hgobj gobj)
 
     JSON_DECREF(priv->jn_mails)
     if(priv->gobj_waited_emailsender) {
-        gobj_unsubscribe_event(priv->gobj_waited_emailsender, NULL, NULL, gobj);
+        gobj_unsubscribe_event(priv->gobj_waited_emailsender, EV_ON_OPEN, NULL, gobj);
         priv->gobj_waited_emailsender = NULL;
     }
 }
@@ -5814,29 +5811,6 @@ PRIVATE int ac_emailsender_open(hgobj gobj, gobj_event_t event, json_t *kw, hgob
     if(priv->gobj_waited_emailsender && src == priv->gobj_waited_emailsender) {
         send_mails(gobj, src);
     } else {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "source unknown",
-            "event",        "%s", event,
-            "src",          "%s", gobj_full_name(src),
-            NULL
-        );
-    }
-
-    KW_DECREF(kw)
-    return 0;
-}
-
-/***************************************************************************
- *  The link closed, or did not open (its cause is in the log of the email
- *  service): the reports go on waiting
- ***************************************************************************/
-PRIVATE int ac_emailsender_not_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(src != priv->gobj_waited_emailsender) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -6156,10 +6130,6 @@ PRIVATE int ac_whois_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->gobj_waited_emailsender && src == priv->gobj_waited_emailsender) {
-        return ac_emailsender_not_open(gobj, event, kw, src);
-    }
-
     if(!priv->whois_answered && !priv->whois_stopping) {
         whois_failed(gobj, "closed without an answer");
     }
@@ -6336,9 +6306,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     ev_action_t st_idle[] = {
         {EV_TIMEOUT,                ac_schedule,            0},
         {EV_ON_OPEN,                ac_emailsender_open,    0},
-        {EV_ON_CLOSE,               ac_emailsender_not_open, 0},
-        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
-        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {0,0,0}
     };
     ev_action_t st_reading[] = {
@@ -6347,9 +6314,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_LOG_ERROR,              ac_log_error,           0},
         {EV_NEXT_FILE,              ac_next_file,           0},
         {EV_ON_OPEN,                ac_emailsender_open,    0},
-        {EV_ON_CLOSE,               ac_emailsender_not_open, 0},
-        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
-        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {0,0,0}
     };
     ev_action_t st_looking_up[] = {
@@ -6357,8 +6321,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                ac_whois_open,          0},
         {EV_ON_MESSAGE,             ac_whois_message,       0},
         {EV_ON_CLOSE,               ac_whois_close,         0},
-        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
-        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {EV_LOOKUP_DONE,            ac_lookup_done,         0},
         {EV_STOPPED,                ac_whois_stopped,       0},
         {EV_TIMEOUT,                ac_whois_timeout,       0},
@@ -6366,9 +6328,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     };
     ev_action_t st_reporting[] = {
         {EV_ON_OPEN,                ac_emailsender_open,    0},
-        {EV_ON_CLOSE,               ac_emailsender_not_open, 0},
-        {EV_ON_OPEN_ERROR,          ac_emailsender_not_open, 0},
-        {EV_ON_ID_NAK,              ac_emailsender_not_open, 0},
         {0,0,0}
     };
 
@@ -6394,8 +6353,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                0},
         {EV_ON_MESSAGE,             0},
         {EV_ON_CLOSE,               0},
-        {EV_ON_OPEN_ERROR,          0},
-        {EV_ON_ID_NAK,              0},
         {EV_STOPPED,                0},
         {EV_REPORT_READY,           EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {NULL, 0}

@@ -15,9 +15,7 @@
  *              1. The link is down. q1 and q2 alert at 10, and q1 at 20: the
  *                 two emails wait, the one of q1 is of the last alert
  *              2. The server drops the connection at the first identity
- *                 card, and refuses the second one: the emails go on waiting,
- *                 and the gates take the events of the link
- *                 (EV_ON_OPEN_ERROR, EV_ON_ID_NAK)
+ *                 card, and refuses the second one: the emails go on waiting
  *              3. The session opens: the two emails arrive, once each
  *              4. q3 alerts in session: its email goes at once
  *              5. The server drops the link and q4 alerts. Its gate stops

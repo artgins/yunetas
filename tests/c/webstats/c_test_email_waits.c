@@ -15,9 +15,9 @@
  *              1. The link is down. The reports of the days 1 and 2 wait
  *              2. The report of the day 3 looks up its client in a registry
  *                 that never answers: webstats is in ST_LOOKING_UP, where it
- *                 has a client of its own with the same events as the link
+ *                 has a client of its own that publishes EV_ON_OPEN too
  *              3. The server refuses the first identity card: the reports go
- *                 on waiting (EV_ON_OPEN_ERROR, EV_ON_ID_NAK)
+ *                 on waiting
  *              4. The session opens: the mails of the days 1 and 2 arrive, in
  *                 order, with webstats still in ST_LOOKING_UP. The lookup
  *                 ends by its timeout, and the mail of the day 3 arrives

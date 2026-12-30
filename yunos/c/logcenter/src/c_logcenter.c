@@ -876,7 +876,7 @@ PRIVATE void forget_summaries(hgobj gobj)
 
     dl_flush(&priv->dl_summaries, free_summary);
     if(priv->gobj_waited_emailsender) {
-        gobj_unsubscribe_event(priv->gobj_waited_emailsender, NULL, NULL, gobj);
+        gobj_unsubscribe_event(priv->gobj_waited_emailsender, EV_ON_OPEN, NULL, gobj);
         priv->gobj_waited_emailsender = NULL;
     }
 }
@@ -947,12 +947,9 @@ PRIVATE void send_summaries(hgobj gobj)
         "summaries",    "%d", (int)dl_size(&priv->dl_summaries),
         NULL
     );
-    /*
-     *  All its events, not EV_ON_OPEN by its name: C_IEVENT_CLI sends
-     *  a subscription with a name to the remote yuno too
-     */
-    priv->gobj_waited_emailsender = gobj_emailsender;
-    gobj_subscribe_event(gobj_emailsender, NULL, NULL, gobj);
+    if(gobj_subscribe_event(gobj_emailsender, EV_ON_OPEN, NULL, gobj)) {
+        priv->gobj_waited_emailsender = gobj_emailsender;
+    } // else Error already logged: the next summary tries again
 }
 
 /***************************************************************************
@@ -2114,29 +2111,6 @@ PRIVATE int ac_send_summaries(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 }
 
 /***************************************************************************
- *  The link of the emailsender did not open, or it refused this yuno. The
- *  summaries go on waiting: the link is tried again by itself.
- ***************************************************************************/
-PRIVATE int ac_emailsender_not_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(src != priv->gobj_waited_emailsender) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "source unknown",
-            "event",        "%s", event,
-            "src",          "%s", gobj_full_name(src),
-            NULL
-        );
-    }
-
-    KW_DECREF(kw);
-    return 0;
-}
-
-/***************************************************************************
  *  Child stopped
  ***************************************************************************/
 PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -2201,8 +2175,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,            ac_on_open,     0},
         {EV_ON_CLOSE,           ac_on_close,    0},
         {EV_SEND_SUMMARIES,     ac_send_summaries, 0},
-        {EV_ON_OPEN_ERROR,      ac_emailsender_not_open, 0},
-        {EV_ON_ID_NAK,          ac_emailsender_not_open, 0},
         {EV_TIMEOUT_PERIODIC,   ac_timeout,     0},
         {EV_STOPPED,            ac_stopped,     0},
         {0,0,0}
@@ -2221,8 +2193,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,            0},
         {EV_ON_CLOSE,           0},
         {EV_SEND_SUMMARIES,     0},
-        {EV_ON_OPEN_ERROR,      0},
-        {EV_ON_ID_NAK,          0},
         {EV_TIMEOUT_PERIODIC,   0},
         {EV_STOPPED,            0},
         {NULL, 0}

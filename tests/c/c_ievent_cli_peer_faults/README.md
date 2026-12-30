@@ -40,6 +40,11 @@ again and sends its card again:
    addressed to the client itself, are published: they are the only ones
    heard, in order, and the last ends the test.
 
+When the first session opens, the test subscribes to all the events of the
+client and to its `EV_ON_OPEN`, and unsubscribes. Both subscriptions stay, and
+the server hears nothing of them. Up to 7.44.5 the first one was refused and the
+second one went to the server.
+
 The test is built twice. In `test_c_ievent_cli_peer_faults` the client is a
 service. In `test_c_ievent_cli_peer_faults_child` (`CLI_AS_CHILD`, port 7888)
 it is a child of the tester with no `as_service`, so `gobj_find_service()`

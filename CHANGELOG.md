@@ -62,6 +62,11 @@
   because the package refused the node or the disk was full, the script went on. It ended with *"Yuneta runtime installed"* and exit 0, with the
   old version on the node. Now it asks the node for the version that it has, and ends with an ERROR and exit 1 if it is not the one of the
   package. It is the same with `dnf` when the node has a newer version.
+- **A subscription to the events of the link itself stays in the yuno.** In `C_IEVENT_CLI`, a subscription to all the events (`NULL`) was
+  refused when the session was open: `gobj_subscribe_event()` gave `NULL`, with no log. And a subscription to `EV_ON_OPEN` went to the remote
+  yuno too. So an email of `C_QIOGATE`, `logcenter` or `webstats` that the link did not take while it closed had to wait for the next email,
+  up to one day later. Now both stay in the yuno, and the three subscribe only to `EV_ON_OPEN`. It is the same in gobj-js.
+- **`copy-store` and `delete-copy` of `C_TRANGER` refuse when its store is not open.** They cannot tell then which copies are its own.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the
