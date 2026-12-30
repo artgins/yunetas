@@ -723,11 +723,16 @@ action = %(action_)s
 sends the next packet, a websocket for example. That packet makes the entry
 again, and the ban does not see the packets of the address.
 
+For `ss`, no address and a network `/0` are any address, and `-K` closes all
+the connections of the machine. So the action takes an address, or a network of
+`/10` or longer. With anything else it closes nothing, and fail2ban logs an
+ERROR.
+
 The cut ends every connection of the address, of any port. A ban of `sshd`, for
 example, also ends its connections to the web server. The ones that no ban
 refuses open again.
 
-`setup` by hand installs `conntrack` if it is not there. An install does not:
+`setup` by hand installs `conntrack`, and `ss` (`iproute2`), if they are not there. An install does not:
 it says that the bans do not cut the open connections, and `check` says it too.
 The node can have an `action` of its own in its `[DEFAULT]`, one that sends an
 email for example. That file takes it away. So the program then leaves the

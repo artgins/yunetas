@@ -145,6 +145,26 @@ have() {
     command -v "$1" >/dev/null 2>&1
 }
 
+#   The packages of the commands of the cut that are not there, in a line
+cut_needs() {
+    local packages=()
+    if ! have conntrack; then
+        if have dnf; then
+            packages+=(conntrack-tools)
+        else
+            packages+=(conntrack)
+        fi
+    fi
+    if ! have ss; then
+        if have dnf; then
+            packages+=(iproute)
+        else
+            packages+=(iproute2)
+        fi
+    fi
+    echo "${packages[*]}"
+}
+
 #
 #   What the package put one time: `was_put <what>`, `set_put <what>`
 #
@@ -331,7 +351,7 @@ bans_in_firewall() {
 MISSING=()
 PROBLEMS=()
 look_for_commands() {
-    local action
+    local action needs
     MISSING=()
     PROBLEMS=()
     for action in $(configured_actions); do
@@ -351,13 +371,8 @@ look_for_commands() {
                 fi
                 ;;
             yuneta-cut-open-connections*)
-                if ! have conntrack; then
-                    if have dnf; then
-                        MISSING+=(conntrack-tools)
-                    else
-                        MISSING+=(conntrack)
-                    fi
-                fi
+                read -r -a needs <<<"$(cut_needs)"
+                MISSING+=("${needs[@]}")
                 ;;
             firewallcmd*)
                 if ! have firewall-cmd; then
@@ -567,6 +582,10 @@ EOF
 #   scanner that has already gone. That is not an error. Any other failure
 #   is shown, and fail2ban logs it as an ERROR.
 #
+#   ss reads an address that is not there, and a network /0, as "any
+#   address": with -K it closes every TCP connection of the machine, ssh too.
+#   So the address must be one, or a network of /10 or longer.
+#
 #   No `;` in the command: fail2ban reads a line that starts with one, and
 #   anything after a space and a `;`, as a comment (a `case` lost its `;;`).
 #
@@ -579,6 +598,11 @@ actionstart =
 actionstop =
 actioncheck =
 actionban = failed=0
+            if ! echo "<ip>" | grep -qE '^[0-9A-Fa-f.:]+(/[1-9][0-9]+)?$'
+            then
+                echo "'<ip>' is not an address, nor a network of /10 or longer: its open connections stay" >&2
+                exit 1
+            fi
             out="$(ss -K -H -t dst "[<ip>]" 2>&1 >/dev/null)"
             if [ -n "$out" ]
             then
@@ -662,7 +686,7 @@ update_cut_action() {
 #   the jails goes, and it is said. The action stays: the node can name it.
 #
 put_cut() {
-    local jails before tmp rc=0 made_action=0 right=0
+    local jails before tmp needs rc=0 made_action=0 right=0
 
     if ! update_cut_action; then
         return 1
@@ -677,19 +701,17 @@ put_cut() {
     if [ -e "$CUT_JAILS_FILE" ] || taken_away cut; then
         return 0            # the node decided
     fi
-    if ! have conntrack; then
+    needs="$(cut_needs)"
+    if [ -n "$needs" ]; then
         if [ "$INSTALLING" -eq 1 ]; then
-            say "firewalld applies the bans, so they do not cut the connections that the address has open. That needs conntrack, which is not installed: $0 setup"
+            say "firewalld applies the bans, so they do not cut the connections that the address has open. That needs ${needs}, not installed: $0 setup"
             return 0
         fi
-        say "installing conntrack, so that a ban cuts the connections that the address has open"
-        if have dnf; then
-            install_packages conntrack-tools
-        else
-            install_packages conntrack
-        fi
-        if ! have conntrack; then
-            err "cannot install conntrack: the bans do not cut the connections that the address has open"
+        say "installing ${needs}, so that a ban cuts the connections that the address has open"
+        install_packages $needs
+        needs="$(cut_needs)"
+        if [ -n "$needs" ]; then
+            err "cannot install ${needs}: the bans do not cut the connections that the address has open"
             return 1
         fi
     fi

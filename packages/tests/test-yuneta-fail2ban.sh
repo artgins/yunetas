@@ -274,6 +274,7 @@ case "$1" in
 esac'
     stub "${STUBS}/nft" "cat '$FAKE/firewall'"
     stub "$FAKE/conntrack" ':'
+    stub "${STUBS}/ss" ':'
     stub "${STUBS}/apt-get" "FAKE='$FAKE'; STUBS='$STUBS'"'
 for name in "$@"; do
     case "$name" in
@@ -441,8 +442,17 @@ check "the cut, by hand: after the ban action, in the jails that run" \
     "$(cat "$FAKE"/run/*.actions | sort | uniq -c | sed 's/^ *//')" "3 firewallcmd-rich-rules yuneta-cut-open-connections"
 firewalld_node
 mv "$FAKE/conntrack" "${STUBS}/conntrack"
+rm "${STUBS}/ss"
+f2b setup --installing
+check "the cut, an install with no ss: said, nothing added" \
+    "$RC $(both_files) $(said 'That needs iproute2')" "0 no no 1"
+stub "${STUBS}/ss" ':'
 f2b setup --installing
 check "the cut, an install with conntrack: exit and files" "$RC $(both_files)" "0 yes yes"
+rm "${STUBS}/ss"
+f2b check
+check "the cut, ss is taken away: check says it" "$RC $(said 'need a command of iproute2')" "1 1"
+stub "${STUBS}/ss" ':'
 BEFORE="$(sum "$JAIL_D"/* "$CUT_ACTION")"
 f2b setup --installing
 check "the cut, an upgrade: no file changes, no jail restarts" \
@@ -504,13 +514,13 @@ check "the cut, after that: it is put" "$RC $(both_files)" "0 yes yes"
 #   7c. The command of the cut, with no network (test-fail2ban-cut.sh runs it
 #   on real connections)
 #
-cut_command() {     # what ss writes to stderr, what conntrack writes, its exit
+cut_command() {     # what ss writes to stderr, what conntrack writes, its exit, the address
     stub "${STUBS}/ss" "echo an-open-socket; printf '%s' '$1' >&2"
     stub "${STUBS}/conntrack" "echo '$2' >&2; exit $3"
     : > "$LOG"
     RC=0
     env PATH="${STUBS}:${TOOLS}" sh -c "$(sed -n '/^actionban = /,/^actionunban/p' "$CUT_ACTION" \
-        | sed -e 's/^actionban = //' -e '/^actionunban/d' -e 's/<ip>/2001:db8::7/g')" > "$OUT" 2>&1 || RC=$?
+        | sed -e 's/^actionban = //' -e '/^actionunban/d' -e "s#<ip>#${4-2001:db8::7}#g")" > "$OUT" 2>&1 || RC=$?
 }
 NONE="conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted."
 cut_command "" "conntrack v1.4.8 (conntrack-tools): 2 flow entries have been deleted." 0
@@ -524,6 +534,16 @@ check "the command of the cut, ss cannot close: an error, and conntrack runs" \
     "$RC $(said 'ss -K: SOCK_DESTROY answers') $(calls '^conntrack')" "1 1 1"
 cut_command "" "conntrack v1.4.8 (conntrack-tools): Operation failed: Operation not permitted" 1
 check "the command of the cut, conntrack fails: an error" "$RC $(said 'Operation failed')" "1 1"
+for address in "" "0.0.0.0/0" "::/0" "10.0.0.0/8" "192.0.2.7 or src 0.0.0.0/0" "a.host"; do
+    cut_command "" "$NONE" 1 "$address"
+    check "the command of the cut, '$address': an error, and nothing is closed" \
+        "$RC $(said 'its open connections stay') $(wc -c < "$LOG")" "1 1 0"
+done
+for address in "192.0.2.7" "192.0.2.0/24" "2001:db8::/64" "::ffff:192.0.2.7"; do
+    cut_command "" "$NONE" 1 "$address"
+    check "the command of the cut, $address: closed" "$RC $(tr '\n' '|' < "$LOG")" \
+        "0 ss -K -H -t dst [$address]|conntrack -D -s $address|"
+done
 
 #
 #   8. What the operator takes away

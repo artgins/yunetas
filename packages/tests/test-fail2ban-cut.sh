@@ -57,8 +57,13 @@ if [ "${1:-}" != "--inside" ]; then
 fi
 
 #
-#   Inside: root of a network of its own
+#   Inside: root of a network of its own. Not of this machine: it puts
+#   addresses and rules, and it mounts over /run
 #
+if [ "$(readlink /proc/self/ns/net)" = "$(readlink /proc/1/ns/net 2>/dev/null)" ]; then
+    echo "FAIL - --inside is for the test itself, in a network of its own" >&2
+    exit 1
+fi
 FAMILY="$2"
 WORK="$3"
 OUT="${WORK}/${FAMILY}.log"
