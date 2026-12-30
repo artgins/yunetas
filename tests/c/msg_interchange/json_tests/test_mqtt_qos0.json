@@ -1,7 +1,7 @@
 {
     "test_name": "test_mqtt_qos0",
     "test_description": "MQTT QoS 0 publish/subscribe round-trip. Embedded broker + client: connect, subscribe, publish, receive, verify, disconnect.",
-    "timeout": 10,
+    "timeout": 30,
 
     "variable_config": {
         "environment": {

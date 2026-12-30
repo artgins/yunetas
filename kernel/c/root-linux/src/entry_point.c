@@ -892,6 +892,11 @@ PUBLIC int yuneta_entry_point(int argc, char *argv[],
             // The audit logged it: a process run in the foreground (a test) ends with an error
             return -1;
         }
+        if(__auto_kill_time__ && alarm(0) == 0) {
+            // No alarm is pending: it ended the process, and what a test had to do is not done
+            print_error(0, "ended by set_auto_kill_time(), after %d seconds", __auto_kill_time__);
+            return -1;
+        }
         return result;
     }
 }

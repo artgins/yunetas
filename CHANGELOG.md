@@ -111,6 +111,18 @@
   was in the middle of the json.
 - **`yuneta-fail2ban remove` cleans a node that has no fail2ban now.** When somebody removed the package of fail2ban first, the removal of Yuneta left
   the file of the escalation, the one of the history and the rule of SELinux.
+- **`logcenter` counts the records that never arrive.** UDP loses a datagram with no error, and nobody knew it. The stats and the summary
+  have a counter more, `Lost`, and a WARNING says the first loss, and then one per minute at most. A yuno with two udp log handlers numbered
+  the records of both with one sequence. Now each handler has its own, so a yuno of an older SDK with two handlers shows records lost that are
+  not. See [The lost records](https://doc.yuneta.io/logcenter#logcenter-lost-records).
+- **The counters of `logcenter` begin with each new log file, with the summary disabled too.** With `send_summary_disabled` they went on
+  adding up until a restart. And the record that begins a file was counted in the file before.
+- **A record that a udp log handler cannot send gets to the other handlers.** The handlers after it in the list did not get it. Each yuno
+  takes the fix with its next build.
+- **A test that is ended by `set_auto_kill_time()` fails.** The yuno ended in order, and `yuneta_entry_point()` returned 0, so a test that
+  waited for something that did not come was able to pass. Now it returns -1. `msg_interchange/test_mqtt_qos0` was such a test.
+- **The ERROR of a completion that io_uring lost says it.** `io_uring_wait_cqe()` answers `EBADR` when the kernel had no memory to keep a
+  completion. The yuno ends as before.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

@@ -550,7 +550,8 @@ the limits and with the defaults. A record longer than `bf_size` is not
 written. A `sendto()` that fails (a datagram to `255.255.255.255:7950` from a
 socket with no `SO_BROADCAST`) closes the socket and leaves the descriptor 0 of
 the process open. Up to 7.33.0 a `bf_size` of `SIZE_MAX` reserved 0 bytes, and
-each failed send did a `close(0)`. The test binds no port.
+each failed send did a `close(0)`. A record that a udp log handler cannot send
+gets to the handler after it (up to 7.44.5 it did not). The test binds no port.
 
 `test_rotatory` also checks the mode of a log file (`test_file_mode`): a file
 the handle makes has its `rpermission`, and a file that is already there loses

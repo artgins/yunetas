@@ -1917,7 +1917,8 @@ PUBLIC int yev_loop_run(yev_loop_h yev_loop_, int timeout_in_seconds)
             gobj_log_error(yev_loop->yuno, LOG_OPT_TRACE_STACK|LOG_OPT_ABORT,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_LIBURING,
-                "msg",          "%s", "io_uring_wait_cqe() FAILED",
+                "msg",          "%s", err==-EBADR? "io_uring_wait_cqe() FAILED, the kernel had no memory to keep a completion and lost it":
+                                        "io_uring_wait_cqe() FAILED",
                 "err",          "%d", -err,
                 "serr",         "%s", strerror(-err),
                 NULL

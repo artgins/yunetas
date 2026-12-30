@@ -24,6 +24,9 @@ ends with no stop asked (`read_signals_again()` in `c_yuno.c`).
   with `EAGAIN` after 128 of those. The yuno reads again, logs nothing, and stops
   at the SIGQUIT. Up to 7.44.5 each end was an ERROR and counted as a failure:
   after the 11th (1408 calls) the yuno was deaf to its signals, and the test hung.
+- `test3`: `C_TEST_SIGNAL` does nothing, and the alarm of `set_auto_kill_time(2)` ends the yuno in
+  order. `yuneta_entry_point()` must return -1: a test that waits for something that does not come is a
+  test that fails. Up to 7.44.5 it returned 0, and 11 MQTT tests were able to pass with nothing done.
 
 ## Run
 

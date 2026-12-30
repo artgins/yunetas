@@ -193,6 +193,27 @@ void set_auto_kill_time(int seconds);
 
 This function does not return a value.
 
+**Notes**
+
+When the time is over, the yuno ends in order and
+[`yuneta_entry_point()`](#yuneta_entry_point) returns `-1`, with *"ended by
+set_auto_kill_time()"* in the console. So a test that adds that value to its
+result fails when it waits for something that does not come. Up to 7.44.5 it
+returned `0`:
+
+```C
+set_auto_kill_time(20);
+result += yuneta_entry_point(
+    argc, argv,
+    APP_NAME, APP_VERSION, APP_SUPPORT, APP_DOC, APP_DATETIME,
+    fixed_config,
+    variable_config,
+    register_yuno_and_more,
+    NULL
+);
+return test_exit_code(result);
+```
+
 ---
 
 (yuneta_is_daemon)=

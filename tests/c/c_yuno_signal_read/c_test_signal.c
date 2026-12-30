@@ -24,6 +24,8 @@
  *          it with EAGAIN after 128 of those. Up to 7.44.5 each end counted
  *          as a failure, and after 11 (1408 calls) the yuno was deaf.
  *
+ *          With `idle` nothing is done: only the auto-kill ends the yuno.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -58,6 +60,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag----------------default-----description--*/
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,          "subscriber of output-events. Not a child gobj."),
 SDATA (DTP_INTEGER,     "system_calls",     SDF_RD,             "0",        "Calls to system() before the SIGQUIT, in place of the swap of the signalfd"),
+SDATA (DTP_BOOLEAN,     "idle",             SDF_RD,             "0",        "Do nothing: only its auto-kill ends the yuno"),
 SDATA_END()
 };
 
@@ -140,6 +143,9 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(gobj_read_bool_attr(gobj, "idle")) {
+        return 0;
+    }
     if(priv->system_calls > 0) {
         gobj_post_event(gobj, EV_CALL_SYSTEM, 0, gobj);
     } else {

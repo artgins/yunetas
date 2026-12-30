@@ -52,7 +52,8 @@ PUBLIC int yuneta_entry_point(int argc, char *argv[],
 );
 
 /*
- *  For TEST: kill the yuno in `timeout` seconds, only if not running as daemon.
+ *  For TEST: end the yuno in `seconds`, only if not running as daemon.
+ *  yuneta_entry_point() returns -1 then: a test that does not end is a test that fails.
  */
 PUBLIC void set_auto_kill_time(int seconds);
 

@@ -74,7 +74,7 @@ typedef struct {
     size_t buffer_size;
     output_format_t output_format;
     int _s;
-    uint32_t counter;
+    uint32_t counter;   // of the records given to this handler: the sequence of each one
     struct sockaddr_in si_other;
     char schema[32], host[64], port[32];
     char bindip[32];
@@ -93,7 +93,6 @@ PRIVATE char __initialized__ = 0;
 PRIVATE char __process_name__[32] = {0};
 PRIVATE char __hostname__[32] = {0};
 PRIVATE int __pid__;
-PRIVATE uint32_t sequence = 0;
 PRIVATE dl_list_t dl_clients;
 PRIVATE const char *months[12] = {
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
@@ -356,6 +355,12 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
     size_t buffer_size = uc->buffer_size;
     size_t udp_frame_size = uc->udp_frame_size;
 
+    /*
+     *  Of this handler and taken here: a record that does not go out leaves
+     *  a gap, and the receiver knows that it is missing
+     */
+    uint32_t sequence = uc->counter++;
+
     if(len > buffer_size) {
         #ifdef ESP_PLATFORM
             ESP_LOGE("YUNETAS", "buffer too long: %d > %d", (int)len, (int)buffer_size);
@@ -491,7 +496,6 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
             );
             len = strlen((char *)uc->buffer);
             len++; // add final null
-            sequence++;
         }
         break;
     }

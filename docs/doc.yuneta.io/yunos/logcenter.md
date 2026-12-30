@@ -27,10 +27,11 @@ Each UDP datagram from the `to_udp` handler is:
 <priority:1 char><sequence:8 hex><message bytes...><crc:8 hex>
 ```
 
-`logcenter` computes the trailing CRC and tracks the sequence (a mismatch or
-a gap is only logged under the `debug` trace, and the record is filed all
-the same), strips both, then files the message. If the message body is JSON
-(`{...}`) it is also folded into the summary tree.
+`logcenter` computes the trailing CRC (a mismatch is only logged under the
+`debug` trace, and the record is filed all the same) and follows the sequence
+([The lost records](#logcenter-lost-records)), strips both, then files the
+message. If the message body is JSON (`{...}`) it is also folded into the
+summary tree.
 
 The priority is one character, `'0'` to `'9'` (`LOG_EMERG` to `LOG_MONITOR`),
 the sequence is 8 hex digits in upper case, and the CRC is the sum of every
@@ -87,11 +88,160 @@ such records were joined into one corrupt record -- one real cause of
 *"json_load_callback() FAILED"* on logcenter, written off until then as UDP
 noise.
 
+(logcenter-lost-records)=
+### The lost records
+
+UDP loses a datagram with no error on either side. The usual cause is a burst that
+fills the queue of the socket of `logcenter`. Each udp handler numbers its records
+from 0, so a jump in the sequence of a sender says how many records are missing.
+`logcenter` counts them in `Lost`, next to the counters of the priorities, in the
+stats and in the summary:
+
+```
+$ ycommand -c 'stats-yuno yuno_role=logcenter'
+```
+
+```json
+{ "Alert": 0, "Critical": 0, "Error": 2, "Warning": 39, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0, "Lost": 3 }
+```
+
+The first loss is a WARNING. After it there is at most one WARNING per minute, with
+the records lost since the one before (`records`):
+
+```json
+{"msgset": "Protocol", "msg": "Log records lost on their way to logcenter", "peername": "127.0.0.1:40112", "sequence": 9, "last_sequence": 6, "records": 2, "next_warning_in_ms": 60000}
+```
+
+- A record that arrives late is taken out of the count.
+- The sequence 0 is a new process with the same port, not a loss.
+- `logcenter` does not know the records that a sender lost before the first one
+  that arrived. So it does not count the records sent while `logcenter` was
+  stopped. It counts the ones sent while it was paused.
+- It follows 1000 senders. For one more, it forgets the first one.
+- A yuno up to 7.44.5 with two udp handlers has one sequence for both. `logcenter`
+  counts as lost the records that went to the other handler.
+
+Up to 7.44.5 there was one last sequence for all the senders, so nobody knew that a
+record was lost.
+
 `pause-yuno` and `play-yuno` of `logcenter` stop and start its UDP server,
 which opens a new socket and a new read on it. Up to 7.25.4 the read went on
 with the number of the socket the pause had closed -- the log file opened by
 the play just before sometimes got that number -- and `logcenter` stopped receiving with
 nothing logged. See [`C_UDP_S`](#gclass-c-udp-s) (*Stop and start again*).
+
+(logcenter-send-records)=
+## How a yuno sends its records
+
+A yuno sends its log to `logcenter` with a log handler of the type `udp`, in
+`environment.daemon_log_handlers` of its configuration
+(`environment.console_log_handlers` when it does not run as a daemon). The
+templates of `yuno-skeleton` write it in the `main.c`:
+
+```json
+"environment": {
+    "daemon_log_handlers": {
+        "to_udp": {
+            "handler_type": "udp",
+            "url": "udp://127.0.0.1:1992",
+            "handler_options": 255
+        }
+    }
+}
+```
+
+| Key | Default | Purpose |
+|---|---|---|
+| `url` | *(required)* | The `url` of `logcenter`. The host is an IPv4 address, not a name |
+| `handler_options` | `63` | The priorities that the handler sends, see below |
+| `bindip` | *(none)* | Local address of the socket |
+| `bf_size` | `0` | Longest record, in bytes. `0`: 256 KB. A longer record is not sent, and syslog says it |
+| `udp_frame_size` | `0` | Longest datagram, in bytes. `0`: 1500. A longer record goes in pieces |
+| `output_format` | `0` | `0`: the format of Yuneta. `logcenter` takes only this one |
+
+`handler_options` is a sum of bits. Each handler has its own, so a yuno can write
+everything in its own file and send only the errors:
+
+| Bit | Priority or option |
+|---|---|
+| `1` | Alert |
+| `2` | Critical |
+| `4` | Error |
+| `8` | Warning |
+| `16` | Info |
+| `32` | Debug: the traces |
+| `64` | Audit: written with no header |
+| `128` | Monitor |
+| `256` | The record does not say its gobj (gclass, name, state). Alert and critical records say it all the same |
+| `512` | The record has no `timestamp` |
+| `1024` | An error, critical or alert record has its stack |
+| `2048` | The json is indented |
+
+| Value | What the handler sends |
+|---|---|
+| `7` | Alert, critical and error |
+| `15` | The same and warning |
+| `31` | The same and info |
+| `63` | The same and debug |
+| `255` | All |
+
+For example, all the records in the file of the yuno, and the ones of priority
+warning and above in `logcenter`:
+
+```json
+"daemon_log_handlers": {
+    "to_file": {
+        "handler_type": "file",
+        "filename_mask": "mqtt_broker-W.log",
+        "handler_options": 255
+    },
+    "to_udp": {
+        "handler_type": "udp",
+        "url": "udp://127.0.0.1:1992",
+        "handler_options": 15
+    }
+}
+```
+
+`list-log-handlers` says the handlers of a yuno that runs. `add-log-handler` and
+`delete-log-handler` change them until the yuno stops. In `add-log-handler`, no
+`options` is `255`:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=list-log-handlers'
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=add-log-handler name=errors type=udp url=udp://127.0.0.1:1992 options=7'
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=delete-log-handler name=errors'
+```
+
+### Send the records to another machine
+
+`logcenter` writes each record with the log handlers of its own yuno. So a `udp`
+handler in `logcenter` sends the records of the whole node, not only its own:
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=__yuno__ command=add-log-handler name=to_center type=udp url=udp://10.0.0.5:1992 options=15'
+```
+
+The log handlers of `logcenter` are in the fixed part of its configuration, so the
+handler is there until `logcenter` stops, and the command is necessary at each
+start. The `logcenter` of the other machine must listen on an address that the node
+can connect to:
+
+```json
+"kw": {
+    "url": "udp://10.0.0.5:1992"
+}
+```
+
+:::{warning}
+Do not send records through a public network. The datagrams have no encryption and no
+authentication: any machine on the way reads the records, and any machine that can
+reach the port writes records. Use a private network or a tunnel, and set
+`restart_on_alarm` only in a `logcenter` that listens on the loopback.
+:::
+
+Do not give a `logcenter` a handler with its own `url`. Each record that it writes
+goes to it again, with no end.
 
 ## What it does with each record
 
@@ -103,14 +253,16 @@ One datagram fans out three ways; only JSON bodies reach the summary tree.
 ```
 
 1. **Counts** it by syslog priority — Alert, Critical, Error, Warning, Info,
-   Debug, Audit, Monitor.
+   Debug, Audit, Monitor -- and the ones that never arrived, Lost.
 2. **Writes** it to a rotatory log file under the yuno's `logs/` directory,
    named from `log_filename` (mask `DD/MM/CCYY-W-ZZZ`). Rotation is bounded by
    `max_rotatoryfile_size` and pauses when free disk drops below
    `min_free_disk`. Each NEW file (a new day, or a size rotation) sends the
-   summary e-mail and then resets the counters and the summary trees. With
-   `send_summary_disabled` it does neither: no e-mail, and the counters go on
-   adding up until `reset-counters` or a restart (they are not persistent).
+   summary e-mail and then resets the counters and the summary trees: they are
+   the ones of one file. With `send_summary_disabled` there is no e-mail, and the
+   counters are reset all the same (up to 7.44.5 they went on adding up until
+   `reset-counters` or a restart). The record that begins a file is counted in
+   that file. The counters are not persistent.
    The same file opened again after a write that failed (a quota, no inodes,
    `EIO`) or after an `rm` is not a new file: no e-mail. When the new file of
    a day cannot be opened at once, its e-mail goes at the first open that
@@ -198,7 +350,7 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 
 ```json
 {
-    "Global Counters": { "Alert": 0, "Critical": 0, "Error": 2, "Warning": 39, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0 },
+    "Global Counters": { "Alert": 0, "Critical": 0, "Error": 2, "Warning": 39, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0, "Lost": 0 },
     "Node Owner": "artgins",
     "Global Errors":   { "App": { "email NOT sent": 1 }, "Liburing": { "getaddrinfo() FAILED": 1 } },
     "Global Warnings": { "Info": { "No authz db, authz only to local access": 1 } },
@@ -272,9 +424,8 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
 The summary has one entry per `msgset`, per `msg` and per detail of a msg
 (the `path`, `attr` or `event` of three known messages). The records give
 the names, and any process that reaches the UDP port sends records. With no bound, a sender that puts a new `msg` in each record makes the
-summary grow until the memory of the yuno ends. The summary is emptied when
-it is sent by e-mail or with `reset-counters`, so with
-`send_summary_disabled` it grows until a restart.
+summary grow until the memory of the yuno ends. The summary is emptied with
+each new log file and with `reset-counters`.
 
 `max_summary_keys` bounds it. When the summary holds that many entries, a
 record with a new msgset, msg or detail is counted under `(others)`, in
@@ -313,7 +464,7 @@ With a bound of 5, and six WARNING records (`Flood`/`m1`, `Flood`/`m2`,
 
 | GClass | Level | Shows |
 |--------|-------|-------|
-| `C_LOGCENTER` | `debug` | CRC/sequence mismatches on incoming datagrams |
+| `C_LOGCENTER` | `debug` | CRC mismatches on incoming datagrams |
 
 Enable with
 `ycommand command-yuno id=<id> service=__yuno__ command=set-gclass-trace gclass=C_LOGCENTER set=1 level=debug`.

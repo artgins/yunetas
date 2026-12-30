@@ -1438,10 +1438,13 @@ $CC -c 'command-agent agent_id=<node> cmd2agent="test-sdk-stop"'
 ```
 
 If the job is killed in the middle of the build, or the machine stops, an agent on disk can be not whole. The next
-`test-sdk` first puts back the one that the job kept (7.45.0+). To put it back by hand:
+`test-sdk` first puts back the one that the job kept (7.45.0+). If the machine started again and that agent does not
+run, nobody can send `test-sdk` to it. Then put it back by hand in the node, and start its unit:
 
 ```bash
-ls /yuneta/agent/test-sdk/before/        # the agents that the job kept
+/yuneta/agent/yuneta_agent --print-role                                             # no answer: it is not whole
+mv /yuneta/agent/test-sdk/before/yuneta_agent /yuneta/agent/yuneta_agent            # the one that the job kept
+sudo systemctl restart yuneta_agent
 ```
 
 The job gives way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. By default it runs `build_jobs` jobs, or half

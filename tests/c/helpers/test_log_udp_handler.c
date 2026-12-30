@@ -11,6 +11,8 @@
  *          - a sendto() that fails closes the socket, and nothing else. Up
  *            to 7.33.0 udpc_write() closed it a second time after
  *            _udpc_write() had set it to 0: a close(0).
+ *          - a record that a udp log handler cannot send gets to the
+ *            handlers after it. Up to 7.44.5 they did not get it.
  *
  *          The datagrams go to 255.255.255.255:7950 (refused by the kernel:
  *          the socket has no SO_BROADCAST) and to 127.0.0.1:7950 (nobody
@@ -148,6 +150,41 @@ PRIVATE void test_failed_send_keeps_fd0(void)
 }
 
 /***************************************************************************
+ *  A log handler after a udp one that cannot send
+ ***************************************************************************/
+PRIVATE int records_counted = 0;
+
+PRIVATE int count_write(void *h, int priority, const char *bf, size_t len)
+{
+    records_counted++;
+    return 0;
+}
+
+PRIVATE void test_failed_send_and_next_handler(void)
+{
+    udpc_t udpc = udpc_open(URL_REFUSED, NULL, NULL, 0, 0, OUTPUT_FORMAT_YUNETA, FALSE);
+    check(udpc != NULL, "open to the broadcast address, for a log handler");
+    if(!udpc) {
+        return;
+    }
+    gobj_log_register_handler("count", 0, count_write, 0);
+    gobj_log_add_handler("refused", "udp", LOG_OPT_ALL, udpc);
+    gobj_log_add_handler("count", "count", LOG_OPT_ALL, 0);
+
+    for(int i=0; i<3; i++) {    // sendto() fails, socket opened again, sendto() fails
+        gobj_log_info(0, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "a record that the udp handler cannot send",
+            NULL
+        );
+    }
+    check(records_counted == 3, "the handler after the udp one gets each record");
+
+    gobj_log_del_handler("count");
+    gobj_log_del_handler("refused");    // it closes the udpc
+}
+
+/***************************************************************************
  *                      Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -183,6 +220,7 @@ int main(int argc, char *argv[])
 
     test_open_limits();
     test_failed_send_keeps_fd0();
+    test_failed_send_and_next_handler();
 
     gobj_end();
 

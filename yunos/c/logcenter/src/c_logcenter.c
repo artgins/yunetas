@@ -30,6 +30,8 @@
 #define MIN_FREE_DISK           "20"       /* % percent */
 #define MIN_FREE_MEM            "20"       /* % percent */
 #define REFUSED_WARN_MSEC       60000      /* at most one warning of each refusal cause in this time */
+#define LOST_WARN_MSEC          60000      /* at most one warning of lost records in this time */
+#define MAX_SENDERS             1000       /* senders whose sequence is followed: over it the first one is forgotten */
 #define SUMMARY_OTHERS          "(others)" /* the entry of the summary that counts what max_summary_keys leaves out */
 #define TAIL_DEFER_MAX          10000      /* a tail of up to these records parses only the ones it answers */
 #define MAX_SUMMARIES_WAITING   10         /* summary emails that wait for the emailsender: one a day, the oldest is lost */
@@ -85,6 +87,7 @@ PRIVATE void note_refused_record(
     const char *peername,
     int len
 );
+PRIVATE void follow_sequence(hgobj gobj, const char *peername, uint32_t sequence);
 PRIVATE void run_restart_yuneta_command(hgobj gobj);
 PRIVATE int reset_counters(hgobj gobj);
 PRIVATE int truncate_data_log_file(hgobj gobj);
@@ -226,6 +229,11 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_refused_warn[REFUSED_CAUSES];        // msectimer of the next warning of each cause, 0 none said yet
     uint64_t refused_since_warn[REFUSED_CAUSES];    // records refused for each cause since its last warning
 
+    json_t *senders;                // the last sequence of each sender, by its peername
+    uint64_t lost_records;          // sent and never received, since the counters were reset
+    uint64_t lost_since_warn;       // the same, since the last warning
+    uint64_t t_lost_warn;           // msectimer of the next warning, 0 none said yet
+
     dl_list_t dl_summaries;         // of summary_to_send_t, the oldest first: not sent yet
     BOOL summaries_posted;          // EV_SEND_SUMMARIES is on its way
     hgobj gobj_waited_emailsender;  // subscribed to it while summaries wait: its EV_ON_OPEN sends them
@@ -273,6 +281,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->global_errors = json_object();
     priv->global_warnings = json_object();
     priv->global_infos = json_object();
+    priv->senders = json_object();
     dl_init(&priv->dl_summaries, gobj);
 
     priv->warn_free_disk = start_sectimer(10);
@@ -310,6 +319,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     json_decref(priv->global_errors);
     json_decref(priv->global_warnings);
     json_decref(priv->global_infos);
+    json_decref(priv->senders);
 }
 
 /***************************************************************************
@@ -431,12 +441,14 @@ PRIVATE int mt_pause(hgobj gobj)
  ***************************************************************************/
 PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     if(stats && strcmp(stats, "__reset__")==0) {
         reset_counters(gobj);
         truncate_data_log_file(gobj);
     }
 
-    json_t *jn_stats = json_pack("{s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I}",
+    json_t *jn_stats = json_pack("{s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I}",
         "Alert",    (json_int_t)priority_counter[LOG_ALERT],
         "Critical", (json_int_t)priority_counter[LOG_CRIT],
         "Error",    (json_int_t)priority_counter[LOG_ERR],
@@ -444,7 +456,8 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
         "Info",     (json_int_t)priority_counter[LOG_INFO],
         "Debug",    (json_int_t)priority_counter[LOG_DEBUG],
         "Audit",    (json_int_t)priority_counter[LOG_AUDIT],
-        "Monitor",  (json_int_t)priority_counter[LOG_MONITOR]
+        "Monitor",  (json_int_t)priority_counter[LOG_MONITOR],
+        "Lost",     (json_int_t)priv->lost_records
     );
 
     // append_yuno_metadata(gobj, jn_stats, stats); ???
@@ -778,6 +791,7 @@ PRIVATE int reset_counters(hgobj gobj)
 
     priv->summary_keys = 0;
     priv->summary_full_said = FALSE;
+    priv->lost_records = 0;
 
     return 0;
 }
@@ -960,7 +974,7 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     json_t *jn_summary = json_object();
 
-    json_t *jn_global_stats = json_pack("{s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I}",
+    json_t *jn_global_stats = json_pack("{s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I}",
         "Alert",    (json_int_t)priority_counter[LOG_ALERT],
         "Critical", (json_int_t)priority_counter[LOG_CRIT],
         "Error",    (json_int_t)priority_counter[LOG_ERR],
@@ -968,7 +982,8 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors)
         "Info",     (json_int_t)priority_counter[LOG_INFO],
         "Debug",    (json_int_t)priority_counter[LOG_DEBUG],
         "Audit",    (json_int_t)priority_counter[LOG_AUDIT],
-        "Monitor",  (json_int_t)priority_counter[LOG_MONITOR]
+        "Monitor",  (json_int_t)priority_counter[LOG_MONITOR],
+        "Lost",     (json_int_t)priv->lost_records
     );
     json_object_set_new(jn_summary, "Global Counters", jn_global_stats);
     json_object_set_new(jn_summary, "Node Owner", json_string(gobj_yuno_node_owner()));
@@ -1012,11 +1027,15 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors)
 }
 
 /***************************************************************************
- *
+ *  The counters are of one log file: `reset` begins the ones of a new file,
+ *  with the summary disabled too
  ***************************************************************************/
 PRIVATE int send_report_email(hgobj gobj, BOOL reset)
 {
     if(gobj_read_bool_attr(gobj, "send_summary_disabled")) {
+        if(reset) {
+            reset_counters(gobj);
+        }
         return 0;
     }
 
@@ -1151,6 +1170,72 @@ PRIVATE void note_refused_record(
     );
     priv->refused_since_warn[cause] = 0;
     priv->t_refused_warn[cause] = start_msectimer(REFUSED_WARN_MSEC);
+}
+
+/***************************************************************************
+ *  Count the records that a sender sent and that never arrived: an UDP
+ *  datagram is lost with nothing said, when the queue of the socket is full
+ *  above all. Each sender numbers its own records from 0
+ *  (log_udp_handler.c), so a jump in its sequence is what is missing. The
+ *  records before the first one seen of a sender are not known.
+ *
+ *  Said as a refused record is: the first loss, then at most one WARNING
+ *  each LOST_WARN_MSEC, with the records lost since the last one.
+ ***************************************************************************/
+PRIVATE void follow_sequence(hgobj gobj, const char *peername, uint32_t sequence)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(peername)) {
+        return; // no sender to follow
+    }
+
+    json_t *jn_last = json_object_get(priv->senders, peername);
+    if(!jn_last) {
+        if(json_object_size(priv->senders) >= MAX_SENDERS) {
+            json_object_del(
+                priv->senders,
+                json_object_iter_key(json_object_iter(priv->senders))
+            );
+        }
+        json_object_set_new(priv->senders, peername, json_integer(sequence));
+        return;
+    }
+
+    json_int_t last = json_integer_value(jn_last);
+    if(sequence > last) {
+        json_integer_set(jn_last, sequence);
+        priv->lost_records += (uint64_t)(sequence - last - 1);
+        priv->lost_since_warn += (uint64_t)(sequence - last - 1);
+    } else if(sequence == 0) {
+        json_integer_set(jn_last, 0);   // another process with the same port
+    } else if(priv->lost_records > 0) {
+        priv->lost_records--;           // late, not lost
+        if(priv->lost_since_warn > 0) {
+            priv->lost_since_warn--;
+        }
+    }
+
+    if(priv->lost_since_warn == 0) {
+        return;
+    }
+    if(priv->t_lost_warn != 0 && !test_msectimer(priv->t_lost_warn)) {
+        return; // counted, said at the next warning
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "Log records lost on their way to logcenter",
+        "peername",     "%s", peername,
+        "sequence",     "%lu", (unsigned long)sequence,
+        "last_sequence", "%lu", (unsigned long)last,
+        "records",      "%lu", (unsigned long)priv->lost_since_warn,
+        "next_warning_in_ms", "%d", LOST_WARN_MSEC,
+        NULL
+    );
+    priv->lost_since_warn = 0;
+    priv->t_lost_warn = start_msectimer(LOST_WARN_MSEC);
 }
 
 /***************************************************************************
@@ -1926,7 +2011,6 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, 0);
-    static uint32_t last_sequence = 0;
 
     //     gobj_trace_dump_gbuf(gobj, "monitor-input", gbuf);
 
@@ -1980,21 +2064,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     char *p = gbuffer_get(gbuf, 8);
     if(p) {
         memmove(ssequence, p, 8);
-        uint32_t sequence = strtol(ssequence, NULL, 16);
-        if(sequence != last_sequence +1) {
-            // Cuando vengan de diferentes fuentes vendrán lógicamente con diferente secuencia
-            if(gobj_trace_level(gobj) & TRACE_DEBUG) {
-                gobj_log_warning(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_JSON,
-                    "msg",          "%s", "BAD sequence",
-                    "last",         "%d", last_sequence,
-                    "curr",         "%d", sequence,
-                    NULL
-                );
-            }
+        if(strspn(ssequence, "0123456789ABCDEF") == 8) {    // else not a record of a yuno
+            follow_sequence(gobj, gbuffer_getlabel(gbuf), (uint32_t)strtoul(ssequence, NULL, 16));
         }
-        last_sequence = sequence;
     }
 
     /*---------------------------------------*
@@ -2010,12 +2082,12 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         KW_DECREF(kw);
         return 0;
     }
-    priority_counter[priority]++;
     write2logs(
         gobj,
         priority,
         gbuf // not owned
     );
+    priority_counter[priority]++;   // after: the record that begins a new file counts in that one
 
     /*---------------------------------------*
      *  Convert gbuf msg in json summary

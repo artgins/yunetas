@@ -87,17 +87,6 @@ application's gate (one application).
   was handed 0 records, before and after the change. The test checks only
   the `rd_fd_life` marks, and nobody looked at why. A master fed by disk is
   a test configuration (a yuno's master uses `rt_mem`): low priority.
-- **`yev_events/test_yevent_sq_nomem` aborted once** inside a full run of the
-  suite (`-j4`, a shared VM, 2026-12-05): `yev_loop_run` logged
-  *"io_uring_wait_cqe() FAILED"*, err 53, in its phase 2. 43 of 43 alone.
-  Neither the test nor `yev_loop.c` had changed. Next time, keep the run's
-  `build/<date>.j<N>.txt`.
-- **`test_c_agent_controlcenter_link` failed once at the end of a full run**
-  on the dev machine (2026-12-05): the agent of the sandbox aborted at
-  `yev_loop_create`, five *"io_uring_queue_init_params() pinned-memory
-  pressure, retrying"* with errno 12 and `memlock` unlimited. It passed alone
-  right after, and the other tests that start the same agent under the same
-  `ulimit -v` passed in that run. Cause not found.
 - **Sessions an older broker left connected at a crash are not repaired.**
   After 7.33.0 a CONNECT saves time 0 and a start closes every session read
   with time 0. A record written by a broker up to 7.33.0 for a session that
@@ -215,15 +204,6 @@ application's gate (one application).
     - The release workflow with the hardening flags of `project.cmake`
       (Debian 13, Rocky 9), and the ssh tunnel of `yunetas` 1.1.2
       (`ssh -N -L 127.0.0.1:... -- <target>`) against a real OpenSSH.
-- **11 tests of `tests/c/c_mqtt` exit 0 when the auto-kill ends them right
-  after "Playing yuno":** acl, broker_answers, broker_no_db, broker_no_play,
-  broker_treedb_src, client_queues, gate_flood, gate_reader, malformed,
-  queued_in, test1 (a lower bound: others pass if ended after their expected
-  logs). A run slower than its auto-kill passes with nothing checked. The
-  eight tests that the audit added and `will_acl` say *"TEST: stopped before
-  its end"* in their `mt_stop`, as `c_sub_acl` does. The fix for the rest is
-  in the kernel: the alarm of `set_auto_kill_time()` ends the process with
-  an error code.
 - **No test forces the reaction of a master tranger to `EMFILE` any more.**
   `test_tr_msg2` expected its 100 *"TOO MANY OPEN FILES 2"*. With the
   ceiling of descriptors they never happen, and it expects no log. The
@@ -255,6 +235,14 @@ application's gate (one application).
   Not a route: snap / flatpak (confinement forbids `/yuneta`, io_uring,
   spawning yunos, `/var/crash`). An OCI image as the build environment is the
   portable form of the matrix option. Not urgent while every node is ours.
+
+- **A yuno does not start when the memory of the machine is fragmented.** `io_uring_setup()` answers `ENOMEM`, and after five tries in 3 s
+  the yuno aborts (*"io_uring_queue_init_params() FAILED"*). Seen in two agents of the suite (2026-12-05, 2026-12-30), with 20 GB
+  available and `memlock` unlimited. The cause is in the kernel (read in 7.0, `io_uring/memmap.c` and `mm/page_alloc.c`): the rings of
+  2400 entries need two blocks of 256 KB in contiguous memory. When there is none, the kernel asks for the pages one by one with
+  `alloc_pages_bulk()`. That function gives one page only when the memory is accounted to a cgroup, which is always so with systemd. A
+  daemon starts again with its watcher, so it is seen as a yuno that aborts some times. Proposal: after the five tries, try with half the
+  entries, and again with half, down to 256, with one WARNING. A smaller ring is slower with thousands of connections, and it loses nothing.
 
 - **liburing 2.16** (2026-12-29) goes in the next full release. It came out on the day of 7.44.5, which changes the agent only, and a new
   library means a rebuild of every yuno. It has no security advisory. Its fixes are in the checks of its sanitizer, the setup of a

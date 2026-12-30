@@ -119,6 +119,7 @@ PRIVATE void _log_jnbf(hgobj gobj, int priority, log_opt_t opt, va_list ap);
 PRIVATE void write_json_log(hgobj gobj, int priority, log_opt_t opt, va_list ap);
 PRIVATE void write_log_bf(int priority, log_opt_t opt, const char *bf, size_t len);
 PRIVATE void discover(hgobj gobj, hgen_t hgen);
+PRIVATE int udp_handler_write(void *h, int priority, const char *bf, size_t len);
 
 /*****************************************************************
  *          Json Data
@@ -225,7 +226,7 @@ PUBLIC void glog_init(void)
     gobj_log_register_handler(
         "udp",              // handler_name
         udpc_close,         // close_fn
-        udpc_write,         // write_fn
+        udp_handler_write,  // write_fn
         udpc_fwrite         // fwrite_fn
     );
 
@@ -436,6 +437,17 @@ PUBLIC json_t *gobj_log_list_handlers(void)
         lh = dl_next(lh);
     }
     return jn_array;
+}
+
+/*****************************************************************
+ *  udpc_write() as a log handler. A record that it cannot send (said in
+ *  syslog) answers 0: with a negative value the next handlers would not
+ *  get the record. As rotatory_write() does.
+ *****************************************************************/
+PRIVATE int udp_handler_write(void *h, int priority, const char *bf, size_t len)
+{
+    udpc_write(h, priority, bf, len);
+    return 0;
 }
 
 /*****************************************************************
