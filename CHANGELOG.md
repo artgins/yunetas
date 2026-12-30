@@ -142,10 +142,11 @@
   exist, so each of those answers left a WARNING and `gobj_global_variables()` failed. The ESP32 part is not compiled here.
 - **An encrypted store takes its first keys only after its marker is written.** The marker is what stops plain records when the store opens
   again with no keys. When it could not be written (a full disk), there was only an ERROR, and the store encrypted with no marker. Now the keys
-  are not taken and the appends are refused until it can be written. What a store knows of the keys of a new group works in the same way: the
-  first record of the group waits for it.
+  are not taken and the appends are refused until it can be written. A store that had keys that only read (`"encrypt": false`) goes on with them,
+  and with its plain records. What a store knows of the keys of a new group works in the same way: the first record of the group waits for it.
 - **An encrypted store does not show in the log the record that it refuses.** A refused append (a full disk, a record with no key) put the
-  whole record in the log, in clear. Now the log says that it was refused, with its topic and its key.
+  whole record in the log, in clear. Now the log says that it was refused, with its topic and its key. It is so in each store with keys, and
+  for a topic created with `sf_cipher_record`, which encrypts by itself.
 - **The keys of a store are refused inside the directory of the store.** Each copy, archive batch and replica of the store carried them. It is
   so for `keys_file` and for `groups_keys_dir`, also through a link. Before you update a yuno with such a configuration, move the file, for
   example to `/yuneta/agent/keys`.

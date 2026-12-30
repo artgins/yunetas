@@ -96,6 +96,7 @@
 #define MSG_NOT_CUT "md2 file of the key ends in a part of a row, and its last whole rows cannot be checked with the keys of this process: not cut, give the store its keys and open it again"
 #define MSG_UNREADABLE_CACHE "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
 #define MSG_NO_MARKER "Cannot write the marker of a store that encrypts: its keys are not taken, its appends are refused"
+#define MSG_NO_MARKER_KEPT "Cannot write the marker of a store that encrypts: its new keys are not taken, it goes on with those it had"
 #define MSG_INSIDE "The keys of a store cannot be inside the directory of the store, its copies would carry them: refused"
 #define MSG_MIN_SDK "An SDK older than this cannot open the store from now on"
 #define CAUSE_NO_KEY_ROW "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked"
@@ -1369,6 +1370,28 @@ PRIVATE int test_marker_not_written(void)
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
+    /*
+     *  The same in a store with keys that only read: it stays as it was
+     */
+    set_expected_results("15b. setup", NULL, NULL, NULL, 0);
+    tranger = build_store(keys(KEY_1, NULL, 1, 0), 1);
+    if(!tranger) {
+        return -1;
+    }
+    mkrdir(inside, 0770);
+    discard_expected_results();
+
+    set_expected_results("15b. keys that only read, and no marker for the new ones: the store goes on as it was",
+        json_pack("[{s:s}]", "msg", MSG_NO_MARKER_KEPT), NULL, NULL, 1);
+    result += expect_int("15b. set_keys", tranger2_set_keys(tranger, keys(KEY_1, KEY_2, 2, 1)), -1);
+    result += expect_int("15b. no marker", access(marker, F_OK), -1);
+    result += expect_int("15b. append", append(tranger, 2), 0);
+    result += expect_int("15b. plain, as before", count_mark(), 2);
+    result += check_list(tranger, "15b. the two records", "A@1 A@2");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    rmrdir(in_the_way);
+
     return result;
 }
 
@@ -1417,7 +1440,8 @@ PRIVATE int test_keys_inside_the_store(void)
 }
 
 /***************************************************************************
- *  17. A record that a store that encrypts refuses is not shown in the log
+ *  17. A refused record that goes encrypted is not shown in the log: of a
+ *  store that encrypts, and of a topic that encrypts by itself
  ***************************************************************************/
 PRIVATE int shown_marks;
 PRIVATE int look_for_the_mark(void *v, int priority, const char *bf, size_t len)
@@ -1428,33 +1452,55 @@ PRIVATE int look_for_the_mark(void *v, int priority, const char *bf, size_t len)
     return 0;
 }
 
-PRIVATE json_t *record_without_key(void)
-{
-    return json_pack("{s:I, s:I, s:s}", "tm", (json_int_t)DAY1, "v", (json_int_t)1, "text", MARK);
-}
-
 PRIVATE int test_refused_record_not_shown(void)
 {
+    #define OWN_TOPIC "own"     // created with sf_cipher_record
+    const struct {
+        const char *what;
+        BOOL with_keys;
+        BOOL encrypt;
+        const char *topic_name;
+        BOOL shown;
+    } cases[] = {
+        {"17. plain: in the log",                                   FALSE,  FALSE,  TOPIC_NAME, TRUE},
+        {"17. encrypted: not in the log",                           TRUE,   TRUE,   TOPIC_NAME, FALSE},
+        {"17. encrypted, no topic: not in the log",                 TRUE,   TRUE,   "no_topic", FALSE},
+        {"17. a topic that encrypts by itself: not in the log",     TRUE,   FALSE,  OWN_TOPIC,  FALSE},
+        {"17. the same with no keys: not in the log",               FALSE,  FALSE,  OWN_TOPIC,  FALSE},
+    };
     int result = 0;
-    for(int encrypted = 0; encrypted < 2; encrypted++) {
+    for(size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
         set_expected_results("17. setup", NULL, NULL, NULL, 0);
-        json_t *tranger = build_store(encrypted? keys(KEY_1, NULL, 1, -1): NULL, 0);
-        if(!tranger) {
+        json_t *tranger = build_store(
+            cases[i].with_keys? keys(KEY_1, NULL, 1, cases[i].encrypt): NULL, 0);
+        if(!tranger || !tranger2_create_topic(
+                tranger, OWN_TOPIC, "id", "tm", NULL, sf_string_key|sf_cipher_record,
+                json_pack("{s:s, s:I, s:I, s:s}",
+                    "id", "", "tm", (json_int_t)0, "v", (json_int_t)0, "text", ""),
+                0)) {
+            printf("%sERROR%s --> 17. cannot create the store\n", On_Red BWhite, Color_Off);
+            if(tranger) {
+                tranger2_shutdown(tranger);
+            }
+            discard_expected_results();
             return -1;
         }
         shown_marks = 0;
         gobj_log_register_handler("mark", 0, look_for_the_mark, 0);
         gobj_log_add_handler("mark", "mark", LOG_OPT_ALL, 0);
         md2_record_ex_t md = {0};
-        result += expect_int("17. a record with no key",
-            tranger2_append_record(tranger, TOPIC_NAME, DAY1, 0, &md, record_without_key()), -1);
-        result += expect_int("17. a topic that is not there",
-            tranger2_append_record(tranger, "no_topic", DAY1, 0, &md, record_without_key()), -1);
+        /*
+         *  Refused with no master: the trace has the whole record as a json
+         *  (the one of a record with no key is a dump of its first bytes)
+         */
+        json_object_set_new(tranger, "master", json_false());
+        result += expect_int(cases[i].what,
+            tranger2_append_record(tranger, cases[i].topic_name, DAY1, 0, &md, new_record(1)), -1);
+        json_object_set_new(tranger, "master", json_true());
         gobj_log_del_handler("mark");
         tranger2_shutdown(tranger);
         discard_expected_results();
-        result += expect_int(
-            encrypted? "17. encrypted: not in the log": "17. plain: in the log", shown_marks > 0, !encrypted);
+        result += expect_int(cases[i].what, shown_marks > 0, cases[i].shown);
     }
     return result;
 }
