@@ -168,6 +168,7 @@ Snapshots:
 |---------|-------------|
 | `snaps` | List snapshots |
 | `snap-content` | Show snapshot content |
+| `list-yunos-out-of-snap` | List the yunos that a snapshot does not have (created after it) |
 | `shoot-snap` | Create snapshot |
 | `activate-snap` | Activate snapshot |
 | `deactivate-snap` | Deactivate snapshot |

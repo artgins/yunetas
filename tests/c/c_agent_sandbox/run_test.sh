@@ -186,8 +186,8 @@ if [ "$n" != "0" ]; then
     failed=1
 fi
 n=$(grep -a "a snapshot still holds it" "$WORK/agent.log" | grep -ac "WARNING")
-if [ "$n" != "1" ]; then
-    echo "TEST FAILED: $n WARNINGs \"a snapshot still holds it\", expected 1 (17: the delete-config that the snap stops)"
+if [ "$n" != "3" ]; then
+    echo "TEST FAILED: $n WARNINGs \"a snapshot still holds it\", expected 3 (17: the delete-config that the snap stops, 24: the public service that a snap holds, 25: the yuno that a later snap holds)"
     failed=1
 fi
 for msg in "Secondary key not found in topic" "kw must be list or dict" "node not found"; do

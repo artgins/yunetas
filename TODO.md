@@ -601,12 +601,6 @@ out of this file with the release that has it.
   `.d<seq>.<key>` directory made and removed there); needs a per-level mask in `fs_watcher`, and `C_FS` still
   wants file deletes.
 
-### The agent and its snaps
-
-- **What is here now and is not in a snap** (asked by the deploy center, 2026-12-26). `activate-snap` does not
-  remove the yunos with a new id that were created after the snap. The deploy center deletes them one by one before it
-  goes back. Proposed: a command that lists them, and a parameter that deletes them.
-
 ### Schema editing
 
 - **Applying an edit restarts the whole yuno** (`kill-yuno` → `run-yuno

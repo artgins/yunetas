@@ -357,7 +357,7 @@ with no id deleted every binary, those in use too.
 |---|---|---|
 | `delete-binary` | a binary record and its directory `/yuneta/repos/<tags>/<role>/<version>`, or, without `version=` or with the primary's, **every version** of the id | `version=`, `force=1`, `record_only=1` |
 | `delete-config` | a configuration, or, without `version=` or with the primary's, **every version** of the id | `version=`, `force=1` |
-| `delete-yuno` | a release of a yuno, or the yuno. It deletes the release of the primary, when there are others, only with `whole=1` | `yuno_release=` or `whole=1` (one of them, not both), `force=1` |
+| `delete-yuno` | a release of a yuno, or the yuno. It deletes the release of the primary, when there are others, only with `whole=1`. With the last release go the public services of the yuno, and their ports are free (7.44.6+) | `yuno_release=` or `whole=1` (one of them, not both), or [`out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap) with no `id`, `force=1` |
 | `delete-realm` | a realm with no yunos, and its directory `/yuneta/realms/<owner>/<realm>` (7.42.4+, see [below](#yuneta-agent-delete-realm)) | `force=1`, `record_only=1` |
 | `delete-public-service` | a public service | `force=1` |
 
@@ -365,6 +365,7 @@ with no id deleted every binary, those in use too.
 ycommand -c 'delete-binary id=emailsender version=7.29.2'
 ycommand -c 'delete-config id=emailsender version=3'
 ycommand -c 'delete-yuno id=7601 whole=1'
+ycommand -c 'delete-yuno out_of_snap=before-new-gates'   # the yunos created after that snap (7.44.6+)
 ycommand -c 'delete-realm id=stress.example.com'
 ycommand -c 'list-public-services'            # the id of a public service is a number
 ycommand -c 'delete-public-service id=3'

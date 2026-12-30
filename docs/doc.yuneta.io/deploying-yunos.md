@@ -817,6 +817,9 @@ create=1` (or `upgrade-yunos`) registers the bad release again, and the next
 Do not `deactivate-snap` while the bad release is still installed. Doing so
 starts the node again on the release you rolled back from.
 
+`activate-snap` does not delete the yunos that were created after the snap. To see them and to delete
+them, use [`list-yunos-out-of-snap` and `delete-yuno out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap) (7.44.6+).
+
 Details, including why snap-tagged binaries refuse deletion, in
 [Yuno lifecycle §6.6](../../yunos/c/yuno_agent/YUNO_LIFECYCLE.md).
 

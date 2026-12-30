@@ -790,6 +790,7 @@ delete-yuno id=<id> yuno_release=<primary's release>   # refused when there are 
 delete-yuno id=<id> whole=1              # the yuno and every release behind it
 delete-yuno id=<id> yuno_release=<rel> whole=1   # refused: one or the other
 delete-yuno whole=1                      # refused: no id
+delete-yuno out_of_snap=<snap>           # every yuno created after the snap, each one whole (7.44.6+)
 ```
 
 The release of the primary cannot be deleted alone: c_node's delete of the
@@ -813,6 +814,26 @@ and `delete-public-service`: with no id the filter is empty and selects every
 record of the topic. Up to 7.29.3 `delete-yuno whole=1` deleted every yuno
 that was not running, and `yuno_release=<rel>` alone deleted that release of
 every yuno (a release is `<binary version>-<config version>`, shared by many).
+
+**The public services go with the yuno** (7.44.6+). When no release of the
+yuno is left, `delete-yuno` deletes its rows of the topic `public_services`,
+and their ports are free for another service of the realm. The answer counts
+them. A row that a snap holds stays, unless `force=1`, and the answer says it:
+
+```
+delete-yuno id=7601 whole=1
+# 1 yunos deleted, and 1 public services
+# 1 yunos deleted, and 0 public services. 1 public services stay, with their ports: <the cause>
+```
+
+A yuno created again with the same id gets a new row, with the first free
+port of the range. Up to 7.44.5 the rows stayed, and each one kept its port.
+To free those ports, delete the rows whose yuno is gone:
+
+```bash
+ycommand -c 'list-public-services'            # the column yuno_id; compare it with list-yunos
+ycommand -c 'delete-public-service id=3'
+```
 
 Deleting the whole yuno used to be what you got by *omitting* `yuno_release`,
 so the destructive reading was the one you reached by typing less. It cost a
@@ -1469,6 +1490,41 @@ ycommand -c 'snap-content name=<tag> topic_name=not_a_topic_of_it'
 
 (In 7.25.4 and before the command did not ask, and read a topic of the tranger that
 was not of its treedb. The overview counted every topic of the tranger.)
+
+(yuno-lifecycle-out-of-snap)=
+#### The yunos created after a snap
+
+`activate-snap` stops the yunos that were created after the snap, and does
+not delete them. A later `deactivate-snap` starts them again. To go back for
+good, list them, stop them and delete them (7.44.6+):
+
+```bash
+ycommand -c 'list-yunos-out-of-snap name=before-new-gates'
+#   → "<role^name>: 2 yunos out of the snap 'before-new-gates', which has 14"
+#     and one row for each yuno, as in list-yunos
+ycommand -c 'kill-yuno id=gate_7'
+ycommand -c 'kill-yuno id=gate_8'
+ycommand -c 'delete-yuno out_of_snap=before-new-gates'
+#   → "<role^name>: 2 yunos deleted, and 2 public services"
+```
+
+`delete-yuno out_of_snap=<snap>` deletes each of those yunos whole, with
+all of its releases. No other selector can go with it: with `id=`,
+`realm_id=` or another one, the command is refused. It deletes nothing in
+these cases:
+
+- One of the yunos runs (*"Cannot delete yuno 'gate_7', it's running"*).
+- A snap is active. The agent then has only the yunos of that snap, and it
+  lists the others but cannot delete them. Do `deactivate-snap` first.
+- The snap has no yuno. Then every yuno of the node is out of it.
+
+A yuno that a later snap holds stays, unless `force=1`. The answer says how
+many stay, with the cause, and its rows are those yunos:
+
+```bash
+ycommand -c 'delete-yuno out_of_snap=before-new-gates'
+#   → -1 "<role^name>: 1 yunos deleted, 1 not: <the cause>"
+```
 
 ### 6.8 Removing a snap (`remove-snap`)
 

@@ -223,6 +223,18 @@ has no `websockets`.
     `yuno_playing`, `yuno_pid`, `watcher_pid` and `_channel_gobj` creates the
     yuno with none of them. Up to 7.44.5 the realms were created, and
     `list-yunos` answered what the client had said.
+24. The public services of a deleted yuno (7.44.6+). In a realm with a range
+    of two ports, a yuno with a public service is created and deleted three
+    times (with `whole=1` and with its only release): it has the first port
+    each time, and its public service goes with it. Up to 7.44.5 the third
+    `create-yuno` was refused with *"no free port"*. A public service that a
+    snap holds stays, and the answer of `delete-yuno` says it.
+25. The yunos created after a snap (7.44.6+). `list-yunos-out-of-snap` lists
+    them, also with the snap active. `delete-yuno out_of_snap=<snap>` deletes
+    them, each one whole. It deletes none when one of them runs, when a snap
+    is active, when the snap is not there, and when another selector
+    (`id`, `realm_id`) goes with it. One that a later snap holds stays, and
+    goes with `force=1`. The yunos of the snap stay.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with

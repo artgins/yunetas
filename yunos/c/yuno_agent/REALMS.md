@@ -397,7 +397,8 @@ node has, of any realm, and that no process of the node listens on. A realm
 with no range uses the agent's `range_ports`. The `ip` is `127.0.0.1`, or the
 `bind_ip` of the realm when the yuno is created with `global=1`. The url is
 `<schema>://<ip>:<port>`. A new release of the yuno keeps the port of its
-row. A range with no free port refuses the `create-yuno` (*"no free port for
+row. The delete of the yuno deletes the row and frees the port (7.44.6+, see
+[`delete-yuno`](#yuno-lifecycle-delete-yuno)). A range with no free port refuses the `create-yuno` (*"no free port for
 a public service in the range [[12100,12199]] of realm 'a.prod.example'"*),
 and no row gets port 0:
 

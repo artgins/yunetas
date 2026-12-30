@@ -204,6 +204,14 @@ PRIVATE BOOL realm_dir_of_another(hgobj gobj, json_t *realm, const char *domain)
 PRIVATE int remove_realm_dir(hgobj gobj, json_t *realm, BOOL record_only, char *bf, int bfsize);
 PRIVATE char * build_yuno_private_domain(hgobj gobj, json_t *yuno, char *bf, int bfsize);
 PRIVATE int remove_saved_attrs_of_yuno(hgobj gobj, json_t *yuno);
+PRIVATE void delete_public_services_of_yuno(
+    hgobj gobj,
+    const char *yuno_id,
+    BOOL ignore_snaps,
+    int *deleted,
+    int *kept,
+    hgobj src
+);
 PRIVATE int build_role_plus_name(hgobj gobj, char *bf, int bf_len, json_t *yuno);
 PRIVATE int build_role_plus_id(hgobj gobj, char *bf, int bf_len, json_t *yuno);
 PRIVATE char * build_yuno_bin_path(hgobj gobj, json_t *yuno, char *bf, int bfsize, BOOL create_dir);
@@ -612,6 +620,7 @@ PRIVATE json_t *cmd_check_json(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 
 PRIVATE json_t *cmd_snap_content(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_snaps(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_yunos_out_of_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_shoot_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_deactivate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1336,7 +1345,7 @@ SDATA_END()
 
 PRIVATE sdata_desc_t pm_delete_yuno[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_STRING,    "id",           0,              0,          "Id (required)"),
+SDATAPM (DTP_STRING,    "id",           0,              0,          "Id (required, or out_of_snap)"),
 SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "Realm id"),
 SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "Yuno role"),
 SDATAPM (DTP_STRING,    "role_version", 0,              0,          "Role version"),
@@ -1345,6 +1354,7 @@ SDATAPM (DTP_STRING,    "name_version", 0,              0,          "Name versio
 SDATAPM (DTP_STRING,    "yuno_tag",     0,              0,          "Yuno Tag"),
 SDATAPM (DTP_STRING,    "yuno_release", 0,              0,          "Yuno release; if given, delete that exact release (not with whole)"),
 SDATAPM (DTP_BOOLEAN,   "whole",        0,              0,          "Delete the WHOLE yuno and all of its releases (not with yuno_release)"),
+SDATAPM (DTP_STRING,    "out_of_snap",  0,              0,          "Snap name: delete the yunos that the snap does not have (list-yunos-out-of-snap), each one whole. Only force can go with it"),
 SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Force delete (bypass the snap-tag guard; does NOT imply whole)"),
 SDATA_END()
 };
@@ -1377,6 +1387,11 @@ SDATAPM (DTP_STRING,    "id",           0,              0,          "Snap id (al
 SDATAPM (DTP_STRING,    "name",         0,              0,          "Snap name (resolved to its id)"),
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name (optional: omit to list which records of every topic the snap tags, without their content)"),
 SDATAPM (DTP_BOOLEAN,   "with_file",    0,              0,          "Without topic_name: add the file of each record"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_list_yunos_out_of_snap[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "Snap name"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_remove_snap[] = {
@@ -1600,6 +1615,7 @@ SDATACM2 (DTP_SCHEMA,   "delete-public-service", SDF_AUTHZ_X,   0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nSnaps\n-----"),
 SDATACM2 (DTP_SCHEMA,   "snaps",            SDF_AUTHZ_X,        0,                  0,              cmd_list_snaps, "List snaps"),
 SDATACM2 (DTP_SCHEMA,   "snap-content",     SDF_AUTHZ_X,        0,                  pm_snap_content,cmd_snap_content, "Show snap content"),
+SDATACM2 (DTP_SCHEMA,   "list-yunos-out-of-snap",SDF_AUTHZ_X,   0,                  pm_list_yunos_out_of_snap,cmd_list_yunos_out_of_snap,"List the yunos that a snap does not have: created after it (delete-yuno out_of_snap=<name> deletes them)"),
 SDATACM2 (DTP_SCHEMA,   "shoot-snap",       SDF_AUTHZ_X,        0,                  pm_shoot_snap,  cmd_shoot_snap, "Shoot snap"),
 SDATACM2 (DTP_SCHEMA,   "activate-snap",    SDF_AUTHZ_X,        0,                  pm_activate_snap,cmd_activate_snap,"Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
 SDATACM2 (DTP_SCHEMA,   "deactivate-snap",  SDF_AUTHZ_X,        0,                  pm_deactivate_snap,cmd_deactivate_snap,"De-Activate snap; restarts the yunos whose launch changes (all=1: every yuno). With back_to and confirm_within, the node goes back to a snap when nobody confirms the restart"),
@@ -5536,6 +5552,95 @@ PRIVATE json_t *refusal_of_a_target_out_of_the_snap(
 }
 
 /***************************************************************************
+ *  The yunos that the snap `name` does not have: the ones created after it.
+ *  With a snap active the treedb has the yunos of that snap only, and the
+ *  others as instances with no primary: they are answered too, each one with
+ *  its newest instance. `yunos_in_snap`: how many the snap has.
+ *  Return YOURS, or NULL when the snap cannot be read, with the comment for
+ *  the answer in `*pjn_why` (YOURS).
+ ***************************************************************************/
+PRIVATE json_t *yunos_out_of_snap(
+    hgobj gobj,
+    const char *name,
+    size_t *yunos_in_snap,
+    json_t **pjn_why,
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    char *resource = "yunos";
+
+    *yunos_in_snap = 0;
+    *pjn_why = NULL;
+
+    json_t *jn_content = gobj_command(priv->resource, "snap-content",
+        json_pack("{s:s, s:s}", "name", name, "topic_name", resource), gobj);
+    if(kw_get_int(gobj, jn_content, "result", -1, KW_REQUIRED) < 0) {
+        *pjn_why = json_string(kw_get_str(gobj, jn_content, "comment", "", 0));
+        JSON_DECREF(jn_content)
+        return NULL;
+    }
+
+    json_t *jn_inside = json_object();
+    json_t *jn_records = kw_get_list(gobj, jn_content, "data", 0, KW_REQUIRED);
+    int idx; json_t *yuno;
+    json_array_foreach(jn_records, idx, yuno) {
+        json_object_set_new(jn_inside, SDATA_GET_ID(yuno), json_true());
+    }
+    JSON_DECREF(jn_content)
+    *yunos_in_snap = json_object_size(jn_inside);
+
+    json_t *jn_out = json_array();
+    json_t *jn_loaded = json_object();
+    json_t *nodes = gobj_list_nodes(
+        priv->resource,
+        resource,
+        json_object(),  // filter: every yuno
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+    json_array_foreach(nodes, idx, yuno) {
+        json_object_set_new(jn_loaded, SDATA_GET_ID(yuno), json_true());
+        if(!json_object_get(jn_inside, SDATA_GET_ID(yuno))) {
+            json_array_append(jn_out, yuno);
+        }
+    }
+    JSON_DECREF(nodes)
+
+    json_t *jn_newest = json_object();
+    json_t *instances = gobj_list_instances(
+        priv->resource,
+        resource,
+        "",
+        json_object(),  // filter: every release
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+    json_array_foreach(instances, idx, yuno) {
+        const char *id = SDATA_GET_ID(yuno);
+        if(json_object_get(jn_loaded, id) || json_object_get(jn_inside, id)) {
+            continue;
+        }
+        json_t *newest = json_object_get(jn_newest, id);
+        if(!newest ||
+            kw_get_int(gobj, yuno, "__md_treedb__`g_rowid", 0, 0) >
+            kw_get_int(gobj, newest, "__md_treedb__`g_rowid", 0, 0)
+        ) {
+            json_object_set(jn_newest, id, yuno);
+        }
+    }
+    const char *key;
+    json_object_foreach(jn_newest, key, yuno) {
+        json_array_append(jn_out, yuno);
+    }
+    JSON_DECREF(instances)
+    JSON_DECREF(jn_newest)
+    JSON_DECREF(jn_loaded)
+    JSON_DECREF(jn_inside)
+    return jn_out;
+}
+
+/***************************************************************************
  *  The instances a delete of `node` takes, and whether it takes the whole
  *  key. A delete of the PRIMARY takes every version of the id: c_node's
  *  delete of the primary's own version reaches treedb_delete_node(), which
@@ -7637,6 +7742,35 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
 
     /*
+     *  The yunos that a snap does not have. A selector next to it is
+     *  refused: ignored, the command would delete more than was asked.
+     */
+    const char *out_of_snap = kw_get_str(gobj, kw, "out_of_snap", "", 0);
+    BOOL by_snap = !empty_string(out_of_snap);
+    if(by_snap) {
+        const char *selectors[] = {
+            "id", "realm_id", "yuno_role", "role_version", "yuno_name", "name_version",
+            "yuno_tag", "yuno_release", 0
+        };
+        for(int i=0; selectors[i]; i++) {
+            if(!empty_string(kw_get_str(gobj, kw, selectors[i], "", 0))) {
+                return msg_iev_build_response(
+                    gobj,
+                    -1,
+                    json_sprintf(
+                        "%s: delete-yuno takes out_of_snap=<snap> (every yuno that the snap does not have) "
+                        "or %s, not both",
+                        gobj_yuno_role_plus_name(), selectors[i]
+                    ),
+                    0,
+                    0,
+                    kw  // owned
+                );
+            }
+        }
+    }
+
+    /*
      *  The id is required. Without it the filter is empty and selects
      *  every yuno: up to 7.29.3 `delete-yuno whole=1` with no id deleted
      *  every yuno that was not running, and `yuno_release=` alone that
@@ -7644,7 +7778,7 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  here, not with SDF_REQUIRED: the parser takes a required parameter
      *  by position, and refuses the `id=X` every caller writes.
      */
-    if(empty_string(kw_get_str(gobj, kw, "id", "", 0))) {
+    if(!by_snap && empty_string(kw_get_str(gobj, kw, "id", "", 0))) {
         return msg_iev_build_response(
             gobj,
             -1,
@@ -7668,9 +7802,10 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  i.e. the yuno itself and every release behind it -- the destructive
      *  reading was the one you got by typing LESS, and it has already cost a
      *  realm its auth_bff.  `force` does not stand in for this: it deletes a
-     *  release a snap froze, a different question.
+     *  release a snap froze, a different question. out_of_snap asks for it:
+     *  no release of those yunos is in the snap.
      */
-    BOOL whole = kw_get_bool(gobj, kw, "whole", 0, KW_WILD_NUMBER);
+    BOOL whole = by_snap || kw_get_bool(gobj, kw, "whole", 0, KW_WILD_NUMBER);
 
     /*
      *  One or the other: a release and the whole yuno are two deletes, and
@@ -7712,7 +7847,38 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     /*
      *  Get a iter of matched resources.
      */
-    json_t *iter = list_delete_targets(gobj, resource, "yuno_release", kw, src);
+    json_t *iter;
+    if(by_snap) {
+        json_t *jn_why = NULL;
+        size_t yunos_in_snap = 0;
+        iter = yunos_out_of_snap(gobj, out_of_snap, &yunos_in_snap, &jn_why, src);
+        if(iter && yunos_in_snap == 0) {
+            /*
+             *  Nothing was there to go back to, and every yuno would go
+             */
+            jn_why = json_sprintf("%s: the snap '%s' has no yuno, so every yuno is out of it: not deleted",
+                gobj_yuno_role_plus_name(), out_of_snap
+            );
+            JSON_DECREF(iter)
+        }
+        if(!iter) {
+            return msg_iev_build_response(gobj, -1, jn_why, 0, 0, kw);
+        }
+        if(json_array_size(iter)==0) {
+            return msg_iev_build_response(
+                gobj,
+                0,
+                json_sprintf("%s: 0 yunos deleted: the snap '%s' has every yuno",
+                    gobj_yuno_role_plus_name(), out_of_snap
+                ),
+                tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), resource),
+                iter,
+                kw  // owned
+            );
+        }
+    } else {
+        iter = list_delete_targets(gobj, resource, "yuno_release", kw, src);
+    }
 
     if(json_array_size(iter)==0) {
         JSON_DECREF(iter)
@@ -7729,7 +7895,7 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     /*
      *  Check conditions to delete
      */
-    if(by_instance) {
+    if(by_instance || by_snap) {
         json_t *refusal = refusal_of_a_target_out_of_the_snap(gobj, resource, "yuno", iter, src);
         if(refusal) {
             JSON_DECREF(iter)
@@ -7827,6 +7993,8 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      */
     int result = 0;
     int deleted = 0;
+    int services_deleted = 0;
+    int services_kept = 0;
     gobj_log_set_last_message("%s", "");    // the cause answered is of these deletes
     json_array_foreach(iter, idx, node) {
         /*
@@ -7861,6 +8029,9 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             ) : 0;
             if(!left) {
                 remove_saved_attrs_of_yuno(gobj, node);  // a failure is logged, the yuno is deleted
+                delete_public_services_of_yuno(
+                    gobj, SDATA_GET_ID(node), force, &services_deleted, &services_kept, src
+                );
             }
             JSON_DECREF(left)
         }
@@ -7870,20 +8041,46 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     /*
      *  Inform
      */
-    json_t *jn_data = gobj_list_nodes(
-        priv->resource,
-        resource,
-        json_incref(kw),  // filter
-        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
-        src
-    );
+    json_t *comment;
+    if(result < 0 && deleted > 0) {
+        comment = json_sprintf("%s: %d yunos deleted, %d not: %s",
+            gobj_yuno_role_plus_name(), deleted, -result, last_failure_cause()
+        );
+    } else if(result < 0) {
+        comment = json_sprintf("%s: %s", gobj_yuno_role_plus_name(), last_failure_cause());
+    } else if(services_kept > 0) {
+        comment = json_sprintf(
+            "%s: %d yunos deleted, and %d public services. %d public services stay, with their ports: %s",
+            gobj_yuno_role_plus_name(), deleted, services_deleted, services_kept, last_failure_cause()
+        );
+    } else if(services_deleted > 0) {
+        comment = json_sprintf("%s: %d yunos deleted, and %d public services",
+            gobj_yuno_role_plus_name(), deleted, services_deleted
+        );
+    } else {
+        comment = json_sprintf("%s: %d yunos deleted", gobj_yuno_role_plus_name(), deleted);
+    }
+
+    json_t *jn_data;    // the yunos that stay, of the ones asked
+    if(by_snap) {
+        json_t *jn_why = NULL;
+        size_t yunos_in_snap = 0;
+        jn_data = yunos_out_of_snap(gobj, out_of_snap, &yunos_in_snap, &jn_why, src);
+        JSON_DECREF(jn_why)
+    } else {
+        jn_data = gobj_list_nodes(
+            priv->resource,
+            resource,
+            json_incref(kw),  // filter
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            src
+        );
+    }
 
     return msg_iev_build_response(
         gobj,
         result,
-        result<0?
-            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), last_failure_cause()):
-            json_sprintf("%s: %d yunos deleted", gobj_yuno_role_plus_name(), deleted),
+        comment,
         tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), resource),
         jn_data,
         kw  // owned
@@ -11246,6 +11443,44 @@ PRIVATE json_t *cmd_list_snaps(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     return gobj_command(priv->resource, cmd, kw, src);
+}
+
+/***************************************************************************
+ *  What is here now and is not in a snap. activate-snap ends those yunos and
+ *  does not delete them; a deactivate-snap brings them back.
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_yunos_out_of_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    if(empty_string(name)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: What snap? give its name", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_t *jn_why = NULL;
+    size_t yunos_in_snap = 0;
+    json_t *jn_data = yunos_out_of_snap(gobj, name, &yunos_in_snap, &jn_why, src);
+    if(!jn_data) {
+        return msg_iev_build_response(gobj, -1, jn_why, 0, 0, kw);
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d yunos out of the snap '%s', which has %d",
+            gobj_yuno_role_plus_name(), (int)json_array_size(jn_data), name, (int)yunos_in_snap
+        ),
+        tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), "yunos"),
+        jn_data,
+        kw  // owned
+    );
 }
 
 /***************************************************************************
@@ -23418,6 +23653,48 @@ PRIVATE int register_public_services(
         }
     }
     return ret;
+}
+
+/***************************************************************************
+ *  Delete the public services of a yuno that is gone: the port of a row
+ *  is never given to another service, so the rows left behind used the
+ *  range of the realm up. One that a snap holds stays, unless
+ *  `ignore_snaps` (the `force` of the command that deleted the yuno).
+ ***************************************************************************/
+PRIVATE void delete_public_services_of_yuno(
+    hgobj gobj,
+    const char *yuno_id,
+    BOOL ignore_snaps,
+    int *deleted,
+    int *kept,
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    char *resource = "public_services";
+
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        resource,
+        json_pack("{s:s}", "yuno_id", yuno_id), // filter
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+    int idx; json_t *hs_service;
+    json_array_foreach(iter, idx, hs_service) {
+        if(delete_node_of_a_command(
+            gobj,
+            resource,
+            json_pack("{s:s}", "id", SDATA_GET_ID(hs_service)),
+            json_pack("{s:b, s:b}", "force", 1, "ignore_snaps", ignore_snaps),
+            src
+        )<0) {
+            (*kept)++;  // Error already logged
+        } else {
+            (*deleted)++;
+        }
+    }
+    JSON_DECREF(iter)
 }
 
 /***************************************************************************

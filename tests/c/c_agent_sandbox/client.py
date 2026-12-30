@@ -102,7 +102,7 @@
 #      agent-read grants the commands of the binary again, and the range
 #      was kept on disk. Up to 7.34.45 neither one came back. The same
 #      with agent-deploy-configs-store, a child role that names commands.
-#  20-23. See the comment of each one in main().
+#  20-25. See the comment of each one in main().
 #
 #   kill-yuno answers when the yuno left the agent, and its watcher ends
 #   right after: until then a run-yuno is refused ("alive but not
@@ -392,15 +392,27 @@ async def stop_processes_of(name, secs):
 
 async def play_answer_not_to_another_session(ws, yid):
     """The session that ran it leaves before the yuno reaches the agent, and
-    another session takes its channel: the play answers nobody"""
-    a, ack = await session()
-    check("play answer, session gone: a session", ack.get("result") == 0)
-    await a.send(command("run-yuno", {"id": yid}))
-    stopped = await stop_processes_of("logcenter", 5)
-    r = await ask(ws, "list-yunos", {"id": yid})
-    rows = r.get("data") or []
-    check("play answer, session gone: the yuno stopped before it reached the agent: %s" % stopped,
-        bool(stopped) and bool(rows) and not rows[0].get("yuno_running"))
+    another session takes its channel: the play answers nobody. On a busy
+    machine the yuno can reach the agent before its SIGSTOP: then it is
+    killed and run again, up to 5 times"""
+    for attempt in range(5):
+        a, ack = await session()
+        check("play answer, session gone: a session", ack.get("result") == 0)
+        await a.send(command("run-yuno", {"id": yid}))
+        stopped = await stop_processes_of("logcenter", 5)
+        r = await ask(ws, "list-yunos", {"id": yid})
+        rows = r.get("data") or []
+        in_time = bool(stopped) and bool(rows) and not rows[0].get("yuno_running")
+        if in_time or attempt == 4:
+            break
+        print("play answer, session gone: the yuno reached the agent first, again")
+        for pid in stopped:
+            os.kill(pid, signal.SIGCONT)
+        played = await playing_again(ws, yid, 0)
+        if played:
+            await kill_and_wait(ws, yid, played)
+        await a.close()
+    check("play answer, session gone: the yuno stopped before it reached the agent: %s" % stopped, in_time)
     await a.close()
     await asyncio.sleep(0.5)
     b, ack = await session()     # it takes the channel of the one that left
@@ -1209,6 +1221,12 @@ async def main():
     #   23. The names that build a path, and the columns of the agent.
     await names_and_columns_of_the_agent(ws)
 
+    #   24. The public services of a deleted yuno.
+    await services_of_a_deleted_yuno(ws, config64)
+
+    #   25. The yunos created after a snap.
+    await yunos_out_of_a_snap(ws, config64)
+
     #   19. What a role of a leaf grants follows the binary (7.34.46+). The
     #       seeds create a role that is missing and never rewrite one that
     #       is present, so the stored agent-read is cut down here to `help`
@@ -1290,6 +1308,163 @@ async def names_and_columns_of_the_agent(ws):
             "yuno_multiple": True})
     r = await ask(ws, "delete-yuno", {"id": "sandbox_p", "whole": True})
     check("23. delete-yuno sandbox_p: %s" % r.get("comment"), r.get("result") == 0)
+
+
+async def services_of_a_deleted_yuno(ws, config64):
+    """delete-yuno deletes the public services of the yuno too, when no
+    release of it is left, and their ports are free again. Up to 7.44.5 the
+    rows stayed, so each yuno deleted took a port of its realm for ever. One
+    that a snap holds stays, the answer says it, and the yuno is deleted"""
+    r = await ask(ws, "update-realm", {"id": "x.prod.test", "range_ports": [[12400, 12401]]})
+    check("24. update-realm x.prod.test range_ports=[[12400, 12401]]: %s" % r.get("comment"),
+        r.get("result") == 0)
+    r = await ask(ws, "create-config", {"id": "oddservice.r", "content64": config64}, secs=30)
+    check("24. create-config oddservice.r: %s" % r.get("comment"), r.get("result") == 0)
+    yuno = {"id": "sandbox_r", "realm_id": "x.prod.test", "yuno_role": "oddservice",
+        "yuno_name": "r", "yuno_disabled": True}
+
+    async def services():
+        r = await ask(ws, "list-public-services", {})
+        return [x for x in (r.get("data") or []) if x.get("yuno_name") == "r"]
+
+    async def release():
+        r = await ask(ws, "list-yunos", {"id": "sandbox_r"})
+        rows = r.get("data") or []
+        return rows[0].get("yuno_release") if rows else ""
+
+    #   Three times in a range of two ports: up to 7.44.5 the third
+    #   create-yuno was refused with "no free port"
+    for by_release in (False, True, False):
+        r = await ask(ws, "create-yuno", yuno, secs=30)
+        rows = await services()
+        check("24. create-yuno sandbox_r: %s, port %s" % (r.get("comment"), [x.get("port") for x in rows]),
+            r.get("result") == 0 and [x.get("port") for x in rows] == [12400])
+        how = {"yuno_release": await release()} if by_release else {"whole": True}
+        r = await ask(ws, "delete-yuno", dict(how, id="sandbox_r"))
+        check("24. delete-yuno sandbox_r %s: %s" % (how, r.get("comment")),
+            r.get("result") == 0
+            and (r.get("comment") or "").endswith("1 yunos deleted, and 1 public services"))
+        rows = await services()
+        check("24. its public service is gone: %s" % rows, rows == [])
+
+    #   A row that an old agent left, held by a snap: the yuno created again
+    #   with that id takes it, and its delete leaves it
+    r = await ask(ws, "command-agent service=treedb_yuneta_agent command=create-node "
+        "topic_name=public_services", {"record": {"service": "a`b", "realm_id": "x.prod.test",
+            "yuno_role": "oddservice", "yuno_name": "r", "yuno_id": "sandbox_r", "schema": "ws",
+            "port": 12401}})
+    check("24. a public service with no yuno: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "shoot-snap", {"name": "sandbox24"}, secs=30)
+    check("24. shoot-snap sandbox24: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "create-yuno", yuno, secs=30)
+    rows = await services()
+    check("24. create-yuno takes the row with its port: %s, %s" % (
+        r.get("comment"), [x.get("port") for x in rows]),
+        r.get("result") == 0 and [x.get("port") for x in rows] == [12401])
+    r = await ask(ws, "delete-yuno", {"id": "sandbox_r", "whole": True})
+    check("24. delete-yuno, a snap holds the service: %s" % r.get("comment"),
+        r.get("result") == 0 and "1 yunos deleted, and 0 public services. 1 public services stay"
+        in (r.get("comment") or ""))
+    rows = await services()
+    check("24. the service stays with its port: %s" % [x.get("port") for x in rows],
+        [x.get("port") for x in rows] == [12401])
+    r = await ask(ws, "delete-public-service", {"id": rows[0].get("id") if rows else "none", "force": True})
+    check("24. delete-public-service force=1: %s" % r.get("comment"),
+        r.get("result") == 0 and await services() == [])
+
+
+async def yunos_out_of_a_snap(ws, config64):
+    """list-yunos-out-of-snap lists the yunos that a snap does not have, the
+    ones created after it, and delete-yuno out_of_snap=<snap> deletes them,
+    each one whole. None goes when one of them runs, or with a snap active"""
+    async def out(name):
+        r = await ask(ws, "list-yunos-out-of-snap", {"name": name})
+        return r, sorted(x.get("id") for x in (r.get("data") or []))
+
+    async def every_yuno():
+        r = await ask(ws, "list-yunos", {})
+        return sorted(x.get("id") for x in (r.get("data") or []))
+
+    before = await every_yuno()
+    r = await ask(ws, "shoot-snap", {"name": "sandbox25"}, secs=30)
+    check("25. shoot-snap sandbox25: %s" % r.get("comment"), r.get("result") == 0)
+    r, ids = await out("sandbox25")
+    check("25. no yuno is out of the snap just shot: %s" % r.get("comment"),
+        r.get("result") == 0 and ids == [] and (r.get("comment") or "").endswith(
+            "0 yunos out of the snap 'sandbox25', which has %d" % len(before)))
+    r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25"})
+    check("25. delete-yuno out_of_snap with none out: %s" % r.get("comment"),
+        r.get("result") == 0 and "0 yunos deleted" in (r.get("comment") or ""))
+
+    for cmd, kw in (
+        ("create-config", {"id": "logcenter.s", "content64": config64}),
+        ("create-yuno", {"id": "sandbox_r", "realm_id": "x.prod.test", "yuno_role": "oddservice",
+            "yuno_name": "r", "yuno_disabled": True}),
+        ("create-yuno", {"id": "sandbox_s", "realm_id": "w.prod.test", "yuno_role": "logcenter",
+            "yuno_name": "s"}),
+    ):
+        r = await ask(ws, cmd, kw, secs=30)
+        check("25. %s %s: %s" % (cmd, kw["id"], r.get("comment")), r.get("result") == 0)
+    r, ids = await out("sandbox25")
+    check("25. the two yunos created after the snap are out of it: %s" % ids,
+        r.get("result") == 0 and ids == ["sandbox_r", "sandbox_s"])
+    r, ids = await out("nosuch")
+    check("25. a snap that is not there: %s" % r.get("comment"),
+        r.get("result") == -1 and "Snap name not found: 'nosuch'" in (r.get("comment") or ""))
+    r, ids = await out("")
+    check("25. no name of a snap: %s" % r.get("comment"),
+        r.get("result") == -1 and "What snap?" in (r.get("comment") or ""))
+
+    #   Refused, and nothing is deleted
+    for kw, why in (
+        ({"out_of_snap": "sandbox25", "id": "sandbox_r"}, "or id, not both"),
+        ({"out_of_snap": "sandbox25", "realm_id": "x.prod.test"}, "or realm_id, not both"),
+        ({"out_of_snap": "nosuch"}, "Snap name not found: 'nosuch'"),
+    ):
+        r = await ask(ws, "delete-yuno", kw)
+        check("25. delete-yuno %s is refused: %s" % (kw, r.get("comment")),
+            r.get("result") == -1 and (r.get("comment") or "").endswith(why))
+    running = await run_and_wait(ws, "sandbox_s")
+    check("25. sandbox_s runs", running is not None)
+    r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25"})
+    check("25. delete-yuno out_of_snap with one that runs is refused: %s" % r.get("comment"),
+        r.get("result") == -1 and (r.get("comment") or "").endswith(
+            "Cannot delete yuno 'sandbox_s', it's running"))
+    if running:
+        await kill_and_wait(ws, "sandbox_s", running)
+    r = await ask(ws, "disable-yuno", {"id": "sandbox_s"})
+    check("25. disable-yuno sandbox_s: %s" % r.get("comment"), r.get("result") == 0)
+    check("25. no yuno was deleted", await every_yuno() == sorted(before + ["sandbox_r", "sandbox_s"]))
+
+    #   With the snap active the agent does not have them: listed, not deleted
+    r = await ask(ws, "activate-snap", {"name": "sandbox25"}, secs=60)
+    check("25. activate-snap sandbox25: %s" % r.get("comment"), r.get("result") == 0)
+    check("25. with the snap active list-yunos does not have them", await every_yuno() == before)
+    r, ids = await out("sandbox25")
+    check("25. with the snap active they are listed: %s" % ids, ids == ["sandbox_r", "sandbox_s"])
+    r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25"})
+    check("25. with the snap active the delete is refused: %s" % r.get("comment"),
+        r.get("result") == -1 and "the active snap does not have it" in (r.get("comment") or ""))
+    r = await ask(ws, "deactivate-snap", {}, secs=60)
+    check("25. deactivate-snap: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   A later snap holds one of them: it stays, and the other one goes
+    r = await ask(ws, "delete-yuno", {"id": "sandbox_r", "whole": True})
+    check("25. delete-yuno sandbox_r: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "shoot-snap", {"name": "sandbox25b"}, secs=30)
+    check("25. shoot-snap sandbox25b: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "create-yuno", {"id": "sandbox_r", "realm_id": "x.prod.test",
+        "yuno_role": "oddservice", "yuno_name": "r", "yuno_disabled": True}, secs=30)
+    check("25. create-yuno sandbox_r again: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25"})
+    ids = [x.get("id") for x in (r.get("data") or [])]
+    check("25. the one that a later snap holds stays: %s, %s" % (r.get("comment"), ids),
+        r.get("result") == -1 and "1 yunos deleted, 1 not: " in (r.get("comment") or "")
+        and ids == ["sandbox_s"])
+    r = await ask(ws, "delete-yuno", {"out_of_snap": "sandbox25", "force": True})
+    check("25. with force=1 it goes: %s" % r.get("comment"),
+        r.get("result") == 0 and "1 yunos deleted" in (r.get("comment") or "") and not r.get("data"))
+    check("25. the yunos of the snap stay", await every_yuno() == before)
 
 
 async def delete_realm_and_directory(ws):

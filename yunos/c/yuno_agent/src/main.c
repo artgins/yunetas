@@ -448,6 +448,7 @@ PRIVATE char variable_config[]= "\
                             'top',                                  \n\
                             'list-yunos',                           \n\
                             'list-yunos-instances',                 \n\
+                            'list-yunos-out-of-snap',               \n\
                             'check-yunos',                          \n\
                             'list-alerts',                          \n\
                             'stats-yuno',                           \n\

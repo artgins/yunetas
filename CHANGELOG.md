@@ -85,6 +85,10 @@
   for each copy.
 - **archive_keeper: `cause_code` in `list-replicas`**: the cause of a replica in one word (`never_came`, `not_connected`, `base`, `broken`,
   `no_space`, `failed`), for a program that shows its own text.
+- **The agent lists the yunos that a snap does not have, and can delete them.** `list-yunos-out-of-snap name=<snap>`
+  lists the yunos created after the snap, which `activate-snap` stops and does not delete. `delete-yuno
+  out_of_snap=<snap>` deletes them, each one whole. It is refused with another selector, when one of them runs, and while a
+  snap is active. The role `agent-read` can list them.
 
 ### Fixed
 
@@ -656,6 +660,10 @@
 - **`gobj_find_gobj()` did not find the yuno by its full name.** `C_YUNO^<name>` answered nothing, so the commands that take a `gobj_name`
   did not know the yuno with the name that they show for it, only as `__yuno__`. And a path that names a child with the name of its parent
   gave the parent. Now a path is found segment by segment, and its first one can be the gobj where the search begins.
+- **`delete-yuno` deletes the public services of the yuno.** When no release of the yuno is left, its rows of the topic
+  `public_services` go too, and their ports are free. The answer counts them, and says which ones a snap holds: those
+  stay, unless `force=1`. Up to 7.44.5 the rows stayed for ever, and each yuno deleted took a port of the range of its
+  realm. To free the ports of the yunos deleted before, use `list-public-services` and `delete-public-service id=<id>`.
 
 ### JavaScript
 
