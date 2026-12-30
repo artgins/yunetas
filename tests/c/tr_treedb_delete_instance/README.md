@@ -51,7 +51,9 @@ The binary runs 29 cases, in this order. The first four share one database
    reopen it does not return from an older row, and the other instances
    and the primary survive. A pkey2 value with a `/` (`v/4`) is deleted too,
    with no log (it was the id of the delete's transient rt_disk feed, and
-   logged "Invalid rt id" / "Cannot open rt").
+   logged "Invalid rt id" / "Cannot open rt"). So is the instance with no
+   value of the pkey2: up to 7.44.5 its delete answered `0`, wrote nothing,
+   and the reopen brought it back.
 6. **`a delete_instance that cannot read every row refuses`**
    (`test_delete_that_cannot_read_refuses`). The md2 of one key is cut (a
    short read), and the content of another (`__offset__/__size__` out of

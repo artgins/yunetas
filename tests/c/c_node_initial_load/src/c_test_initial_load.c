@@ -600,6 +600,44 @@ PRIVATE int run_tests(hgobj gobj)
     }
 
     /*
+     *  The same with an update: the declared parent beside another one, in
+     *  each form of the value
+     */
+    const char *beside[] = {
+        "[\"departments^hq^machines\", \"departments^lab^machines\"]",
+        "[\"departments^lab^machines\", \"departments^hq^machines\"]",
+        "{\"departments^hq^machines\": true, \"departments^lab^machines\": true}",
+        "[\"departments^hq^machines\", {\"topic_name\": \"departments\", \"id\": \"lab\", \"hook_name\": \"machines\"}]",
+        0
+    };
+    for(int i=0; beside[i]; i++) {
+        json_t *moved = gobj_update_node(node,
+            "machines",
+            json_pack("{s:s, s:s, s:o}", "id", "srv1", "name", "Server 1",
+                "department", string2json(beside[i], TRUE)),
+            json_pack("{s:b}", "autolink", 1),
+            gobj
+        );
+        if(moved) {
+            result += fail(gobj, "update with another parent beside the seed link was accepted");
+            JSON_DECREF(moved)
+        }
+        if(strcmp(machine_link_of(gobj, "srv1"), SEED_REF_MACHINE)!=0) {
+            result += fail(gobj, "seed link gone after an update with another parent beside it");
+        }
+    }
+    json_t *kept = gobj_update_node(node,
+        "machines",
+        json_pack("{s:s, s:s, s:[s]}", "id", "srv1", "name", "Server 1", "department", SEED_REF_MACHINE),
+        json_pack("{s:b}", "autolink", 1),
+        gobj
+    );
+    if(!kept) {
+        result += fail(gobj, "update of a machine with its seed link alone was refused");
+    }
+    JSON_DECREF(kept)
+
+    /*
      *  Re-linking to the very parent the seed declares loses nothing
      */
     if(gobj_link_nodes(node,

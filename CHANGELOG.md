@@ -457,8 +457,16 @@
   retained message with that topic from a broker of before is not sent. Test:
   `c_mqtt/broker_answers`.
 - **The texts of an alert are one line.** A yuno says the cause and the detail of its alerts, and `yuneta_agent` puts them in its email and in
-  `list-alerts`. Text after a line break looked like another alert. Now a control character is a space. In the node of a control center,
+  `list-alerts`. Text after a line break looked like another alert. Now a control character is a space, also one of two bytes (`U+009B`) and a
+  mark that turns the direction of the text. The new
+  [`control_chars_to_spaces()`](https://doc.yuneta.io/string-helper#control_chars_to_spaces) does it. In the node of a control center,
   the email says the alerts of that node before the ones of other nodes, because a section of it has 100 lines.
+- **A link that a seed declares stays, also when the record of an update names two parents.** An `update-node` with `autolink` can give a list
+  for a fkey column of one value. With the declared parent and another one in the list, the other one took its place. The link came back only at
+  the next start. Now `C_NODE` refuses it with *"initial_load: update would drop a seed link"*, as it refused the other ways.
+- **The delete of an instance with no value of the second key deletes it.** The answer was good and the subscribers got
+  `EV_TREEDB_NODE_DELETED`, but nothing was written on the disk, and the next open brought the instance back. Test:
+  `test_tr_treedb_delete_instance`.
 
 ### JavaScript
 

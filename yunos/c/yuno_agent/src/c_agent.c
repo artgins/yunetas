@@ -25761,10 +25761,9 @@ PRIVATE json_t *status_text(json_t *kw, const char *key)
         len--;      // not in the middle of a UTF-8 character
     }
     char line[YUNO_STATUS_TEXT_MAX + 1];
-    for(size_t i = 0; i < len; i++) {
-        line[i] = ((unsigned char)text[i] < 0x20 || text[i] == 0x7f)? ' ' : text[i];
-    }
-    return json_stringn(line, len);
+    memcpy(line, text, len);
+    line[len] = 0;
+    return json_string(control_chars_to_spaces(line));
 }
 
 /***************************************************************************

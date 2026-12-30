@@ -103,7 +103,7 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Starting yuno",
             "msg", "Creating __timeranger2__.json",
             "msg", "Creating TreeDB schema file",
@@ -125,6 +125,10 @@ static int register_yuno_and_more(void)
             "msg", "initial_load: cannot delete the parent of a seed link",
             "msg", "Cannot delete node: immutable record",
             "msg", "initial_load: link would overwrite a seed link",
+            "msg", "initial_load: update would drop a seed link",
+            "msg", "initial_load: update would drop a seed link",
+            "msg", "initial_load: update would drop a seed link",
+            "msg", "initial_load: update would drop a seed link",
             "msg", "Child already in parent hook, skipping duplicate link",
             "msg", "All c_node initial_load tests PASSED",
             "msg", "Exit to die",

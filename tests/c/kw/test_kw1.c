@@ -470,6 +470,38 @@ static int test_log_percent_m_takes_no_argument(void)
 }
 
 /***************************************************************************
+ *  A text of a peer in one line, with nothing that a terminal obeys
+ ***************************************************************************/
+static int test_control_chars(void)
+{
+    int result = 0;
+    struct {const char *text; const char *expected;} cases[] = {
+        {"", ""},
+        {"less than 10% free, a\xc3\xb1o, \xe2\x82\xac", "less than 10% free, a\xc3\xb1o, \xe2\x82\xac"},
+        {"one\r\ntwo\tthree\x7f", "one  two three "},
+        {"\x1b[2J", " [2J"},
+        {"\xc2\x9b" "2J \xc2\x85" "x \xc2\xa0y", " 2J  x \xc2\xa0y"},             // CSI, NEL; a no-break space stays
+        {"a\xe2\x80\xa8" "b\xe2\x80\xa9" "c", "a b c"},                          // U+2028, U+2029
+        {"\xe2\x80\xae" "gpj\xe2\x81\xa6" "x\xe2\x81\xa9\xd8\x9c\xe2\x80\x8e", " gpj x   "},
+        {"\xe2\x80\xa7 \xe2\x80\xaf \xe2\x81\xaa \xd8\x9b", "\xe2\x80\xa7 \xe2\x80\xaf \xe2\x81\xaa \xd8\x9b"}, // their neighbours
+        {"cut \xe2\x80", "cut \xe2\x80"}                                          // not UTF-8: no byte read after the end
+    };
+    for(size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+        char *text = gbmem_strdup(cases[i].text);
+        if(control_chars_to_spaces(text) != text || strcmp(text, cases[i].expected) != 0) {
+            printf("%sERROR --> %s control_chars_to_spaces(), case %d: '%s'\n",
+                On_Red BWhite, Color_Off, (int)i, text);
+            result += -1;
+        }
+        GBMEM_FREE(text)
+    }
+    if(control_chars_to_spaces(NULL) != NULL) {
+        result += -1;
+    }
+    return result;
+}
+
+/***************************************************************************
  *  A cap by bytes ended in the middle of a UTF-8
  *  character: json_sprintf() refused the comment it was in, and the log
  *  wrote a broken byte. utf8_prefix_len() backs up to the character's start,
@@ -1602,6 +1634,7 @@ PRIVATE int do_test(void)
     result += test_log_length_modifiers();
     result += test_log_percent_m_takes_no_argument();
     result += test_utf8_cap();
+    result += test_control_chars();
     result += test_utf8_columns();
     result += test_match_simple_long_path_said_once();
     result += test_match_simple_keys_and_texts();

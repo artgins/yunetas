@@ -13418,7 +13418,7 @@ PRIVATE int collect_instance_md_cb(
     const char *v = field_str_by_key(
         (hgobj)json_integer_value(json_object_get(tranger, "gobj")), jn_record, pkey2_name, ""
     );
-    if(!empty_string(v) && strcmp(v, pkey2_value)==0) {
+    if(strcmp(v, pkey2_value)==0) {     // "" too: the instance with no value, as the load makes it
         json_array_append_new(hits,
             json_pack("[I, I]",
                 (json_int_t)md_record->__t__,

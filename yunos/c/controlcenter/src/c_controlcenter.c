@@ -6523,12 +6523,7 @@ PRIVATE json_t *node_accepted_with_key(hgobj gobj, const char *node_id, const ch
  ***************************************************************************/
 PRIVATE json_t *one_line(json_t *jn_text)
 {
-    char *text = gbmem_strdup(json_string_value(jn_text)? json_string_value(jn_text) : "");
-    for(char *p = text; p && *p; p++) {
-        if((unsigned char)*p < 0x20 || *p == 0x7f) {
-            *p = ' ';
-        }
-    }
+    char *text = control_chars_to_spaces(gbmem_strdup(json_string_value(jn_text)? json_string_value(jn_text) : ""));
     JSON_DECREF(jn_text)
     jn_text = json_string(text? text : "");
     GBMEM_FREE(text)

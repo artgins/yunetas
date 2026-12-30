@@ -157,7 +157,7 @@ PRIVATE BOOL seed_declares_link(
 PRIVATE const char *seed_link_missing_in_kw(
     hgobj gobj,
     const char *topic_name,
-    const char *id,
+    json_t *node,
     json_t *kw,         // NOT owned
     BOOL only_file_cols_in_kw,
     char *bf,
@@ -1242,7 +1242,7 @@ PRIVATE json_t *mt_update_node( // Return is YOURS
     if(!create && !volatil) {
         char ref[NAME_MAX*3];
         if(seed_link_missing_in_kw(
-            gobj, topic_name, kw_get_str(gobj, node, "id", "", 0), kw,
+            gobj, topic_name, node, kw,
             autolink? FALSE: TRUE,
             ref, sizeof(ref)
         )) {
@@ -6946,6 +6946,35 @@ PRIVATE BOOL value_holds_ref(
 }
 
 /***************************************************************************
+ *  Does this fkey value hold a parent that is not one of `refs`? Asked for a
+ *  single-valued column: that parent takes the place of the declared one.
+ ***************************************************************************/
+PRIVATE BOOL value_holds_another_ref(
+    hgobj gobj,
+    json_t *value,      // NOT owned, may be NULL
+    json_t *refs        // NOT owned, a list of strings
+)
+{
+    if(json_is_array(value)) {
+        int idx; json_t *v;
+        json_array_foreach(value, idx, v) {
+            const char *ref = json_string_value(v);
+            if(!ref || (*ref && !json_str_in_list(gobj, refs, ref, FALSE))) {
+                return TRUE;
+            }
+        }
+    } else if(json_is_object(value)) {
+        const char *ref; json_t *v;
+        json_object_foreach(value, ref, v) {
+            if(!json_str_in_list(gobj, refs, ref, FALSE)) {
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  The parent refs a seed declares in one fkey column, as a list.
  ***************************************************************************/
 PRIVATE json_t *seed_declared_refs( // Return MUST be decref
@@ -7081,19 +7110,21 @@ PRIVATE BOOL seed_declares_link(
  *
  *  An autolink update replaces the node's links by the ones kw carries, so
  *  a declared ref that kw does not repeat is a link about to be dropped.
+ *  So is one that kw repeats beside another parent, in a STRING column: it
+ *  has room for one (see seed_link_overwritten_by()).
  *  Writes the first such ref into bf and returns it, or NULL.
  ***************************************************************************/
 PRIVATE const char *seed_link_missing_in_kw(
     hgobj gobj,
     const char *topic_name,
-    const char *id,
+    json_t *node,       // NOT owned, pure node
     json_t *kw,         // NOT owned
     BOOL only_file_cols_in_kw,  // a plain update: only the `file` columns it carries move
     char *bf,
     int bfsize
 )
 {
-    json_t *record = find_seed_record(gobj, topic_name, id);
+    json_t *record = find_seed_record(gobj, topic_name, kw_get_str(gobj, node, "id", "", 0));
     if(!record) {
         return NULL;
     }
@@ -7108,10 +7139,12 @@ PRIVATE const char *seed_link_missing_in_kw(
             continue;
         }
         json_t *refs = seed_declared_refs(declared);
+        BOOL replaced = json_is_string(json_object_get(node, col)) &&
+            value_holds_another_ref(gobj, json_object_get(kw, col), refs);
         int idx; json_t *v;
         json_array_foreach(refs, idx, v) {
             const char *ref = json_string_value(v);
-            if(!value_holds_ref(json_object_get(kw, col), ref)) {
+            if(replaced || !value_holds_ref(json_object_get(kw, col), ref)) {
                 snprintf(bf, bfsize, "%s", ref);
                 JSON_DECREF(refs)
                 return bf;

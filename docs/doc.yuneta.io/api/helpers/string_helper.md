@@ -1828,6 +1828,47 @@ return msg_iev_build_response(gobj,
 
 ---
 
+(control_chars_to_spaces)=
+## `control_chars_to_spaces()`
+
+Puts a space in the place of each character of `s` that does something instead
+of being seen (7.44.6+). Use it for the text of a peer that goes to a terminal,
+to an email or to a list: a line break or an escape sequence in it looks like
+something else.
+
+```C
+char *control_chars_to_spaces(
+    char *s
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `s` | `char *` | The string, changed in place. It can become shorter. `NULL` does nothing. |
+
+**Returns**
+
+`s`.
+
+**Notes**
+
+It takes away these characters:
+
+- The control characters: `U+0001` to `U+001F`, `U+007F`, and `U+0080` to `U+009F`.
+- The line and paragraph separators, `U+2028` and `U+2029`.
+- The marks that turn the direction of the text: `U+061C`, `U+200E`, `U+200F`, `U+202A` to `U+202E`, and `U+2066` to
+  `U+2069`.
+
+```C
+char detail[256];
+snprintf(detail, sizeof(detail), "%s", "less\r\nthan \xc2\x9b" "2J10%");
+control_chars_to_spaces(detail);    // "less  than  2J10%"
+```
+
+---
+
 (utf8_columns)=
 ## [`utf8_columns()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/gobj-c/src/helpers.c#L1340)
 

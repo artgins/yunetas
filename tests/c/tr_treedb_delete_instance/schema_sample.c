@@ -24,7 +24,7 @@ static char schema_sample[]= "\
                     'header': 'Version',                            \n\
                     'fillspace': 10,                                \n\
                     'type': 'string',                               \n\
-                    'flag': ['persistent','required']               \n\
+                    'flag': ['persistent']                          \n\
                 },                                                  \n\
                 'payload': {                                        \n\
                     'header': 'Payload',                            \n\

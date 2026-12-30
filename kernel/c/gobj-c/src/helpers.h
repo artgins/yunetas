@@ -247,6 +247,16 @@ PUBLIC char *strntolower(char* s, size_t n);
 PUBLIC int utf8_prefix_len(const char *s, int max_bytes);
 
 /**rst**
+    Puts a space in the place of each character of `s` that does something
+    instead of being seen: the control characters (C0, DEL and C1), the line
+    and paragraph separators of Unicode and the marks that turn the direction
+    of the text. In place, and it returns `s`: for a text of a peer that goes
+    to a terminal, to an email or to a list, where a line break or an escape
+    sequence looks like something else.
+**rst**/
+PUBLIC char *control_chars_to_spaces(char *s);
+
+/**rst**
     The COLUMNS a string takes on a terminal: one per UTF-8 character, not
     one per byte. `utf8_columns()` measures the whole string;
     `utf8_prefix_columns()` returns the bytes of the longest prefix that

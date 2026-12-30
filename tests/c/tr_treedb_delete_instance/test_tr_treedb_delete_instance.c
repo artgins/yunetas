@@ -922,6 +922,23 @@ PRIVATE int test_durable_delete_across_reopen(void)
             result += -1;
         }
 
+        /*
+         *  A record with no value of the pkey2 is the instance "": its rows
+         *  were not counted as its rows, so the delete answered 0, wrote
+         *  nothing, and the reload brought it back.
+         */
+        treedb_create_node(tranger, treedb_name, TOPIC_NAME,
+            json_pack("{s:s, s:s}", "id", "rel-1", "payload", "no version"));
+        treedb_create_node(tranger, treedb_name, TOPIC_NAME,
+            json_pack("{s:s, s:s, s:s}", "id", "rel-1", "version", "v6", "payload", "f"));
+        json_t *none = treedb_get_instance(
+            tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "rel-1", "");
+        if(!none || treedb_delete_instance(tranger, none, PKEY2_NAME, NULL) != 0) {
+            printf("%s  FAIL: delete_instance of an empty pkey2 value failed%s\n",
+                On_Red BWhite, Color_Off);
+            result += -1;
+        }
+
         treedb_close_db(tranger, treedb_name);
         tranger2_shutdown(tranger);
         result += test_json(NULL);
@@ -950,6 +967,10 @@ PRIVATE int test_durable_delete_across_reopen(void)
         }
         if(treedb_get_instance(tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "rel-1", "v/4") != NULL) {
             printf("%s  FAIL: v/4 RESURRECTED after reopen%s\n", On_Red BWhite, Color_Off);
+            result += -1;
+        }
+        if(treedb_get_instance(tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "rel-1", "") != NULL) {
+            printf("%s  FAIL: the instance with no version RESURRECTED after reopen%s\n", On_Red BWhite, Color_Off);
             result += -1;
         }
         if(treedb_get_instance(tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "rel-1", "v1") == NULL ||

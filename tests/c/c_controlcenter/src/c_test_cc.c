@@ -6189,10 +6189,10 @@ PRIVATE int test_alerts_of_a_node(hgobj gobj)
         "not a dict"));
     ret += check_node_alerts(gobj, disk_5, "62: rows that no agent tells");
     agent_tells_alerts(gobj, channel, json_pack("[o, o]",
-        alert_row("gate^two", "alert", "disk_low", "less\r\n- db^one: down\x1b[2J"),
+        alert_row("gate^two", "alert", "disk_low", "less\r\n- db^one: down\xc2\x9b" "2J"),
         alert_row("gate^two", "Started", "disk_low", "")));
     ret += check_node_alerts(gobj,
-        "node 'host-alerts': gate^two: alert (disk_low): less  - db^one: down [2J",
+        "node 'host-alerts': gate^two: alert (disk_low): less  - db^one: down 2J",
         "62: in one line, and a kind that is none");
 
     agent_tells_alerts(gobj, channel, many_alerts(20));

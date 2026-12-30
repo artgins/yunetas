@@ -1334,6 +1334,54 @@ PUBLIC int utf8_prefix_len(const char *s, int max_bytes)
 }
 
 /****************************************************************************
+ *  The bytes of the character of `p` when it does something instead of being
+ *  seen, 0 when it is seen
+ ****************************************************************************/
+PRIVATE int control_char_len(const unsigned char *p)
+{
+    if(p[0] < 0x20 || p[0] == 0x7F) {
+        return 1;
+    }
+    if(p[0] == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F) {
+        return 2;   // C1: U+0085 is a line break, U+009B the CSI of a terminal
+    }
+    if(p[0] == 0xD8 && p[1] == 0x9C) {
+        return 2;   // U+061C
+    }
+    if(p[0] == 0xE2 && p[1] == 0x80 &&
+            (p[2] == 0x8E || p[2] == 0x8F || (p[2] >= 0xA8 && p[2] <= 0xAE))) {
+        return 3;   // U+200E, U+200F, U+2028 to U+202E
+    }
+    if(p[0] == 0xE2 && p[1] == 0x81 && p[2] >= 0xA6 && p[2] <= 0xA9) {
+        return 3;   // U+2066 to U+2069
+    }
+    return 0;
+}
+
+/****************************************************************************
+ *
+ ****************************************************************************/
+PUBLIC char *control_chars_to_spaces(char *s)
+{
+    if(!s) {
+        return s;
+    }
+    const unsigned char *from = (const unsigned char *)s;
+    char *to = s;
+    while(*from) {
+        int len = control_char_len(from);
+        if(len > 0) {
+            *to++ = ' ';
+            from += len;
+        } else {
+            *to++ = (char)*from++;
+        }
+    }
+    *to = 0;
+    return s;
+}
+
+/****************************************************************************
  *  The columns of `s` on a terminal: its UTF-8 characters, counted by
  *  their first byte (anything but a continuation byte, 10xxxxxx).
  ****************************************************************************/
