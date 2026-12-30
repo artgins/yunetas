@@ -729,6 +729,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             JSON_DECREF(jn_row)
             check(row_says(kept_row(gobj, "never"), "state", "missing"), "1. the row of the one that never came");
+            check(row_says(kept_row(gobj, "never"), "cause_code", "never_came"), "1. its cause in a word");
+            check(row_says(kept_row(gobj, "db1"), "cause_code", ""), "1. there is no cause");
             check(has_alert("replica_late", "test_node/never"), "1. the alert of the one that never came");
             check(!has_alert("replica_late", "test_node/db1"), "1. the store is not late");
             check(gobj_read_integer_attr(priv->sender, "replicas") == STORES &&
@@ -749,6 +751,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 2:
             if(priv->polls == 10) {
                 check(row_says(kept_row(gobj, "db1"), "state", "no-link"), "2. the state with no link");
+                check(row_says(kept_row(gobj, "db1"), "cause_code", "not_connected"), "2. its cause in a word");
                 add_records(gobj, 0, 20);
                 time_goes(gobj, 500);
                 check(!has_alert("replica_late", "test_node/db1"), "2. it is not late yet");
@@ -800,6 +803,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(!row_says(kept_row(gobj, "db1"), "state", "failed") || !is_even(priv->sender, "db2")) {
                 break;
             }
+            check(row_says(kept_row(gobj, "db1"), "cause_code", "failed"), "4. its cause in a word");
             check(!has_alert("replica_failed", "test_node/db1"), "4. the alert has its time");
             time_goes(gobj, 400);
             check(has_alert("replica_failed", "test_node/db1"), "4. the alert of the one that failed");
@@ -907,6 +911,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             check(priv->raw_closes == 1, "6. the other link was dropped");
             check(row_says(kept_row(gobj, "raw"), "state", "base"), "6. the row of a replica with nothing");
+            check(row_says(kept_row(gobj, "raw"), "cause_code", "base"), "6. its cause in a word");
             {
                 char name[NAME_MAX + 2];
                 memset(name, 'n', sizeof(name) - 1);

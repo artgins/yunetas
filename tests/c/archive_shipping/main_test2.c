@@ -21,6 +21,7 @@
 #include "c_test2.h"
 #include "c_archive_keeper.h"
 #include "c_copy_keeper.h"
+#include "c_copy_tester.h"
 
 /***************************************************************************
  *                      Names
@@ -204,6 +205,7 @@ static int register_yuno_and_more(void)
     result += register_c_test2();
     result += register_c_archive_keeper();
     result += register_c_copy_keeper();
+    result += register_c_copy_tester();
 
     /*------------------------------------------------*
      *          Traces
@@ -223,7 +225,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Batch refused",     // 1: the sha256 of other bytes
@@ -238,6 +240,7 @@ static int register_yuno_and_more(void)
         "msg", "Batch refused",     // 9: in flight on the other link
         "msg", "A batch in flight on a channel without frames for stale_session_timeout is taken over by another channel: the silent one is dropped",
         "msg", "A channel without frames for stale_session_timeout is dropped: the space its batch in flight reserved is free again",    // 14
+        "msg", "A channel without frames for stale_session_timeout is dropped: the space its batch in flight reserved is free again",    // 15
         "msg", "Exit to die",
         "msg", "Pausing yuno",
         "msg", "Yuno stopped, gobj end"

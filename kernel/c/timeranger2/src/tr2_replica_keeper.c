@@ -2531,7 +2531,7 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
     json_t *jn_origin = keeper->jn_origin;
     const char *origin = json_string_value(json_object_get(jn_origin, "directory"));
     const char *min_read_version = json_string_value(json_object_get(jn_origin, "min_read_version"));
-    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:s, s:I, s:s, s:b, s:s, s:I, s:I, s:I, s:I, s:o, s:o}",
+    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:s, s:I, s:s, s:b, s:b, s:s, s:I, s:I, s:I, s:I, s:o, s:o}",
         "name", keeper->name,
         "state", state,
         "origin", origin? origin: "",
@@ -2542,6 +2542,7 @@ PUBLIC json_t *tr2_replica_keeper_report(tr2_replica_keeper_t *keeper)
         "tree", path,
         "log_bytes", keeper->open.size + keeper->closed.size,
         "cause", keeper->state == TREE_FAILED? keeper->why: keeper->broken,
+        "no_space", (keeper->state == TREE_FAILED && keeper->no_space)? 1: 0,
         "encrypted", json_is_true(json_object_get(jn_origin, "encrypted"))? 1: 0,
         "min_read_version", min_read_version? min_read_version: "",
         "undone_files", keeper->undone_files,

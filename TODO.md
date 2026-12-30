@@ -618,58 +618,6 @@ out of this file with the release that has it.
 - **What is here now and is not in a snap** (asked by the deploy center, 2026-12-26). `activate-snap` does not
   remove the yunos with a new id that were created after the snap. The deploy center deletes them one by one before it
   goes back. Proposed: a command that lists them, and a parameter that deletes them.
-- **The step `package` of `build-package` says which half failed** (asked by the deploy center, 2026-12-29). Step 5 of
-  `build_package_job.sh` compiles and makes the package, and its `status` says `step_name=package` for both. The deploy
-  center reads the end of the log to tell them apart, by two texts: `[i] PROJECT=` (first line of the scripts of the
-  `.deb` and the `.rpm`) and `Error: the builder failed` (`yunetas package`). Until this is done, do not change these two
-  texts. Proposed: a new field in `status` with `compile` or `package`, and another one with the line of the error. They
-  are added, and `step_name` stays the same.
-
-### archive_keeper and archive_sender
-
-- **`list-copies newest=1`** (asked by the deploy center, 2026-12-26): one row for
-  each source, the one of its newest copy, with `copies` (how many the keeper has) and
-  `damaged_copies`. The deploy center reads the copies of all the nodes at each refresh
-  and uses only the newest one of each source and the count. With 14 copies for each source and
-  hundreds of nodes, a row for each copy is a very big answer. It is a new parameter:
-  what `list-copies` answers today stays.
-- **A restore test that nobody has to remember** (asked by the deploy center,
-  2026-12-26). From time to time the keeper restores the newest copy of a source in
-  a directory apart, compares it with the copy, and removes what it restored. The contract
-  agreed with the deploy center:
-    - `restore_test_days` (0, off, by default) and `restore_test_directory`. The test does
-      not start when that directory is inside the one of the copies.
-    - One copy at a time, in slices of the loop of the keeper. It asks for the room of that
-      copy, and when it does not fit it says why it was not tested.
-    - The result is of the SOURCE, because the copy that was tested goes before the next test:
-      `restored_t` (seconds), `restored_copy_id` and `restore_error`, in each row of that source
-      in `list-copies`.
-    - The comparison proves only that the bytes are the ones of the copy. A copy of a store is also
-      opened, and its topics are read. The keeper has no keys: an encrypted store has
-      `restore_state: "encrypted"`, neither good nor bad.
-    - The alert `restore_failed` ends with the next good test. `test-restore name=<source>` does
-      one now.
-    - What a test that was cut left is removed at the start, only inside `restore_test_directory`.
-- **`cause_code` in `list-replicas`** (asked by the deploy center, 2026-12-26): the cause of
-  a replica in one word, as `why_code` of `list-stores`, for a program that translates it.
-- **A sender that hangs keeps its channel in the keeper.** A sender whose
-  machine or network died does not: each TCP socket has a keepalive
-  (`set_tcp_socket_options()`), and the kernel closes the connection some 70 s
-  after its last byte (`keep_alive` of `C_YUNO`, 60 s, and 10 probes of 1 s).
-  But the kernel of a sender that hangs goes on answering, and the
-  `timeout_inactivity` of `C_TCP` works for clients only. Its channel stays
-  until a `begin` of any channel drops it (`stale_session_timeout`). Such
-  channels can use up the `__range__`. Proposed: a timer of the keeper that
-  drops the channels silent for more than `stale_session_timeout`.
-- **The look at all the copies is one turn of the loop** (`look_at_copies("", "")` of
-  `c_copy_keeper.c`, each hour and at the start, seen in the review of 2026-12-30). It reads some 6
-  small files for each copy. With 10 nodes it is nothing. With 300 nodes and a cold disk, the
-  loop can stop for more than a minute. Proposed: one node for each turn, with an event that the gclass posts
-  to itself, and the end of the alerts and of `.sources.json` after the last node.
-- **`same_batch()` rehashes a whole batch in one event**, without yielding
-  the loop. It runs only when a sender ships again a batch already stored
-  (after a lost `stored`). Hash it in slices, posting an event to itself per
-  N MB.
 
 ### Schema editing
 

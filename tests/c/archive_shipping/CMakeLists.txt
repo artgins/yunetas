@@ -51,6 +51,7 @@ SET (YUNO_SRCS
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 SET (YUNO_HDRS
@@ -103,6 +104,7 @@ add_yuno_executable(${binary2}
     c_test2.h
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary2} PRIVATE
@@ -124,6 +126,8 @@ target_link_libraries(${binary2}
     ${MBEDTLS_LIBS}
     ${DEBUG_LIBS}
 )
+# its slices of work end after one read, in __wrap_test_msectimer()
+target_link_options(${binary2} PRIVATE "-Wl,--wrap=test_msectimer")
 add_test("${current_directory_name}/test2" ${binary2})
 
 ##############################################
@@ -139,6 +143,7 @@ add_yuno_executable(${binary3}
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary3} PRIVATE
@@ -163,6 +168,14 @@ target_link_libraries(${binary3}
 )
 # the test moves the clock to a little before the time of a directory
 target_link_options(${binary3} PRIVATE "-Wl,--wrap=time_in_seconds")
+# It runs the tr2restore of THIS checkout
+if(TARGET tr2restore)
+    add_dependencies(${binary3} tr2restore)
+    target_compile_definitions(${binary3} PRIVATE TR2RESTORE_BIN="$<TARGET_FILE:tr2restore>")
+else()
+    target_compile_definitions(${binary3} PRIVATE
+        TR2RESTORE_BIN="${YUNETAS_BASE}/utils/c/tr2restore/build/tr2restore")
+endif()
 add_test("${current_directory_name}/test3" ${binary3})
 
 ##############################################
@@ -178,6 +191,7 @@ add_yuno_executable(${binary4}
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary4} PRIVATE
@@ -217,6 +231,7 @@ add_yuno_executable(${binary5}
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary5} PRIVATE
@@ -256,6 +271,7 @@ add_yuno_executable(${binary6}
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary6} PRIVATE
@@ -295,6 +311,7 @@ add_yuno_executable(${binary7}
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_replica_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_tester.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_replica_keeper.c
 )
 target_include_directories(${binary7} PRIVATE

@@ -152,6 +152,7 @@ typedef struct {
     BOOL to_mutate;             // some of the frames to the keeper have a random change
     BOOL broken;                // it did not go well, and `why`
     char why[PATH_MAX + 256];
+    BOOL no_space;              // the report of the keeper that failed says it
     BOOL checks;                // one check after another, and no one finds anything
     uint64_t t_said;            // when the journal said all, 0: the keeper has it
     json_int_t said_epoch;
@@ -998,6 +999,9 @@ PRIVATE void one_turn(world_t *world, int what)
         case 4:
             state = tr2_replica_keeper_step(world->keeper, SLICE_MS);
             if(state == TR2_SHIP_FAILED) {
+                json_t *jn_report = tr2_replica_keeper_report(world->keeper);
+                world->no_space = kw_get_bool(0, jn_report, "no_space", 0, KW_REQUIRED);
+                JSON_DECREF(jn_report)
                 side_failed(world, TRUE, "the keeper failed", tr2_replica_keeper_why(world->keeper, &own_fault, &no_space));
             }
             if(state == TR2_SHIP_IDLE || has_log(world)) {
@@ -1476,6 +1480,7 @@ PRIVATE int test_disks(void)
     }
     result += expect_int("3. a base with no room fails", world.failures > 0, TRUE);
     result += expect_int("3. and it says it", strstr(world.why, "room")? 1: 0, 1);
+    result += expect_int("3. in its report too", world.no_space, TRUE);
     is_full = FALSE;
     to_the_end(&world, FALSE);
     result += expect_int("3. with room, it is good", world.broken, FALSE);
@@ -1488,6 +1493,7 @@ PRIVATE int test_disks(void)
     }
     result += expect_int("3. a round with no room fails", world.failures > failures, TRUE);
     result += expect_int("3. and it says it", strstr(world.why, "no room")? 1: 0, 1);
+    result += expect_int("3. in its report too", world.no_space, TRUE);
     is_full = FALSE;
     to_the_end(&world, FALSE);
     result += expect_int("3. with room, it is good", world.broken, FALSE);

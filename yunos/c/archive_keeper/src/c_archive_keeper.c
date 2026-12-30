@@ -31,6 +31,8 @@
  *          close (a half-open connection, which the keepalive of the
  *          system ends later, or never when its machine still answers), its
  *          batch is taken over by the new begin and the channel dropped.
+ *          With no other begin, a timer drops it a little later. A channel
+ *          with nothing on its way is silent too, and it is not touched.
  *
  *          A begin must fit in the free space with the bytes that the
  *          batches in flight still have to write: those are reserved. So
@@ -49,7 +51,8 @@
  *          A batch that is already there is "stored" when its end comes
  *          (a sender that crashed between the answer and its removal ships
  *          it again), and only if the batch here has the files, the sizes
- *          and the sha256 of what arrived: it is hashed again to know. A
+ *          and the sha256 of what arrived: it is hashed again to know, in
+ *          slices of SLICE_MS (EV_COMPARE_BATCH, to itself). A
  *          batch of the same name with other content is kept, and the one
  *          that arrived is refused: a peer that wrote a batch of that name
  *          first does not make the real sender remove its own.
@@ -100,6 +103,8 @@
  ***************************************************************************/
 #define MAX_LOG_DUMP_SIZE   (256)   // Cap the data dump added to logs, for very large frames
 #define HASH_READ_SIZE      (65536) // bytes read at a time to hash a batch that is here already
+#define SLICE_MS            5       // of that hash, in each turn of the loop
+#define HEAR_MS             1000    // a silent channel is heard once more: this loop can have been busy
 
 /***************************************************************************
  *              Structures
@@ -126,6 +131,8 @@ PRIVATE void discard_session(hgobj gobj, const char *channel, BOOL remove_aside)
  *          Data: config, public data, private data
  ***************************************************************************/
 PRIVATE BOOL is_same_directory(const char *path1, const char *path2);
+PRIVATE void end_compared(hgobj gobj, const char *channel, BOOL same);
+PRIVATE void post_compare(hgobj gobj);
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_sessions(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -149,6 +156,7 @@ PRIVATE sdata_desc_t pm_list_copies[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "copy_node",    0,              "",         "Only the copies of this node"),
 SDATAPM (DTP_STRING,    "copy_name",    0,              "",         "Only the copies of the stores and directories with this name"),
+SDATAPM (DTP_BOOLEAN,   "newest",       0,              "0",        "One row for each store and directory: its newest copy, with how many there are (copies, damaged_copies)"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_check_copy[] = {
@@ -163,6 +171,12 @@ PRIVATE sdata_desc_t pm_delete_copy[] = {
 SDATAPM (DTP_STRING,    "copy_node",    SDF_REQUIRED,   0,          "The node of the copy"),
 SDATAPM (DTP_STRING,    "copy_name",    SDF_REQUIRED,   0,          "The database of the store, or the name of the directory"),
 SDATAPM (DTP_STRING,    "copy_id",      SDF_REQUIRED,   0,          "The copy, also one that is arriving"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_test_restore[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "copy_node",    SDF_REQUIRED,   0,          "The node of the copy"),
+SDATAPM (DTP_STRING,    "copy_name",    SDF_REQUIRED,   0,          "The database of the store, or the name of the directory"),
 SDATA_END()
 };
 
@@ -206,6 +220,7 @@ SDATACM2 (DTP_SCHEMA,   "list-sessions",    0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "list-copies",      SDF_AUTHZ_X,        0,              pm_list_copies, cmd_copies,     "The copies of the stores and directories of each node, whole or arriving, and the expected ones that never came"),
 SDATACM2 (DTP_SCHEMA,   "check-copy",       SDF_AUTHZ_X,        0,              pm_check_copy,  cmd_copies,     "Read a copy again, in the background, and compare each file with what arrived. The result is in list-copies"),
 SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,        0,              pm_delete_copy, cmd_copies,     "Delete a copy, also one that is arriving. The other copies keep their files"),
+SDATACM2 (DTP_SCHEMA,   "test-restore",     SDF_AUTHZ_X,        0,              pm_test_restore,cmd_copies,     "Restore the newest copy of a store or directory in restore_test_directory, compare it, read the records of the store, and remove it, in the background. The result is in list-copies"),
 SDATACM2 (DTP_SCHEMA,   "list-replicas",    SDF_AUTHZ_X,        0,              pm_list_replicas,cmd_replicas,  "The live replicas of the stores of each node, what can be missing in each one, and the expected ones that never came"),
 SDATACM2 (DTP_SCHEMA,   "check-replica",    SDF_AUTHZ_X,        0,              pm_check_replica,cmd_replicas,  "Compare the bytes of a replica with the ones of its store, in the background: each node reads its own disk. The result is in list-replicas"),
 SDATACM2 (DTP_SCHEMA,   "promote-replica",  SDF_AUTHZ_X,        0,              pm_promote_replica,cmd_replicas,"The replicas of a yuno take the place of its stores, all of them or none, each one in its directory of promoted_directories. The keeper takes no more of those stores. Its end is in list-replicas"),
@@ -226,13 +241,16 @@ SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent
 SDATA (DTP_INTEGER, "max_sources_per_node", SDF_RD,         "200",      "Stores and directories that a node can have in copies_directory, and stores in replicas_directory: the first copy, or the replica, of one more is refused. 0: no limit"),
 SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "The copies that must come, {\"<node>\": {\"<name>\": <hours>}}: when the newest copy is older than those hours, or there is none, the alert copy_late"),
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of each store or directory is read again and compared with what arrived. A damaged file raises the alert copy_damaged. The bytes of each replica are compared with the ones of its store too, with the alert replica_differs. 0: never"),
+SDATA (DTP_INTEGER, "restore_test_days", SDF_RD,            "0",        "Days after which the newest copy of each store or directory is restored in restore_test_directory, in a test that leaves nothing. A copy that is not good raises the alert restore_failed. 0: only with test-restore"),
+SDATA (DTP_STRING,  "restore_test_directory", SDF_RD,       "",         "Absolute directory where a test restores a copy, one at a time, out of copies_directory. Its disk needs room for the biggest copy, and min_free_percent is asked for too. Empty: no copy is tested"),
+SDATA (DTP_STRING,  "tr2restore_path",  SDF_RD,             "/yuneta/bin/tr2restore", "The program that restores the copies of the tests"),
 SDATA (DTP_STRING,  "replicas_directory", SDF_RD,           "",         "Absolute directory where the live replicas of the stores are kept: <replicas_directory>/<node>/<name>/, another one than the two before. Empty: no replica is taken"),
 SDATA (DTP_DICT,    "expected_replicas", SDF_RD,            "{}",       "The replicas that must come, {\"<node>\": {\"<name>\": <seconds>}}: when what the store wrote in more than those last seconds can be missing in its replica, the alert replica_late"),
 SDATA (DTP_DICT,    "promoted_directories", SDF_RD,         "{}",       "Where the store of each replica goes with promote-replica, {\"<node>\": {\"<name>\": \"<absolute path>\"}}: a directory that is not there, in the disk of replicas_directory and out of it"),
 SDATA (DTP_LIST,    "allowed_nodes",    SDF_RD,             "[]",       "The node names whose batches are taken, [\"*\"] any. Required: empty, nothing is received"),
 SDATA (DTP_STRING,  "input_service",    SDF_RD,             "__input_side__", "The C_IOGATE service whose channels are the archive_senders"),
 SDATA (DTP_INTEGER, "max_files",        SDF_RD,             "100000",   "Most files a batch may declare (the first archive of an hourly topic holds two files per hour)"),
-SDATA (DTP_INTEGER, "stale_session_timeout", SDF_RD,        "60000",    "Milliseconds without a frame after which a channel is dropped at the next begin of any channel: its batch in flight is taken over, its reserved space free again. 0: never"),
+SDATA (DTP_INTEGER, "stale_session_timeout", SDF_RD,        "60000",    "Milliseconds without a frame after which a channel with a batch or a copy on its way is dropped: its reserved space is free again, and another channel can bring the same. 0: never"),
 SDATA (DTP_BOOLEAN, "require_client_certificate", SDF_RD,   "1",        "The node of a batch must be the cn or a DNS name of the verified client certificate of its channel (mutual TLS). FALSE: the node is the claim of the sender, said on purpose"),
 
 SDATA (DTP_INTEGER, "batches_stored",   SDF_RD|SDF_STATS,   "0",        "Batches received whole"),
@@ -276,6 +294,7 @@ SDATA_END()
  *              Private data
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
+    hgobj timer;                // of the silent channels
     hgobj gobj_input_side;
     hgobj gobj_copy_keeper;     // NULL: no copies_directory
     hgobj gobj_replica_keeper;  // NULL: no replicas_directory
@@ -287,9 +306,13 @@ typedef struct _PRIVATE_DATA {
      *  channel name -> {node, batch, aside, final, files: [{name, size, written, sha256}],
      *  file, fd, hash, channel_gobj, idle, remaining}: `file` the one being written,
      *  `hash` its sha256_ctx_t (gbmem), `idle` the msectimer of its last frame,
-     *  `remaining` the bytes not written yet
+     *  `remaining` the bytes not written yet. `silent`: its time is over, and it
+     *  goes if nothing is heard in HEAR_MS. After its end, with a batch of its name
+     *  here: `compare` [{path, sha256}], and `compare_at` the one that is hashed
      */
     json_t *jn_sessions;
+    json_t *jn_comparing;       // the channels whose batch is compared, in their turns
+    BOOL compare_posted;
 
     /*
      *  channel name -> the batch last refused on it: the frames of it that
@@ -322,7 +345,9 @@ PRIVATE void mt_create(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     priv->jn_sessions = json_object();
+    priv->jn_comparing = json_array();
     priv->jn_peers = json_object();
     priv->jn_refused = json_object();
 
@@ -349,7 +374,7 @@ PRIVATE void mt_create(hgobj gobj)
         priv->gobj_copy_keeper = gobj_create_pure_child(
             gobj_name(gobj),
             C_COPY_KEEPER,
-            json_pack("{s:s, s:I, s:I, s:I, s:I, s:O, s:I, s:I}",
+            json_pack("{s:s, s:I, s:I, s:I, s:I, s:O, s:I, s:I, s:s, s:s, s:I}",
                 "copies_directory", copies_directory,
                 "copies_kept", gobj_read_integer_attr(gobj, "copies_kept"),
                 "min_kept_days", gobj_read_integer_attr(gobj, "min_kept_days"),
@@ -357,6 +382,9 @@ PRIVATE void mt_create(hgobj gobj)
                 "max_sources_per_node", gobj_read_integer_attr(gobj, "max_sources_per_node"),
                 "expected_copies", gobj_read_json_attr(gobj, "expected_copies"),
                 "check_days", gobj_read_integer_attr(gobj, "check_days"),
+                "restore_test_days", gobj_read_integer_attr(gobj, "restore_test_days"),
+                "restore_test_directory", gobj_read_str_attr(gobj, "restore_test_directory"),
+                "tr2restore_path", gobj_read_str_attr(gobj, "tr2restore_path"),
                 "stale_session_timeout", priv->stale_session_timeout
             ),
             gobj
@@ -400,6 +428,7 @@ PRIVATE void mt_destroy(hgobj gobj)
         discard_session(gobj, channel, FALSE);
     }
     JSON_DECREF(priv->jn_sessions)
+    JSON_DECREF(priv->jn_comparing)
     JSON_DECREF(priv->jn_peers)
     JSON_DECREF(priv->jn_refused)
 }
@@ -500,6 +529,7 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    clear_timeout(priv->timer);
     if(priv->gobj_input_side) {
         gobj_unsubscribe_event(priv->gobj_input_side, 0, 0, gobj);
         priv->gobj_input_side = 0;
@@ -553,6 +583,8 @@ PRIVATE int mt_pause(hgobj gobj)
     json_object_foreach_safe(priv->jn_sessions, tmp, channel, jn_session) {
         discard_session(gobj, channel, TRUE);
     }
+    json_array_clear(priv->jn_comparing);
+    clear_timeout(priv->timer);
     return 0;
 }
 
@@ -742,63 +774,12 @@ PRIVATE BOOL is_batch_path(const char *relpath)
 }
 
 /***************************************************************************
- *  The sha256 of a file, read HASH_READ_SIZE bytes at a time
+ *  The files of a batch that is here, when they have the names and the sizes of
+ *  `files` ([{name, size, sha256}]) and there is no other: [{path, sha256}],
+ *  yours. NULL: it is another batch, or it cannot be read (logged)
  ***************************************************************************/
-PRIVATE int hash_file(hgobj gobj, const char *path, char hex[SHA256_HEX_LEN + 1])
+PRIVATE json_t *files_to_compare(hgobj gobj, const char *path, json_t *files)
 {
-    int fd = open(path, O_RDONLY|O_CLOEXEC);
-    if(fd < 0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot open a file of a batch to hash it",
-            "path",         "%s", path,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-        return -1;
-    }
-    char *bf = gbmem_malloc(HASH_READ_SIZE);
-    if(!bf) {
-        close(fd);
-        return -1;  // Error already logged
-    }
-    sha256_ctx_t ctx;
-    sha256_init(&ctx);
-    ssize_t got;
-    while((got = read(fd, bf, HASH_READ_SIZE)) != 0) {
-        if(got < 0) {
-            if(errno == EINTR) {
-                continue;
-            }
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot read a file of a batch to hash it",
-                "path",         "%s", path,
-                "errno",        "%d", errno,
-                "serrno",       "%s", strerror(errno),
-                NULL
-            );
-            GBMEM_FREE(bf)
-            close(fd);
-            return -1;
-        }
-        sha256_update(&ctx, bf, (size_t)got);
-    }
-    GBMEM_FREE(bf)
-    close(fd);
-    return sha256_final_hex(&ctx, hex, SHA256_HEX_LEN + 1);
-}
-
-/***************************************************************************
- *  A batch kept here has the files of `files` ([{name, size, sha256}]),
- *  and no other: the names, the sizes, then the content (hashed again)
- ***************************************************************************/
-PRIVATE BOOL same_batch(hgobj gobj, const char *path, json_t *files)
-{
-    size_t found = 0;
     DIR *dir = opendir(path);
     if(!dir) {
         gobj_log_error(gobj, 0,
@@ -810,9 +791,14 @@ PRIVATE BOOL same_batch(hgobj gobj, const char *path, json_t *files)
             "serrno",       "%s", strerror(errno),
             NULL
         );
-        return FALSE;
+        return NULL;
     }
-    json_t *here = json_array();
+    json_t *jn_declared = json_object();    // name -> its file
+    size_t idx; json_t *jn_file;
+    json_array_foreach(files, idx, jn_file) {
+        json_object_set(jn_declared, json_string_value(json_object_get(jn_file, "name")), jn_file);
+    }
+    json_t *jn_here = json_array();
     struct dirent *entry;
     BOOL same = TRUE;
     while(same && (entry = readdir(dir)) != NULL) {
@@ -821,45 +807,83 @@ PRIVATE BOOL same_batch(hgobj gobj, const char *path, json_t *files)
         }
         char file[PATH_MAX];
         struct stat st;
-        json_t *declared = NULL;
-        size_t idx; json_t *jn_file;
-        json_array_foreach(files, idx, jn_file) {
-            if(strcmp(json_string_value(json_object_get(jn_file, "name")), entry->d_name) == 0) {
-                declared = jn_file;
-                break;
-            }
-        }
+        json_t *declared = json_object_get(jn_declared, entry->d_name);
         if(!declared ||
                 !build_path(file, sizeof(file), path, entry->d_name, NULL) ||
                 stat(file, &st) < 0 || !S_ISREG(st.st_mode) ||
                 (json_int_t)st.st_size != json_integer_value(json_object_get(declared, "size"))) {
             same = FALSE;
         } else {
-            json_array_append_new(here, json_pack("{s:s, s:s}",
+            json_array_append_new(jn_here, json_pack("{s:s, s:s}",
                 "path", file,
                 "sha256", json_string_value(json_object_get(declared, "sha256"))
             ));
         }
-        found++;
     }
     closedir(dir);
-    if(same && found != json_array_size(files)) {
-        same = FALSE;
+    JSON_DECREF(jn_declared)
+    if(!same || json_array_size(jn_here) != json_array_size(files)) {
+        JSON_DECREF(jn_here)
     }
+    return jn_here;
+}
 
-    size_t idx; json_t *jn_here;
-    json_array_foreach(here, idx, jn_here) {
-        if(!same) {
+/***************************************************************************
+ *  A slice of the hash of the files of a batch that is here. Return TRUE: it
+ *  goes on. FALSE: it is over, and `same` says if they are the ones that arrived
+ ***************************************************************************/
+PRIVATE BOOL compare_slice(hgobj gobj, json_t *jn_session, BOOL *same)
+{
+    sha256_ctx_t *hash = (sha256_ctx_t *)(size_t)json_integer_value(json_object_get(jn_session, "hash"));
+    json_t *jn_compare = json_object_get(jn_session, "compare");
+    json_int_t at = json_integer_value(json_object_get(jn_session, "compare_at"));
+    int fd = (int)json_integer_value(json_object_get(jn_session, "fd"));
+    *same = FALSE;
+    char *bf = gbmem_malloc(HASH_READ_SIZE);
+    if(!bf) {
+        return FALSE;   // Error already logged
+    }
+    BOOL goes_on = TRUE;
+    uint64_t t_slice = start_msectimer(SLICE_MS);
+    while(goes_on && !test_msectimer(t_slice)) {
+        json_t *jn_file = json_array_get(jn_compare, (size_t)at);
+        if(!jn_file) {
+            *same = TRUE;
+            goes_on = FALSE;
             break;
         }
-        char hex[SHA256_HEX_LEN + 1];
-        if(hash_file(gobj, json_string_value(json_object_get(jn_here, "path")), hex) < 0 ||
-                strcmp(hex, json_string_value(json_object_get(jn_here, "sha256"))) != 0) {
-            same = FALSE;   // a file that cannot be read is logged: not the same either
+        const char *path = json_string_value(json_object_get(jn_file, "path"));
+        if(fd < 0) {
+            sha256_init(hash);
+            fd = open(path, O_RDONLY|O_CLOEXEC);
+        }
+        ssize_t got = fd < 0? -1: read(fd, bf, HASH_READ_SIZE);
+        if(got > 0) {
+            sha256_update(hash, bf, (size_t)got);
+        } else if(got < 0 && errno != EINTR) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot read a file of a batch to hash it",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            goes_on = FALSE;    // not the same either
+        } else if(got == 0) {
+            char hex[SHA256_HEX_LEN + 1];
+            close(fd);
+            fd = -1;
+            at++;
+            sha256_final_hex(hash, hex, sizeof(hex));
+            goes_on = strcmp(hex, json_string_value(json_object_get(jn_file, "sha256"))) == 0? TRUE: FALSE;
         }
     }
-    JSON_DECREF(here)
-    return same;
+    GBMEM_FREE(bf)
+    json_object_set_new(jn_session, "fd", json_integer(fd));    // discard_session() closes it
+    json_object_set_new(jn_session, "compare_at", json_integer(at));
+    return goes_on;
 }
 
 /***************************************************************************
@@ -1030,6 +1054,74 @@ PRIVATE uint64_t idle_timer(hgobj gobj)
         return 0;
     }
     return start_msectimer((uint64_t)priv->stale_session_timeout);
+}
+
+/***************************************************************************
+ *  Drop a channel that says nothing. `channel`: the one that brings the batch
+ *  `same`, or another one. "": none, its time is over
+ ***************************************************************************/
+PRIVATE void drop_silent_channel(hgobj gobj, const char *stale_channel, const char *channel, BOOL same)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *stale_session = json_object_get(priv->jn_sessions, stale_channel);
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", same?
+            "A batch in flight on a channel without frames for stale_session_timeout is taken over by another channel: the silent one is dropped" :
+            "A channel without frames for stale_session_timeout is dropped: the space its batch in flight reserved is free again",
+        "node",         "%s", kw_get_str(gobj, stale_session, "node", "", 0),
+        "batch",        "%s", kw_get_str(gobj, stale_session, "batch", "", 0),
+        "remaining",    "%ld", (long)kw_get_int(gobj, stale_session, "remaining", 0, 0),
+        "channel",      "%s", channel,
+        "stale_channel","%s", stale_channel,
+        "stale_session_timeout", "%ld", (long)priv->stale_session_timeout,
+        NULL
+    );
+    hgobj stale_gobj = (hgobj)(size_t)json_integer_value(
+        json_object_get(stale_session, "channel_gobj")
+    );
+    discard_session(gobj, stale_channel, TRUE);
+    gobj_send_event(stale_gobj, EV_DROP, 0, gobj);
+}
+
+/***************************************************************************
+ *  The kernel of a sender that hangs goes on answering, so nobody closes its
+ *  link. Only a channel with a batch on its way is looked at: a sender with
+ *  nothing to send is silent too
+ ***************************************************************************/
+PRIVATE void look_at_silent_channels(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    uint64_t now = time_in_milliseconds_monotonic();
+    uint64_t next = 0;
+    json_t *jn_silent = json_array();
+    const char *channel; json_t *jn_session;
+    json_object_foreach(priv->jn_sessions, channel, jn_session) {
+        uint64_t idle = (uint64_t)json_integer_value(json_object_get(jn_session, "idle"));
+        uint64_t left = 0;
+        if(idle > now) {
+            left = idle - now;
+        } else if(idle > 0 && json_is_true(json_object_get(jn_session, "silent"))) {
+            json_array_append_new(jn_silent, json_string(channel));
+        } else if(idle > 0) {
+            json_object_set_new(jn_session, "silent", json_true());
+            left = HEAR_MS;
+        }
+        if(left > 0) {
+            next = next > 0? MIN(next, left): left;
+        }
+    }
+    size_t idx; json_t *jn_channel;
+    json_array_foreach(jn_silent, idx, jn_channel) {
+        drop_silent_channel(gobj, json_string_value(jn_channel), "", FALSE);
+    }
+    JSON_DECREF(jn_silent)
+    if(next > 0) {
+        set_timeout(priv->timer, (json_int_t)next);
+    }
 }
 
 /***************************************************************************
@@ -1205,26 +1297,7 @@ PRIVATE int on_begin(
     }
     const char *stale_channel; json_t *jn_same;
     json_object_foreach(jn_stale, stale_channel, jn_same) {
-        json_t *stale_session = json_object_get(priv->jn_sessions, stale_channel);
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PROTOCOL,
-            "msg",          "%s", json_is_true(jn_same)?
-                "A batch in flight on a channel without frames for stale_session_timeout is taken over by another channel: the silent one is dropped" :
-                "A channel without frames for stale_session_timeout is dropped: the space its batch in flight reserved is free again",
-            "node",         "%s", kw_get_str(gobj, stale_session, "node", "", 0),
-            "batch",        "%s", kw_get_str(gobj, stale_session, "batch", "", 0),
-            "remaining",    "%ld", (long)kw_get_int(gobj, stale_session, "remaining", 0, 0),
-            "channel",      "%s", channel,
-            "stale_channel","%s", stale_channel,
-            "stale_session_timeout", "%ld", (long)priv->stale_session_timeout,
-            NULL
-        );
-        hgobj stale_gobj = (hgobj)(size_t)json_integer_value(
-            json_object_get(stale_session, "channel_gobj")
-        );
-        discard_session(gobj, stale_channel, TRUE);
-        gobj_send_event(stale_gobj, EV_DROP, 0, gobj);
+        drop_silent_channel(gobj, stale_channel, channel, json_is_true(jn_same)? TRUE: FALSE);
     }
     JSON_DECREF(jn_stale)
     if(in_flight_here) {
@@ -1314,6 +1387,7 @@ PRIVATE int on_begin(
         "idle", (json_int_t)idle_timer(gobj),
         "remaining", total
     ));
+    look_at_silent_channels(gobj);
     if(gobj_trace_level(gobj) & TRACE_BATCHES) {
         gobj_log_debug(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1350,6 +1424,9 @@ PRIVATE int on_data(
     if(!jn_session || !batch ||
             strcmp(batch, json_string_value(json_object_get(jn_session, "batch"))) != 0) {
         return refuse(gobj, channel_gobj, channel, batch, "data of a batch not begun");
+    }
+    if(json_object_get(jn_session, "compare")) {
+        return refuse(gobj, channel_gobj, channel, batch, "data of a batch after its end");
     }
     json_t *jn_idx = json_object_get(jn_msg, "file");
     json_t *jn_offset = json_object_get(jn_msg, "offset");
@@ -1447,6 +1524,7 @@ PRIVATE int on_data(
         json_integer_value(json_object_get(jn_session, "remaining")) - (json_int_t)len
     ));
     json_object_set_new(jn_session, "idle", json_integer((json_int_t)idle_timer(gobj)));
+    json_object_del(jn_session, "silent");
 
     return send_answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:I, s:I}",
         "cmd", "data-ack",
@@ -1454,6 +1532,68 @@ PRIVATE int on_data(
         "file", file_idx,
         "offset", offset + (json_int_t)len
     ));
+}
+
+/***************************************************************************
+ *  The end of a batch whose name is here already. `same`: with its content
+ ***************************************************************************/
+PRIVATE void end_compared(hgobj gobj, const char *channel, BOOL same)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_session = json_object_get(priv->jn_sessions, channel);
+    hgobj channel_gobj = (hgobj)(size_t)json_integer_value(json_object_get(jn_session, "channel_gobj"));
+    const char *node = json_string_value(json_object_get(jn_session, "node"));
+    const char *final = json_string_value(json_object_get(jn_session, "final"));
+    char batch[PATH_MAX];       // the session goes before the answer
+    snprintf(batch, sizeof(batch), "%s", json_string_value(json_object_get(jn_session, "batch")));
+    if(!same) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "A batch of this name is here with other content: kept as it is, nothing overwritten",
+            "node",         "%s", node,
+            "batch",        "%s", batch,
+            "path",         "%s", final,
+            NULL
+        );
+        refuse(gobj, channel_gobj, channel, batch, "a different batch of this name is here");
+        return;
+    }
+    if(fsync_ancestors(gobj, final) < 0) {
+        // Error already logged
+        refuse(gobj, channel_gobj, channel, batch, "the batch cannot be made durable here");
+        return;
+    }
+    gobj_write_integer_attr(gobj, "batches_already",
+        gobj_read_integer_attr(gobj, "batches_already") + 1);
+    if(gobj_trace_level(gobj) & TRACE_BATCHES) {
+        gobj_log_debug(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Batch already here: stored",
+            "node",         "%s", node,
+            "batch",        "%s", batch,
+            NULL
+        );
+    }
+    discard_session(gobj, channel, TRUE);
+    send_answer(gobj, channel_gobj, json_pack("{s:s, s:s}",
+        "cmd", "stored",
+        "batch", batch
+    ));
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void post_compare(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->compare_posted) {
+        priv->compare_posted = gobj_post_event(gobj, EV_COMPARE_BATCH, 0, gobj) < 0? FALSE: TRUE;  // Error already logged
+    }
 }
 
 /***************************************************************************
@@ -1473,6 +1613,9 @@ PRIVATE int on_end(
     if(!jn_session || !batch ||
             strcmp(batch, json_string_value(json_object_get(jn_session, "batch"))) != 0) {
         return refuse(gobj, channel_gobj, channel, batch, "end of a batch not begun");
+    }
+    if(json_object_get(jn_session, "compare")) {
+        return refuse(gobj, channel_gobj, channel, batch, "a second end of the batch");
     }
     int fd = (int)json_integer_value(json_object_get(jn_session, "fd"));
     if(fd >= 0) {
@@ -1517,40 +1660,17 @@ PRIVATE int on_end(
          *  batch of the same name written first by another peer is kept,
          *  and refused
          */
-        if(!same_batch(gobj, final, files)) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PROTOCOL,
-                "msg",          "%s", "A batch of this name is here with other content: kept as it is, nothing overwritten",
-                "node",         "%s", json_string_value(json_object_get(jn_session, "node")),
-                "batch",        "%s", batch,
-                "path",         "%s", final,
-                NULL
-            );
-            return refuse(gobj, channel_gobj, channel, batch,
-                "a different batch of this name is here");
+        json_t *jn_compare = files_to_compare(gobj, final, files);
+        if(!jn_compare) {
+            end_compared(gobj, channel, FALSE);
+            return 0;
         }
-        if(fsync_ancestors(gobj, final) < 0) {
-            // Error already logged
-            return refuse(gobj, channel_gobj, channel, batch, "the batch cannot be made durable here");
-        }
-        gobj_write_integer_attr(gobj, "batches_already",
-            gobj_read_integer_attr(gobj, "batches_already") + 1);
-        if(gobj_trace_level(gobj) & TRACE_BATCHES) {
-            gobj_log_debug(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INFO,
-                "msg",          "%s", "Batch already here: stored",
-                "node",         "%s", json_string_value(json_object_get(jn_session, "node")),
-                "batch",        "%s", batch,
-                NULL
-            );
-        }
-        discard_session(gobj, channel, TRUE);
-        return send_answer(gobj, channel_gobj, json_pack("{s:s, s:s}",
-            "cmd", "stored",
-            "batch", batch
-        ));
+        json_object_set_new(jn_session, "compare", jn_compare);
+        json_object_set_new(jn_session, "compare_at", json_integer(0));
+        json_object_set_new(jn_session, "idle", json_integer(0));   // the silence is of this side
+        json_array_append_new(priv->jn_comparing, json_string(channel));
+        post_compare(gobj);
+        return 0;
     }
 
     json_array_foreach(files, idx, jn_file) {
@@ -1859,6 +1979,49 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A slice of a batch that is compared with the one that is here, one batch in
+ *  each turn of the loop
+ ***************************************************************************/
+PRIVATE int ac_compare_batch(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->compare_posted = FALSE;
+    json_t *jn_channel = json_incref(json_array_get(priv->jn_comparing, 0));
+    if(jn_channel) {
+        const char *channel = json_string_value(jn_channel);
+        json_array_remove(priv->jn_comparing, 0);
+        json_t *jn_session = json_object_get(priv->jn_sessions, channel);
+        BOOL same = FALSE;
+        if(json_object_get(jn_session, "compare")) {    // else its link closed, or it began another one
+            if(compare_slice(gobj, jn_session, &same)) {
+                json_array_append(priv->jn_comparing, jn_channel);
+            } else {
+                end_compared(gobj, channel, same);
+            }
+        }
+        if(json_array_size(priv->jn_comparing) > 0) {
+            post_compare(gobj);
+        }
+        JSON_DECREF(jn_channel)
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  A channel can be silent for too long
+ ***************************************************************************/
+PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    look_at_silent_channels(gobj);
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
  *                          FSM
  ***************************************************************************/
 /*---------------------------------------------*
@@ -1886,6 +2049,7 @@ GOBJ_DEFINE_GCLASS(C_ARCHIVE_KEEPER);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_COMPARE_BATCH);
 
 /***************************************************************************
  *          Create the GClass
@@ -1913,6 +2077,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,             ac_on_message,          0},
         {EV_COPY_ANSWER,            ac_kept_answer,         0},
         {EV_REPLICA_ANSWER,         ac_kept_answer,         0},
+        {EV_COMPARE_BATCH,          ac_compare_batch,       0},
+        {EV_TIMEOUT,                ac_timeout,             0},
         {0,0,0}
     };
 
@@ -1930,6 +2096,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,             0},
         {EV_COPY_ANSWER,            0},
         {EV_REPLICA_ANSWER,         0},
+        {EV_COMPARE_BATCH,          0},
+        {EV_TIMEOUT,                0},
         {NULL, 0}
     };
 

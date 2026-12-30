@@ -733,6 +733,25 @@ PRIVATE int gate_ac_stored(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 }
 
 /***************************************************************************
+ *  The keeper plays again, and looks at all its copies: a node in each turn
+ *  of the loop, all of them here
+ ***************************************************************************/
+PRIVATE void look_ends(void)
+{
+    for(int i = 0; i < 1000 && gobj_posted_events_size() > 0; i++) {
+        gobj_deliver_posted_events();
+    }
+    check(gobj_posted_events_size() == 0, "The look at the copies does not end");
+}
+
+PRIVATE void play_again(hgobj keeper)
+{
+    gobj_pause(keeper);
+    gobj_play(keeper);
+    look_ends();
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -1068,6 +1087,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 priv->keeper = create_keeper(gobj, "keeper", "", kept, 1);
                 gobj_start(priv->keeper);
                 gobj_play(priv->keeper);
+                look_ends();
                 check(in_base(gobj, "! grep -q 99999999999 kept/.sources.json && grep -q first_t kept/.sources.json"),
                     "9. a time that has not come");
             }
@@ -1126,8 +1146,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             }
             check(has_alert("copies_disk_low", "n/a"), "10. a disk with no room");
-            gobj_pause(priv->keeper);
-            gobj_play(priv->keeper);
+            play_again(priv->keeper);
             check(has_alert("copies_disk_low", "n/a"), "10. it is over too soon");
             next_step(gobj);
             break;
@@ -1136,8 +1155,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(priv->polls < 2*SHORT_MS/POLL_MS) {
                 break;
             }
-            gobj_pause(priv->keeper);
-            gobj_play(priv->keeper);
+            play_again(priv->keeper);
             check(!has_alert("copies_disk_low", "n/a"), "10. it is never over");
             disk_is_full = TRUE;
             forget_frames(priv->in);
@@ -1153,8 +1171,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             make_copy(gobj, "kept/n/b", "1550");
             make_copy(gobj, "kept/n/b", "1600");
             in_base(gobj, "echo '{\"directory\": \"/stores/b\"}' >kept/n/b/store.json && echo '{\"check\": \"damaged\", \"checked_t\": 1700, \"damaged_files\": 1}' >kept/n/b/1600/check.json");
-            gobj_pause(priv->keeper);
-            gobj_play(priv->keeper);
+            play_again(priv->keeper);
             check(has_alert("copy_damaged", "n/b/1600"), "11. a damaged copy");
             about_copy(gobj, "check-copy", "1600");
             about_copy(gobj, "delete-copy", "1550");
@@ -1188,8 +1205,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 const char *directories[] = {"/kept", "/kept/n", "/kept/n/b"};
                 for(size_t i = 0; i < ARRAY_SIZE(directories); i++) {
                     dir_not_read = directories[i];
-                    gobj_pause(priv->keeper);
-                    gobj_play(priv->keeper);
+                    play_again(priv->keeper);
                     json_t *jn_resp = gobj_command(priv->keeper, "list-copies", json_object(), priv->keeper);
                     check(kw_get_int(0, jn_resp, "result", 0, KW_REQUIRED) == -1, "12. a list with nothing");
                     JSON_DECREF(jn_resp)
@@ -1204,15 +1220,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 /*
                  *  Another node, that can be read
                  */
-                #define LOOK_AGAIN() gobj_pause(priv->keeper); gobj_play(priv->keeper)
                 make_copy(gobj, "kept/m/c", "1600");
                 in_base(gobj, "echo '{\"directory\": \"/stores/c\"}' >kept/m/c/store.json && mkdir -m 0 kept/n/lost+found && "
                     "echo '{\"check\": \"damaged\", \"checked_t\": 1700, \"damaged_files\": 1}' >kept/m/c/1600/check.json");
-                LOOK_AGAIN();
+                play_again(priv->keeper);
                 check(has_alert("copy_damaged", "m/c/1600") && has_alert("copy_damaged", "n/b/1600"), "14. with a lost+found");
                 dir_not_read = "/kept/n";
                 in_base(gobj, "mv kept/m/c/1600/check.json damaged.json");
-                LOOK_AGAIN();
+                play_again(priv->keeper);
                 json_t *jn_partial = gobj_command(priv->keeper, "list-copies", json_object(), priv->keeper);
                 check(kw_get_int(0, jn_partial, "result", -1, KW_REQUIRED) == 0 &&
                     json_array_size(kw_get_list(0, jn_partial, "data", 0, KW_REQUIRED)) == 1, "14. the rows of the other node");
@@ -1232,16 +1247,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 check(has_alert("copy_damaged", "n/b/1600"), "14. and the ones of this one stay");
                 if(geteuid() != 0) {    // root reads any file
                     in_base(gobj, "mv damaged.json kept/m/c/1600/check.json");
-                    LOOK_AGAIN();
+                    play_again(priv->keeper);
                     in_base(gobj, "chmod 0 kept/m/c/1600/check.json");
-                    LOOK_AGAIN();
+                    play_again(priv->keeper);
                     check(has_alert("copy_damaged", "m/c/1600"), "14. a result that cannot be read");
                     in_base(gobj, "chmod 660 kept/m/c/1600/check.json; chmod 0 kept/m/c/1600/manifest.json");
-                    LOOK_AGAIN();
+                    play_again(priv->keeper);
                     check(has_alert("copy_damaged", "m/c/1600"), "14. a manifest that cannot be read");
                 }
                 in_base(gobj, "rm -rf kept/m; rmdir kept/n/lost+found");
-                LOOK_AGAIN();
+                play_again(priv->keeper);
 
                 /*
                  *  A copy with the name of one that is here

@@ -1647,14 +1647,15 @@ PUBLIC const char *tr2_arriving_why(tr2_arriving_t *arriving, BOOL *own_fault, B
  ***************************************************************************/
 PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving)
 {
-    return json_pack("{s:s, s:s, s:O, s:O, s:I, s:I, s:I}",
+    return json_pack("{s:s, s:s, s:O, s:O, s:I, s:I, s:I, s:b}",
         "copy", arriving->copy,
         "state", (arriving->state >= ARRIVE_RETIRE && arriving->state != ARRIVE_FAILED)? "whole": "arriving",
         "files", json_object_get(arriving->jn_manifest, "files"),
         "bytes", json_object_get(arriving->jn_manifest, "bytes"),
         "files_here", arriving->files_here,
         "bytes_here", arriving->bytes_here,
-        "bytes_new", arriving->bytes_new
+        "bytes_new", arriving->bytes_new,
+        "syncing", (arriving->sync_on && !arriving->sync_over)? 1: 0
     );
 }
 

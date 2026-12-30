@@ -30,20 +30,29 @@
  *
  *          One channel for a source: a second one is refused, unless the
  *          first said nothing for `stale_session_timeout`. Then it is of a
- *          sender that went with no close, and it is dropped.
+ *          sender that went with no close, and it is dropped. A timer drops it too,
+ *          with no second one: only a channel that brings a copy, because a sender
+ *          with nothing to send says nothing.
  *
- *          The list of all the copies is read at play, at its times and each
- *          hour. After a thing that changes one source, only that one: a
- *          keeper of many nodes has something new each few seconds.
+ *          The copies of all the nodes are looked at at play, at its times and each
+ *          hour, one node in each turn of the loop (EV_LOOK_AT_COPIES, to itself).
+ *          After a thing that changes one source, only that one: a keeper of many
+ *          nodes has something new each few seconds.
  *
  *          `.sources.json`, in copies_directory, remembers for each source
  *          when it was known here (`first_t`) and when its newest copy was
  *          read again (`checked_t`). A copy with its check does not stay as
- *          long as `check_days`.
+ *          long as `check_days`. The result of the last restore test is there
+ *          too (`restore`), for the same reason.
+ *
+ *          A child, C_COPY_TESTER, restores the newest copy of a source in
+ *          `restore_test_directory`, each `restore_test_days`, and says if it
+ *          is good. Here is which one, when, and what is known of each source.
  *
  *          The alerts: `copy_late` and `copy_damaged` come from the list of the
  *          copies, each time that something changes and at the first time that
- *          a source is late. `copies_disk_low` comes from a copy refused for
+ *          a source is late. `restore_failed` comes from the last test of a
+ *          source, and is over with one that is good. `copies_disk_low` comes from a copy refused for
  *          the room of the disk, and is over when a copy of its source is
  *          whole, or when none was refused for that in DISK_LOW_S.
  *
@@ -62,6 +71,7 @@
 #include <tr2_ship.h>
 
 #include "c_copy_keeper.h"
+#include "c_copy_tester.h"
 
 /***************************************************************************
  *              Constants
@@ -70,10 +80,12 @@
 #define SLICE_MS            5
 #define REST_MS             5               // of the check and the removal
 #define ACK_MS              1000            // a copy that is linked has no frames, and its sender counts it
+#define HEAR_MS             1000            // a silent channel is heard once more: this loop can have been busy
 #define LOOK_S              (60*60)         // the times are of the wall clock, and that clock can be set
 #define MIN_LOOK_S          10
 #define DISK_LOW_S          (3*60*60)       // a sender tries again each hour, or before
 #define DAY_S               (24*60*60)
+#define TEST_AGAIN_S        DAY_S           // after a restore test that was not good, or that was not done
 #define ASK_WINDOW          (8*1024*1024)   // bytes asked for and not received
 
 /***************************************************************************
@@ -96,6 +108,7 @@ typedef struct {
     BOOL was_here;                  // whole already at its begin
     BOOL ready;                     // it has work for a turn
     uint64_t t_stale;               // msectimer
+    BOOL silent;                    // t_stale is over: it goes if nothing is heard in HEAR_MS
     uint64_t t_ack;                 // msectimer
     json_int_t bytes;               // that came since the begin
     json_int_t frames;
@@ -106,7 +119,10 @@ typedef struct {
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
-PRIVATE void look_at_copies(hgobj gobj, const char *node, const char *name);
+PRIVATE void look_at_all_copies(hgobj gobj);
+PRIVATE void look_at_source(hgobj gobj, const char *node, const char *name);
+PRIVATE void look_at_silent_channels(hgobj gobj);
+PRIVATE void post_look(hgobj gobj);
 PRIVATE json_t *list_rows(hgobj gobj, const char *node, const char *name, json_t *jn_unread);
 PRIVATE void end_receiving(hgobj gobj, receiving_t *receiving);
 PRIVATE void end_background(hgobj gobj);
@@ -116,6 +132,10 @@ PRIVATE void copy_failed(hgobj gobj, receiving_t *receiving);
 PRIVATE void queue_removals(hgobj gobj);
 PRIVATE void queue_check(hgobj gobj, json_t *jn_row, BOOL newest);
 PRIVATE void queue_removal(hgobj gobj, const char *node, const char *name);
+PRIVATE BOOL can_test(hgobj gobj);
+PRIVATE BOOL is_good_for_tests(hgobj gobj, const char *directory);
+PRIVATE void test_copy(hgobj gobj, json_t *jn_row);
+PRIVATE json_int_t look_at_test(hgobj gobj, json_t *jn_row, json_t *jn_source, json_int_t now);
 PRIVATE receiving_t *receiving_of_copy(hgobj gobj, const char *node, const char *name, const char *copy_id);
 PRIVATE void refuse_copy(
     hgobj gobj,
@@ -134,6 +154,7 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_test_restore(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -145,6 +166,7 @@ PRIVATE sdata_desc_t pm_list_copies[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "copy_node",    0,              "",         "Only the copies of this node"),
 SDATAPM (DTP_STRING,    "copy_name",    0,              "",         "Only the copies of the stores and directories with this name"),
+SDATAPM (DTP_BOOLEAN,   "newest",       0,              "0",        "One row for each store and directory: its newest copy"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_check_copy[] = {
@@ -161,6 +183,12 @@ SDATAPM (DTP_STRING,    "copy_name",    SDF_REQUIRED,   0,          "The databas
 SDATAPM (DTP_STRING,    "copy_id",      SDF_REQUIRED,   0,          "The copy, also one that is arriving"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_test_restore[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "copy_node",    SDF_REQUIRED,   0,          "The node of the copy"),
+SDATAPM (DTP_STRING,    "copy_name",    SDF_REQUIRED,   0,          "The database of the store, or the name of the directory"),
+SDATA_END()
+};
 
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
@@ -170,6 +198,7 @@ SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        
 SDATACM2 (DTP_SCHEMA,   "list-copies",      0,                  0,              pm_list_copies, cmd_list_copies,"The copies kept"),
 SDATACM2 (DTP_SCHEMA,   "check-copy",       0,                  0,              pm_check_copy,  cmd_check_copy, "Read a copy again"),
 SDATACM2 (DTP_SCHEMA,   "delete-copy",      0,                  0,              pm_delete_copy, cmd_delete_copy,"Delete a copy"),
+SDATACM2 (DTP_SCHEMA,   "test-restore",     0,                  0,              pm_test_restore,cmd_test_restore,"Restore the newest copy in the directory of the tests, and see if it is good"),
 SDATA_END()
 };
 
@@ -185,6 +214,9 @@ SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent
 SDATA (DTP_INTEGER, "max_sources_per_node", SDF_RD,         "200",      "Stores and directories that a node can have here"),
 SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "{\"<node>\": {\"<name>\": <hours>}}: the newest copy of a source must not be older"),
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of a source is read again"),
+SDATA (DTP_INTEGER, "restore_test_days", SDF_RD,            "0",        "Days after which the newest copy of a source is restored in a test. 0: only with test-restore"),
+SDATA (DTP_STRING,  "restore_test_directory", SDF_RD,       "",         "Absolute directory where a test restores a copy, out of copies_directory. Empty: no copy is tested"),
+SDATA (DTP_STRING,  "tr2restore_path",  SDF_RD,             "/yuneta/bin/tr2restore", "The program that restores a copy in a test"),
 SDATA (DTP_INTEGER, "stale_session_timeout", SDF_RD,        "60000",    "Milliseconds with no frame after which another channel can bring the same source"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
@@ -217,21 +249,28 @@ SDATA_END()
 typedef struct _PRIVATE_DATA {
     hgobj timer;                    // the next look
     hgobj timer0;                   // the rest of the background work
+    hgobj timer_silent;             // the next look at the silent channels
+    hgobj gobj_tester;              // NULL: no restore_test_directory
     const char *copies_directory;
     BOOL started;                   // the directory of the copies is good
     uint64_t t_look;                // msectimer: the next look at all the copies
+    json_t *jn_looking;             // the nodes that this one has not looked at, NULL: none is on
+    json_int_t look_next;           // seconds until the next one, as far as this one knows
+    BOOL look_posted;
     json_int_t copies_kept;
     json_int_t min_kept_days;
     json_int_t min_free_percent;
     json_int_t max_sources_per_node;
     json_int_t check_days;
+    json_int_t restore_test_days;
     json_int_t stale_session_timeout;
 
     dl_list_t dl_receiving;         // of receiving_t
     BOOL step_posted;
 
     json_t *jn_refused;             // channel -> the copy refused last: its frames on their way say nothing
-    json_t *jn_sources;             // "<node>/<name>" -> {"first_t", "checked_t"}, SOURCES_FILE
+    json_t *jn_sources;             // "<node>/<name>" -> {"first_t", "checked_t", "restore"}, SOURCES_FILE
+    BOOL sources_changed;
     json_t *jn_alerts;              // "<why> <id>" -> {"why", "id", "until" (msectimer, 0)}, the ones that were said
 
     json_t *jn_checks;              // rows of list-copies, that wait
@@ -240,6 +279,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_check_again;         // msectimer: a check that could not be done
     json_t *jn_removals;            // [{"node", "name"}], that wait
     tr2_removal_t *removal;
+    json_t *jn_testing;             // "<node>/<name>" -> true, the ones given to the tester
 } PRIVATE_DATA;
 
 
@@ -262,12 +302,27 @@ PRIVATE void mt_create(hgobj gobj)
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     priv->timer0 = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
+    priv->timer_silent = gobj_create_pure_child("silent", C_TIMER, 0, gobj);
     dl_init(&priv->dl_receiving, gobj);
     priv->jn_refused = json_object();
     priv->jn_sources = json_object();
     priv->jn_alerts = json_object();
     priv->jn_checks = json_array();
     priv->jn_removals = json_array();
+    priv->jn_testing = json_object();
+    const char *restore_test_directory = gobj_read_str_attr(gobj, "restore_test_directory");
+    if(!empty_string(restore_test_directory)) {
+        priv->gobj_tester = gobj_create_pure_child(
+            gobj_name(gobj),
+            C_COPY_TESTER,
+            json_pack("{s:s, s:s, s:I}",
+                "tests_directory", restore_test_directory,
+                "tr2restore_path", gobj_read_str_attr(gobj, "tr2restore_path"),
+                "min_free_percent", gobj_read_integer_attr(gobj, "min_free_percent")
+            ),
+            gobj
+        );
+    }
 
     /*
      *  CHILD subscription model
@@ -288,6 +343,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(min_free_percent,      gobj_read_integer_attr)
     SET_PRIV(max_sources_per_node,  gobj_read_integer_attr)
     SET_PRIV(check_days,            gobj_read_integer_attr)
+    SET_PRIV(restore_test_days,     gobj_read_integer_attr)
     SET_PRIV(stale_session_timeout, gobj_read_integer_attr)
 }
 
@@ -310,11 +366,13 @@ PRIVATE void mt_destroy(hgobj gobj)
         end_receiving(gobj, receiving);
     }
     end_background(gobj);
+    JSON_DECREF(priv->jn_looking)
     JSON_DECREF(priv->jn_refused)
     JSON_DECREF(priv->jn_sources)
     JSON_DECREF(priv->jn_alerts)
     JSON_DECREF(priv->jn_checks)
     JSON_DECREF(priv->jn_removals)
+    JSON_DECREF(priv->jn_testing)
 }
 
 /***************************************************************************
@@ -368,6 +426,16 @@ PRIVATE int mt_start(hgobj gobj)
     }
     gobj_start(priv->timer0);
     priv->started = TRUE;
+    if(priv->gobj_tester && is_good_for_tests(gobj, gobj_read_str_attr(gobj, "restore_test_directory"))) {
+        gobj_start(priv->gobj_tester);
+    } else if(priv->restore_test_days > 0 && !priv->gobj_tester) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "restore_test_days needs a restore_test_directory: NO copy is tested",
+            NULL
+        );
+    }
     return 0;
 }
 
@@ -379,6 +447,9 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     end_all_work(gobj);
+    if(can_test(gobj)) {
+        gobj_stop(priv->gobj_tester);
+    }
     if(priv->started) {
         gobj_stop(priv->timer0);
         priv->started = FALSE;
@@ -396,8 +467,11 @@ PRIVATE int mt_play(hgobj gobj)
     if(!priv->started) {
         return -1;  // Error already logged, in mt_start
     }
+    if(can_test(gobj)) {
+        gobj_play(priv->gobj_tester);
+    }
     queue_removals(gobj);   // the ones that the last stop left
-    look_at_copies(gobj, "", "");
+    look_at_all_copies(gobj);
     return 0;
 }
 
@@ -463,6 +537,41 @@ PRIVATE BOOL is_damaged(json_t *jn_row)
 }
 
 /***************************************************************************
+ *  A row for each source, yours: the one of its newest copy that is whole, or
+ *  its first one if there is none, with how many whole copies it has here
+ ***************************************************************************/
+PRIVATE json_t *newest_rows(json_t *jn_rows)    // owned, in the order of list_rows()
+{
+    json_t *jn_newest = json_array();
+    int copies = 0;
+    int damaged = 0;
+    size_t idx; json_t *jn_row;
+    json_array_foreach(jn_rows, idx, jn_row) {
+        size_t last = json_array_size(jn_newest);
+        json_t *jn_last = last > 0? json_array_get(jn_newest, last - 1): NULL;
+        if(!jn_last || strcmp(text_of(jn_last, "node"), text_of(jn_row, "node")) != 0 ||
+                strcmp(text_of(jn_last, "name"), text_of(jn_row, "name")) != 0) {
+            json_array_append(jn_newest, jn_row);
+            jn_last = jn_row;
+            copies = 0;
+            damaged = 0;
+        }
+        if(strcmp(text_of(jn_row, "state"), "whole") == 0) {
+            if(copies == 0 && jn_last != jn_row) {
+                json_array_set(jn_newest, last - 1, jn_row);
+                jn_last = jn_row;
+            }
+            copies++;
+            damaged += is_damaged(jn_row)? 1: 0;
+        }
+        json_object_set_new(jn_last, "copies", json_integer(copies));
+        json_object_set_new(jn_last, "damaged_copies", json_integer(damaged));
+    }
+    JSON_DECREF(jn_rows)
+    return jn_newest;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -496,14 +605,18 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             late += json_is_true(json_object_get(jn_row, "late"))? 1: 0;
         }
     }
+    int copies = (int)json_array_size(jn_rows);
+    if(kw_get_bool(gobj, kw, "newest", 0, 0)) {
+        jn_rows = newest_rows(jn_rows);
+    }
 
     return msg_iev_build_response(
         gobj,
         0,
         unread? json_sprintf("%s: %d copies, %d sources late, %d copies damaged. The copies of %d nodes cannot be read, see the log",
-            gobj_yuno_role_plus_name(), (int)json_array_size(jn_rows), late, damaged, unread):
+            gobj_yuno_role_plus_name(), copies, late, damaged, unread):
         json_sprintf("%s: %d copies, %d sources late, %d copies damaged",
-            gobj_yuno_role_plus_name(), (int)json_array_size(jn_rows), late, damaged),
+            gobj_yuno_role_plus_name(), copies, late, damaged),
         0,
         jn_rows,
         kw  // owned
@@ -584,6 +697,44 @@ PRIVATE json_t *cmd_check_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_test_restore(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *node = kw_get_str(gobj, kw, "copy_node", "", 0);
+    const char *name = kw_get_str(gobj, kw, "copy_name", "", 0);
+    BOOL not_read = FALSE;
+    json_t *jn_row = find_row(gobj, node, name, "", &not_read);
+    json_t *jn_comment = NULL;
+    int result = -1;
+    if(!gobj_is_playing(gobj)) {
+        jn_comment = json_sprintf("%s: not playing, it tests nothing", gobj_yuno_role_plus_name());
+    } else if(!can_test(gobj)) {
+        jn_comment = json_sprintf("%s: this keeper tests no copy, it has no good restore_test_directory",
+            gobj_yuno_role_plus_name());
+    } else if(not_read) {
+        jn_comment = copies_not_read(node);
+    } else if(!jn_row) {
+        jn_comment = json_sprintf("%s: there is no whole copy of '%s/%s', see list-copies",
+            gobj_yuno_role_plus_name(), node, name);
+    } else {
+        result = 0;
+        test_copy(gobj, jn_row);
+        jn_comment = json_sprintf("%s: the copy %s of '%s/%s' will be restored in a test, see restore_state in list-copies",
+            gobj_yuno_role_plus_name(), text_of(jn_row, "copy_id"), node, name);
+    }
+    JSON_DECREF(jn_row)
+    return msg_iev_build_response(
+        gobj,
+        result,
+        jn_comment,
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *  A copy that is arriving goes too: its sender is told, and tries it again
  ***************************************************************************/
 PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -614,7 +765,7 @@ PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj s
                 tr2_delete_kept_copy(gobj, node_directory, name, copy_id) == 0) {
             result = 0;
             queue_removal(gobj, node, name);
-            look_at_copies(gobj, node, name);
+            look_at_source(gobj, node, name);
         }
         jn_comment = result == 0?
             json_sprintf("%s: the copy %s of '%s/%s' is deleted, its files go in the background",
@@ -886,6 +1037,14 @@ PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name, 
         if(t == 0) {
             t = number_of(json_object_get(priv->jn_sources, source), "first_t");
         }
+        json_t *jn_restore = json_object_get(json_object_get(priv->jn_sources, source), "restore");
+        json_object_set_new(jn_row, "restore_state",
+            json_string(json_object_get(priv->jn_testing, source)? "testing": text_of(jn_restore, "state")));
+        json_object_set_new(jn_row, "restore_error", json_string(text_of(jn_restore, "error")));
+        json_object_set_new(jn_row, "restore_tested_t", json_integer(number_of(jn_restore, "tested_t")));
+        json_object_set_new(jn_row, "restore_tested_copy_id", json_string(text_of(jn_restore, "tested_copy_id")));
+        json_object_set_new(jn_row, "restored_t", json_integer(number_of(jn_restore, "restored_t")));
+        json_object_set_new(jn_row, "restored_copy_id", json_string(text_of(jn_restore, "restored_copy_id")));
         json_object_set_new(jn_row, "expected_hours", json_integer(hours));
         json_object_set_new(jn_row, "late",
             json_boolean(hours > 0 && t > 0 && (json_int_t)now - t > hours*60*60));
@@ -944,7 +1103,7 @@ PRIVATE void say_disk_low(hgobj gobj, const char *source)
  *  What is known of a source, not yours. A time that has not come is of a clock
  *  that was wrong: with it the checks would stop until that time
  ***************************************************************************/
-PRIVATE json_t *known_source(hgobj gobj, const char *source, json_int_t now, BOOL *changed)
+PRIVATE json_t *known_source(hgobj gobj, const char *source, json_int_t now)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -952,69 +1111,63 @@ PRIVATE json_t *known_source(hgobj gobj, const char *source, json_int_t now, BOO
     if(!jn_source) {
         jn_source = json_pack("{s:I, s:I}", "first_t", now, "checked_t", (json_int_t)0);
         json_object_set_new(priv->jn_sources, source, jn_source);
-        *changed = TRUE;
+        priv->sources_changed = TRUE;
     }
     if(number_of(jn_source, "first_t") > now + TR2_CLOCKS_APART_S) {
         json_object_set_new(jn_source, "first_t", json_integer(now));
-        *changed = TRUE;
+        priv->sources_changed = TRUE;
     }
     if(number_of(jn_source, "checked_t") > now + TR2_CLOCKS_APART_S) {
         json_object_set_new(jn_source, "checked_t", json_integer(0));
-        *changed = TRUE;
+        priv->sources_changed = TRUE;
+    }
+    json_t *jn_restore = json_object_get(jn_source, "restore");
+    if(number_of(jn_restore, "tested_t") > now + TR2_CLOCKS_APART_S) {
+        json_object_set_new(jn_restore, "tested_t", json_integer(0));
+        priv->sources_changed = TRUE;
     }
     return jn_source;
 }
 
 /***************************************************************************
- *  Is "<node>/<name>", or a copy of it, what was looked at?
+ *  Is "<node>/<name>", or a copy of it, of what was looked at, a "<node>" or a
+ *  "<node>/<name>"?
  ***************************************************************************/
 PRIVATE BOOL is_of_source(const char *id, const char *source)
 {
     size_t len = strlen(source);
-    return (len == 0 || (strncmp(id, source, len) == 0 && (id[len] == 0 || id[len] == '/')))? TRUE: FALSE;
+    return (strncmp(id, source, len) == 0 && (id[len] == 0 || id[len] == '/'))? TRUE: FALSE;
 }
 
 /***************************************************************************
- *  Is "<node>/<name>", or a copy of it, of one of those nodes?
+ *  The node of a "<node>/<name>", or of a copy of it
  ***************************************************************************/
-PRIVATE BOOL is_of_nodes(const char *id, json_t *jn_nodes)
+PRIVATE const char *node_of(const char *id, char *node, size_t size)
 {
-    char node[NAME_MAX + 1];
-    snprintf(node, sizeof(node), "%.*s", (int)strcspn(id, "/"), id);
-    return json_object_get(jn_nodes, node)? TRUE: FALSE;
+    snprintf(node, size, "%.*s", (int)strcspn(id, "/"), id);
+    return node;
 }
 
 /***************************************************************************
- *  Look at the copies: the alerts, the checks that are due, and the time of the
- *  next look. All of them ("", ""), or the ones of a source that changed
+ *  Look at the copies of a node, or of one of its sources: the alerts, and the
+ *  checks that are due. Return the seconds until the next look that they need
  ***************************************************************************/
-PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name)
+PRIVATE json_int_t look_at_copies(hgobj gobj, const char *of_node, const char *of_name)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    char looked[2*NAME_MAX + 2] = "";
-    if(of_node[0]) {
-        snprintf(looked, sizeof(looked), "%s/%s", of_node, of_name);
-    }
+    char looked[2*NAME_MAX + 2];
+    snprintf(looked, sizeof(looked), "%s%s%s", of_node, of_name[0]? "/": "", of_name);
     char source[2*NAME_MAX + 2];
     char last_source[2*NAME_MAX + 2] = "";
     char id[3*NAME_MAX];
     char detail[4*NAME_MAX];
     json_int_t now = (json_int_t)time_in_seconds();
     json_int_t next = LOOK_S;
-    json_t *jn_unread = json_object();      // not known: what is known of their sources and their alerts stay
-    json_t *jn_rows = list_rows(gobj, of_node, of_name, jn_unread);
-    if(!jn_rows) {
-        JSON_DECREF(jn_unread)
-        if(!looked[0]) {
-            priv->t_look = start_msectimer(LOOK_S*1000);
-            set_timeout(priv->timer, LOOK_S*1000);
-        }
-        return;     // Error already logged
-    }
+    json_t *jn_rows = list_rows(gobj, of_node, of_name, NULL);
+    BOOL unread = jn_rows? FALSE: TRUE;     // Error already logged. What is known of its sources, and its alerts, stay
     json_t *jn_known = json_object();       // the sources of now
     json_t *jn_on = json_object();          // the alerts of now
-    BOOL changed = FALSE;
 
     size_t idx; json_t *jn_row;
     json_array_foreach(jn_rows, idx, jn_row) {
@@ -1023,7 +1176,7 @@ PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name
         BOOL whole = strcmp(text_of(jn_row, "state"), "whole") == 0? TRUE: FALSE;
         snprintf(source, sizeof(source), "%s/%s", node, name);
 
-        json_t *jn_source = known_source(gobj, source, now, &changed);
+        json_t *jn_source = known_source(gobj, source, now);
         if(whole && is_damaged(jn_row)) {
             snprintf(id, sizeof(id), "copy_damaged %s/%s", source, text_of(jn_row, "copy_id"));
             json_object_set_new(jn_on, id, json_true());
@@ -1050,6 +1203,15 @@ PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name
             } else if(priv->check_days > 0) {
                 next = MIN(next, left);
             }
+            next = MIN(next, look_at_test(gobj, jn_row, jn_source, now));
+        }
+        if(!seen && can_test(gobj) && strcmp(text_of(json_object_get(jn_source, "restore"), "state"), "failed") == 0) {
+            json_t *jn_restore = json_object_get(jn_source, "restore");
+            snprintf(id, sizeof(id), "restore_failed %s", source);
+            snprintf(detail, sizeof(detail), "the copy %s of it cannot be restored: %s, see list-copies",
+                text_of(jn_restore, "tested_copy_id"), text_of(jn_restore, "error"));
+            json_object_set_new(jn_on, id, json_true());
+            say_alert(gobj, TRUE, "restore_failed", source, detail);
         }
         json_int_t hours = number_of(jn_row, "expected_hours");
         if(hours > 0 && !json_is_true(json_object_get(jn_row, "late"))) {
@@ -1070,35 +1232,199 @@ PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name
 
     const char *key; json_t *jn_value; void *tmp;
     json_object_foreach_safe(priv->jn_sources, tmp, key, jn_value) {
-        if(is_of_source(key, looked) && !json_object_get(jn_known, key) && !is_of_nodes(key, jn_unread)) {
+        if(is_of_source(key, looked) && !json_object_get(jn_known, key) && !unread) {
             json_object_del(priv->jn_sources, key);     // nothing of it, and nobody expects it
-            changed = TRUE;
+            priv->sources_changed = TRUE;
         }
     }
     json_object_foreach_safe(priv->jn_alerts, tmp, key, jn_value) {
-        const char *why = text_of(jn_value, "why");
         uint64_t until = (uint64_t)number_of(jn_value, "until");
         if(!is_of_source(text_of(jn_value, "id"), looked) || json_object_get(jn_on, key) ||
-                (until? !test_msectimer(until): is_of_nodes(text_of(jn_value, "id"), jn_unread))) {
+                (until? !test_msectimer(until): unread)) {
             continue;
         }
+        char why[NAME_MAX];
         snprintf(id, sizeof(id), "%s", text_of(jn_value, "id"));    // say_alert() deletes them
-        if(until) {
-            say_alert(gobj, FALSE, "copies_disk_low", id, "no copy was refused for that in the last hours");
-        } else {
-            say_alert(gobj, FALSE, strcmp(why, "copy_late") == 0? "copy_late": "copy_damaged", id, "it is good again");
-        }
+        snprintf(why, sizeof(why), "%s", text_of(jn_value, "why"));
+        say_alert(gobj, FALSE, why, id, until? "no copy was refused for that in the last hours": "it is good again");
     }
-    JSON_DECREF(jn_unread)
     JSON_DECREF(jn_known)
     JSON_DECREF(jn_on)
-    if(changed) {
+    return next;
+}
+
+/***************************************************************************
+ *  Are the copies tested?
+ ***************************************************************************/
+PRIVATE BOOL can_test(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    return (priv->gobj_tester && gobj_is_running(priv->gobj_tester))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  The directory of the tests is made if it is not there. A copy restored
+ *  among the copies is one more node for this keeper
+ ***************************************************************************/
+PRIVATE BOOL is_good_for_tests(hgobj gobj, const char *directory)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char copies[PATH_MAX];
+    char tests[PATH_MAX];
+    const char *refused = NULL;
+    if(directory[0] != '/') {
+        refused = "restore_test_directory must be an absolute path: NO copy is tested";
+    } else if(!is_directory(directory) && mkrdir(directory, 02770) < 0) {
+        return FALSE;   // Error already logged
+    } else if(!realpath(priv->copies_directory, copies) || !realpath(directory, tests)) {
+        refused = "restore_test_directory cannot be read: NO copy is tested";
+    } else {
+        size_t len = strlen(copies);
+        if(strncmp(tests, copies, len) == 0 && (tests[len] == 0 || tests[len] == '/')) {
+            refused = "restore_test_directory is inside copies_directory: NO copy is tested";
+        }
+    }
+    if(refused) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", refused,
+            "restore_test_directory", "%s", directory,
+            "copies_directory", "%s", priv->copies_directory,
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A copy for the tester, one of each source at a time
+ ***************************************************************************/
+PRIVATE void test_copy(hgobj gobj, json_t *jn_row)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char source[2*NAME_MAX + 2];
+    snprintf(source, sizeof(source), "%s/%s", text_of(jn_row, "node"), text_of(jn_row, "name"));
+    if(!json_object_get(priv->jn_testing, source)) {
+        json_object_set_new(priv->jn_testing, source, json_true());
+        gobj_send_event(priv->gobj_tester, EV_TEST_COPY, json_pack("{s:s, s:s, s:s}",
+            "source", source,
+            "copy_id", text_of(jn_row, "copy_id"),
+            "path", text_of(jn_row, "path")
+        ), gobj);
+    }
+}
+
+/***************************************************************************
+ *  The newest copy of a source is tested when nobody tested one of it, and
+ *  each `restore_test_days`. After a test that was not good, each day. Return
+ *  the seconds until that
+ ***************************************************************************/
+PRIVATE json_int_t look_at_test(hgobj gobj, json_t *jn_row, json_t *jn_source, json_int_t now)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->restore_test_days <= 0 || !can_test(gobj)) {
+        return LOOK_S;
+    }
+    json_t *jn_restore = json_object_get(jn_source, "restore");
+    const char *state = text_of(jn_restore, "state");
+    BOOL good = (strcmp(state, "ok") == 0 || strcmp(state, "encrypted") == 0)? TRUE: FALSE;
+    json_int_t left = number_of(jn_restore, "tested_t") + (good? priv->restore_test_days*DAY_S: TEST_AGAIN_S) - now;
+    if(left <= 0) {
+        test_copy(gobj, jn_row);
+        return LOOK_S;
+    }
+    return left;
+}
+
+/***************************************************************************
+ *  The time of the next look at all the copies
+ ***************************************************************************/
+PRIVATE void look_again_in(hgobj gobj, json_int_t seconds)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    seconds = MAX(seconds, MIN_LOOK_S);
+    priv->t_look = start_msectimer((uint64_t)seconds*1000);
+    set_timeout(priv->timer, seconds*1000);
+}
+
+/***************************************************************************
+ *  A source changed
+ ***************************************************************************/
+PRIVATE void look_at_source(hgobj gobj, const char *node, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t next = look_at_copies(gobj, node, name);
+    if(priv->sources_changed) {
         save_sources(gobj);     // Error already logged
     }
-    uint64_t t_look = start_msectimer((uint64_t)MAX(next, MIN_LOOK_S)*1000);
-    if(!looked[0] || t_look < priv->t_look) {
-        priv->t_look = t_look;
-        set_timeout(priv->timer, MAX(next, MIN_LOOK_S)*1000);
+    if(priv->jn_looking) {
+        priv->look_next = MIN(priv->look_next, next);
+    } else if(start_msectimer((uint64_t)MAX(next, MIN_LOOK_S)*1000) < priv->t_look) {
+        look_again_in(gobj, next);
+    }
+}
+
+/***************************************************************************
+ *  Look at all the copies, a node in each turn of the loop: with hundreds of nodes,
+ *  and a disk that is cold, it takes more than a minute. The nodes are the ones
+ *  with something here, the expected ones, and the ones with something known
+ ***************************************************************************/
+PRIVATE void look_at_all_copies(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->jn_looking) {
+        return;     // that one goes on
+    }
+    json_t *jn_nodes = subdirectories(gobj, priv->copies_directory);
+    if(!jn_nodes) {
+        look_again_in(gobj, LOOK_S);
+        return;     // Error already logged
+    }
+    priv->jn_looking = json_object();
+    priv->look_next = LOOK_S;
+    size_t idx; json_t *jn_node;
+    json_array_foreach(jn_nodes, idx, jn_node) {
+        json_object_set_new(priv->jn_looking, json_string_value(jn_node), json_true());
+    }
+    JSON_DECREF(jn_nodes)
+    char node[NAME_MAX + 1];
+    const char *key; json_t *jn_value;
+    json_object_foreach(gobj_read_json_attr(gobj, "expected_copies"), key, jn_value) {
+        if(is_plain_name(key)) {
+            json_object_set_new(priv->jn_looking, key, json_true());
+        }
+    }
+    json_object_foreach(priv->jn_sources, key, jn_value) {
+        json_object_set_new(priv->jn_looking, node_of(key, node, sizeof(node)), json_true());
+    }
+    json_object_foreach(priv->jn_alerts, key, jn_value) {
+        json_object_set_new(priv->jn_looking, node_of(text_of(jn_value, "id"), node, sizeof(node)), json_true());
+    }
+    post_look(gobj);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void post_look(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->look_posted) {
+        priv->look_posted = gobj_post_event(gobj, EV_LOOK_AT_COPIES, 0, gobj) < 0? FALSE: TRUE;  // Error already logged
+        if(!priv->look_posted) {
+            JSON_DECREF(priv->jn_looking)
+            look_again_in(gobj, LOOK_S);
+        }
     }
 }
 
@@ -1111,6 +1437,7 @@ PRIVATE void save_sources(hgobj gobj)
 
     char path[PATH_MAX];
     char new_path[PATH_MAX];
+    priv->sources_changed = FALSE;
     if(!build_path(path, sizeof(path), priv->copies_directory, SOURCES_FILE, NULL) ||
             !build_path(new_path, sizeof(new_path), priv->copies_directory, SOURCES_FILE ".new", NULL)) {
         return;     // Error already logged
@@ -1281,21 +1608,75 @@ PRIVATE void has_work(receiving_t *receiving)
 }
 
 /***************************************************************************
+ *  The time of its silence begins again
+ ***************************************************************************/
+PRIVATE void not_silent(receiving_t *receiving)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(receiving->gobj);
+
+    receiving->t_stale = priv->stale_session_timeout > 0? start_msectimer((uint64_t)priv->stale_session_timeout): 0;
+    receiving->silent = FALSE;
+}
+
+/***************************************************************************
  *  The disk has something for a copy: called by the loop
  ***************************************************************************/
 PRIVATE void wake_receiving(void *user_data)
 {
+    not_silent(user_data);      // the silence was of this side
     has_work(user_data);
 }
 
 /***************************************************************************
- *
+ *  The kernel of a sender that hangs goes on answering, so nobody closes its
+ *  link. Only the channels that bring a copy are looked at: a sender with
+ *  nothing to send is silent too
  ***************************************************************************/
-PRIVATE uint64_t stale_timer(hgobj gobj)
+PRIVATE void look_at_silent_channels(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    return priv->stale_session_timeout > 0? start_msectimer((uint64_t)priv->stale_session_timeout): 0;
+    uint64_t now = time_in_milliseconds_monotonic();
+    uint64_t next = 0;
+    receiving_t *following;
+    for(receiving_t *receiving = dl_first(&priv->dl_receiving); receiving; receiving = following) {
+        following = dl_next(receiving);
+        if(receiving->t_stale == 0) {
+            continue;   // never
+        }
+        if(receiving->t_stale <= now) {
+            json_t *jn_report = tr2_arriving_report(receiving->arriving);
+            if(json_is_true(json_object_get(jn_report, "syncing"))) {
+                not_silent(receiving);      // its node waits for the disk of this one
+            }
+            JSON_DECREF(jn_report)
+        }
+        uint64_t left = HEAR_MS;
+        if(receiving->t_stale > now) {
+            left = receiving->t_stale - now;
+        } else if(!receiving->silent) {
+            receiving->silent = TRUE;
+        } else {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "A channel with no frames for stale_session_timeout is dropped: the rest of its copy comes with another link",
+                "source",       "%s", receiving->source,
+                "copy",         "%s", receiving->copy,
+                "stale_channel","%s", receiving->channel,
+                "stale_session_timeout", "%ld", (long)priv->stale_session_timeout,
+                NULL
+            );
+            hgobj channel_gobj = receiving->channel_gobj;
+            end_receiving(gobj, receiving);
+            gobj_send_event(channel_gobj, EV_DROP, 0, gobj);    // `following` is of another channel
+            continue;
+        }
+        next = next > 0? MIN(next, left): left;
+    }
+    if(next > 0) {
+        set_timeout(priv->timer_silent, (json_int_t)next);
+    }
 }
 
 /***************************************************************************
@@ -1389,9 +1770,10 @@ PRIVATE void on_begin(
     receiving->was_here = strcmp(text_of(jn_report, "state"), "whole") == 0? TRUE: FALSE;
     JSON_DECREF(jn_report)
     receiving->begin_t = time_in_seconds();
-    receiving->t_stale = stale_timer(gobj);
+    not_silent(receiving);
     receiving->t_ack = start_msectimer(ACK_MS);
     dl_add(&priv->dl_receiving, receiving);
+    look_at_silent_channels(gobj);
     if(gobj_trace_level(gobj) & TRACE_COPIES) {
         gobj_trace_msg(gobj, "copy %s of '%s' begins", receiving->copy, node);
     }
@@ -1431,7 +1813,7 @@ PRIVATE void on_data(
     }
     receiving->bytes += (json_int_t)size;
     receiving->frames++;
-    receiving->t_stale = stale_timer(gobj);
+    not_silent(receiving);
     has_work(receiving);
 }
 
@@ -1504,7 +1886,7 @@ PRIVATE void copy_stored(hgobj gobj, receiving_t *receiving, json_t *jn_report)
     end_receiving(gobj, receiving);
     say_alert(gobj, FALSE, "copies_disk_low", source, "a copy of it is whole");
     if(!was_here) {
-        look_at_copies(gobj, node, source + strlen(node) + 1);
+        look_at_source(gobj, node, source + strlen(node) + 1);
     }
     answer(gobj, channel_gobj, jn_stored);
 }
@@ -1535,7 +1917,7 @@ PRIVATE void work_receiving(hgobj gobj, receiving_t *receiving)
         copy_failed(gobj, receiving);
     } else {
         if(ret == TR2_SHIP_BUSY) {
-            receiving->t_stale = stale_timer(gobj);     // the silence is of this side
+            not_silent(receiving);      // the silence is of this side
             has_work(receiving);
         }
         if(receiving->frames != receiving->frames_acked || test_msectimer(receiving->t_ack)) {
@@ -1628,7 +2010,7 @@ PRIVATE BOOL work_check(hgobj gobj)
     priv->check = NULL;
     json_t *jn_checked = priv->jn_checking;
     priv->jn_checking = NULL;       // the list does not say "checking" any more
-    look_at_copies(gobj, text_of(jn_checked, "node"), text_of(jn_checked, "name"));
+    look_at_source(gobj, text_of(jn_checked, "node"), text_of(jn_checked, "name"));
     JSON_DECREF(jn_checked)
     return FALSE;
 }
@@ -1709,7 +2091,13 @@ PRIVATE void end_all_work(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    clear_timeout(priv->timer_silent);
     clear_timeout0(priv->timer0);
+    JSON_DECREF(priv->jn_looking)
+    if(can_test(gobj) && gobj_is_playing(priv->gobj_tester)) {
+        gobj_pause(priv->gobj_tester);
+    }
+    json_object_clear(priv->jn_testing);
     receiving_t *receiving;
     while((receiving = dl_first(&priv->dl_receiving))) {
         end_receiving(gobj, receiving);
@@ -1819,7 +2207,78 @@ PRIVATE int ac_keep_copies_step(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 }
 
 /***************************************************************************
- *  The time to look, or the end of a rest
+ *  The next node of the look at all the copies, or its end
+ ***************************************************************************/
+PRIVATE int ac_look_at_copies(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->look_posted = FALSE;
+    const char *next_node = json_object_iter_key(json_object_iter(priv->jn_looking));
+    if(next_node) {
+        char node[NAME_MAX + 1];
+        snprintf(node, sizeof(node), "%s", next_node);
+        json_object_del(priv->jn_looking, node);
+        json_int_t next = look_at_copies(gobj, node, "");
+        priv->look_next = MIN(priv->look_next, next);
+        post_look(gobj);
+    } else if(priv->jn_looking) {
+        JSON_DECREF(priv->jn_looking)
+        if(priv->sources_changed) {
+            save_sources(gobj);     // Error already logged
+        }
+        look_again_in(gobj, priv->look_next);
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  The result of a restore test. It is of the source: the copy that was
+ *  tested goes before the next test
+ ***************************************************************************/
+PRIVATE int ac_copy_tested(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *source = kw_get_str(gobj, kw, "source", "", KW_REQUIRED);
+    const char *copy_id = kw_get_str(gobj, kw, "copy_id", "", KW_REQUIRED);
+    const char *result = kw_get_str(gobj, kw, "result", "", KW_REQUIRED);
+    json_object_del(priv->jn_testing, source);
+
+    BOOL good = (strcmp(result, "good") == 0 || strcmp(result, "encrypted") == 0)? TRUE: FALSE;
+    json_t *jn_source = json_object_get(priv->jn_sources, source);
+    if(jn_source && (good || is_directory(kw_get_str(gobj, kw, "path", "", KW_REQUIRED)))) {
+        json_t *jn_restore = json_object_get(jn_source, "restore");
+        if(!json_is_object(jn_restore)) {
+            jn_restore = json_object();
+            json_object_set_new(jn_source, "restore", jn_restore);
+        }
+        json_int_t now = (json_int_t)time_in_seconds();
+        json_object_set_new(jn_restore, "state", json_string(
+            strcmp(result, "good") == 0? "ok": strcmp(result, "bad") == 0? "failed": result));
+        json_object_set_new(jn_restore, "error", json_string(kw_get_str(gobj, kw, "error", "", 0)));
+        json_object_set_new(jn_restore, "tested_t", json_integer(now));
+        json_object_set_new(jn_restore, "tested_copy_id", json_string(copy_id));
+        if(good) {
+            json_object_set_new(jn_restore, "restored_t", json_integer(now));
+            json_object_set_new(jn_restore, "restored_copy_id", json_string(copy_id));
+        }
+        priv->sources_changed = TRUE;
+    }
+    // else a new copy, or delete-copy, took it out in the middle: the look tests the newest one
+
+    char node[NAME_MAX + 1];
+    node_of(source, node, sizeof(node));
+    look_at_source(gobj, node, source + strlen(node) + 1);
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  The time to look, the time of a silent channel, or the end of a rest
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -1828,8 +2287,10 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(gobj_is_playing(gobj)) {
         if(src == priv->timer0) {
             work_in_background(gobj);
+        } else if(src == priv->timer_silent) {
+            look_at_silent_channels(gobj);
         } else {
-            look_at_copies(gobj, "", "");
+            look_at_all_copies(gobj);
         }
     }
 
@@ -1869,6 +2330,7 @@ GOBJ_DEFINE_EVENT(EV_COPY_FRAME);
 GOBJ_DEFINE_EVENT(EV_COPY_CHANNEL_CLOSED);
 GOBJ_DEFINE_EVENT(EV_COPY_ANSWER);
 GOBJ_DEFINE_EVENT(EV_KEEP_COPIES_STEP);
+GOBJ_DEFINE_EVENT(EV_LOOK_AT_COPIES);
 
 /***************************************************************************
  *          Create the GClass
@@ -1893,6 +2355,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     ev_action_t st_idle[] = {
         {EV_COPY_FRAME,             ac_copy_frame,          0},
         {EV_KEEP_COPIES_STEP,       ac_keep_copies_step,    0},
+        {EV_LOOK_AT_COPIES,         ac_look_at_copies,      0},
+        {EV_COPY_TESTED,            ac_copy_tested,         0},
         {EV_TIMEOUT,                ac_timeout,             0},
         {EV_STOPPED,                0,                      0},     // timer0: nothing waits for it
         {EV_COPY_CHANNEL_CLOSED,    ac_channel_closed,      0},
@@ -1912,6 +2376,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_COPY_CHANNEL_CLOSED,    0},
         {EV_COPY_ANSWER,            EVF_OUTPUT_EVENT},
         {EV_KEEP_COPIES_STEP,       0},
+        {EV_LOOK_AT_COPIES,         0},
+        {EV_COPY_TESTED,            0},
         {EV_TIMEOUT,                0},
         {EV_STOPPED,                0},
         {NULL, 0}

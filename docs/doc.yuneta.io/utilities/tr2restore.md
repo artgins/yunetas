@@ -9,6 +9,7 @@ Restore a copy of a timeranger2 store, one that `copy-store` or `copy_at` of
 ```bash
 tr2restore COPY DIRECTORY
 tr2restore --check COPY
+tr2restore --test=DIRECTORY COPY
 ```
 
 `COPY` is `<copy_directory>/<database>/<copy_id>`. `DIRECTORY` is the new store,
@@ -17,8 +18,11 @@ and it must not exist.
 | Option | What it does |
 |--------|--------------|
 | `--check` / `-c` | Only make sure that every file of the copy is there, and that none is shorter than its list says. It writes nothing. |
+| `--test=DIRECTORY` / `-t` | Test that the copy can be restored. See [A test of a copy](#tr2restore-test) below. |
+| `--free-percent=N` | With `--test`: the percent of the disk that must stay free with the copy restored (10 by default). |
 
-The exit code is 0 for done, and 1 for error. The manifest of the copy goes to
+The exit code is 0 for done, 1 for error, and 64 for a command line that is not
+right. The manifest of the copy goes to
 stdout as one JSON document. The messages and the logs go to stderr.
 
 ## Example
@@ -36,6 +40,48 @@ ycommand -c 'run-yuno id=<id>'
 tr2restore: a good copy of the store 'myapp' as it was at 2026-12-25T13:57:26Z: 41233 files, 18230112344 bytes
 tr2restore: restored in '/yuneta/store/myapp/myapp'
 ```
+
+(tr2restore-test)=
+## A test of a copy
+
+`--test` restores the copy in a directory apart, and leaves nothing there. It is new after 7.44.5. `DIRECTORY` must exist, and its disk needs room for the whole copy.
+
+```bash
+tr2restore --test=/yuneta/restore_test /yuneta/copies/myapp/myapp/1798201046
+```
+
+```text
+{
+    "result": "good",
+    "error": "",
+    "copy": "/yuneta/copies/myapp/myapp/1798201046",
+    "kind": "store",
+    "files": 41233,
+    "bytes": 18230112344,
+    "topics": 12,
+    "keys": 3400,
+    "records": 50233411,
+    "seconds": 412
+}
+```
+
+It restores the copy in `<DIRECTORY>/.restore-test`, and compares each file with the one of the copy. If the copy is of a store, it opens the store and reads all
+its records. Then it removes `.restore-test`. It runs with a low priority of processor and disk.
+
+| `result` | Exit code | |
+|---|---|---|
+| `good` | 0 | The copy can be restored, and all its records can be read |
+| `encrypted` | 0 | The files are good. The store is encrypted, so the test did not read its records |
+| `bad` | 1 | The copy cannot be restored, or a record cannot be read. `error` says why |
+| `not_done` | 2 | The test says nothing about the copy: there is no room, another test runs in `DIRECTORY`, or the copy needs a later SDK. `error` says why |
+
+Only one test can run in a `DIRECTORY`. If something cuts a test, the next one removes what it left. With no `COPY`, it only does that:
+
+```bash
+tr2restore --test=/yuneta/restore_test
+```
+
+The `archive_keeper` does this test alone, with `restore_test_days`.
 
 ## What it does
 

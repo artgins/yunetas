@@ -44,6 +44,10 @@
  *     15. The file that says of which store are the copies cannot be read: the
  *         copy is refused. It is damaged, or not there: the directory is of
  *         the store that asks, and the copies of another one stay.
+ *     16. tr2restore --test: a good copy, with all its records read, an
+ *         encrypted one, one with a record that cannot be read, one with a
+ *         file cut; no room, another test in the directory, no directory,
+ *         and what a test that was cut left. Nothing stays of any of them.
  *
  *  Each step of the job is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
@@ -612,6 +616,71 @@ PRIVATE int test_program(void)
 }
 
 /***************************************************************************
+ *  Case 16. Its answer in `result.json`. Return its exit code
+ ***************************************************************************/
+PRIVATE int run_restore_test(const char *before, const char *args, const char *expected)
+{
+    char order[1024];
+    snprintf(order, sizeof(order),
+        "%s " TR2RESTORE_BIN " --test=tests %s >result.json 2>said; ret=$?; "
+        "grep -q '\"result\": \"%s\"' result.json || { cat result.json said; exit 100; }; "
+        "test \"$(ls -A tests 2>/dev/null | grep -v lock)\" = '' || { ls -A tests; exit 101; }; exit $ret",
+        before, args, expected
+    );
+    return in_root(order);
+}
+
+PRIVATE int test_restore_test(void)
+{
+    int result = 0;
+    set_expected_results("16. tr2restore --test", json_array(), NULL, NULL, 1);
+    json_t *tranger = fill_store(FALSE, FALSE);
+    in_root("rm -rf copies/* tests; mkdir tests");
+    json_t *jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+    JSON_DECREF(jn_report)
+    close_store(tranger);
+
+    result += expect_int("16. a good copy", run_restore_test("", "copies/store/[0-9]*", "good"), 0);
+    result += expect_int("16. every record is read", in_root(
+        "rows=$(find copies/store/[0-9]*/store/*/keys -name '*.md2' -printf '%s\\n' | awk '{s += $1} END {print s/32}'); "
+        "test \"$rows\" -gt 0 && grep -q \"\\\"records\\\": $rows,\" result.json || { echo $rows; cat result.json; exit 1; }"), 0);
+    result += expect_int("16. every file is compared", in_root(
+        "files=$(find copies/store/[0-9]*/store -type f | wc -l); grep -q \"\\\"files\\\": $files,\" result.json"), 0);
+
+    result += expect_int("16. no room", run_restore_test("", "--free-percent=100 copies/store/[0-9]*", "not_done"), 2);
+    result += expect_int("16. it says it", in_root("grep -q '\"error\": \"no room' result.json"), 0);
+    result += expect_int("16. another test", run_restore_test(
+        "flock tests/.restore-test.lock", "copies/store/[0-9]*", "not_done"), 2);
+    in_root("mkdir tests/.restore-test tests/.restore-test.new; touch tests/.restore-test/a tests/.restore-test.new/b");
+    result += expect_int("16. what a test that was cut left", run_restore_test("", "", "good"), 0);
+    in_root("mkdir tests/.restore-test tests/.restore-test.new; touch tests/.restore-test/a tests/.restore-test.new/b");
+    result += expect_int("16. and then another one", run_restore_test("", "copies/store/[0-9]*", "good"), 0);
+    in_root("mv tests tests.not");
+    result += expect_int("16. no directory", run_restore_test("", "copies/store/[0-9]*", "not_done"), 2);
+    in_root("mv tests.not tests");
+
+    in_root("sed -i 's/\"min_read_version\": *\"[^\"]*\"/\"min_read_version\": \"99.0.0\"/' copies/store/[0-9]*/manifest.json");
+    result += expect_int("16. a later SDK", run_restore_test("", "copies/store/[0-9]*", "not_done"), 2);
+    in_root("sed -i 's/\"99.0.0\"/\"\"/' copies/store/[0-9]*/manifest.json");
+
+    in_root("printf '}' | dd of=\"$(ls copies/store/[0-9]*/store/tracks/keys/K001/*.json | head -1)\" bs=1 conv=notrunc 2>/dev/null");
+    result += expect_int("16. a record that cannot be read", run_restore_test("", "copies/store/[0-9]*", "bad"), 1);
+    result += expect_int("16. it says which", in_root("grep -q '\"error\": .*K001' result.json || { cat result.json; exit 1; }"), 0);
+    in_root("truncate -s -1 \"$(ls copies/store/*/store/tracks/keys/K001/*.md2 | head -1)\"");
+    result += expect_int("16. a file cut", run_restore_test("", "copies/store/[0-9]*", "bad"), 1);
+
+    tranger = fill_store(TRUE, FALSE);
+    in_root("rm -rf copies/*");
+    jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+    JSON_DECREF(jn_report)
+    close_store(tranger);
+    result += expect_int("16. an encrypted one", run_restore_test("", "copies/store/[0-9]*", "encrypted"), 0);
+    result += expect_int("16. it reads no record", in_root("grep -q '\"records\": 0,' result.json"), 0);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *  Case 10
  ***************************************************************************/
 PRIVATE int test_disk_fails(void)
@@ -1028,6 +1097,7 @@ int main(int argc, char *argv[])
     result += test_later_changes();
     result += test_walks();
     result += test_owner();
+    result += test_restore_test();
     if(result == 0) {
         rmrdir(path_test);
     }

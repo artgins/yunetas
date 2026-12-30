@@ -19,6 +19,8 @@
  *          6. the same batch again: stored, already here;
  *          7. a batch of that name with the same files and sizes and other
  *             bytes, with their own right sha256: refused, the batch kept.
+ *             In 6 and 7 the keeper compares the batch it has a read in each
+ *             turn of the loop (__wrap_test_msectimer()).
  *
  *          Then a second link (two channels, two senders of one node):
  *
@@ -39,7 +41,10 @@
  *              half of the free space: link 2 is dropped and its space is
  *              free again, the begin is acked. A silent session used to
  *              keep its declared bytes reserved for ever, and every begin
- *              of every node was refused, "does not fit".
+ *              of every node was refused, "does not fit";
+ *          15. link 1 goes silent and nobody begins another batch: the
+ *              timer of the keeper drops it. Link 2, connected again with
+ *              nothing on its way, is silent too, and it is not touched.
  *
  *          A refused batch leaves nothing in the backup, nor its copy aside.
  *          The batches are refused before require_client_certificate counts
@@ -65,7 +70,7 @@
 #define FILE_DATA       "2000-01-01.json"
 #define FILE_MANIFEST   "manifest.json"
 #define TEST_TIMEOUT_MS 150000  // of all the scenarios, for a test that hangs: below the auto kill
-#define STALE_WAIT_MS   2500    // more than the stale_session_timeout of main_test2.c
+#define STALE_WAIT_MS   1100    // more than the stale_session_timeout of main_test2.c
 
 /***************************************************************************
  *              Structures
@@ -75,6 +80,27 @@
  *              Prototypes
  ***************************************************************************/
 PRIVATE void send_scenario(hgobj gobj);
+
+/***************************************************************************
+ *  A slice of work ends after one read: with it, one of each two timers that
+ *  end now or in SLICE_MS is over
+ ***************************************************************************/
+#define SLICE_MS        5       // as in c_archive_keeper.c
+
+PRIVATE BOOL short_slices = FALSE;
+PRIVATE int slices = 0;
+BOOL __real_test_msectimer(uint64_t value);
+BOOL __wrap_test_msectimer(uint64_t value);
+BOOL __wrap_test_msectimer(uint64_t value)
+{
+    static BOOL over = TRUE;
+    if(short_slices && value > 0 && value <= time_in_milliseconds_monotonic() + SLICE_MS) {
+        over = !over;
+        slices += over? 1: 0;
+        return over;
+    }
+    return __real_test_msectimer(value);
+}
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -106,7 +132,6 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
     hgobj timer;
-    hgobj timer_wait;
     hgobj keeper;
     hgobj gobj_output_side;
     hgobj gobj_output_side2;
@@ -116,13 +141,12 @@ typedef struct _PRIVATE_DATA {
     json_t *jn_expected;    // [{cmd, msg, side}] the answers of the scenario, in order
     size_t got;             // answers of the scenario received
     BOOL side2_open;
-    BOOL stale_waited;
     BOOL side1_drop_expected;
     BOOL side1_dropped;
     BOOL side1_reopened;
-    BOOL stale2_waited;
     BOOL side2_drop_expected;
     BOOL side2_dropped;
+    BOOL side1_dropped_by_timer;
     BOOL finished;
 } PRIVATE_DATA;
 
@@ -145,7 +169,6 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
-    priv->timer_wait = gobj_create_pure_child("wait", C_TIMER, 0, gobj);
 }
 
 /***************************************************************************
@@ -156,7 +179,6 @@ PRIVATE int mt_start(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_start(priv->timer);
-    gobj_start(priv->timer_wait);
     priv->gobj_output_side = gobj_find_service("__output_side__", TRUE);
     gobj_subscribe_event(priv->gobj_output_side, 0, 0, gobj);
     priv->gobj_output_side2 = gobj_find_service("__output_side2__", TRUE);
@@ -172,7 +194,6 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_stop(priv->timer);
-    gobj_stop(priv->timer_wait);
     if(priv->gobj_output_side) {
         gobj_unsubscribe_event(priv->gobj_output_side, 0, 0, gobj);
     }
@@ -430,12 +451,16 @@ PRIVATE void check_scenario(hgobj gobj)
             }
             break;
         case 6:
+            if(slices < 4) {    // two files, each one with a read and its end
+                fail("The batch here was not compared in slices", name);
+            }
             if(batch_in_backup(gobj, "key5") != 1 ||
                     gobj_read_integer_attr(priv->keeper, "batches_already") != 1) {
                 fail("The batch here already was not stored once, as it was", name);
             }
             break;
         case 7:
+            short_slices = FALSE;
             if(batch_in_backup(gobj, "key5") != 1 || !backup_holds(gobj, "key5", "hello")) {
                 fail("A batch of other bytes changed the batch kept", name);
             }
@@ -564,6 +589,7 @@ PRIVATE void send_scenario(hgobj gobj)
             break;
 
         case 6:
+            short_slices = TRUE;
             priv->jn_expected = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
                 "cmd", "begin-ack", "cmd", "data-ack", "cmd", "data-ack", "cmd", "stored"
             );
@@ -637,10 +663,11 @@ PRIVATE void send_scenario(hgobj gobj)
             break;
 
         case 12:
-            if(!priv->stale_waited) {
-                set_timeout(priv->timer_wait, STALE_WAIT_MS);   // link 1 silent; then again
-                break;
-            }
+            /*
+             *  Link 1 is silent. The loop is held on purpose: the keeper, of
+             *  this same yuno, gets the begin before its timer drops link 1
+             */
+            usleep(STALE_WAIT_MS*1000);
             {
                 char sha_b[SHA256_HEX_LEN + 1];
                 sha_of("BBBBBBBB", sha_b);
@@ -658,6 +685,9 @@ PRIVATE void send_scenario(hgobj gobj)
             break;
 
         case 13:
+            if(!priv->side1_reopened) {
+                break;  // link 1, dropped in 12, connects again: on its open, again
+            }
             priv->jn_expected = json_pack("[{s:s, s:i}]",
                 "cmd", "begin-ack", "side", 2
             );
@@ -667,13 +697,7 @@ PRIVATE void send_scenario(hgobj gobj)
             break;
 
         case 14:
-            if(!priv->stale2_waited) {
-                set_timeout(priv->timer_wait, STALE_WAIT_MS);   // link 2 silent; then again
-                break;
-            }
-            if(!priv->side1_reopened) {
-                break;  // link 1, dropped in 12, connects again: on its open, again
-            }
+            usleep(STALE_WAIT_MS*1000);     // link 2 is silent: as in 12
             priv->side2_drop_expected = TRUE;
             priv->jn_expected = json_pack("[{s:s, s:i}]",
                 "cmd", "begin-ack", "side", 1
@@ -685,11 +709,9 @@ PRIVATE void send_scenario(hgobj gobj)
 
         default:
             /*
-             *  The end, when the two silent links were dropped (the batch
-             *  begun in 14 is still in flight: the pause of the keeper
-             *  discards it)
+             *  15, and the end: when the timer dropped link 1
              */
-            if(!priv->side1_dropped || !priv->side2_dropped) {
+            if(!priv->side2_dropped || !priv->side1_dropped_by_timer) {
                 break;  // at its close, again
             }
             if(gobj_read_integer_attr(priv->keeper, "batches_refused") != 7 ||
@@ -732,8 +754,8 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         send_scenario(gobj);
     } else if(priv->side1_dropped && !priv->side1_reopened) {
         priv->side1_reopened = TRUE;
-        if(priv->scenario == 14) {
-            send_scenario(gobj);    // scenario 14 waits for it
+        if(priv->scenario == 13) {
+            send_scenario(gobj);    // scenario 13 waits for it
         }
     }
 
@@ -750,9 +772,9 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     if(src == priv->gobj_output_side && priv->side1_drop_expected && !priv->side1_dropped) {
         priv->side1_dropped = TRUE;
-        if(priv->scenario > 14) {
-            send_scenario(gobj);    // the end waits for it
-        }
+    } else if(src == priv->gobj_output_side && priv->scenario > 14 && !priv->side1_dropped_by_timer) {
+        priv->side1_dropped_by_timer = TRUE;
+        send_scenario(gobj);    // the end waits for it
     } else if(src == priv->gobj_output_side2 && priv->side2_drop_expected && !priv->side2_dropped) {
         priv->side2_dropped = TRUE;
         if(priv->scenario > 14) {
@@ -810,17 +832,6 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(src == priv->timer_wait) {
-        if(priv->scenario == 12) {
-            priv->stale_waited = TRUE;
-        } else {
-            priv->stale2_waited = TRUE;
-        }
-        send_scenario(gobj);    // scenarios 12 and 14 wait for it
-        JSON_DECREF(kw)
-        return 0;
-    }
-
     if(!priv->keeper) {
         build_path(priv->base, sizeof(priv->base), getenv("HOME"), "tests_yuneta", "archive_shipping2", NULL);
         build_path(priv->backup, sizeof(priv->backup), priv->base, "backup", NULL);
@@ -864,7 +875,6 @@ PRIVATE int mt_pause(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
-    clear_timeout(priv->timer_wait);
     if(priv->gobj_output_side) {
         gobj_stop_tree(priv->gobj_output_side);
     }

@@ -186,7 +186,7 @@ PUBLIC const char *tr2_arriving_why(tr2_arriving_t *arriving, BOOL *own_fault, B
 
 /*
  *  {"copy", "state", "files", "bytes", "files_here", "bytes_here",
- *  "bytes_new"}. Return is yours.
+ *  "bytes_new", "syncing" (it waits for its disk, not for the node)}. Return is yours.
  */
 PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving);
 

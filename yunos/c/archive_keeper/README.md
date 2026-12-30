@@ -43,12 +43,15 @@ section "Configuration" below has a full example.
   its `.part-` and drops the channel (WARNING *"A batch in flight on a channel
   without frames for stale_session_timeout is taken over by another
   channel"*).
+- If no other `begin` comes, a timer of the keeper drops that channel, one to three
+  seconds after its time (after 7.44.5). A channel with no batch and no copy on its way
+  is silent too, because its sender has nothing to send. The keeper does not drop it.
 - A name without the `.` is a whole batch. A reader of the backup (a tape
   job, an offsite copy) takes only those.
 - If a batch is already there, the keeper answers `stored` when its `end`
   comes, if the batch has the files, the sizes and the content of what
   arrived. The keeper hashes each of its files again and compares it with the
-  sha256 of the `end`. A sender that crashed between the answer and its
+  sha256 of the `end`. It does it a little at a time, and the other channels go on. A sender that crashed between the answer and its
   removal ships the batch again, whole (the sender knows the sha256 only at
   the end). The keeper then removes the copy aside, so nothing is written
   twice in the backup. If a batch of the same name has other content, the
@@ -118,7 +121,7 @@ A frame whose header is not a json object drops the channel.
 | `allowed_nodes` | `[]` | The node names whose batches the keeper takes. `["*"]` takes any node. Required: if it is empty, the yuno does not start (ERROR) |
 | `input_service` | `__input_side__` | The `C_IOGATE` whose channels are the senders |
 | `max_files` | 100000 | The most files that a batch can declare. The first archive of an hourly topic holds two files per hour (`.json` and `.md2`): 100000 is more than five years. Each file in flight costs the keeper some hundreds of bytes of memory |
-| `stale_session_timeout` | 60000 | Milliseconds without a frame. After them, the next `begin` of any channel drops the channel. That `begin` takes over its batch in flight (if the `begin` is of that batch), and the space that it reserved is free again. `0`: never |
+| `stale_session_timeout` | 60000 | Milliseconds without a frame. After them, the keeper drops a channel with a batch or a copy on its way, and the space that it reserved is free again. The next `begin` of any channel does it, or a timer. If the `begin` is of the same batch, it takes over the batch. `0`: never |
 | `require_client_certificate` | `true` | The node of a batch must be the `cn` or a DNS name of the verified client certificate of its channel (mutual TLS). `false`: the node is the claim of the sender, said on purpose |
 
 ```json
@@ -294,6 +297,7 @@ makes the lists of the plain directories again by itself.
 ```bash
 ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-copies'
 ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-copies copy_node=node-b copy_name=treedb_myapp'
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=list-copies newest=1'
 ```
 
 It gives one row for each copy, and one row for each source of `expected_copies` that
@@ -313,6 +317,22 @@ never came:
 | `expected_hours`, `late` | The hours of `expected_copies`, and if the newest copy is older than them |
 | `check`, `checked_t` | `""`: never read again. `checking`, `ok` or `damaged`, and when |
 | `damaged_files`, `damaged` | How many files are damaged, and the paths of the first 20 |
+| `restore_state` | The result of the last [restore test](#archive-keeper-restore-test) of the source: `ok`, `failed`, `encrypted`, `not_done`, `testing`, or empty (none yet) |
+| `restore_error` | Why the last test failed, or was not done |
+| `restore_tested_t`, `restore_tested_copy_id` | When the last test ended, and its copy |
+| `restored_t`, `restored_copy_id` | The last test with a good result, and its copy. 0 and empty: none |
+| `copies`, `damaged_copies` | Only with `newest=1`: how many whole copies the source has here, and how many of them are damaged |
+
+With `newest=1` there is one row for each source: the one of its newest whole copy. If the source has no whole
+copy, the row is the one of the copy that arrives, or the one with `missing`. The comment of the answer counts all the copies,
+with `newest=1` too. Use it to look at many nodes at one time:
+
+```text
+[
+    {"node": "node-b", "name": "treedb_myapp", "copy_id": "1798201046", "state": "whole", "copies": 5, "damaged_copies": 0, ...},
+    {"node": "node-b", "name": "tr_readings", "copy_id": "1798201050", "state": "whole", "copies": 5, "damaged_copies": 1, ...}
+]
+```
 
 If the copies of a node cannot be read (a directory with other permissions, a disk with errors), the node has no rows. The
 comment says how many nodes are not there, and the log says which path and why. The alerts of that node stay as they are until it can
@@ -346,7 +366,40 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy cop
   starts, or some minutes later if it was arriving. So after a wipe of sensitive data, delete the copy
   in the node first, and then here.
 
-With `enable_command_authz` in the yuno, the three commands need the permission `__execute_command__`.
+(archive-keeper-restore-test)=
+### `test-restore`: can the copy be restored?
+
+`check-copy` says that the files are the ones that arrived. A restore test says more: that the store of the copy opens, and that
+all its records can be read. After 7.44.5 the keeper can do it alone.
+
+```json
+{
+    "global": {
+        "archive_keeper.restore_test_days": 30,
+        "archive_keeper.restore_test_directory": "/backups/restore_test"
+    }
+}
+```
+
+With this configuration, the keeper tests the newest copy of each source every 30 days, one copy at a time. To test one now:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_keeper command=test-restore copy_node=node-b copy_name=treedb_myapp'
+```
+
+The answer says only that the test will begin. The result is in the fields `restore_*` of `list-copies`.
+
+- The keeper restores the copy in `restore_test_directory`, with [`tr2restore --test`](#util-tr2restore). It compares each file with the one of the copy. If the copy is
+  of a store, it opens the store and reads all its records. Then it removes what it restored.
+- The test runs in another process with a low priority, so the keeper goes on with its work.
+- The disk of `restore_test_directory` needs room for the largest copy, and `min_free_percent` of it must stay free. If there is no room, `restore_state` is `not_done`.
+- `restore_test_directory` must not be inside `copies_directory`. The keeper has an ERROR then, and it tests no copy.
+- The result is of the source, and all its rows have it. The copy that the test used can go away before the next test.
+- An encrypted store has `encrypted`. Its files are the ones of the copy, but the keeper has no keys to read its records.
+- After a test with `failed` or `not_done`, the keeper tries it again the next day.
+- If a stop of the keeper cuts a test, the next start removes what the test left.
+
+With `enable_command_authz` in the yuno, these commands need the permission `__execute_command__`.
 
 ### The alerts
 
@@ -354,6 +407,7 @@ With `enable_command_authz` in the yuno, the three commands need the permission 
 |---|---|---|
 | `copy_late` | `<node>/<name>` | The newest copy is older than the hours of `expected_copies`, or none came. If the machine of the node dies, only the keeper can say it |
 | `copy_damaged` | `<node>/<name>/<copy_id>` | A check found damaged files. It is over when the copy goes away |
+| `restore_failed` | `<node>/<name>` | The last [restore test](#archive-keeper-restore-test) of the source found a copy that cannot be restored. It is over with a good test |
 | `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk, or of its inodes, free, or because the disk is full. It is over when a copy of that source is whole, or when the keeper refused none for that in 3 hours |
 
 ### How to restore
@@ -384,6 +438,9 @@ it, and put its path in `keys_file`.
 | `max_sources_per_node` | 200 | The stores and directories that a node can have here. 0: no limit |
 | `expected_copies` | `{}` | `{"<node>": {"<name>": <hours>}}`. The alert `copy_late` needs it |
 | `check_days` | 30 | The days between two checks of the newest copy of each source. 0: never |
+| `restore_test_days` | 0 | The days between two [restore tests](#archive-keeper-restore-test) of each source. 0: only with `test-restore` |
+| `restore_test_directory` | — | Absolute. Where a test restores a copy. Created if it is not there. Empty: the keeper tests no copy |
+| `tr2restore_path` | `/yuneta/bin/tr2restore` | The program that does the test |
 
 `stale_session_timeout` applies to the copies too. If two channels bring the same source,
 the keeper refuses the second one, unless the first one sent nothing for that time.
@@ -458,12 +515,29 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `encrypted`, `min_read_version` | The store has encrypted records, and the oldest SDK that can read it |
 | `expected_seconds`, `late` | The seconds of `expected_replicas`, and if `behind_s` is more than them |
 | `cause` | Why it is not `following` |
+| `cause_code` | The same cause in one word, for a program (after 7.44.5). See the table below |
 | `check`, `checked_t` | [The check of its bytes](#archive-keeper-check-replica): `ok`, `differs`, `checking`, `waits` or empty (none yet), and when the last one ended |
 | `different_files`, `different` | What the last check found: how many files and directories, and the first 20 names |
 | `changing_files` | The files that changed each time that the last check looked at them. They have no result |
 | `undone_files`, `undone_records`, `undone_bytes`, `undone_t` | The records that the store lost in a power cut and the replica had: in how many files, how many, their size, and when. A key that is not in the store at all does not count. `undone_t` is 0 if it never happened |
 | `promoted_path`, `promoted_t` | With `promoted`: the directory of its store, and when it went there |
 | `promotion_cause` | Why the last promotion that somebody asked for was not done |
+
+| `cause_code` | The cause |
+|---|---|
+| empty | There is none: the `state` is `following`, `promoting` or `promoted` |
+| `never_came` | The replica is expected, and its node never sent it |
+| `not_connected` | Its node is not connected |
+| `base` | Its files are on their way, and nothing is wrong |
+| `broken` | Something was wrong with the replica, and a new base repairs it. `cause` says what |
+| `no_space` | The disk of the replicas has no room for it |
+| `failed` | The replica cannot be written. `cause` says why |
+
+For example, a program shows its own text for `"cause_code": "no_space"`, and does not read `cause`, that is for a person and can change:
+
+```text
+{"node": "node-b", "name": "tr_readings", "state": "failed", "cause_code": "no_space", "cause": "...", ...}
+```
 
 With `enable_command_authz` in the yuno, the command needs the permission `__execute_command__`.
 
@@ -660,6 +734,7 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 | `list-sessions` | The batches that the keeper receives, one per channel, with what each file has |
 | `list-copies` | [The copies of the stores](#archive-keeper-copies) |
 | `check-copy` | Read a copy again |
+| `test-restore` | [Restore the newest copy of a source in a test](#archive-keeper-restore-test) |
 | `delete-copy` | Remove a copy |
 | `list-replicas` | [The live replicas](#archive-keeper-replicas) |
 | `check-replica` | [Compare the bytes of a replica with the ones of its store](#archive-keeper-check-replica) |
@@ -672,7 +747,7 @@ copies: `copies_stored`, `copies_refused` and `copies_bytes_received`. For the r
 `replicas_refused` and `replicas_bytes_received`.
 
 Traces: `batches` and `frames`, as in archive_sender. The trace level `copies` is of the
-gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
+gclass `C_COPY_KEEPER`, `tests` is of `C_COPY_TESTER`, and `replicas` is of `C_REPLICA_KEEPER`.
 
 ## Tests
 
@@ -687,7 +762,7 @@ gclass `C_COPY_KEEPER`, and `replicas` is of `C_REPLICA_KEEPER`.
   and nothing of it stays in the backup. Over two links, the keeper refuses to
   the second link a batch in flight on the first, and stores it with the
   bytes of the first. If a link goes silent, the other link takes over its
-  batch.
+  batch. If nobody begins another batch, the timer of the keeper drops the silent link.
 - `test3` runs the keeper with a `C_COPY_SENDER` (see the README of archive_sender),
   and with frames of copies that it writes by hand.
 - `test4` runs the keeper with no link, for its limits and its alerts, and the `C_COPY_SENDER`

@@ -2077,6 +2077,17 @@ PRIVATE json_t *sort_rows(json_t *jn_rows)  // owned, return is yours
 }
 
 /***************************************************************************
+ *  The "cause" of a report, in one word for a program
+ ***************************************************************************/
+PRIVATE const char *code_of_cause(json_t *jn_report)
+{
+    if(is_true(jn_report, "no_space")) {
+        return "no_space";
+    }
+    return strcmp(text_of(jn_report, "state"), "failed") == 0? "failed": "broken";
+}
+
+/***************************************************************************
  *  A row of list-replicas. `replica` NULL: it is expected, and it never came
  ***************************************************************************/
 PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replica_t *replica)
@@ -2099,9 +2110,11 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
 
     const char *state = text_of(jn_report, "state");
     const char *cause = text_of(jn_report, "cause");
+    const char *cause_code = cause[0]? code_of_cause(jn_report): "";
     if(replica && replica->jn_promoted) {
         state = "promoted";
         cause = "";
+        cause_code = "";
         behind = 0;
         jn_report = json_incref(replica->jn_promoted);
     } else if(replica && replica->promoting) {
@@ -2109,17 +2122,21 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
     } else if(!replica) {
         state = "missing";
         cause = "its node never brought it";
+        cause_code = "never_came";
     } else if(!replica->keeper || (!has_link && cause[0])) {
         state = "failed";
+        cause_code = cause_code[0]? cause_code: "failed";
     } else if(!has_link) {
         state = "no-link";
         cause = "its node is not connected";
+        cause_code = "not_connected";
     } else if(strcmp(state, "following") != 0) {
         state = "base";
+        cause_code = cause[0]? cause_code: "base";
         cause = cause[0]? cause: "its base is on its way";
     }
     json_t *jn_row = json_pack(
-        "{s:s, s:s, s:s, s:s, s:s, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:s, s:b, s:s, s:I, s:b, s:s}",
+        "{s:s, s:s, s:s, s:s, s:s, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:s, s:b, s:s, s:I, s:b, s:s, s:s}",
         "node", node,
         "node_uuid", text_of(jn_source, "node_uuid"),
         "name", name,
@@ -2137,7 +2154,8 @@ PRIVATE json_t *build_row(hgobj gobj, const char *node, const char *name, replic
         "min_read_version", text_of(jn_report, "min_read_version"),
         "expected_seconds", seconds,
         "late", seconds > 0 && behind > seconds,
-        "cause", cause
+        "cause", cause,
+        "cause_code", cause_code
     );
     const char *check = !replica || replica->jn_promoted || number_of(jn_source, "checked_t") == 0? "":
         number_of(jn_source, "different_files") > 0? "differs": "ok";

@@ -19,6 +19,7 @@
 #include "c_copy_sender.h"
 #include "c_archive_keeper.h"
 #include "c_copy_keeper.h"
+#include "c_copy_tester.h"
 
 /***************************************************************************
  *                      Names
@@ -303,6 +304,7 @@ static int register_yuno_and_more(void)
     result += register_c_copy_sender();
     result += register_c_archive_keeper();
     result += register_c_copy_keeper();
+    result += register_c_copy_tester();
 
     /*------------------------------------------------*
      *          Traces
@@ -322,10 +324,13 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Alert: somebody has to look at it",     // copy_late
         "msg", "A file of a kept copy is damaged",
         "msg", "Alert: somebody has to look at it",     // copy_damaged
+        "msg", "A copy was restored in a test, and it is NOT good",
+        "msg", "Alert: somebody has to look at it",     // restore_failed
+        "msg", "restore_test_directory is inside copies_directory: NO copy is tested",
         "msg", "Alert: somebody has to look at it",     // copies_disk_low
         "msg", "Copy refused",
         "msg", "A copy cannot go to the keeper: it is tried again later",

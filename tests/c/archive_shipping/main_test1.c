@@ -27,6 +27,7 @@
 #include "c_copy_sender.h"
 #include "c_archive_keeper.h"
 #include "c_copy_keeper.h"
+#include "c_copy_tester.h"
 
 /***************************************************************************
  *                      Names
@@ -306,6 +307,7 @@ static int register_yuno_and_more(void)
     result += register_c_copy_sender();
     result += register_c_archive_keeper();
     result += register_c_copy_keeper();
+    result += register_c_copy_tester();
 
     /*------------------------------------------------*
      *          Traces

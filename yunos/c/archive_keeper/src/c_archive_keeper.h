@@ -31,6 +31,7 @@ GOBJ_DECLARE_GCLASS(C_ARCHIVE_KEEPER);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DECLARE_EVENT(EV_COMPARE_BATCH);
 
 /***************************************************************
  *              Prototypes

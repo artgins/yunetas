@@ -67,6 +67,21 @@
   ```
 - **logcenter: the alert `mem_low`.** It starts when the available memory of the node is below 5 % (`mem_alert_percent`), and `list-alerts` of
   the agent has it. Up to now only an email said it, once a day.
+- **archive_keeper: it restores its copies in a test.** With `restore_test_days` and `restore_test_directory`, off by default, the keeper
+  restores the newest copy of each store and directory apart, compares it, opens the store, reads all its records, and removes it. A copy
+  that cannot be restored raises the alert `restore_failed`. The new command `test-restore` does one now, and `list-copies` has the result
+  in the fields `restore_*`. A keeper has no keys: an encrypted store has the result `encrypted`, neither good nor bad. The work is of
+  `tr2restore --test`, that you can run by hand too:
+
+  ```bash
+  tr2restore --test=/yuneta/restore_test /yuneta/copies/myapp/myapp/1798201046
+  ```
+
+  See [the restore test](https://doc.yuneta.io/archive-keeper#archive-keeper-restore-test).
+- **archive_keeper: `list-copies newest=1`** answers one row for each source, the one of its newest copy, with `copies` and
+  `damaged_copies`. A program that looks at hundreds of nodes does not have to read a row for each copy.
+- **archive_keeper: `cause_code` in `list-replicas`**: the cause of a replica in one word (`never_came`, `not_connected`, `base`, `broken`,
+  `no_space`, `failed`), for a program that shows its own text.
 
 ### Fixed
 
@@ -595,6 +610,12 @@
   type of handler has 16 bytes at most. A longer one was cut with no message, and
   `gobj_log_add_handler()` then did not find it. The function answers -1 and
   prints the cause, also when there is no room for one more type.
+- **`archive_keeper`: a sender that hangs no longer keeps its channel.** The machine of such a sender still answers, so nobody closed the
+  connection. If a batch or a copy was on its way, the channel stayed until a `begin` of another one. Now a timer drops it after
+  `stale_session_timeout`. A channel with nothing on its way is not touched.
+- **`archive_keeper` no longer stops while it looks at its copies, or while it compares a batch.** The look at all the copies, each hour and
+  at the start, does one node in each turn of the loop. With hundreds of nodes and a cold disk it was more than one minute. A batch that is
+  already there is hashed in slices.
 
 ### JavaScript
 
