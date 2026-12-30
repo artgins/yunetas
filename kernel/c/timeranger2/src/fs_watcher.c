@@ -281,7 +281,18 @@ PUBLIC int fs_start_watcher_event(
     if(!fs_event) {
         return -1;
     }
-    return yev_start_event(fs_event->yev_event);
+    if(yev_start_event(fs_event->yev_event) < 0) {
+        return -1;  // Error already logged
+    }
+    fs_event->read_armed_at = time(NULL);
+
+    if((fs_event->fs_flag & FS_FLAG_TELL_EXISTING) &&
+            (fs_event->fs_flag & FS_FLAG_RECURSIVE_PATHS) &&
+            json_object_size(fs_event->jn_tracked_paths) + json_object_size(fs_event->jn_unwatched) > 1) {
+        fs_event->rescan_first = TRUE;
+        start_rescan_pass(fs_event);
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -772,6 +783,13 @@ PRIVATE int yev_callback(
                     fs_event->in_callback = FALSE;
                     fs_event->in_batch = FALSE;
                     fs_event->offset = fs_event->batch_end;
+                    if(len + sizeof(struct inotify_event) + NAME_MAX + 1 <= READ_SIZE) {
+                        /*
+                         *  The read took all that was queued when it was
+                         *  armed: one more event had room in the buffer
+                         */
+                        fs_event->heard_upto = fs_event->read_armed_at;
+                    }
                     if(!fs_event->stop_requested) {
                         forget_stale_wds(fs_event);
                         if(fs_event->pad_end > fs_event->offset) {
@@ -811,7 +829,9 @@ PRIVATE int yev_callback(
                             tell_owner_watcher_gone(fs_event);
                         }
                         fs_destroy_watcher_event(fs_event);
+                        break;
                     }
+                    fs_event->read_armed_at = time(NULL);
                 }
             }
             break;
@@ -1837,6 +1857,7 @@ PRIVATE void stop_rescan_pass(fs_event_t *fs_event)
     JSON_DECREF(fs_event->rescan_watched)
     JSON_DECREF(fs_event->rescan_seen)
     fs_event->rescan_again = FALSE;
+    fs_event->rescan_first = FALSE;
 }
 
 /*
@@ -2059,6 +2080,15 @@ PRIVATE int rescan_slice_callback(yev_event_h yev_event)
     if(json_array_size(fs_event->rescan_dirs) > 0) {
         yev_start_timer_event(fs_event->yev_rescan, 1, FALSE);
         return 0;
+    }
+
+    BOOL first = fs_event->rescan_first;
+    fs_event->rescan_first = FALSE;
+    if(first && !fs_event->rescan_again) {
+        JSON_DECREF(fs_event->rescan_dirs)
+        JSON_DECREF(fs_event->rescan_watched)
+        JSON_DECREF(fs_event->rescan_seen)
+        return 0;   // nothing was lost: no log, and no directory went
     }
 
     gobj_log_info(fs_event->gobj, 0,

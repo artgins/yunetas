@@ -543,6 +543,25 @@
 - **MQTT client: `EV_MQTT_PUBLISH` says why the server refused a message.** With QoS 1 and QoS 2 its `kw` has `reason_code`. A value of `0x80` or
   more says that the server refused the message (`0x97`, quota exceeded). Before, a message refused looked as one delivered. Test:
   `c_mqtt/client_pubrec`.
+- **A client knows that a service refused its subscription.** When `mt_subscription_added()` of the service returned -1, the client got
+  nothing and waited for ever. Now it gets `EV_SUBSCRIPTION_REFUSED` with the cause `refused_by_service`.
+- **timeranger2: a follower misses nothing when the master restarts, or when it closes its feed too soon.** Between the read of the topic and
+  the opening of the feed, a new master did not know what the old one wrote. The files that were in the directory before the follower watched
+  it were read only with the next record of their key. And the records that a closed feed did not read were lost for the next one. In the
+  three cases a replica did not have some records until its key was written again. See
+  [`tranger2_open_rt_disk()`](https://doc.yuneta.io/timeranger2#tranger2-open-rt-disk).
+- **timeranger2: a topic left half made is not removed when its keys cannot be read.** With a directory `keys` that the user of the yuno can
+  list and not enter, its records were not seen, and the topic was taken as empty.
+- **C_IEVENT_SRV: the password of an identity card is forgotten once it is used.** A client that logs in with a password sent it in its card,
+  and the card stays in memory for the session.
+- **agent: an answer comes only from a yuno or from a link.** An answer from any other session was
+  sent on to its requester. Now it is dropped, with a WARNING. The card of a yuno with no `yuno_id` is refused at once, and says it.
+- **agent: `kill-yuno` with no name does not end the alerts of the yunos that fell before.** Nobody stopped those, so they go on in
+  `list-alerts`. With more than 1000 alerts that wait for an email, the first to leave is the one that ended first.
+- **C_AUTHZ: the brake of the password failures does not forget a user that has to wait.** With its table full, new names pushed out the
+  oldest one, also when it waited.
+- **`treedb-info` of a treedb that is not open answers -1.** It answered an empty schema, with ERRORs in the log. And `export-db` does not
+  write through a link that somebody left with the name of its temporary file.
 
 ### JavaScript
 

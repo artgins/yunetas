@@ -131,11 +131,17 @@ if [ "$nnr" != "1" ]; then
     echo "TEST FAILED: $nnr WARNING(s) for an answer to a service that is no requester (expected 1)"
     failed=1
 fi
+#   The answers that a session sent to another one: one WARNING (a brake)
+nny=$(grep -a '"msg": "answer not from a yuno nor from a link: dropped"' "$WORK/agent.log" | grep -ac "WARNING")
+if [ "$nny" != "1" ]; then
+    echo "TEST FAILED: $nny WARNING(s) for an answer to a session that no yuno sent (expected 1)"
+    failed=1
+fi
 #   The answers to the sessions that left (command-yuno, stats-yuno,
 #   authzs-yuno) are dropped as their leaving
 ngone=$(grep -ac '"msg": "requester gone before its answer, answer dropped"' "$WORK/agent.log")
-if [ "$ngone" -lt 3 ]; then
-    echo "TEST FAILED: $ngone answer(s) dropped as the leaving of their requester (expected 3)"
+if [ "$ngone" -lt 4 ]; then
+    echo "TEST FAILED: $ngone answer(s) dropped as the leaving of their requester (expected 4)"
     failed=1
 fi
 #   The acks of play / pause a session sent: one WARNING (with a brake), no

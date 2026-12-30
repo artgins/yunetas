@@ -129,7 +129,10 @@
  *                 cause is the size. An event that `publisher` does not
  *                 publish is refused, and told, too: `not_public` to bob,
  *                 and `authz` to alice, who has no permission and so does
- *                 not learn which events are public. The client says it in
+ *                 not learn which events are public. A subscription that
+ *                 `publisher` itself refuses (EV_TEST_OWN, in its
+ *                 mt_subscription_added) is told to bob as
+ *                 `refused_by_service`. The client says it in
  *                 ONE warning. Up to 7.44.5 the client knew nothing.
  *
  *          A wrong result is logged as an error, which the expected-logs
@@ -198,6 +201,7 @@ PRIVATE json_t *refusals = 0;   // 11. cause -> [kw, ...] of EV_SUBSCRIPTION_REF
 GOBJ_DEFINE_EVENT(EV_TEST_FEED);
 GOBJ_DEFINE_EVENT(EV_TEST_OPEN);
 GOBJ_DEFINE_EVENT(EV_TEST_SECRET);
+GOBJ_DEFINE_EVENT(EV_TEST_OWN);
 GOBJ_DEFINE_EVENT(EV_TEST_EMIT);
 GOBJ_DEFINE_EVENT(EV_TEST_PEER_MSG);
 GOBJ_DEFINE_EVENT(EV_TEST_BIN);
@@ -796,16 +800,17 @@ PRIVATE int ac_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  A subscription that the gate refused: `not_public` to bob, the others
- *  to alice
+ *  A subscription that the gate refused: `not_public` and
+ *  `refused_by_service` to bob, the others to alice
  ***************************************************************************/
 PRIVATE int ac_subscription_refused(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *cause = kw_get_str(gobj, kw, "cause", "", KW_REQUIRED);
+    BOOL to_bob = strcmp(cause, "not_public")==0 || strcmp(cause, "refused_by_service")==0;
     check(gobj, "the refusal comes by the client that asked",
-        src == (strcmp(cause, "not_public")==0? priv->cli_bob : priv->cli_alice)
+        src == (to_bob? priv->cli_bob : priv->cli_alice)
     );
     char key[NAME_MAX];
     snprintf(key, sizeof(key), "%s %s", cause, kw_get_str(gobj, kw, "event", "", KW_REQUIRED));
@@ -836,7 +841,7 @@ PRIVATE int pub_mt_subscription_added(hgobj gobj, json_t *subs)
     if(event == EV_TEST_BIN) {
         bin_subscriptions_added++;
     }
-    return 0;
+    return event == EV_TEST_OWN? -1 : 0;
 }
 
 PRIVATE json_t *pub_mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
@@ -1155,17 +1160,24 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
             /*
              *  11. bob, who has the permission, asks an event that
-             *  `publisher` does not publish
+             *  `publisher` does not publish, and one that it refuses
              */
             send_raw_iev(gobj, priv->cli_bob, "__subscribing__", EV_MT_COMMAND_ANSWER,
                 json_pack("{s:{s:i}}", "__filter__", "n", 11)
+            );
+            send_raw_iev(gobj, priv->cli_bob, "__subscribing__", EV_TEST_OWN,
+                json_pack("{s:{s:i}}", "__filter__", "n", 12)
             );
             set_timeout(priv->timer, 300);
             break;
 
         case 4:
             check_refusals(gobj, "not_public", 1, EV_MT_COMMAND_ANSWER, TRUE);
-            check(gobj, "bob is told nothing else", json_object_size(refusals) == 6);
+            check_refusals(gobj, "refused_by_service", 1, EV_TEST_OWN, TRUE);
+            check(gobj, "bob is told nothing else", json_object_size(refusals) == 7);
+            check(gobj, "no subscription of EV_TEST_OWN is left",
+                count_subscriptions_of(gobj, priv->publisher, EV_TEST_OWN, "bob") == 0
+            );
             check(gobj, "a service of bob withdraws its own subscription, not the other's",
                 count_subscriptions_of(gobj, priv->publisher, EV_TEST_FEED, "bob") == 1
             );
@@ -1462,6 +1474,7 @@ PRIVATE int create_gclass_pub(gclass_name_t gclass_name)
         {EV_TEST_FEED,              EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_TEST_OPEN,              EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_TEST_SECRET,            EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS|EVF_AUTHZ_SUBSCRIBE},
+        {EV_TEST_OWN,               EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_TEST_PEER_MSG,          EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},  // public: the gate must know it
         {EV_TEST_BIN,               EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {0, 0}

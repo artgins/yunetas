@@ -125,9 +125,11 @@ GOBJ_DECLARE_EVENT(EV_SEND_COMMAND_ANSWER);
  *          "cause": "max_subscriptions",
  *          "filter": {"topic_name": "devices", "id": "d1"}
  *      }
- *      cause:  "max_subscriptions", "max_subscription_size", "authz" or
+ *      cause:  "max_subscriptions", "max_subscription_size", "authz",
  *              "not_public" (the service publishes no such public event;
- *              a user with no permission is told "authz")
+ *              a user with no permission is told "authz") or
+ *              "refused_by_service" (its mt_subscription_added() returned
+ *              -1: the log of the server says why)
  *      service: the name in the subscription. A yuno with no service of
  *              that name gives the subscription to its main service
  *      filter: the `__filter__` of the subscription, null if it has none

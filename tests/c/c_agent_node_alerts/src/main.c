@@ -177,6 +177,13 @@ PRIVATE void test_table(void)
         json_object_get(alerts, "c") && !json_object_get(alerts, "e2") && json_object_get(alerts, "e3"),
         "3 can wait: the 2 oldest of the ones that ended leave, not the one that lasts");
 
+    json_object_set_new(json_object_get(alerts, "e3"), "until", json_integer(3000));
+    json_object_set_new(json_object_get(alerts, "e4"), "until", json_integer(1000));
+    json_object_set_new(json_object_get(alerts, "e5"), "until", json_integer(2000));
+    ok_or_fail(node_alerts_limit_ended(alerts, 1)==2 && json_object_get(alerts, "e3") &&
+        !json_object_get(alerts, "e4") && !json_object_get(alerts, "e5"),
+        "1 can wait: the last one that ended stays, although it started first");
+
     JSON_DECREF(alerts)
 }
 

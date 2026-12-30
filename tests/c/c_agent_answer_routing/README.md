@@ -59,6 +59,14 @@ of the agent. The agent takes one only from where it sent the order.
    requester: ONE WARNING *"requester of the answer not found: dropped"*.
    Up to 7.30.26 the answer was sent to that service.
 
+   Then a session sends an order to the yuno. Before the yuno answers,
+   another session, which is no yuno, sends three answers to that order: one
+   of a command and one of stats, with the session of the order, and one
+   with no session. The other yuno sends the one with no session too. The
+   first session must get none of them, and then it must get the answer of
+   the yuno. The log holds ONE WARNING *"answer not from a yuno nor from a
+   link: dropped"*. Up to 7.44.5 the first session got them.
+
 4. What those drops must let through. The agent's requests asked by their
    commands are answered, each with its own event: `read-file` and
    `read-json` of `/yuneta/agent/yuneta_agent.json`, `running-keys` and

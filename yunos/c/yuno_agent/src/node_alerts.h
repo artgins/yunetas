@@ -77,8 +77,8 @@ PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *said);
 PUBLIC void node_alerts_drop_ended(json_t *alerts);
 
 /*
- *  `max` alerts that ended at most wait for their email: the oldest ones
- *  leave the table. Return how many left.
+ *  `max` alerts that ended at most wait for their email: the ones that ended
+ *  first leave the table. Return how many left.
  */
 PUBLIC int node_alerts_limit_ended(json_t *alerts, int max);
 

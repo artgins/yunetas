@@ -485,6 +485,7 @@ PRIVATE int send_card(hgobj gobj, int card)
                     "label", "",
                     "data", "cGVlciBieXRlcw=="  // "peer bytes"
                 ));
+                json_object_set_new(kw, "password", json_string("tester-secret-of-the-good-card"));
             }
             jn_routing = card_routing("", role, "tester", role, "cli");
             break;
@@ -576,6 +577,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         check(gobj, "EV_ON_OPEN publishes the identity card", json_is_object(card));
         check(gobj, "the published identity card has no gbuffer of the frame",
             !json_object_get(card, "gbuffer"));
+        check(gobj, "the published identity card has no password", !json_object_get(card, "password"));
     }
 
     KW_DECREF(kw)
@@ -642,6 +644,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         check(gobj, "the gate keeps the identity card", json_is_object(card));
         check(gobj, "the identity card kept has no gbuffer of the frame",
             !json_object_get(card, "gbuffer"));
+        check(gobj, "the identity card kept has no password", !json_object_get(card, "password"));
 
         json_t *kw_subs = json_object();
         const char *role = gobj_yuno_role();

@@ -116,6 +116,7 @@
 typedef enum {
     ANSWER_DROP_NOT_FROM_LINK,  // names a requester of a link, and did not come from a link
     ANSWER_DROP_NOT_FROM_YUNO,  // a reading or a publication of a yuno, not from that yuno
+    ANSWER_DROP_NOT_FROM_ANY_YUNO,  // for a requester, from no yuno nor link
     ANSWER_DROP_NO_REQUESTER,   // its requester is no channel of the agent, nor a link
     ANSWER_DROP_NO_ROUTE_BACK,  // no hop under the agent's own: no route back to its requester
     ANSWER_DROP_ACK_NOT_FROM_YUNO,  // an ack of play / pause, not from a yuno's channel
@@ -21911,6 +21912,13 @@ PRIVATE json_t *signal_unconnected_yunos(
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    /*
+     *  An order that names no yuno reaches the ones that fell before it too:
+     *  nobody stopped them, and their alerts go on
+     */
+    BOOL named = json_object_get(kw_filter, "id") || json_object_get(kw_filter, "yuno_role") ||
+        json_object_get(kw_filter, "yuno_name");
+
     json_t *jn_signalled = json_array();
     json_t *iter = gobj_list_nodes(
         priv->resource,
@@ -21936,7 +21944,9 @@ PRIVATE json_t *signal_unconnected_yunos(
             continue;   // Error already logged
         }
         if(json_array_size(jn_pids) == 0) {
-            yuno_is_stopped(gobj, id);
+            if(named) {
+                yuno_is_stopped(gobj, id);
+            }
             JSON_DECREF(jn_pids)
             continue;
         }
@@ -24539,9 +24549,14 @@ PRIVATE json_int_t requester_session(hgobj gobj, hgobj src)
  *    back. A session sends one with a single hop to its own channel, and
  *    up to 7.30.26 it was sent on with no route, a WARNING and six ERRORs
  *    per answer;
+ *  - the agent sends an order to a yuno or to a link, so an answer comes
+ *    from the channel of a yuno (`__yuno__`) or from a link. Up to 7.44.5 a
+ *    session that was no yuno could send an answer to the channel of another
+ *    operator, or up the link of the control center;
  *  - `agent_session` (requester_session()) must be the session that holds
  *    the requester's channel now: one that left, its channel taken by the
- *    next session, has its answer dropped as gone.
+ *    next session, has its answer dropped as gone. An answer with none names
+ *    no order of a channel (up to 7.44.5 it was sent on).
  ***************************************************************************/
 PRIVATE hgobj answer_requester(
     hgobj gobj,
@@ -24618,14 +24633,23 @@ PRIVATE hgobj answer_requester(
         );
         return NULL;
     }
-    if(session && json_integer_value(gobj_read_user_data(requester, "__session__")) != session) {
+    hgobj from = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
+    if(!gobj_typeof_gclass(src, C_IEVENT_CLI) &&
+            (!from || empty_string(json_string_value(gobj_read_user_data(from, "__yuno__"))))) {
+        log_answer_dropped(gobj, ANSWER_DROP_NOT_FROM_ANY_YUNO,
+            "answer not from a yuno nor from a link: dropped",
+            event, "requester", requester_name, kw, src
+        );
+        return NULL;
+    }
+    if(session != requester_session(gobj, requester)) {
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,
             "msg",          "%s", "requester gone before its answer, answer dropped",
             "requester",    "%s", gobj_short_name(requester),
             "event",        "%s", event,
-            "detail",       "%s", "its channel is another session's now",
+            "detail",       "%s", session? "its channel is another session's now" : "it names no session",
             NULL
         );
         return NULL;
@@ -26269,13 +26293,26 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(strcmp(kw_get_str(gobj, kw, "__username__", "", KW_REQUIRED), "yuneta")!=0) {
         /*
          *  A yuno of this node logs in as yuneta, by its address. Whoever is
-         *  another user is a client, whatever role its card says
+         *  another user is a client, whatever role its card says. A peer of
+         *  `allowed_ips`, or with the password of yuneta, is yuneta too
          */
         KW_DECREF(kw);
         return 0;
     }
 
     const char *yuno_id = kw_get_str(gobj, kw, "identity_card`yuno_id", "", KW_REQUIRED);
+    if(empty_string(yuno_id)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "Card of a yuno with no yuno_id: refused",
+            "yuno_role",    "%s", client_yuno_role,
+            "channel",      "%s", session_channel? gobj_short_name(session_channel) : "",
+            NULL
+        );
+        KW_DECREF(kw);
+        return -1;
+    }
     pid_t pid = (pid_t)kw_get_int(gobj, kw, "identity_card`pid", 0, KW_REQUIRED);
     pid_t watcher_pid = (pid_t)kw_get_int(gobj, kw, "identity_card`watcher_pid", 0, 0);
     BOOL playing = kw_get_bool(gobj, kw, "identity_card`playing", 0, KW_REQUIRED);
@@ -26295,19 +26332,13 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "realm_id", realm_id
     );
 
-    json_t *iter_yunos;
-    if(empty_string(yuno_id)) {
-        iter_yunos = json_array();      // a card of no yuno
-        JSON_DECREF(kw_find)
-    } else {
-        iter_yunos = gobj_list_nodes(
-            priv->resource,
-            "yunos",
-            kw_find, // filter
-            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
-            channel_gobj
-        );
-    }
+    json_t *iter_yunos = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        kw_find, // filter
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        channel_gobj
+    );
 
     int found = (int)json_array_size(iter_yunos);
     if(found==0) {

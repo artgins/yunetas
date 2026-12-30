@@ -30,6 +30,18 @@
  *        leaves nothing in disks/.
  *      - do_test_own_feed: a feed of the master itself is not told again
  *        what was written before it.
+ *      - do_test_fed_before_watched: the master feeds the directory after
+ *        the follower made it, and before the follower watches it.
+ *      - do_test_closed_not_read: a feed closed with records that it did not
+ *        read, two minutes after its last turn. The next feed tells them.
+ *      - do_test_other_master: a master that is gone wrote after the read of
+ *        the topic. The next master gives it, whether the feed is opened
+ *        before or after it starts.
+ *      - do_test_left_mark: the time of a read that a follower left, with no
+ *        feed, is removed by the next master, and one of now is not.
+ *
+ *  Two functions of the libc are replaced here: inotify_init1(), to run the
+ *  loop at that moment of an open, and time(), to be two minutes later.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -41,8 +53,11 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <sys/inotify.h>
 
 #include <gobj.h>
 #include <kwid.h>
@@ -64,6 +79,31 @@
  *              Data
  ***************************************************************/
 PRIVATE yev_loop_h yev_loop;
+PRIVATE int turns_before_watch = 0;     // of the loop, inside the next inotify_init1()
+PRIVATE time_t time_shift = 0;
+
+/***************************************************************
+ *  The ones of the libc, replaced
+ ***************************************************************/
+PUBLIC int inotify_init1(int flags)
+{
+    int turns = turns_before_watch;
+    turns_before_watch = 0;
+    for(int i = 0; i < turns; i++) {
+        yev_loop_run_once(yev_loop);
+    }
+    return (int)syscall(SYS_inotify_init1, flags);
+}
+
+PUBLIC time_t time(time_t *t)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if(t) {
+        *t = ts.tv_sec + time_shift;
+    }
+    return ts.tv_sec + time_shift;
+}
 
 /***************************************************************
  *  What a feed was told, in order: "<key>:<rowid>" for a record,
@@ -135,6 +175,18 @@ PRIVATE void drain(int turns)
 {
     for(int i = 0; i < turns; i++) {
         yev_loop_run_once(yev_loop);
+    }
+}
+
+/*
+ *  The watcher looks at what was there before it in slices, with a timer of
+ *  1 ms between them: turns alone are over before it
+ */
+PRIVATE void drain_ms(int ms)
+{
+    for(int i = 0; i < ms; i++) {
+        drain(4);
+        usleep(1000);
     }
 }
 
@@ -566,6 +618,222 @@ PRIVATE int do_test_own_feed(void)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int do_test_fed_before_watched(void)
+{
+    int result = 0;
+    expect_make_master("fed before it is watched", NULL);
+    json_t *heard = json_array();
+    json_t *master = make_master();
+    json_t *follower = startup(FALSE);
+    if(!tranger2_open_topic(follower, TOPIC_NAME, TRUE)) {
+        result += -1;
+    }
+    result += append(master, "A", 0, 2);
+    result += append(master, "B", 1, 0);
+    result += append(master, "NEW", 0, 0);
+
+    turns_before_watch = 10;
+    json_t *feed = open_feed(follower, "rtRACE", heard);
+    result += check_int("turns not run", turns_before_watch, 0);
+    result += check_nothing_else("before the feed is given to its owner", heard);
+    result += append(master, "A", 0, 3);
+    drain_ms(100);
+    result += check_heard("fed before watched", heard, "A", "3 4");
+    result += check_heard("fed before watched", heard, "B", "3");
+    result += check_heard("fed before watched", heard, "NEW", "1");
+    result += check_nothing_else("fed before watched", heard);
+
+    result += append(master, "A", 0, 4);
+    result += append(master, "NEW", 0, 1);
+    drain(40);
+    result += check_heard("after", heard, "A", "5");
+    result += check_heard("after", heard, "NEW", "2");
+    result += check_nothing_else("after", heard);
+
+    /*
+     *  And closed at once, with the reading of what was there to come
+     */
+    result += append(master, "C", 0, 2);
+    turns_before_watch = 10;
+    json_t *feed2 = open_feed(follower, "rtRACE2", heard);
+    tranger2_close_rt_disk(follower, feed2);
+    drain_ms(100);
+    result += check_heard("closed at once", heard, "C", "3");
+    result += check_nothing_else("closed at once", heard);
+
+    tranger2_close_rt_disk(follower, feed);
+    tranger2_shutdown(follower);
+    drain(10);
+    tranger2_shutdown(master);
+    drain(10);
+    JSON_DECREF(heard)
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  The files of a key take the time of now (time_shift)
+ ***************************************************************************/
+PRIVATE int touch_key(const char *key, const char *day)
+{
+    char path[PATH_MAX];
+    char name[64];
+    snprintf(name, sizeof(name), "%s.md2", day);
+    build_path(path, sizeof(path), getenv("HOME"), "tests_yuneta", DATABASE, TOPIC_NAME, "keys", key, name, NULL);
+    struct timespec times[2] = {{.tv_sec = time(NULL)}, {.tv_sec = time(NULL)}};
+    return utimensat(AT_FDCWD, path, times, 0);
+}
+
+PRIVATE int do_test_closed_not_read(void)
+{
+    int result = 0;
+    expect_make_master("closed with records not read", NULL);
+    json_t *heard = json_array();
+    json_t *master = make_master();
+    json_t *follower = startup(FALSE);
+    json_t *feed = open_feed(follower, "rtSTALLED", heard);
+    time_t t0 = time(NULL);
+    drain(40);
+    result += append(master, "D", 0, 2);
+    drain(40);
+    time_shift = 10;
+    for(int i = 3; i < 5; i++) {        // the feed is given all, and it reads it
+        result += append(master, "D", 0, i);
+        result += touch_key("D", "2000-01-01");
+        drain(40);
+    }
+    result += check_heard("fed", heard, "D", "3 4 5");
+
+    /*
+     *  Nothing runs in the follower for two minutes
+     */
+    result += append(master, "A", 0, 2);
+    result += touch_key("A", "2000-01-01");
+    time_shift = 130;
+    tranger2_close_rt_disk(follower, feed);
+    json_int_t read_at = json_integer_value(
+        json_object_get(tranger2_topic(follower, TOPIC_NAME), "cache_read_at")
+    );
+    if(read_at < (json_int_t)t0 + 8 || read_at > (json_int_t)t0 + 12) {
+        printf("%sERROR%s --> read up to %lld seconds after the open, expected 9 or 10\n",
+            On_Red BWhite, Color_Off, (long long)(read_at - (json_int_t)t0));
+        result += -1;
+    }
+
+    feed = open_feed(follower, "rtSTALLED", heard);
+    drain(40);
+    result += check_heard("the next feed", heard, "A", "3");
+    result += check_nothing_else("the next feed", heard);
+
+    /*
+     *  With all read, the next feed asks for the last minute
+     */
+    tranger2_close_rt_disk(follower, feed);
+    read_at = json_integer_value(
+        json_object_get(tranger2_topic(follower, TOPIC_NAME), "cache_read_at")
+    );
+    if(read_at < (json_int_t)t0 + 70) {
+        printf("%sERROR%s --> all read, up to %lld seconds after the open, expected 70 or more\n",
+            On_Red BWhite, Color_Off, (long long)(read_at - (json_int_t)t0));
+        result += -1;
+    }
+    time_shift = 0;
+
+    tranger2_shutdown(follower);
+    drain(10);
+    tranger2_shutdown(master);
+    drain(10);
+    JSON_DECREF(heard)
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int do_test_other_master(BOOL feed_first)
+{
+    int result = 0;
+    expect_make_master(
+        feed_first? "another master wrote, the feed first" : "another master wrote, the new master first",
+        NULL
+    );
+    json_t *heard = json_array();
+    json_t *master = make_master();
+    json_t *follower = startup(FALSE);
+    if(!tranger2_open_topic(follower, TOPIC_NAME, TRUE)) {
+        result += -1;
+    }
+    result += append(master, "A", 0, 2);
+    result += append(master, "B", 1, 0);
+    result += append(master, "B", 2, 0);
+    result += append(master, "NEW", 0, 0);
+    tranger2_shutdown(master);
+    drain(10);
+
+    json_t *feed = NULL;
+    if(feed_first) {
+        feed = open_feed(follower, "rtOTHER", heard);
+        drain(10);
+    }
+    master = startup(TRUE);
+    if(!tranger2_open_topic(master, TOPIC_NAME, TRUE)) {
+        result += -1;
+    }
+    result += append(master, "A", 0, 3);
+    if(!feed_first) {
+        feed = open_feed(follower, "rtOTHER", heard);
+    }
+    drain(40);
+    result += check_heard("another master wrote", heard, "A", "3 4");
+    result += check_heard("another master wrote", heard, "B", "3 4");
+    result += check_heard("another master wrote", heard, "NEW", "1");
+    result += check_nothing_else("another master wrote", heard);
+    result += check_int("rows of the topic in the follower",
+        (int)tranger2_topic_size(follower, TOPIC_NAME), (int)tranger2_topic_size(master, TOPIC_NAME));
+
+    tranger2_close_rt_disk(follower, feed);
+    tranger2_shutdown(follower);
+    drain(10);
+    tranger2_shutdown(master);
+    drain(10);
+    JSON_DECREF(heard)
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int do_test_left_mark(void)
+{
+    int result = 0;
+    expect_make_master("the mark of a follower that died", NULL);
+    json_t *master = make_master();
+    tranger2_shutdown(master);
+    drain(10);
+
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), getenv("HOME"), "tests_yuneta", DATABASE, TOPIC_NAME, "disks", ".since.rtDEAD", NULL);
+    result += mkdir(path, 02770);
+    for(int i = 0; i < 2; i++) {
+        time_shift = i * 100;
+        master = startup(TRUE);
+        if(!tranger2_open_topic(master, TOPIC_NAME, TRUE)) {
+            result += -1;
+        }
+        result += check_int(i? "marks, later" : "marks, of now", entries_of_disks(), i? 0 : 1);
+        tranger2_shutdown(master);
+        drain(10);
+    }
+    time_shift = 0;
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -599,6 +867,11 @@ int main(int argc, char *argv[])
     result += do_test_deleted(FALSE);
     result += do_test_closed_before_fed();
     result += do_test_own_feed();
+    result += do_test_fed_before_watched();
+    result += do_test_closed_not_read();
+    result += do_test_other_master(FALSE);
+    result += do_test_other_master(TRUE);
+    result += do_test_left_mark();
 
     yev_loop_stop(yev_loop);
     yev_loop_destroy(yev_loop);

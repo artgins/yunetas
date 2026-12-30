@@ -637,6 +637,32 @@ async def main():
     r = await op.ask("help", {"cmd": "stats-yuno"})
     check("the agent still answers", r.get("result") == 0)
 
+    #   7. An answer to the order of another session, sent by a session that
+    #   is no yuno, and by a yuno that names no session (up to 7.44.5 both
+    #   were sent on)
+    victim = await session()
+    attacker = await session()
+    n = len(yuno.held)
+    victim.send(command("command-yuno", {"command": "help", "id": yid}))
+    check("the yuno got the order of a session",
+        await wait_for(lambda: len(yuno.held) == n + 1, 10))
+    order = yuno.held[n]
+    attacker.send(answer_of(order, "EV_MT_COMMAND_ANSWER", 0, "forged, with the session"))
+    attacker.send(answer_of(order, "EV_MT_STATS_ANSWER", 0, "forged stats, with the session"))
+    no_session = answer_of(order, "EV_MT_COMMAND_ANSWER", 0, "forged, no session")
+    no_session["kw"]["__md_iev__"].pop("agent_session", None)
+    attacker.send(no_session)
+    other.send(no_session)
+    got = await victim.answers(2)
+    check("a session gets no answer that another session sent, nor one that names no session: %s" % (
+        [g_.get("comment") for g_ in got]), got == [])
+    yuno.send(answer_of(order, "EV_MT_COMMAND_ANSWER", 0, "of the yuno"))
+    got = await victim.answers(2)
+    check("and it gets the one of the yuno: %s" % [g_.get("comment") for g_ in got],
+        [g_.get("comment") for g_ in got] == ["of the yuno"])
+    await leave(victim)
+    await leave(attacker)
+
     #   6. What the guards of 4 must let through: the agent's requests by
     #   their commands, and the events of a real console
     await requests_by_command(op, yid)

@@ -4423,19 +4423,30 @@ json_t *feed = tranger2_open_rt_disk(replica, "users", "", NULL, cb, "history", 
 // in the next turns of the loop, cb() gets those 2 records, once each
 ```
 
+The same is true for the records that are written before the feed is fed or watched,
+when the master restarts in between, and for a feed that a follower closes before it
+reads all the files and then opens again. The records that the closed feed did not
+read are the first records of the new one.
+
 The follower makes the directory `disks/.since.<rt_id>/` before the directory of
 the feed. The modification time of that directory is the time of the read. The
 master links into the feed each file that it wrote since that time, and then it
 removes the directory. The follower takes only the rows that it does not have.
+
+A master remembers the files that it wrote. For the time before its start, or for the
+files that it forgot, it looks at the modification times of the last files of each key
+and links the ones that are not older than the read. So all these times are of the
+clock of the machine, and a clock that somebody sets back can hide a file.
+
 Four cases are outside this guarantee:
 
-- The master restarts in between. The new process does not know what the old one
-  wrote.
-- The master wrote more than 20000 files since the read, or the read is more
-  than an hour old. The master links 20000 files, and logs the WARNING *"A
-  follower opened its feed long after it read the topic: it can miss a key
-  written meanwhile, until the key is written again"*. The remedy is to close
-  and open the topic in the follower, and then to open the feed.
+- The master restarts in between, and the old process wrote records of a past time in
+  a file that is not one of the last of its key. The new process does not look at that
+  file.
+- The master wrote more than 20000 files since the read. The master links 20000 files,
+  and logs the WARNING *"A follower opened its feed long after it read the topic: it
+  can miss a key written meanwhile, until the key is written again"*. The remedy is to
+  close and open the topic in the follower, and then to open the feed.
 - The master is 7.44.5 or older. It ignores `disks/.since.<rt_id>/`.
 - A key is deleted and written again in between, on a filesystem that does not
   keep the birth time of a directory. The new records come, but the delete is

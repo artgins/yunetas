@@ -119,7 +119,9 @@ test writes by hand, as a hostile peer does, and `bob`, a plain client.
    knew nothing. An event that `publisher` does not publish is refused too.
    `bob` has the permission and gets `not_public`. `alice` does not have it and
    gets `authz`, so she does not learn which events are public. With a filter
-   over 512 bytes, the cause is the size.
+   over 512 bytes, the cause is the size. `bob` also subscribes `EV_TEST_OWN`,
+   which `publisher` refuses in its `mt_subscription_added`. He gets
+   `refused_by_service`, and no subscription is left.
 
 `main.c` counts the lines of each of these logs and measures them.
 

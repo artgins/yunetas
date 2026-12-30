@@ -58,6 +58,8 @@ refused and its channel closed. The client connects again and sends the next:
     `identity_card` attr) and the one it publishes in `EV_ON_OPEN` have no
     `gbuffer`. Up to 7.30.15 both kept it, a pointer to memory freed with the
     frame, which the controlcenter's list of agents showed to an operator.
+    It carries a `password` too. Neither of the two has it. Up to 7.44.5 both
+    kept it.
 15. In that session, a second card, good, of ANOTHER user: refused, a
     negative `EV_IDENTITY_CARD_ACK` and ONE warning (*"Identity card in a
     session, refused: the session keeps its identity"*). The session keeps its

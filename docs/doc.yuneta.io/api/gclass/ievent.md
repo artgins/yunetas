@@ -158,6 +158,7 @@ come, and why:
 | `max_subscription_size` | Its `__config__`, `__filter__`, `__global__` or routing is too big. The `filter` is `null`. |
 | `authz` | The user has no permission to subscribe to the event. |
 | `not_public` | The service does not publish that event as public. A user with no permission gets `authz`, so it does not learn which events are public. |
+| `refused_by_service` | The service itself refused it: its `mt_subscription_added()` returned `-1`. The log of the server says why. |
 
 The `service` is the name that the client gave in the subscription. If the server
 has no service of that name, its main service gets the subscription, and refuses

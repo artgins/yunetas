@@ -4717,7 +4717,22 @@ PRIVATE void password_login_failed(
         json_object_del(priv->password_failures, key);   // set again below, the last of the table
     } else if(max_records > 0) {
         while((json_int_t)json_object_size(priv->password_failures) >= max_records) {
-            iter = json_object_iter(priv->password_failures);
+            /*
+             *  The oldest one that does not wait: failures with names made
+             *  up do not end the wait of another
+             */
+            for(iter = json_object_iter(priv->password_failures); iter;
+                    iter = json_object_iter_next(priv->password_failures, iter)) {
+                json_int_t t_wait = json_integer_value(
+                    json_object_get(json_object_iter_value(iter), "t_wait")
+                );
+                if(!t_wait || test_msectimer((uint64_t)t_wait)) {
+                    break;
+                }
+            }
+            if(!iter) {
+                iter = json_object_iter(priv->password_failures);   // all wait
+            }
             json_object_del(priv->password_failures, json_object_iter_key(iter));
             priv->password_failures_evicted++;
         }

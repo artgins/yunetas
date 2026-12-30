@@ -372,8 +372,12 @@ PRIVATE int do_test(void)
 
     set_expected_results(
         "with a record in it, the topic stays",
-        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s}]",
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
             "msg", "Creating topic",
+            "msg", "Cannot load json file, bad json",
+            "msg", "Cannot open topic: topic_desc.json does not load",
+            "msg", "Cannot open topic",
+            "msg", "Topic not found",
             "msg", "Cannot load json file, bad json",
             "msg", "Cannot open topic: topic_desc.json does not load",
             "msg", "Cannot open topic",
@@ -387,6 +391,19 @@ PRIVATE int do_test(void)
     result += expect_int("its delete is refused", tranger2_delete_topic(tranger, EMPTY_TOPIC), -1);
     build_path(path_key, sizeof(path_key), path_empty, "keys", "A", NULL);
     result += expect_int("its records are there", access(path_key, F_OK), 0);
+
+    /*
+     *  Its keys can be listed and not looked at: nobody knows that it has no
+     *  record
+     */
+    char path_keys[PATH_MAX];
+    build_path(path_keys, sizeof(path_keys), path_empty, "keys", NULL);
+    chmod(path_keys, 0440);
+    result += expect_int("its delete is refused with keys that cannot be read",
+        tranger2_delete_topic(tranger, EMPTY_TOPIC), -1
+    );
+    chmod(path_keys, 0770);
+    result += expect_int("its records are there after it", access(path_key, F_OK), 0);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 

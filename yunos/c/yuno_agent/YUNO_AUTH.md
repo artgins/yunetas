@@ -709,6 +709,9 @@ abstraction used by TCP.
 of its `jwks`), `exp` (expiry), and `nbf` if present. The token must also
 have an `email` that is verified.
 
+A token with no `exp` does not expire for `C_AUTHZ`. The identity providers put it in each
+login token. If one of yours does not, set `max_token_age` (below): it needs `iat`, and refuses the old tokens.
+
 **The client of the token (`accepted_clients`, new after 7.44.5).** The `azp`
 (authorized party) of a token is the client that asked for it: the
 `client_id` of a BFF, or the one of a CLI tool. All the clients of a realm

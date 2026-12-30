@@ -615,7 +615,8 @@ PRIVATE int export_and_import(hgobj gobj)
  *  (`.export-db.<yuno>.<treedb>.new`) and takes the name when it is whole.
  *  What a stop left of another export is written over. With the
  *  name of the file aside taken by a directory the write fails, and the
- *  export that was there stays: up to 7.44.5 `overwrite` wrote over it.
+ *  export that was there stays: up to 7.44.5 `overwrite` wrote over it. A
+ *  link left with the name of the file aside is not followed.
  ***************************************************************************/
 PRIVATE int export_aside(hgobj gobj)
 {
@@ -656,6 +657,22 @@ PRIVATE int export_aside(hgobj gobj)
     }
     if(access(aside, F_OK) == 0) {
         result += fail(gobj, "export-db: the file aside stays", NULL);
+    }
+
+    char other[PATH_MAX];
+    yuneta_realm_file(other, sizeof(other), "temp", "other.json", TRUE);
+    FILE *file_other = fopen(other, "w");
+    if(!file_other || fputs("other", file_other) < 0 || fclose(file_other) != 0 || symlink(other, aside) < 0) {
+        result += fail(gobj, "cannot make the link with the name of the file aside", NULL);
+    }
+    resp = ask(gobj, "export-db", json_pack("{s:s, s:b}", "filename", "aside", "overwrite", 1));
+    JSON_DECREF(resp)
+    struct stat st_other;
+    if(stat(other, &st_other) < 0 || st_other.st_size != 5) {
+        result += fail(gobj, "export-db: it wrote through a link", NULL);
+    }
+    if(lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size != size) {
+        result += fail(gobj, "export-db with a link left: not the same export", NULL);
     }
 
     ino_t inode = st.st_ino;
@@ -733,6 +750,13 @@ PRIVATE int info_of_another_tranger(hgobj gobj)
     ids_of(kw_get_list(gobj, resp, "data", 0, 0), topics, sizeof(topics));
     if(kw_get_int(gobj, resp, "result", -1, 0) != 0 || !strstr(topics, "sites")) {
         result += fail(gobj, "topics of another tranger", resp);
+    }
+    JSON_DECREF(resp)
+
+    resp = ask(gobj, "treedb-info", json_pack("{s:s}", "treedb_name", "treedb_not_there"));
+    if(kw_get_int(gobj, resp, "result", 0, 0) != -1 ||
+            !strstr(kw_get_str(gobj, resp, "comment", "", 0), "not open")) {
+        result += fail(gobj, "treedb-info of a treedb that is not open: it must answer -1", resp);
     }
     JSON_DECREF(resp)
 

@@ -1316,6 +1316,7 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
         KW_INCREF(kw)
         jn_resp = gobj_authenticate(gobj_service, kw, gobj);
     }
+    json_object_del(kw, "password");    // used: the card is kept and published
     if(kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED|KW_CREATE)<0) {
         /*
          *  Don't log a warning here — every code path inside
@@ -3477,7 +3478,13 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             return 0;   // the channel stays open: only this subscription is refused
         }
 
-        gobj_subscribe_event(gobj_service, iev_event, kw_subs, gobj);
+        if(!gobj_subscribe_event(gobj_service, iev_event, kw_subs, gobj)) {
+            // The service refused it, and said why
+            count_refused_subscription(gobj, gobj_service, iev_event, +1);
+            tell_refused_subscription(
+                gobj, iev_kw, jn_ievent_id, iev_event, "refused_by_service", src
+            );
+        }
         KW_DECREF(iev_kw)
 
     } else if(strcasecmp(msg_type, "__unsubscribing__")==0) {

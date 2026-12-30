@@ -49,6 +49,8 @@
  *           13. the table holds 6 pairs (`max_password_failure_records`):
  *               seven users fail once each from 10.9.9.9; the oldest pair
  *               is forgotten, ONE warning for the full table
+ *           14. bob fails until he waits, and seven users more fail once
+ *               each: the wait of bob is not forgotten
  *          test_authz_password_failures_off (`max_password_failures` 0):
  *            1. bob, a wrong password, ten times from 10.1.2.3: each one
  *               checked; the right one: in; alice, a token: in
@@ -647,6 +649,24 @@ PRIVATE int run_phase(hgobj gobj, int phase)
                 ERIN, BAD_PASSWORD, NULL, -1, INVALID);
             check_int("13. no wait started", s_waits - waits_before, 0);
         }
+
+        /*
+         *  14. A pair that waits is not the one forgotten
+         */
+        waits_before = s_waits;
+        for(int i=0; i<3; i++) {
+            check_login(gobj, "14. bob, a wrong password", "10.1.2.3:40024",
+                BOB, BAD_PASSWORD, NULL, -1, INVALID);
+        }
+        check_int("14. a wait started", s_waits - waits_before, 1);
+        for(int i=0; i<7; i++) {
+            char username[NAME_MAX];
+            snprintf(username, sizeof(username), "other%d@example.com", i);
+            check_login(gobj, "14. a user that fails once from 10.9.9.9", "10.9.9.9:40001",
+                username, BAD_PASSWORD, NULL, -1, INVALID);
+        }
+        check_login(gobj, "14. bob, the right password, his wait not forgotten", "10.1.2.3:40025",
+            BOB, GOOD_PASSWORD, NULL, -1, TOO_MANY);
         return 0;
 
     default:

@@ -4428,6 +4428,16 @@ PRIVATE json_t *cmd_treedb_info(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      */
     hgobj gobj_db = gobj_of_treedb(gobj, treedb_name);
     PRIVATE_DATA *priv_db = gobj_priv_data(gobj_db);
+    if(!json_object_get(json_object_get(priv_db->tranger, "treedbs"), treedb_name)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: Treedb '%s' not open", gobj_yuno_role_plus_name(), treedb_name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
     json_t *topics = gobj_treedb_topics(gobj_db, treedb_name, 0, src);
     json_t *treedb = kw_get_subdict_value(gobj, priv_db->tranger, "treedbs", treedb_name, 0, 0);
     json_int_t schema_version = kw_get_int(gobj, treedb, "__schema_version__", 0, 0);
@@ -8329,9 +8339,15 @@ PRIVATE int export_treedb(
     }
     int ret = -1;
     int err = 0;
-    FILE *file = open_file_to_write(path_new, yuneta_rpermission() & ~S_IRWXO);
+    unlink(path_new);   // of an export that did not end, or a link that somebody left
+    int fd = newfile(path_new, yuneta_rpermission() & ~S_IRWXO, FALSE);    // O_EXCL: it follows no link
+    FILE *file = fd < 0? NULL : fdopen(fd, "w");
     if(!file) {
         err = errno;
+        if(fd >= 0) {
+            close(fd);
+            unlink(path_new);
+        }
     } else {
         errno = 0;
         if(json_dumpf(jn_db, file, JSON_INDENT(4)) == 0 &&

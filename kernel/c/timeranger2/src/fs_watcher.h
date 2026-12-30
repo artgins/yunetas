@@ -66,6 +66,10 @@ typedef enum  {
                                               // FS_SUBDIR_DELETED_TYPE, by its old name. For a watch
                                               // that is NOT recursive (a moved subdirectory's own
                                               // watch would keep its old path)
+    FS_FLAG_TELL_EXISTING   = 0x0020,         // With FS_FLAG_RECURSIVE_PATHS: when the tree has
+                                              // subdirectories already, made before the watch and
+                                              // told by no event, every directory is handed over
+                                              // as FS_RESCAN_DIR_TYPE, in later turns of the loop
 } fs_flag_t;
 
 
@@ -131,6 +135,9 @@ struct fs_event_s {
                                 // ENOMEM), by path: tried again at the end of each batch
     BOOL unwatched_said;        // Internal: a watch that could not be made was said, and the
                                 // end of it (every one watched) not yet
+    BOOL rescan_first;          // Internal: the pass is the one of FS_FLAG_TELL_EXISTING
+    time_t read_armed_at;       // Internal: when the read of the events was armed
+    time_t heard_upto;          // Output: every event of before this time was handed over (0: not known)
 } ;
 
 

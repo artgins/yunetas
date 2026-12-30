@@ -281,22 +281,26 @@ PUBLIC void node_alerts_drop_ended(json_t *alerts)
  ***************************************************************************/
 PUBLIC int node_alerts_limit_ended(json_t *alerts, int max)
 {
-    int ended = 0;
-    const char *key; json_t *row; void *n;
-    json_object_foreach(alerts, key, row) {
-        if(json_integer_value(json_object_get(row, "until")) > 0) {
-            ended++;
-        }
-    }
     int dropped = 0;
-    json_object_foreach_safe(alerts, n, key, row) {
-        if(ended - dropped <= max) {
-            break;
+    while(TRUE) {
+        int ended = 0;
+        const char *first = NULL;       // the one that ended first
+        json_int_t first_until = 0;
+        const char *key; json_t *row;
+        json_object_foreach(alerts, key, row) {
+            json_int_t until = json_integer_value(json_object_get(row, "until"));
+            if(until > 0) {
+                ended++;
+                if(!first || until < first_until) {
+                    first = key;
+                    first_until = until;
+                }
+            }
         }
-        if(json_integer_value(json_object_get(row, "until")) > 0) {
-            json_object_del(alerts, key);
-            dropped++;
+        if(ended <= max || !first) {
+            return dropped;
         }
+        json_object_del(alerts, first);
+        dropped++;
     }
-    return dropped;
 }
