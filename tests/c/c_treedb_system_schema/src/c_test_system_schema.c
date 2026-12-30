@@ -6984,6 +6984,72 @@ PRIVATE int check_c_caller_create_topic_as_before(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Test 13d8: delete-topic takes the directory of the topic and every
+ *  record of it, so a topic with records goes only with force=1, for a
+ *  peer and for a C caller; an empty topic goes without it. (Up to 7.44.5
+ *  it asked nothing, and the nodes were lost with one command.)
+ ***************************************************************************/
+PRIVATE int check_delete_topic_with_records(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int result = 0;
+    const char *db = "treedb_force";
+
+    result += check_done(gobj, "TEST FAIL: treedb_force did not open",
+        open_treedb_as(gobj, PEER_USER, db, items_schema(db, NULL), NULL));
+    hgobj gobj_db = gobj_find_service(db, FALSE);
+    json_t *tranger = gobj_db? gobj_read_pointer_attr(gobj_db, "tranger") : NULL;
+    if(!tranger) {
+        return save_fail(gobj, "TEST FAIL: treedb_force has no tranger", NULL);
+    }
+    json_t *cols = json_pack("{s:{s:s, s:s, s:[s]}}",
+        "id", "header", "Id", "type", "string", "flag", "persistent");
+    const char *topics[] = {"with_records", "with_no_records", NULL};
+    for(int i = 0; topics[i]; i++) {
+        result += check_done(gobj, "TEST FAIL: a topic of treedb_force was not created",
+            gobj_command(priv->gobj_treedbs, "create-topic",
+                as_peer(json_pack("{s:s, s:s, s:O}", "treedb_name", db,
+                    "topic_name", topics[i], "cols", cols)), gobj));
+    }
+    JSON_DECREF(cols)
+
+    json_t *node = gobj_create_node(gobj_db, "with_records", json_pack("{s:s}", "id", "n1"), NULL, gobj);
+    if(!node) {
+        result += save_fail(gobj, "TEST FAIL: the node of with_records was not created", NULL);
+    }
+    JSON_DECREF(node)
+
+    result += check_refused(gobj, "delete-topic of a peer of a topic with records, no force",
+        gobj_command(priv->gobj_treedbs, "delete-topic",
+            as_peer(json_pack("{s:s, s:s}", "treedb_name", db, "topic_name", "with_records")), gobj));
+    result += check_refused(gobj, "delete-topic of a C caller of a topic with records, no force",
+        gobj_command(priv->gobj_treedbs, "delete-topic",
+            json_pack("{s:s, s:s}", "treedb_name", db, "topic_name", "with_records"), gobj));
+
+    char dir[PATH_MAX];
+    build_path(dir, sizeof(dir), priv->path_database, db, "with_records", NULL);
+    node = gobj_get_node(gobj_db, "with_records", json_pack("{s:s}", "id", "n1"), NULL, gobj);
+    if(!node || !is_directory(dir)) {
+        result += save_fail(gobj, "TEST FAIL: a delete-topic with no force took the records", NULL);
+    }
+    JSON_DECREF(node)
+
+    result += check_done(gobj, "TEST FAIL: delete-topic of an empty topic asked for force",
+        gobj_command(priv->gobj_treedbs, "delete-topic",
+            as_peer(json_pack("{s:s, s:s}", "treedb_name", db, "topic_name", "with_no_records")), gobj));
+    result += check_done(gobj, "TEST FAIL: delete-topic with force of a topic with records",
+        gobj_command(priv->gobj_treedbs, "delete-topic",
+            as_peer(json_pack("{s:s, s:s, s:b}", "treedb_name", db, "topic_name", "with_records",
+                "force", 1)), gobj));
+    if(treedb_is_treedbs_topic(tranger, db, "with_records") || is_directory(dir)) {
+        result += save_fail(gobj, "TEST FAIL: delete-topic with force left the topic", NULL);
+    }
+
+    result += close_and_delete_treedb(gobj, db, PEER_USER);
+    return result;
+}
+
+/***************************************************************************
  *  Test 13d6: the `main_topic` marks of a peer's schema are refused
  *  up front, a WARNING: two topics marked, a topic marked that is not
  *  hooked to itself. The open logged an ERROR of each at every open, a
@@ -8194,6 +8260,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += check_peer_cannot_adopt_foreign_topics(gobj);
     result += check_c_caller_topic_on_disk_as_before(gobj);
     result += check_c_caller_create_topic_as_before(gobj);
+    result += check_delete_topic_with_records(gobj);
     result += check_peer_main_topic(gobj);
     result += check_peer_save_past_version_max(gobj);
     result += check_peer_open_of_code_treedb(gobj);

@@ -617,6 +617,19 @@ PRIVATE const char *expected_log_msgs[] = {
     AS_WARNING "Topic refused: a link column of a wrong type",
     "Creating topic",
     "Deleting topic",
+    /*  Test 13d8: a treedb with two topics more; delete-topic of the one with
+     *  records refused with no force (no log), then both go  */
+    "Creating __timeranger2__.json",
+    "Creating TreeDB schema file",
+    "Creating topic",
+    "Creating topic",
+    "Creating topic",
+    "Creating topic",
+    "Creating topic",
+    "Creating topic",
+    "Creating topic",
+    "Deleting topic",
+    "Deleting topic",
     /*  two main_topic, a main_topic not hooked to itself; one, opened  */
     AS_WARNING "schema with a wrong main_topic, refused",
     AS_WARNING "schema with a wrong main_topic, refused",

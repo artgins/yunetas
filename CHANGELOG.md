@@ -708,6 +708,14 @@
 - **`EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB` of `C_TREEDB` log a WARNING, and not an ERROR.** The two events do nothing, and any peer can send them.
 - **`disable-yuno` sends its pause to a yuno that plays.** Up to 7.44.5 the pause had no content and it did not go: the agent logged four
   ERRORs, *"kw NULL"* the first one, and the yuno was stopped with no pause before.
+- **C_TREEDB: `delete-topic` asks for `force=1` when the topic has records.** It deleted the topic and all its records with no question, and
+  nothing brings them back. Now the answer says how many records there are. A topic with no records is deleted as before. A script that deletes
+  a topic with records needs the new parameter:
+
+  ```bash
+  ycommand -c 'command-yuno id=<id> service=treedbs command=delete-topic treedb_name=treedb_x topic_name=frames force=1'
+  ```
+
 - **A `deny` of a role that is not a boolean denies.** In a role written by hand, `"deny": 1` or `"deny": "true"` was read as a grant. Now the
   entry denies, with an ERROR that names the role and the permission. Write `"deny": true`. See
   [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).

@@ -53,8 +53,9 @@
  *                             topic another database of the store owns -- a msg2db or treedb
  *                             open on it holds it, or its schema file names it
  *                             (foreign_topic_fault()); from C it goes as it went
- *          "delete-topic"  -> from OUTSIDE, not a topic another database of the store holds too
- *                             (open on it, or named by its schema file)
+ *          "delete-topic"  -> a topic with records only with force=1; from OUTSIDE, not a topic
+ *                             another database of the store holds too (open on it, or named by
+ *                             its schema file)
  *          "diff-schema"   -> what the __system__ projection says that the schema from C does not
  *          "treedbs"       -> the treedbs opened here, and for each one whether
  *                             it opens with its schema from C and who decided it
@@ -576,6 +577,7 @@ PRIVATE sdata_desc_t pm_delete_topic[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "treedb_name",  0,              0,          "Treedb name"),
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
+SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Force delete: required when the topic has records"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_diff_schema[] = {
@@ -2151,7 +2153,7 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  Nor a topic that another database of the store holds too -- a
      *  msg2db or another treedb open on it, or one whose schema file names
      *  it (topic_of_another_store_db()): delete-topic takes its directory
-     *  and every record in it, with no `force`, and the other's next writes
+     *  and every record in it, and the other's next writes
      *  failed. A peer cannot make the treedb hold one
      *  any more (create-topic, foreign_topic_fault()); one a C caller
      *  adopted is still its owner's.
@@ -2200,6 +2202,21 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             -1,
             json_sprintf("%s: '%s' is a system topic of treedb '%s', it cannot be deleted",
                 gobj_yuno_role_plus_name(), topic_name, treedb_name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    /*  KW_WILD_NUMBER: a C caller can give `force` as an integer  */
+    BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
+    uint64_t records = tranger2_topic_size(tranger, topic_name);
+    if(records != 0 && !force) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: topic '%s' of treedb '%s' holds %lu records, you must force to delete",
+                gobj_yuno_role_plus_name(), topic_name, treedb_name, (unsigned long)records),
             0,
             0,
             kw  // owned
