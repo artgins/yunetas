@@ -18,6 +18,7 @@
 #include <helpers.h>
 #include <tr_treedb.h>
 
+#include "c_authz.h"
 #include "c_timer.h"
 #include "msg_ievent.h"
 #include "c_ievent_srv.h"
@@ -159,6 +160,7 @@ PRIVATE json_t *peer_subscription_routing(
     json_t *jn_ievent_id,   // not owned
     gobj_event_t event
 );
+PRIVATE void tell_close_to_authz(hgobj gobj);
 PRIVATE json_t *find_peer_repeated_subscriptions(
     hgobj gobj,
     hgobj gobj_service,
@@ -1015,6 +1017,8 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         kw_update_missing(gobj, kw_on_close, kw);
 
         gobj_publish_event(gobj, EV_ON_CLOSE, kw_on_close);
+    } else {
+        tell_close_to_authz(gobj);
     }
 
     /*-------------------------------*
@@ -1175,16 +1179,27 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     }
 
     /*
-     *  The jwt is handed to the authentication, which reads it as a string
+     *  The credentials are handed to the authentication, which reads them as
+     *  strings
      */
-    json_t *jn_jwt = json_object_get(kw, "jwt");
-    if(jn_jwt && !json_is_string(jn_jwt) && !json_is_null(jn_jwt)) {
-        log_identity_card_refused(gobj, kw,
-            "Identity card refused, its jwt is not a string",
-            "jwt", "(not a string)"
-        );
-        KW_DECREF(kw)
-        return -1;
+    static const struct {
+        const char *key;
+        const char *refusal;
+    } credentials[] = {
+        {"jwt",         "Identity card refused, its jwt is not a string"},
+        {"username",    "Identity card refused, its username is not a string"},
+        {"password",    "Identity card refused, its password is not a string"},
+    };
+    for(size_t i=0; i<ARRAY_SIZE(credentials); i++) {
+        json_t *jn_credential = json_object_get(kw, credentials[i].key);
+        if(jn_credential && !json_is_string(jn_credential) && !json_is_null(jn_credential)) {
+            log_identity_card_refused(gobj, kw,
+                credentials[i].refusal,
+                credentials[i].key, "(not a string)"
+            );
+            KW_DECREF(kw)
+            return -1;
+        }
     }
 
     /*-------------------------*
@@ -1898,6 +1913,30 @@ PRIVATE size_t peer_kw_dump(json_t *kw, char *bf, size_t bfsize)
     JSON_DECREF(kw_shown)
     size_t size = json_dumpb(kw, NULL, 0, JSON_COMPACT|JSON_ENCODE_ANY);
     return size;
+}
+
+/***************************************************************************
+ *  The close of a login whose open was not published (the connection ended
+ *  inside its ACK). C_AUTHZ keeps its session, with the pointer of this
+ *  channel, and waits for its EV_ON_CLOSE; nobody else heard of the client.
+ *  Without this the session counted for max_sessions for ever, and its
+ *  EV_DROP reached the next client of this channel, which is static.
+ ***************************************************************************/
+PRIVATE void tell_close_to_authz(hgobj gobj)
+{
+    if(empty_string(gobj_read_str_attr(gobj, "__session_id__"))) {
+        return;     // no login
+    }
+    hgobj gobj_authz = gobj_find_service_by_gclass(C_AUTHZ, FALSE);
+    if(!gobj_authz) {
+        return;     // the login is of another authenticator
+    }
+    json_t *dl_subs = gobj_find_subscriptions(gobj, EV_ON_CLOSE, 0, gobj_authz);
+    BOOL waiting = json_array_size(dl_subs) > 0;
+    JSON_DECREF(dl_subs)
+    if(waiting) {
+        gobj_send_event(gobj_authz, EV_ON_CLOSE, json_object(), gobj);
+    }
 }
 
 /***************************************************************************
@@ -3954,10 +3993,9 @@ PRIVATE int ac_mt_command(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE int ac_goodbye(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    const char *cause = kw_get_str(gobj, kw, "cause", "", 0);
-
     uint32_t trace_level = gobj_trace_level(gobj);
     if((trace_level & TRACE_IDENTITY_CARD)) {
+        const char *cause = json_string_value(json_object_get(kw, "cause"));    // of the peer: any type
         char prefix[256];
         snprintf(prefix, sizeof(prefix),
             "INTRA-EVENT(%s^%s) %s <== %s (cause: %s)",
@@ -3965,7 +4003,7 @@ PRIVATE int ac_goodbye(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             gobj_yuno_name(),
             gobj_short_name(gobj),
             gobj_short_name(src),
-            cause
+            cause? cause : ""
         );
         trace_inter_event2(gobj, prefix, event, kw);
     }

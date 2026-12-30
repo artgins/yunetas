@@ -2494,12 +2494,14 @@ PRIVATE json_t *cmd_disable_gobj(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         }
     }
 
+    char short_name[NAME_MAX];  // a copy: a volatil gobj can go with its stop
+    snprintf(short_name, sizeof(short_name), "%s", gobj_short_name(gobj2read));
     gobj_disable(gobj2read);
 
     json_t *kw_response = build_command_response(
         gobj,
         0,          // result
-        json_sprintf("%s disabled.", gobj_short_name(gobj2read)),
+        json_sprintf("%s disabled.", short_name),
         0,          // jn_schema
         0       // jn_data
     );
@@ -3834,6 +3836,7 @@ PRIVATE json_t *cmd_reset_all_traces(hgobj gobj, const char *cmd, json_t *kw, hg
             save_user_trace(gobj, gobj_name_, level, 0, FALSE);
         }
         json_decref(levels);
+        save_user_trace(gobj, gclass_gclass_name(gobj_gclass(gobj2read)), "", 0, FALSE);
 
         gobj_save_persistent_attrs(gobj, json_string("trace_levels"));
 
@@ -4109,6 +4112,7 @@ PRIVATE json_t *cmd_add_log_handler(hgobj gobj, const char* cmd, json_t* kw, hgo
                     "url",          "%s", url,
                     NULL
                 );
+                udpc_close(udpc);
             }
         } else {
             gobj_log_error(gobj, 0,

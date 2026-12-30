@@ -1365,21 +1365,36 @@ PRIVATE hsskt new_secure_filter(
          *  Hostname verification. SSL_VERIFY_PEER validates the chain but NOT
          *  that it matches the target host — without this a chain-valid cert
          *  for the wrong host is still a MITM. Apply only when verification is
-         *  on (mode inherited from the ctx).
+         *  on (mode inherited from the ctx). A name that cannot be verified
+         *  is no connection, as in the mbedtls backend. The exception is the
+         *  client that accepts any certificate ('optional' and
+         *  ssl_allow_insecure_client).
          */
         if(SSL_get_verify_mode(sskt->ssl) != SSL_VERIFY_NONE) {
+            BOOL strict = SSL_get_verify_callback(sskt->ssl) == verify_cb_strict;
             if(ytls->ssl_server_name[0] != '\0') {
                 X509_VERIFY_PARAM *vp = SSL_get0_param(sskt->ssl);
                 X509_VERIFY_PARAM_set_hostflags(vp, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
                 if(SSL_set1_host(sskt->ssl, ytls->ssl_server_name) != 1) {
-                    gobj_log_warning(gobj, 0,
+                    gobj_log_error(gobj, 0,
                         "function",         "%s", __FUNCTION__,
                         "msgset",           "%s", MSGSET_OPENSSL,
-                        "msg",              "%s", "SSL_set1_host() FAILED (hostname not checked)",
+                        "msg",              "%s", "SSL_set1_host() FAILED, connection refused",
                         "ssl_server_name",  "%s", ytls->ssl_server_name,
                         NULL
                     );
+                    free_secure_filter(sskt);
+                    return NULL;
                 }
+            } else if(strict) {
+                gobj_log_error(gobj, 0,
+                    "function",         "%s", __FUNCTION__,
+                    "msgset",           "%s", MSGSET_OPENSSL,
+                    "msg",              "%s", "TLS client refused: it verifies the server, and there is no ssl_server_name to verify",
+                    NULL
+                );
+                free_secure_filter(sskt);
+                return NULL;
             } else {
                 gobj_log_warning(gobj, 0,
                     "function",         "%s", __FUNCTION__,

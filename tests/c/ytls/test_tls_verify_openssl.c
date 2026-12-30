@@ -194,6 +194,33 @@ int main(int argc, char *argv[])
         }
     }
 
+    /* Test 3b: a client that verifies, with no name to verify: no session
+       (up to 7.44.5 a WARNING, and any certificate of a trusted CA was good) */
+    capture_reset();
+    {
+        json_t *cfg = json_pack("{s:s, s:s}",
+            "library",                 "openssl",
+            "ssl_trusted_certificate", CERT_PATH
+        );
+        hytls c = ytls_init(0, cfg, FALSE);
+        JSON_DECREF(cfg);
+        hsskt sskt = c? ytls_new_secure_filter(
+            c, on_handshake_done, on_clear_data, on_encrypted_data, &tag_client
+        ) : NULL;
+        if(c && !sskt && strstr(capture_buf, "there is no ssl_server_name to verify")) {
+            printf("%s[3b]: ok - a verifying client with no name is refused\n", APP);
+        } else {
+            fprintf(stderr, "%s[3b]: expected no session for a verifying client with no name\n", APP);
+            result++;
+        }
+        if(sskt) {
+            ytls_free_secure_filter(c, sskt);
+        }
+        if(c) {
+            ytls_cleanup(c);
+        }
+    }
+
     /* Test 4: client with no CA is REFUSED by default (verify-by-default) */
     capture_reset();
     {

@@ -461,42 +461,43 @@ PRIVATE mbedtls_state_t *build_state(
             state_decref(s);
             return NULL;
         }
-        mbedtls_ssl_conf_ca_chain(&s->conf, &s->ca_cert, NULL);
-        if(server) {
-            authmode = MBEDTLS_SSL_VERIFY_OPTIONAL;
-        } else {
-            authmode = MBEDTLS_SSL_VERIFY_REQUIRED;
-        }
-        mbedtls_ssl_conf_authmode(&s->conf, authmode);
         s->has_ca_cert = TRUE;
-    } else {
-        /*
-         *  No explicit trusted cert: honour "ssl_use_system_ca" by probing the
-         *  portable system CA bundle (mbedTLS has no system trust store of its
-         *  own, so without this it would fall to VERIFY_NONE and a client would
-         *  be refused below).
-         */
-        const char *ca_bundle = kw_get_bool(gobj, jn_config, "ssl_use_system_ca", 0, 0)?
-            ytls_get_system_ca_bundle() : NULL;
-        if(ca_bundle && mbedtls_x509_crt_parse_file(&s->ca_cert, ca_bundle) == 0) {
-            mbedtls_ssl_conf_ca_chain(&s->conf, &s->ca_cert, NULL);
-            authmode = server? MBEDTLS_SSL_VERIFY_OPTIONAL : MBEDTLS_SSL_VERIFY_REQUIRED;
-            mbedtls_ssl_conf_authmode(&s->conf, authmode);
+    }
+
+    /*
+     *  "ssl_use_system_ca", alone or with a trusted certificate (the two are
+     *  loaded, as in the openssl backend): mbedTLS has no system trust store
+     *  of its own, so the portable CA bundle of the system is probed. Up to
+     *  7.44.5 a trusted certificate left the bundle out.
+     */
+    if(kw_get_bool(gobj, jn_config, "ssl_use_system_ca", 0, 0)) {
+        const char *ca_bundle = ytls_get_system_ca_bundle();
+        // 0: all of it, >0: the certificates that this library cannot read, <0: nothing
+        int ret = ca_bundle? mbedtls_x509_crt_parse_file(&s->ca_cert, ca_bundle) : -1;
+        if(ret >= 0) {
             s->has_ca_cert = TRUE;
-        } else {
-            if(ca_bundle) {
-                gobj_log_warning(gobj, 0,
-                    "function",         "%s", __FUNCTION__,
-                    "msgset",           "%s", MSGSET_MBEDTLS,
-                    "msg",              "%s", "ssl_use_system_ca: parse of the system CA bundle FAILED",
-                    "ca_bundle",        "%s", ca_bundle,
-                    NULL
-                );
-            }
-            authmode = MBEDTLS_SSL_VERIFY_NONE;
-            mbedtls_ssl_conf_authmode(&s->conf, authmode);
+        }
+        if(ret != 0) {
+            gobj_log_warning(gobj, 0,
+                "function",         "%s", __FUNCTION__,
+                "msgset",           "%s", MSGSET_MBEDTLS,
+                "msg",              "%s", ret > 0?
+                    "ssl_use_system_ca: some certificates of the system CA bundle not loaded" :
+                    "ssl_use_system_ca: no system CA bundle loaded",
+                "ca_bundle",        "%s", ca_bundle? ca_bundle : "(none found)",
+                "not_loaded",       "%d", ret > 0? ret : 0,
+                NULL
+            );
         }
     }
+
+    if(s->has_ca_cert) {
+        mbedtls_ssl_conf_ca_chain(&s->conf, &s->ca_cert, NULL);
+        authmode = server? MBEDTLS_SSL_VERIFY_OPTIONAL : MBEDTLS_SSL_VERIFY_REQUIRED;
+    } else {
+        authmode = MBEDTLS_SSL_VERIFY_NONE;     // a client is refused below
+    }
+    mbedtls_ssl_conf_authmode(&s->conf, authmode);
 
     /*
      *  Optional override of the verify mode computed above. Default "" keeps

@@ -261,6 +261,22 @@
   so a yuno that was in that state starts again. `gobj_read_str_attr()` and `gobj_read_json_attr()` of an attribute of another type do not
   answer an address any more. Each yuno takes the fix with its next build. See
   [`gobj_add_trace_filter()`](https://doc.yuneta.io/trace#gobj_add_trace_filter).
+- **A login that did not become a session stayed in the list of sessions.** It was so when a subscriber refused the user, and when the
+  connection closed while the server answered the login. That session counted for `max_sessions`, and to drop it closed the next client
+  of the same channel. Now C_AUTHZ ends it. Each yuno with users takes the fix with its next build.
+- **A login with a user name or a password that is not a text is refused with one WARNING.** A peer with no session was able to write an ERROR
+  with a stack and a dump for each frame. It is the same with a list of services that is not a list. And a client reads the texts of a server
+  in the same way. The identity card of the ESP32 sends a list, not `{}`.
+- **A TLS client with OpenSSL that verifies the server, and has no name to verify, is refused.** It logged a warning, and took any certificate
+  of a CA that it trusts. `C_TCP` always gives the name (the host of its `url`), so the yunos and the tools did verify it. mbedTLS refuses it
+  already. See [TLS](https://doc.yuneta.io/guide-tls).
+- **With mbedTLS, a client with `ssl_trusted_certificate` and `ssl_use_system_ca` trusts the two.** It loaded only the first one. And it says
+  with a WARNING when the certificates of the system are not loaded, or only a part of them.
+- **`disable-gobj`, `reset-all-traces` and `remove-persistent-attrs` of a yuno.** `disable-gobj` read the name of a gobj that it had destroyed.
+  `reset-all-traces gobj=<name>` did not save that the levels of the gclass are off, so they came back at the next start.
+  `remove-persistent-attrs` of a gobj that is not a service answered that it was done: now it answers `-1`.
+- **`ycli` crashed when it had no terminal, and gave the same name to two windows.** After the close of one window of three, the next one took
+  the name of the last one. And `add-shortkey` leaked memory, and saved all the attributes and not only its own.
 
 ### JavaScript
 

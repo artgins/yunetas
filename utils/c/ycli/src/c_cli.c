@@ -378,7 +378,6 @@ typedef struct _PRIVATE_DATA {
     FILE *file_saving_output;
     json_t *jn_shortkeys;
 
-    json_t *jn_window_counters;
 
     hgobj last_connection; // To use in not use_ncurses, work with the last agent connection
 
@@ -1041,7 +1040,6 @@ PRIVATE void mt_create(hgobj gobj)
         priv->jn_shortkeys = gobj_read_json_attr(gobj, "shortkeys");
         JSON_DECREF(jn_dict);
     }
-    priv->jn_window_counters = json_object();
     priv->remote_caches = json_object();
     priv->pending_cache_fetches = json_object();
     priv->requests_pending = json_object();
@@ -1071,7 +1069,6 @@ PRIVATE void mt_destroy(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    JSON_DECREF(priv->jn_window_counters);
     /*
      *  WARNING no decref of jn_shortkeys: gobj_read_json_attr() returns a
      *  BORROWED reference, the attr owns it. The decref that used to be here
@@ -1164,6 +1161,12 @@ PRIVATE int mt_start(hgobj gobj)
                 gobj_stop(priv->gwin_stdscr);
                 gobj_destroy(priv->gwin_stdscr);
                 priv->gwin_stdscr = NULL;
+                priv->gobj_toptoolbar = NULL;
+                priv->gobj_workareabox = NULL;
+                priv->gobj_editbox = NULL;
+                priv->gobj_bottomtoolbarbox = NULL;
+                priv->gobj_stsline = NULL;
+                priv->gobj_editline = NULL;     // a child of the edit box
             }
 
             print_error(0, "\r\n\r\nCannot open a tty device. Are you in a valid login session?\r\n");
@@ -1751,8 +1754,8 @@ PRIVATE json_t *cmd_add_shortkey(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         );
     }
 
-    json_object_set(priv->jn_shortkeys, key, json_string(command));
-    gobj_save_persistent_attrs(gobj,0);
+    json_object_set_new(priv->jn_shortkeys, key, json_string(command));
+    gobj_save_persistent_attrs(gobj, json_string("shortkeys"));
 
     return msg_iev_build_response(
         gobj,
@@ -1805,7 +1808,7 @@ PRIVATE json_t *cmd_remove_shortkey(hgobj gobj, const char *cmd, json_t *kw, hgo
     } else {
         json_object_del(priv->jn_shortkeys, key);
     }
-    gobj_save_persistent_attrs(gobj, 0);
+    gobj_save_persistent_attrs(gobj, json_string("shortkeys"));
 
     return msg_iev_build_response(
         gobj,
@@ -2540,9 +2543,15 @@ PRIVATE char *get_history_file(char *bf, int bfsize)
     char *home = getenv("HOME");
     memset(bf, 0, bfsize);
     if(home) {
-        snprintf(bf, bfsize, "%s/.yuneta", home);
+        if(!build_path(bf, bfsize, home, ".yuneta", NULL)) {
+            *bf = 0;
+            return bf; // Error already logged
+        }
         mkdir(bf, 0700);
-        strcat(bf, "/history.txt");
+        if(!build_path(bf, bfsize, home, ".yuneta", "history.txt", NULL)) {
+            *bf = 0;
+            return bf; // Error already logged
+        }
     }
     return bf;
 }
@@ -3819,23 +3828,23 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *agent_name = kw_get_str(gobj, kw, "remote_yuno_name", 0, 0); // remote agent name
-    char temp[NAME_MAX];
-
     /*
-     *  Create display window of external agent
+     *  Create display window of external agent. Its name is the one of the
+     *  remote yuno, or the first `<name>-<n>` that no window has: what is
+     *  written, and the close, go to the window by its name. Up to 7.44.5 a
+     *  counter gave the number, and two windows could end with one name
      */
-    hgobj wn_disp = get_display_window(gobj, agent_name);
-    if(wn_disp) {
-        /*  The peer's yuno name: a key, as it is written two lines below  */
-        int n = (int)json_integer_value(json_object_get(priv->jn_window_counters, agent_name));
-        n++;
-        snprintf(temp, sizeof(temp), "%s-%d", agent_name, n);
-        json_object_set_new(priv->jn_window_counters, agent_name, json_integer(n));
-        agent_name = temp;
+    const char *remote_name = kw_get_str(gobj, kw, "remote_yuno_name", "", 0);
+    if(empty_string(remote_name)) {
+        remote_name = "yuno";
+    }
+    char agent_name[NAME_MAX];
+    snprintf(agent_name, sizeof(agent_name), "%s", remote_name);
+    for(int n=1; get_display_window(gobj, agent_name); n++) {
+        snprintf(agent_name, sizeof(agent_name), "%.*s-%d", NAME_MAX - 16, remote_name, n);
     }
 
-    wn_disp = create_display_window(gobj, agent_name, 0);
+    hgobj wn_disp = create_display_window(gobj, agent_name, 0);
     if(wn_disp) {
         gobj_write_pointer_attr(wn_disp, "user_data", src);
         gobj_write_pointer_attr(src, "user_data", wn_disp);
@@ -3891,8 +3900,6 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     char agent_name[NAME_MAX];
     snprintf(agent_name, sizeof(agent_name), "%s", wn_disp? gobj_name(wn_disp) : "");
     gobj_write_pointer_attr(src, "user_data", 0);
-
-    json_object_set_new(priv->jn_window_counters, agent_name, json_integer(0));
 
     /* Drop this connection's completion cache; next connect warms it again. */
     char ckey[32];

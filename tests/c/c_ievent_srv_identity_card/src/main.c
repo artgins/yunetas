@@ -210,6 +210,8 @@ peer_log_count_t peer_log_counts[] = {
     {"Frame is not an inter-event",                     0, -1, 0},
     {"frame is not json",                               0, -1, 0},
     {"Serialized gbuffer of a peer whose 'data' is not base64, refused", 0, -1, 0},
+    {"Identity card refused, its username is not a string", 0, -1, 0},
+    {"Identity card refused, its password is not a string", 0, -1, 0},
     {"Identity card in a session, refused",             0, -1, 0},
     {0, 0, 0, 0}
 };
@@ -280,7 +282,7 @@ static int register_yuno_and_more(void)
         APP_NAME,
         /*  Strict FIFO of the warnings and errors: one warning per refused
          *  card, and no error  */
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Identity card without its routing (__md_iev__ ievent stack), refused",
             "msg", "Identity card refused, dst_role NOT MATCH",
             "msg", "Identity card refused, dst_yuno NOT MATCH",
@@ -295,6 +297,8 @@ static int register_yuno_and_more(void)
             "msg", "Frame is not an inter-event (an \"event\" string and a \"kw\" dict), refused",
             "msg", "frame is not json",
             "msg", "Serialized gbuffer of a peer whose 'data' is not base64, refused",
+            "msg", "Identity card refused, its username is not a string",
+            "msg", "Identity card refused, its password is not a string",
             "msg", "Identity card in a session, refused: the session keeps its identity"
         ),
         NULL,   // expected

@@ -64,6 +64,8 @@ typedef void * hsskt;
  *              - "rx_buffer_size"              int, default 32*1024
  *              - "ssl_trusted_certificate"     str
  *              - "ssl_verify_depth"            int, default 2
+ *              - "ssl_server_name"             str  (client only: hostname for SNI + cert verification.
+ *                                                    A client that verifies is refused without it)
  *
  *          Fields for library "mbedtls"
  *              - "trace"                       bool
@@ -71,7 +73,8 @@ typedef void * hsskt;
  *              - "ssl_certificate_key"         str
  *              - "rx_buffer_size"              int, default 32*1024
  *              - "ssl_trusted_certificate"     str
- *              - "ssl_server_name"             str  (client only: hostname for SNI + cert verification)
+ *              - "ssl_server_name"             str  (client only: hostname for SNI + cert verification.
+ *                                                    A client that verifies is refused without it)
  */
 
 typedef struct api_tls_s {

@@ -596,7 +596,7 @@ PRIVATE int ac_scroll_top(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     int n_lines = (int)dl_size(&priv->dl_lines);
     int n_win = priv->cy;
 
-    priv->base = n_lines - n_win;
+    priv->base = (n_lines > n_win)? n_lines - n_win : 0;
 
     gobj_send_event(gobj, EV_PAINT, 0, gobj);
 

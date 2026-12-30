@@ -1042,9 +1042,12 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
     const char *dst_service = kw_get_str(gobj,
         kw,
         "__md_iev__`ievent_gate_stack`0`dst_service",
-        kw_get_str(gobj, kw, "dst_service", "", 0),
+        json_string_value(json_object_get(kw, "dst_service")),  // it can be of a peer: any type
         0
     );
+    if(!dst_service) {
+        dst_service = "";
+    }
     if(!gobj_find_service(dst_service, FALSE)) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1785,6 +1788,13 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
         );
         JSON_DECREF(jn_resp)
         jn_resp = jn_refusal;
+
+        /*
+         *  And its session ends here: the channel publishes no EV_ON_CLOSE
+         *  of a client that it did not take
+         */
+        gobj_send_event(gobj, EV_ON_CLOSE, json_object(), src);
+        gobj_write_str_attr(src, "__session_id__", "");
     }
 
     KW_DECREF(kw)
@@ -4867,7 +4877,20 @@ PRIVATE json_t *get_user_roles(
         return services_roles;
     }
 
-    json_t *required_services = kw_get_list(gobj, kw, "required_services", 0, 0);
+    json_t *required_services = json_object_get(kw, "required_services");   // of the card of a peer
+    if(!json_is_array(required_services)) {
+        if(!empty_json(required_services)) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "The required_services of the identity card is not a list, ignored",
+                "username",     "%s", username,
+                "dst_service",  "%s", dst_service,
+                NULL
+            );
+        }
+        required_services = NULL;
+    }
 
     int idx; json_t *role_ref;
     json_array_foreach(roles_refs, idx, role_ref) {

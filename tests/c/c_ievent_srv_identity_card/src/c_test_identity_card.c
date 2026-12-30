@@ -42,12 +42,17 @@
  *                 base64, refused"), no error. Up to 7.30.15 each of these
  *                 two was an ERROR with a stack (two for a bad base64),
  *                 that any peer could write once per frame before any login
- *             14. a good card: EV_IDENTITY_CARD_ACK, the session opens.
+ *             14. a `username` that is not a string, and
+ *             15. a `password` that is not a string: refused as the jwt of
+ *                 6. Up to 7.44.5 they reached the authentication, which
+ *                 read them with an ERROR with a stack and a dump each, that
+ *                 any peer could write once per frame before any login
+ *             16. a good card: EV_IDENTITY_CARD_ACK, the session opens.
  *                 It carries a serialized gbuffer too: the card the gate
  *                 keeps (its identity_card attr) and the one it publishes
  *                 in EV_ON_OPEN have no "gbuffer". Up to 7.30.15 both kept
  *                 it, a pointer to memory freed with the frame
- *             15. in that session, a second card, good, of ANOTHER user:
+ *             17. in that session, a second card, good, of ANOTHER user:
  *                 refused (a negative EV_IDENTITY_CARD_ACK, one warning), and
  *                 the session keeps its user and its channel; no second
  *                 EV_ON_OPEN. Up to 7.30.14 it was authenticated again and
@@ -76,8 +81,10 @@
  ***************************************************************************/
 #define REFUSED_CARD 12     // refused by the authentication, a gbuffer in its kw
 #define BAD_GBUFFER_CARD 13 // refused by the authentication, a gbuffer that is not base64
-#define LAST_CARD   14
-#define SESSION_CARD 15     // sent in the session of LAST_CARD, of another user: refused
+#define USERNAME_CARD 14    // its username is not a string
+#define PASSWORD_CARD 15    // its password is not a string
+#define LAST_CARD   16
+#define SESSION_CARD 17     // sent in the session of LAST_CARD, of another user: refused
 
 /***************************************************************************
  *              Structures
@@ -449,6 +456,17 @@ PRIVATE int send_card(hgobj gobj, int card)
                 "label", "",
                 "data", "not*base64"
             ));
+            jn_routing = card_routing("", role, "tester", role, "cli");
+            break;
+
+        case USERNAME_CARD:
+            json_object_set_new(kw, "username", json_integer(5));
+            jn_routing = card_routing("", role, "tester", role, "cli");
+            break;
+
+        case PASSWORD_CARD:
+            json_object_set_new(kw, "username", json_string("tester"));
+            json_object_set_new(kw, "password", json_object());
             jn_routing = card_routing("", role, "tester", role, "cli");
             break;
 

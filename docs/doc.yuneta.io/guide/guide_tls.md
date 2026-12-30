@@ -224,7 +224,9 @@ configured:
 | **client** with a CA | `required` — validate the server cert + hostname |
 
 `ssl_verify_mode` (`required` / `optional` / `none` / `request`) overrides the
-computed default. `ssl_use_system_ca` adds the OS trust store. `ssl_verify_depth` bounds
+computed default. `ssl_use_system_ca` adds the OS trust store to the CA of
+`ssl_trusted_certificate`: a certificate of one or of the other is good (up to
+7.44.5 mbed-TLS loaded only one of the two). `ssl_verify_depth` bounds
 the chain. A verify failure is **never silent**: under `optional` a non-verifying
 peer is accepted but logged post-handshake (OpenSSL `SSL_get_verify_result()`,
 mbed-TLS `mbedtls_ssl_get_verify_result()`). Under `required` the verify callback
@@ -355,9 +357,12 @@ A **client** that dials out (validates the server it connects to):
 }
 ```
 
-- `ssl_server_name` is **mandatory** here: without it the chain is verified but
-  the hostname is not (the gate logs a warning). It doubles as the SNI sent in
-  the ClientHello.
+- `ssl_server_name` is **mandatory** here, in the two backends. A client that
+  verifies and has no name to verify is refused. The ERROR is *"TLS client
+  refused: it verifies the server, and there is no ssl_server_name to
+  verify"*. Up to 7.44.5 OpenSSL only logged a warning, and took any
+  certificate of a CA that it trusts. `C_TCP` gives the name for you: it is
+  the host of its `url`. The name is also the SNI that the ClientHello has.
 - For a public endpoint, drop `ssl_trusted_certificate` and set
   `"ssl_use_system_ca": true` to trust the OS store instead.
 

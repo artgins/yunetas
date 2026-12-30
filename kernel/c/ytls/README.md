@@ -53,6 +53,7 @@ Configuration keys in the `crypto` block (read by `ytls_init`):
 |-----|--------|
 | `ssl_trusted_certificate` | path to a CA bundle (PEM) used to verify the peer |
 | `ssl_use_system_ca` | `true` → also trust the OS system CA store. Both backends. A portable probe across distributions finds the bundle (Debian/Ubuntu, RHEL/Rocky/Alma/Fedora, SUSE, Alpine). Thus it works also in fully-static binaries that do not inherit the host OPENSSLDIR / `SSL_CERT_FILE`. In those binaries, `set_default_verify_paths()` of OpenSSL alone loads an empty store. mbedTLS has no system store of its own, so it parses the bundle that the probe found. |
+| `ssl_server_name` | Client only: the name that the certificate of the server must have, and the SNI. A client that verifies the server and has no name is refused, in both backends. `C_TCP` takes it from the host of its `url` |
 | `ssl_verify_mode` | `"none"` / `"optional"` / `"required"`. It overrides the calculated default. A server also takes `"request"`: it asks for the certificate of the client and accepts it as it comes. It does not verify or report its chain. The owner then pins it by `spki_sha256` (7.30.10+) |
 | `ssl_allow_insecure_client` | `true` → accept an unverified client on purpose (self-signed / PSK / IoT bring-up). Default `false` |
 

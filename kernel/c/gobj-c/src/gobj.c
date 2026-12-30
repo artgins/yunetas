@@ -3469,11 +3469,22 @@ PUBLIC int gobj_save_persistent_attrs(
  *  remove file of persistent and writable attrs
  *  attrs can be a string, a list of keys, or a dict with the keys to save/delete
  *  if attrs is empty save/remove all attrs
+ *  Only gobj services have persistent attrs
  ***************************************************************************/
 PUBLIC int gobj_remove_persistent_attrs(hgobj gobj_, json_t *jn_attrs)
 {
     gobj_t *gobj = gobj_;
 
+    if(!(gobj->gobj_flag & (gobj_flag_service|gobj_flag_top_service))) {
+        gobj_log_warning(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Only gobj services can load/save persistent attrs",
+            NULL
+        );
+        JSON_DECREF(jn_attrs)
+        return -1;
+    }
     if(!__global_remove_persistent_attrs_fn__) {
         JSON_DECREF(jn_attrs)
         return -1;

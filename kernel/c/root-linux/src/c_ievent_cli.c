@@ -76,6 +76,7 @@ PRIVATE void refuse_server_event(
     hgobj subscriber
 );
 PRIVATE void end_refused_server_events(hgobj gobj);
+PRIVATE const char *get_text_of_server(hgobj gobj, json_t *kw, const char *key);
 PRIVATE BOOL is_link_to_my_agent(hgobj gobj);
 PRIVATE int refuse_play_pause(
     hgobj gobj,
@@ -1296,6 +1297,30 @@ PRIVATE void end_refused_server_events(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A text of a frame of the server, "" if there is none. Another type is
+ *  the fault of the server: a WARNING, not the ERROR with a stack of
+ *  kw_get_str()
+ ***************************************************************************/
+PRIVATE const char *get_text_of_server(hgobj gobj, json_t *kw, const char *key)
+{
+    json_t *jn_text = json_object_get(kw, key);
+    if(json_is_string(jn_text)) {
+        return json_string_value(jn_text);
+    }
+    if(!json_absent(jn_text)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "A field of the server is not a string, ignored",
+            "field",        "%s", key,
+            "url",          "%s", gobj_read_str_attr(gobj, "url"),
+            NULL
+        );
+    }
+    return "";
+}
+
+/***************************************************************************
  *  resend subscriptions
  ***************************************************************************/
 PRIVATE int resend_subscriptions(hgobj gobj)
@@ -1523,7 +1548,7 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
          *  gbmem_strndup() copies exactly n bytes (it is not libc's
          *  strndup), so n is the length of the text, at most the cap.
          */
-        const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+        const char *comment = get_text_of_server(gobj, kw, "comment");
         const char *reason = empty_string(comment)? "the remote gave no reason" : comment;
         GBMEM_FREE(priv->id_refusal)
         priv->id_refusal = gbmem_strndup(reason, strnlen(reason, 256));
@@ -2019,7 +2044,7 @@ PRIVATE int ac_mt_stats(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /*----------------------------------------*
      *  Check dst service
      *----------------------------------------*/
-    const char *service = kw_get_str(gobj, kw, "service", "", 0);
+    const char *service = get_text_of_server(gobj, kw, "service");
 
     hgobj gobj_service;
     if(empty_string(service)) {
@@ -2124,7 +2149,7 @@ PRIVATE int ac_mt_command(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /*----------------------------------------*
      *  Check dst service
      *----------------------------------------*/
-    const char *service = kw_get_str(gobj, kw, "service", "", 0);
+    const char *service = get_text_of_server(gobj, kw, "service");
 
     hgobj gobj_service;
     if(empty_string(service)) {

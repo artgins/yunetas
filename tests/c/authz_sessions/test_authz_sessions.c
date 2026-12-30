@@ -38,13 +38,23 @@
  *               close)
  *            7. delete-user of a user in session on two peers of one token:
  *               both dropped
+ *            8. a subscriber of EV_AUTHZ_USER_LOGIN refuses the login: the
+ *               answer is -1 and no session is left (it was: with the
+ *               pointer of a channel that never opened, and it counted for
+ *               max_sessions)
+ *            9. a real C_IEVENT_SRV whose connection ends inside its
+ *               EV_IDENTITY_CARD_ACK: its session ends (it stayed: the
+ *               channel publishes no EV_ON_CLOSE of a client whose open it
+ *               did not publish, and the EV_DROP of that session reached
+ *               the next client of the channel)
  *          and no error is logged, and no memory is left.
  *
  *          A real C_AUTHZ service over a temp tranger store, its roles and
  *          users seeded by initial_load. The logins are gobj_authenticate()
  *          on it, each from its own peer (a child of this driver, which
  *          holds what C_AUTHZ writes in the src of a session), from a timer
- *          action inside the running loop.
+ *          action inside the running loop. In 9 the peer is the transport
+ *          of the C_IEVENT_SRV (`closes_at_write`).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -88,6 +98,8 @@ PRIVATE int s_errors = 0;       /* logs of priority ERROR and up */
 PRIVATE char *s_tokens[MAX_TOKENS] = {0};
 PRIVATE json_t *s_login_kw = NULL;  /* the kw of the last EV_AUTHZ_USER_LOGIN */
 PRIVATE json_t *s_logout_kw = NULL; /* the kw of the last EV_AUTHZ_USER_LOGOUT */
+PRIVATE BOOL s_refuse_login = FALSE; /* the driver refuses the next EV_AUTHZ_USER_LOGIN */
+PRIVATE int s_writes = 0;           /* what the C_IEVENT_SRV of 9 wrote */
 
 GOBJ_DEFINE_GCLASS(C_TEST_AUTHZ_SESSIONS);
 
@@ -579,6 +591,73 @@ PRIVATE void run_checks(hgobj gobj)
     gobj_stop(peer_b);
     gobj_destroy(peer_b);
 
+    /*
+     *  8. The driver, a subscriber of EV_AUTHZ_USER_LOGIN, refuses
+     */
+    int sessions_before = alice_sessions_count(gobj);
+    peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001");
+    JSON_DECREF(s_logout_kw)
+    s_refuse_login = TRUE;
+    check_int("8. alice from peer a, refused by a subscriber: result",
+        login(peer_a, token, NULL, 0), -1);
+    s_refuse_login = FALSE;
+    check_int("8. no session is left", alice_sessions_count(gobj), sessions_before);
+    check_str("8. the channel has no session", gobj_read_str_attr(peer_a, "__session_id__"), "");
+    check_str("8. EV_AUTHZ_USER_LOGOUT carries the session of the refused login",
+        kw_get_str(gobj, s_logout_kw, "session`id", "(none)", 0),
+        kw_get_str(gobj, s_login_kw, "session`id", "", 0));
+    json_t *dl_subs = gobj_find_subscriptions(peer_a, EV_ON_CLOSE, 0, authz);
+    check_int("8. C_AUTHZ waits for no close of it", (int)json_array_size(dl_subs), 0);
+    JSON_DECREF(dl_subs)
+    close_peer(peer_a);
+
+    /*
+     *  9. The connection of a C_IEVENT_SRV ends inside its ACK
+     */
+    hgobj srv = gobj_create_pure_child("srv", C_IEVENT_SRV, 0, gobj);
+    hgobj transport = gobj_create_pure_child("transport", C_TEST_AUTHZ_SESSIONS,
+        json_pack("{s:b, s:b, s:s, s:s}",
+            "is_peer", 1,
+            "closes_at_write", 1,
+            "peername", "10.1.2.3:40009",
+            "sockname", "10.1.2.4:1800"
+        ),
+        srv
+    );
+    gobj_set_bottom_gobj(srv, transport);
+    gobj_start(srv);    // its bottom starts with it
+    gobj_send_event(srv, EV_ON_OPEN, json_object(), transport);
+    gbuffer_t *gbuf = iev_create_to_gbuffer(gobj, EV_IDENTITY_CARD,
+        json_pack("{s:s, s:{s:[{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s}]}}",
+            "jwt", token,
+            "__md_iev__",
+                "ievent_gate_stack",
+                    "dst_yuno", "",
+                    "dst_role", APP,
+                    "dst_service", "checked",
+                    "src_yuno", "",
+                    "src_role", "a_client",
+                    "src_service", "a_service",
+                    "user", "",
+                    "host", ""
+        )
+    );
+    JSON_DECREF(s_login_kw)
+    JSON_DECREF(s_logout_kw)
+    gobj_send_event(srv, EV_ON_MESSAGE,
+        json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), transport);
+    check_int("9. the gate wrote its ack, and nothing else", s_writes, 1);
+    check_str("9. alice logged in",
+        kw_get_str(gobj, s_login_kw, "username", "", 0), ALICE);
+    check_str("9. the channel is closed", gobj_current_state(srv), ST_DISCONNECTED);
+    check_int("9. no session is left", alice_sessions_count(gobj), sessions_before);
+    check_str("9. EV_AUTHZ_USER_LOGOUT carries the session of that login",
+        kw_get_str(gobj, s_logout_kw, "session`id", "(none)", 0),
+        kw_get_str(gobj, s_login_kw, "session`id", "", 0));
+    gobj_stop(transport);
+    gobj_stop(srv);
+    gobj_destroy(srv);
+
     gobj_unsubscribe_event(authz, EV_AUTHZ_USER_LOGIN, 0, gobj);
     gobj_unsubscribe_event(authz, EV_AUTHZ_USER_LOGOUT, 0, gobj);
     JSON_DECREF(s_login_kw)
@@ -667,7 +746,7 @@ PRIVATE int ac_authz_user_login(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 {
     JSON_DECREF(s_login_kw)
     s_login_kw = kw;
-    return 0;
+    return s_refuse_login? -1 : 0;
 }
 
 PRIVATE int ac_authz_user_logout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -689,6 +768,20 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     return 0;
 }
 
+/*
+ *  What the C_IEVENT_SRV of 9 writes: the connection ends here, inside the
+ *  write
+ */
+PRIVATE int ac_write(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    s_writes++;
+    KW_DECREF(kw)
+    if(gobj_read_bool_attr(gobj, "closes_at_write")) {
+        gobj_send_event(src, EV_ON_CLOSE, json_object(), gobj);
+    }
+    return 0;
+}
+
 /***************************************************************
  *              GClass registration
  ***************************************************************/
@@ -700,7 +793,9 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag--------default-----description--*/
 SDATA (DTP_BOOLEAN,     "is_peer",          SDF_RD,     "0",        "A peer of a login, not the driver"),
+SDATA (DTP_BOOLEAN,     "closes_at_write",  SDF_RD,     "0",        "A transport whose connection ends inside the first write"),
 SDATA (DTP_STRING,      "peername",         SDF_RD,     "",         "Peer name"),
+SDATA (DTP_STRING,      "sockname",         SDF_RD,     "",         "Sock name"),
 SDATA (DTP_STRING,      "__username__",     SDF_VOLATIL,"",         "The user of the session"),
 SDATA (DTP_STRING,      "__session_id__",   SDF_VOLATIL,"",         "The session"),
 SDATA (DTP_JSON,        "jwt_payload",      SDF_VOLATIL,"{}",       "The payload of the token of the session"),
@@ -723,6 +818,7 @@ PRIVATE int register_c_test_authz_sessions(void)
         {EV_AUTHZ_USER_LOGIN,   ac_authz_user_login,    0},
         {EV_AUTHZ_USER_LOGOUT,  ac_authz_user_logout,   0},
         {EV_DROP,               ac_drop,                0},
+        {EV_SEND_MESSAGE,       ac_write,               0},
         {0, 0, 0}
     };
     states_t states[] = {
@@ -734,6 +830,7 @@ PRIVATE int register_c_test_authz_sessions(void)
         {EV_AUTHZ_USER_LOGIN,   0},
         {EV_AUTHZ_USER_LOGOUT,  0},
         {EV_DROP,               0},
+        {EV_SEND_MESSAGE,       0},
         {EV_ON_CLOSE,           EVF_OUTPUT_EVENT},
         {0, 0}
     };

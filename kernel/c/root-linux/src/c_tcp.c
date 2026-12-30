@@ -3234,7 +3234,7 @@ PRIVATE int ac_connect(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
              *  derive it from the url host (SNI + hostname verification).
              */
             if(empty_string(kw_get_str(gobj, jn_crypto, "ssl_server_name", "", 0))) {
-                char _schema[40]; char _host[120]; char _port[40];
+                char _schema[40]; char _host[NAME_MAX+1]; char _port[40];   // a DNS name has up to 253 octets
                 if(parse_url(gobj, priv->url,
                     _schema, sizeof(_schema),
                     _host, sizeof(_host),
