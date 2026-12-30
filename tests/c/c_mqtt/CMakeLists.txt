@@ -88,6 +88,7 @@ SET(SRCS
     retained
     retained_limit
     sub_acl
+    acl_live
     session_paths
     queue_watchers
     broker_restart

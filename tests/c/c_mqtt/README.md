@@ -682,6 +682,20 @@ granted, `room/a/deep` delivered to `acl_plus`, `t/x` delivered to
 node"*). Its driver says *"TEST: stopped before its end"* if the yuno is
 stopped (the auto kill of the main) before its last check. About 1.5 s.
 
+`test_mqtt_acl_live` (`main_acl_live.c` + `c_acl_live.c`, port 18155) changes
+the read ACL with the subscriptions alive. Six raw MQTT 3.1.1 clients
+subscribe `a/x` with `enable_acl` off, so all of them are granted. Then
+`enable_acl` is written `true`, and `live_off`, whose group does not grant
+`a/x`, loses it. After a first round of messages, one action changes the
+rest: the pattern leaves the group of `live_edit` and of `live_saved` (a
+persistent session), `live_left` is unlinked from one of its two groups,
+`live_moved` is updated with `autolink` to a group that does not grant `a/x`
+and to its own one again, and the node of `live_gone` is deleted. The second
+round shows what each one holds: `live_moved` lost nothing, `live_left` keeps
+`b/x`, and `live_gone` holds nothing. The broker says it in one WARNING, with
+4 clients and 5 subscriptions. The saved session keeps the marker alone. Red
+on 7.44.5: each one goes on receiving `a/x`. About 1.1 s.
+
 `test_mqtt_qos0_not_read` (`main_qos0_not_read.c` + `c_qos0_not_read.c`,
 port 18152) pins `max_qos0_unwritten_bytes` (1000000 on the broker's side).
 `nr_stall` and `nr_read` subscribe `f/#` with QoS 0. `nr_read` reads every
@@ -763,7 +777,7 @@ The tests that keep a store (`acl`, `queued_in`, `client_queues`, `qos0_not_read
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
 `broker_stop_dropped`, `broker_treedb_src`,
 `queue_limits`, `publish_oversize`, `retained`, `retained_limit`,
-`sub_acl`, `session_paths`, `queue_watchers`, `broker_restart`)
+`sub_acl`, `acl_live`, `session_paths`, `queue_watchers`, `broker_restart`)
 work in a dir of
 their own run, `<$TMPDIR or /tmp>/test_mqtt_<name>.<pid>.<n>`
 (`test_work_dir.c`), removed at the end. Each binary has a port of its own.

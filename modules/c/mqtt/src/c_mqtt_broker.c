@@ -34,6 +34,7 @@
 #define SESSION_QUOTA_LOG_INTERVAL_MS   (10*1000)   // one WARNING per interval, see say_session_quota()
 #define RETAIN_QUOTA_LOG_INTERVAL_MS    (10*1000)   // one WARNING per interval, see say_retain_quota()
 #define SHARE_PUBLISH_LOG_INTERVAL_MS   (10*1000)   // one WARNING per interval, see say_share_publish()
+#define MAX_REMOVED_SUBSCRIPTIONS_SAID  20          // named in the WARNING of ac_check_subscriptions()
 
 /***************************************************************************
  *              Structures
@@ -55,6 +56,10 @@ PRIVATE int will__send(hgobj gobj, json_t *session);
 PRIVATE BOOL mqtt_acl_check(hgobj gobj, const char *client_id, const char *topic, const char *access);
 PRIVATE int will__clear(hgobj gobj, json_t *session);
 PRIVATE BOOL treedb_event_is_mine(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
+PRIVATE BOOL client_acl_allows(hgobj gobj, json_t *client, const char *client_id, const char *topic, const char *access);
+PRIVATE int post_check_subscriptions(hgobj gobj, const char *client_id);
+
+GOBJ_DECLARE_EVENT(EV_CHECK_SUBSCRIPTIONS);     // internal: the read ACL of a client changed
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -233,6 +238,10 @@ typedef struct _PRIVATE_DATA {
     uint32_t shared_publishing;         // depth of the loops of sub__messages_queue() over shared_subs
     BOOL shared_prune_pending;          // a share group emptied during one of them, removed at its end
 
+    json_t *acl_changed_clients;        // {<client id>: true}, their subscriptions wait for EV_CHECK_SUBSCRIPTIONS
+    BOOL acl_changed_all;               // and those of every client
+    BOOL acl_check_posted;              // EV_CHECK_SUBSCRIPTIONS is on its way
+
 } PRIVATE_DATA;
 
 
@@ -269,6 +278,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->shared_subs = json_object();
     priv->shared_rr = json_object();
     priv->client_subs = json_object();
+    priv->acl_changed_clients = json_object();
 
     /*
      *  Do copy of heavy used parameters, for quick access.
@@ -296,6 +306,10 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(max_retained_messages, gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(max_retained_payload,  gobj_read_integer_attr)
     END_EQ_SET_PRIV()
+
+    if(strcmp(path, "enable_acl")==0) {
+        post_check_subscriptions(gobj, NULL);   // what was granted with no ACL is asked now
+    }
 }
 
 /***************************************************************************
@@ -309,6 +323,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->shared_subs)
     JSON_DECREF(priv->shared_rr)
     JSON_DECREF(priv->client_subs)
+    JSON_DECREF(priv->acl_changed_clients)
 }
 
 /***************************************************************************
@@ -1242,13 +1257,11 @@ PRIVATE int open_database(hgobj gobj)
     json_decref(jn_resp);
 
     priv->gobj_treedb_mqtt_broker = gobj_find_service(priv->treedb_mqtt_broker_name, TRUE);
-    /*
-     *  Only the events handled: a subscription to all of them takes
-     *  EV_TREEDB_NODE_LINKED/UNLINKED too, which this FSM does not declare.
-     */
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_CREATED, 0, gobj);
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_UPDATED, 0, gobj);
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_DELETED, 0, gobj);
+    gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_LINKED, 0, gobj);
+    gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_UNLINKED, 0, gobj);
 
     // Get timeranger of treedb_mqtt_broker, it'll be used for alarms too
     priv->tranger_treedb_mqtt_broker = gobj_read_pointer_attr(priv->gobj_treedb_mqtt_broker, "tranger");
@@ -2685,6 +2698,141 @@ PRIVATE int sub__remove_client(hgobj gobj, const char *client_id)
     JSON_DECREF(filters)
 
     return count;
+}
+
+/***************************************************************************
+ *  The read ACL of a client changed (client_id NULL: that of any client):
+ *  the subscriptions it holds are asked again on the next cycle of the
+ *  loop. Not now, because one command changes the links of a client in
+ *  steps: an `update-node` with autolink unlinks it from its groups and
+ *  links it to them again, and what a step refuses the end can grant. The
+ *  changes of a cycle make one check.
+ ***************************************************************************/
+PRIVATE int post_check_subscriptions(hgobj gobj, const char *client_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->enable_acl || json_object_size(priv->client_subs) == 0) {
+        return 0;
+    }
+
+    if(client_id) {
+        if(!json_object_get(priv->client_subs, client_id)) {
+            return 0;
+        }
+        json_object_set_new(priv->acl_changed_clients, client_id, json_true());
+    } else {
+        priv->acl_changed_all = TRUE;
+    }
+
+    if(priv->acl_check_posted) {
+        return 0;
+    }
+    if(gobj_post_event(gobj, EV_CHECK_SUBSCRIPTIONS, json_object(), gobj) < 0) {
+        return -1;  // Error already logged
+    }
+    priv->acl_check_posted = TRUE;
+    return 0;
+}
+
+/***************************************************************************
+ *  A client_groups or clients of the treedb changed: does it change the
+ *  read ACL of somebody. A group is the ACL of every client linked to it,
+ *  and with `with_link_events` off a link of a client arrives as the update
+ *  of its group: then all the clients are asked
+ ***************************************************************************/
+PRIVATE int acl_node_changed(
+    hgobj gobj,
+    gobj_event_t event,
+    const char *topic_name,
+    json_t *node    // NOT owned
+)
+{
+    if(strcmp(topic_name, "client_groups")==0) {
+        return post_check_subscriptions(gobj, NULL);
+    }
+    if(strcmp(topic_name, "clients")==0 && event == EV_TREEDB_NODE_DELETED) {
+        const char *client_id = json_string_value(json_object_get(node, "id"));
+        return post_check_subscriptions(gobj, client_id? client_id : "");
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Remove the subscriptions of a client that its read ACL refuses now, from
+ *  the trees and from its session. The connection stays, and the messages
+ *  already in its queue are sent. Return how many. `jn_said` gets the first
+ *  MAX_REMOVED_SUBSCRIPTIONS_SAID, "<client id> <filter>".
+ ***************************************************************************/
+PRIVATE int subs__remove_refused(hgobj gobj, const char *client_id, json_t *jn_said)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *held = json_object_get(priv->client_subs, client_id);
+    if(!held) {
+        return 0;   // it left meanwhile
+    }
+    json_t *filters = json_copy(held);  // sub__remove() edits it
+
+    json_t *client = gobj_get_node(
+        priv->gobj_treedb_mqtt_broker,
+        "clients",
+        json_pack("{s:s}", "id", client_id),
+        json_pack("{s:b, s:b}",
+            "fkey_only_id", 1,
+            "hook_size", 1
+        ),
+        gobj
+    );
+
+    int removed = 0;
+    json_t *session = NULL;
+    BOOL session_changed = FALSE;
+
+    const char *filter; json_t *value;
+    json_object_foreach(filters, filter, value) {
+        if(client_acl_allows(gobj, client, client_id, filter, "read")) {
+            continue;
+        }
+        mqtt5_reason_codes_t reason = MQTT_RC_SUCCESS;
+        if(sub__remove(gobj, filter, client_id, &reason) < 0) {
+            continue;   // Error already logged
+        }
+        if(removed == 0) {
+            session = gobj_get_node(
+                priv->gobj_treedb_mqtt_broker,
+                "sessions",
+                json_pack("{s:s}", "id", client_id),
+                NULL,
+                gobj
+            );
+            if(session && session_is_temporary(gobj, session)) {
+                JSON_DECREF(session)    // its subscriptions die with it: not saved
+            }
+        }
+        if(session && session_subscription_set(session, filter, NULL)) {
+            session_changed = TRUE;
+        }
+        if(json_array_size(jn_said) < MAX_REMOVED_SUBSCRIPTIONS_SAID) {
+            json_array_append_new(jn_said, json_sprintf("%.64s %.128s", client_id, filter));
+        }
+        removed++;
+    }
+
+    if(session_changed) {
+        json_decref(gobj_update_node(
+            priv->gobj_treedb_mqtt_broker,
+            "sessions",
+            json_incref(session),  // owned
+            json_pack("{}"),
+            gobj
+        ));
+    }
+    JSON_DECREF(session)
+    JSON_DECREF(client)
+    JSON_DECREF(filters)
+
+    return removed;
 }
 
 /***************************************************************************
@@ -4277,22 +4425,10 @@ PRIVATE int subs__send(
         }
     }
 
-    /*------------------------------*
-     *  Check for ACL topic access
-     *------------------------------*/
-    // TODO acl
-    // rc2 = mosquitto_acl_check(
-    //     leaf->context,
-    //     topic,
-    //     stored->payloadlen,
-    //     stored->payload,
-    //     stored->qos,
-    //     stored->retain,
-    //     MOSQ_ACL_READ
-    // );
-    // if(rc2 == MQTT_ERR_ACL_DENIED) {
-    //     return MQTT_ERR_SUCCESS;
-    // }
+    /*
+     *  The read ACL is not asked here: it was at the SUBSCRIBE, and it is
+     *  asked again when it changes (ac_check_subscriptions())
+     */
 
     /*---------------------------------*
      *  Fix parameters of msg to send
@@ -4869,26 +5005,48 @@ PRIVATE BOOL mqtt_acl_check(
         return FALSE;   // defensive: no topic, nothing to authorize
     }
 
-    const char *acl_col = (strcmp(access?access:"", "read")==0)
-        ? "subscribe_acl"
-        : "publish_acl";
-
     json_t *client = gobj_get_node(
         priv->gobj_treedb_mqtt_broker,
         "clients",
         json_pack("{s:s}", "id", client_id?client_id:""),
-        json_pack("{s:b}", "fkey_only_id", 1),  // client_groups as plain id strings
+        json_pack("{s:b, s:b}",
+            "fkey_only_id", 1,  // client_groups as plain id strings
+            "hook_size", 1      // its sessions are not needed
+        ),
         gobj
     );
+    BOOL allowed = client_acl_allows(gobj, client, client_id, topic, access);
+    JSON_DECREF(client)
+    return allowed;
+}
+
+/***************************************************************************
+ *  The same, with enable_acl on and the client already read (NULL, an
+ *  unknown one), its `client_groups` as plain ids: for who asks several
+ *  topics of a client.
+ ***************************************************************************/
+PRIVATE BOOL client_acl_allows(
+    hgobj gobj,
+    json_t *client,      // NOT owned
+    const char *client_id,
+    const char *topic,
+    const char *access   // "write" (publish) or "read" (subscribe)
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     if(!client) {
         return FALSE;   // ACL on + unknown client -> no group grants it
     }
+
+    const char *acl_col = (strcmp(access?access:"", "read")==0)
+        ? "subscribe_acl"
+        : "publish_acl";
 
     char *local_topic = NULL;
     char **topic_levels = NULL;
     const char *topic_sharename = NULL;
     if(topic_tokenize(topic, &local_topic, &topic_levels, &topic_sharename) < 0) {
-        JSON_DECREF(client)
         return FALSE;
     }
 
@@ -4906,7 +5064,7 @@ PRIVATE BOOL mqtt_acl_check(
             priv->gobj_treedb_mqtt_broker,
             "client_groups",
             json_pack("{s:s}", "id", group_id),
-            NULL,
+            json_pack("{s:b}", "hook_size", 1), // not the list of its clients, which can be long
             gobj
         );
         if(!group) {
@@ -4955,7 +5113,6 @@ PRIVATE BOOL mqtt_acl_check(
 
     GBMEM_FREE(local_topic)
     GBMEM_FREE(topic_levels)
-    JSON_DECREF(client)
 
     if(!any_pattern) {
         return TRUE;    // no ACL patterns defined for this client -> allow-all
@@ -6077,6 +6234,7 @@ PRIVATE int ac_treedb_node_create(hgobj gobj, gobj_event_t event, json_t *kw, hg
         }
         json_decref(webix);
     }
+    acl_node_changed(gobj, event, topic_name, node_);
 
     KW_DECREF(kw);
     return 0;
@@ -6145,6 +6303,7 @@ PRIVATE int ac_treedb_node_updated(hgobj gobj, gobj_event_t event, json_t *kw, h
         }
         json_decref(webix);
     }
+    acl_node_changed(gobj, event, topic_name, node_);
 
     KW_DECREF(kw);
     return 0;
@@ -6185,6 +6344,84 @@ PRIVATE int ac_treedb_node_deleted(hgobj gobj, gobj_event_t event, json_t *kw, h
             gobj
         );
     }
+    acl_node_changed(gobj, event, topic_name, node_);
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  A client joined or left a group: its ACL is another. The other links of
+ *  the treedb (a session with its client, at every CONNECT) change no ACL
+ ***************************************************************************/
+PRIVATE int ac_treedb_node_linked(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    if(!treedb_event_is_mine(gobj, event, kw, src)) {
+        KW_DECREF(kw);
+        return -1;  // Error already logged (or braked)
+    }
+
+    const char *parent_topic_name = kw_get_str(gobj, kw, "parent_topic_name", "", KW_REQUIRED);
+    const char *child_topic_name = kw_get_str(gobj, kw, "child_topic_name", "", KW_REQUIRED);
+
+    if(strcmp(parent_topic_name, "client_groups")==0 && strcmp(child_topic_name, "clients")==0) {
+        post_check_subscriptions(gobj, kw_get_str(gobj, kw, "child_id", "", KW_REQUIRED));
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  Posted to itself by post_check_subscriptions(): the ACL of some clients
+ *  changed, and what they hold is asked again. The read ACL is asked at the
+ *  SUBSCRIBE, not at each delivery, which would cost several times the
+ *  delivery: up to 7.44.5 a pattern taken from a group went on delivering
+ *  until the session ended or the broker started again.
+ ***************************************************************************/
+PRIVATE int ac_check_subscriptions(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *clients = priv->acl_changed_clients;
+    if(priv->acl_changed_all) {
+        JSON_DECREF(clients)
+        clients = json_copy(priv->client_subs);     // for its keys: the check edits client_subs
+    }
+    priv->acl_changed_clients = json_object();
+    priv->acl_changed_all = FALSE;
+    priv->acl_check_posted = FALSE;
+
+    if(!priv->enable_acl || !priv->gobj_treedb_mqtt_broker) {
+        JSON_DECREF(clients)    // the ACL went off, or the database closed, meanwhile
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    int removed = 0;
+    int n_clients = 0;
+    json_t *jn_said = json_array();
+    const char *client_id; json_t *value;
+    json_object_foreach(clients, client_id, value) {
+        int n = subs__remove_refused(gobj, client_id, jn_said);
+        if(n > 0) {
+            removed += n;
+            n_clients++;
+        }
+    }
+    if(removed > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Subscriptions refused now by the ACL, which changed: removed",
+            "clients",      "%d", n_clients,
+            "subscriptions","%d", removed,
+            "first",        "%j", jn_said,
+            NULL
+        );
+    }
+    JSON_DECREF(jn_said)
+    JSON_DECREF(clients)
 
     KW_DECREF(kw);
     return 0;
@@ -6325,6 +6562,7 @@ GOBJ_DEFINE_GCLASS(C_MQTT_BROKER);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_CHECK_SUBSCRIPTIONS);      // internal: posted to itself (post_check_subscriptions())
 
 /***************************************************************************
  *          Create the GClass
@@ -6357,6 +6595,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TREEDB_NODE_CREATED,    ac_treedb_node_create,  0},
         {EV_TREEDB_NODE_UPDATED,    ac_treedb_node_updated, 0},
         {EV_TREEDB_NODE_DELETED,    ac_treedb_node_deleted, 0},
+        {EV_TREEDB_NODE_LINKED,     ac_treedb_node_linked,  0},
+        {EV_TREEDB_NODE_UNLINKED,   ac_treedb_node_linked,  0},
+        {EV_CHECK_SUBSCRIPTIONS,    ac_check_subscriptions, 0},
 
         {EV_AUTHZ_USER_LOGIN,       ac_user_login,          0},
         {EV_AUTHZ_USER_LOGOUT,      ac_user_logout,         0},
@@ -6384,6 +6625,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TREEDB_NODE_UPDATED,    0},
         {EV_TREEDB_NODE_CREATED,    0},
         {EV_TREEDB_NODE_DELETED,    0},
+        {EV_TREEDB_NODE_LINKED,     0},
+        {EV_TREEDB_NODE_UNLINKED,   0},
+        {EV_CHECK_SUBSCRIPTIONS,    0},     // internal: posted to itself
         {EV_AUTHZ_USER_LOGIN,       0},
         {EV_AUTHZ_USER_LOGOUT,      0},
         {EV_AUTHZ_USER_NEW,         0},

@@ -302,6 +302,10 @@
   `azp` was checked, and it was not. See [The client of a login token](https://doc.yuneta.io/auth#gclass-c-authz).
 - **`default_role` of `C_AUTHZ` is only for a user with no record.** `register-idp-user` with no `role`, for an email that already had a record
   in the yuno, replaced the roles of that user with the default one. Now the user keeps its roles.
+- **A change of an MQTT ACL reaches the clients that are connected.** A pattern that you took from a group went on delivering until the session
+  ended or the broker started again. Now the broker asks the read ACL again when a group or its clients change, and when
+  `enable_acl` becomes `true`. It removes the subscriptions that it refuses, with one WARNING. The guide also had a wrong example of how to link a client to a
+  group. See [A change of the ACL with the clients connected](https://doc.yuneta.io/mqtt-broker#mqtt-acl).
 
 ### JavaScript
 

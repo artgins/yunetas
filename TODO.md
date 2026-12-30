@@ -214,17 +214,6 @@ application's gate (one application).
   have forked and called `setsid()` already, and the yuno then comes up. The
   same wait is in `exec_startup_command()` and in the cert-sync tick (the
   first entry of section 6). Needs a test with a slow launcher on a node.
-- **A change of an MQTT ACL does not reach the subscriptions that are
-  alive.** The read ACL is asked at SUBSCRIBE and when a saved session is
-  restored, not at each delivery (the `// TODO acl` of `subs__send()`): a
-  filter granted is covered by a pattern, so a peer gets no topic its ACL
-  refuses, but a pattern an operator removes keeps delivering until the
-  broker restarts or the session ends, and a re-SUBSCRIBE refused leaves
-  the old subscription. A check at each delivery costs about 78,000
-  instructions against 23,000 of the delivery itself. Proposed instead:
-  check the subscriptions again when `clients` or `client_groups` change
-  (the broker subscribes `EV_TREEDB_NODE_UPDATED`, and the link and unlink
-  events are not in its FSM). UNSUBSCRIBE and CONNECT carry the same TODO.
 - **Whether `watch_rt_disks` is off for the queues of `mqtt_broker` by
   default.** Decided 2026-12-05: opt-in. With it on (the default) a broker
   holds two inotify instances per session with queues, and about 2,000

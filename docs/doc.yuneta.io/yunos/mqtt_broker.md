@@ -576,8 +576,8 @@ The model (model A — group-based ACL in the treedb):
   | `sensors/#` | `sensors/+/cmd`, `sensors/#`, `sensors` | granted |
 
   A shared subscription is granted by its filter, whatever its group. The
-  ACL is asked at the SUBSCRIBE and when a saved session is restored, not at
-  each delivery.
+  ACL is asked at the SUBSCRIBE, when a saved session is restored, and when
+  the ACL changes. It is not asked at each delivery.
 
 ### Posture (backward-compatible, default off)
 
@@ -637,20 +637,55 @@ decision — see `TODO.md` § *Security: MQTT broker — open follow-ups* (F-005
 ### Authoring an ACL
 
 ```bash
-# 1. Turn enforcement on for the broker (config attr, then restart the yuno):
-#      "enable_acl": true   (SDF_WR|SDF_PERSIST)
+# 1. Give a group its patterns (in the treedb of the broker):
+ycommand -c 'command-yuno id=<id> service=treedb_mqtt_broker command=update-node topic_name=client_groups record={"id":"g_limited","publish_acl":["sensors/+/up"],"subscribe_acl":["sensors/+/cmd"]} options={"create":1}'
 
-# 2. Give a group publish/subscribe patterns (broker's own treedb):
-ycommand -c 'command-yuno id=<yuno> service=<mqtt_service> command=update-node \
-    topic_name=client_groups \
-    record={"id":"g_limited","publish_acl":["sensors/+/up"],"subscribe_acl":["sensors/+/cmd"]} \
-    options={"create":1}'
+# 2. Link the client to the group (parent_topic^parent_id^hook):
+ycommand -c 'command-yuno id=<id> service=treedb_mqtt_broker command=link-nodes parent_ref=client_groups^g_limited^clients child_ref=clients^<client_id>'
 
-# 3. Link the client to the group (clients.client_groups fkey):
-ycommand -c 'command-yuno id=<yuno> service=<mqtt_service> command=link-nodes \
-    hook=client_groups parent_topic=client_groups parent_id=g_limited \
-    child_topic=clients child_id=<client_id>'
+# 3. Write enable_acl. It is saved, and it needs no restart:
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=mqtt_broker attribute=enable_acl value=1'
 ```
+
+### A change of the ACL with the clients connected
+
+A change reaches the subscriptions that are alive, with no restart. The broker
+asks the read ACL again for what each client holds, and removes the
+subscriptions that it refuses now. It does this after each of these changes:
+
+| Change | Clients that the broker asks |
+|---|---|
+| A record of `client_groups` is created, updated or deleted | All |
+| A client is linked to a group, or unlinked from it | That client |
+| A record of `clients` is deleted | That client. An unknown client holds nothing |
+| `enable_acl` is written `true` | All |
+
+What a removed subscription means:
+
+- The client stays connected, and MQTT has no message to tell it. The broker
+  logs one WARNING for each change, with the first 20 subscriptions:
+
+  ```text
+  "msg": "Subscriptions refused now by the ACL, which changed: removed",
+  "clients": 2, "subscriptions": 3, "first": "['gw1 sensors/+/cmd', ...]"
+  ```
+- A persistent session loses the filter in its record too.
+- The messages that are already in the queue of the client are delivered.
+- If you give the permission back, the client must subscribe again.
+
+To move a client to another group, link it to the new group first. Then unlink
+it from the old one:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=treedb_mqtt_broker command=link-nodes parent_ref=client_groups^g_new^clients child_ref=clients^gw1'
+ycommand -c 'command-yuno id=<id> service=treedb_mqtt_broker command=unlink-nodes parent_ref=client_groups^g_limited^clients child_ref=clients^gw1'
+```
+
+In the other order, the client has no group between the two commands. A client
+with no patterns has all the topics allowed. The other groups of the client
+can also refuse a filter for that moment, and then its subscription is lost.
+
+`tests/c/c_mqtt/acl_live` does each one of these changes with raw clients.
 
 A group with empty `publish_acl`/`subscribe_acl` keeps allow-all for that access
 (useful for an unrestricted `g_open` group while others are constrained).
