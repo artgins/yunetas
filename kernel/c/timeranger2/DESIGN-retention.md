@@ -173,17 +173,18 @@ A key with no `.purged` has base 0: every store that exists today.
    `.purged`, and `fsync()` the directory. This is the same replacement as
    `topic_var.json` (README, *`topic_var.json` is replaced*). The barrier is
    per key (§6, §11). **From here the purge has happened.**
-3. **Delete.** Close the open fds of those files (`close_fd_opened_files`
-   does the key). For each chosen file, remove the hard links
+3. **Cache.** Close the open fds of those files (`close_fd_opened_files`
+   does the key). Drop the cells, set `total.purged`, recompute the totals,
+   `retake_segments_of_key()` (the path that unreadable files
+   already use), and drop the rt_disk watermarks of the deleted files.
+4. **Delete.** For each chosen file, remove the hard links
    `disks/<rt_id>/<key>/<id>.md2` that a feed has not consumed (a dead
    follower leaves them, and they would keep the inode alive), THEN
-   `<id>.json`, `<id>.md2` and any `<id>.unordered`. The open of the master
+   `<id>.json` (or `<id>.zjson`, a compressed one), `<id>.md2`, and any
+   `<id>.unordered` and `<id>.tm_unordered`. The open of the master
    finishes a removal cut half way from what it finds in `keys/`, so while a
    link cannot be removed the files of `keys/` stay too (as implemented
    after 7.27.6; the files went first, and a link left was never retried).
-4. **Cache.** Drop the cells, set `total.purged`, recompute the totals,
-   `retake_segments_of_key()` (l. 13926, the path that unreadable files
-   already use), and drop the rt_disk watermarks of the deleted files.
 5. **Tell the followers** (§4.5).
 
 The function returns the rows it deleted (0 when there was nothing to do), or
@@ -308,7 +309,9 @@ file that the next open treats as purged and removes. Two choices:
 
 **Refused.** Such a record would also be older than the retention, and the
 next purge would take it. Appends with `__t__ = 0` (now), the common case,
-never meet it.
+do not meet it while the clock is right. When the clock of the machine goes
+back to a time before `upto`, the appends of the keys that were purged are
+refused until the clock is right again. The other keys go on.
 
 ### 4.8 A key purged whole
 
@@ -500,7 +503,7 @@ Each purge of a key that takes at least one file makes one batch:
 
 ```
 <archive_directory>/<database>/<topic>/<key>/<upto>@<t>/
-    <file_id>.json  <file_id>.md2  [<file_id>.unordered] [<file_id>.tm_unordered]
+    <file_id>.json (or <file_id>.zjson)  <file_id>.md2  [<file_id>.unordered] [<file_id>.tm_unordered]
     topic_desc.json  topic_cols.json
     manifest.json
 ```
@@ -757,6 +760,8 @@ with `'history': true` on the topic:
    ones after it wait too. When it cannot read the snapshots or the records, it says so and
    nothing is deleted. The same function holds the record that is the node now. A clock that goes back
    for a while leaves it in an old file: the last file by its name is not the last one that was written.
+   It is the node of the treedb in memory. The next open takes the last record of the last file, so
+   after such a clock it can load another record of the same key, until the node is saved again.
 8. **The mark is in memory**, stamped at each open from the schema, as `main_topic`. So a
    schema that loses the mark ends the retention at the next open.
 9. **A treedb that closes leaves its topics open in the tranger**, and then nobody can say which

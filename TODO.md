@@ -245,7 +245,7 @@ application's gate (one application).
   and only its own next open takes it back. So the directory of a yuno that
   is deleted for good, or one of the form before the yuno was in the treedb
   list ids (up to 7.27.10), stays fed until it is removed by hand. No data
-  is copied, but a purge cannot free the files linked there.
+  is copied, and a purge removes the links of the files that it takes.
 
 - **A t marker that cannot be written** (`<file>.unordered`, a late
   `__t__`) is retried only by the next append to the same FILE; a file

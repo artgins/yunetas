@@ -1065,7 +1065,7 @@ a character.
 | a record that is not a json object (or its json text) | `add-record` | *"record of a wrong shape, refused"* | `What record? It must be a dict with the pkey of topic '<topic>'` |
 | a record of a wrong shape (below) | `add-record` | *"record of a wrong shape, refused"*, with `why` | `record refused by topic '<topic>': <why>` |
 | a record whose `__t__` falls in a purged period of its key ([`tranger2_record_in_purged_period()`](#tranger2_record_in_purged_period): its old files were deleted by `delete-key-files`) | `add-record` | *"record of a purged period of its key, refused"*, with `why` | `record refused by topic '<topic>': a __t__ in a purged period of its key: its old files were deleted` |
-| FROM A PEER ONLY: a write into a topic of a treedb or a msg2db open on the tranger | `add-record`, `delete-key`, `delete-topic` | *"write of a topic of a treedb or a msg2db, refused"* | `'<topic>' is a topic of a treedb or a msg2db: it is written through it, not by <command>` |
+| FROM A PEER ONLY: a write into a topic of a treedb or a msg2db open on the tranger, or closed while the tranger goes on (after 7.44.5) | `add-record`, `delete-key`, `delete-topic` | *"write of a topic of a treedb or a msg2db, refused"* | `'<topic>' is a topic of a treedb or a msg2db: it is written through it, not by <command>` |
 
 A peer writes a treedb's topics through the treedb, never through its
 tranger: `C_NODE` validates the record, keeps the immutable seeds and asks its

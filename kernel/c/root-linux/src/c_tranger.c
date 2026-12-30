@@ -569,6 +569,7 @@ PRIVATE void min_sdk_went_up(json_t *tranger, void *user_data);
 PRIVATE BOOL command_is_external(json_t *kw);
 PRIVATE BOOL refuse_peer_topic_name(hgobj gobj, BOOL peer, const char *topic_name);
 PRIVATE const char *schema_owner_of_topic(json_t *tranger, const char *topic_name);
+PRIVATE const char *schema_owner_or_mark(json_t *tranger, const char *topic_name);
 PRIVATE BOOL refuse_peer_write_of_owned_topic(
     hgobj gobj,
     BOOL peer,
@@ -1561,8 +1562,23 @@ PRIVATE const char *schema_owner_of_topic(json_t *tranger, const char *topic_nam
 }
 
 /***************************************************************************
+ *  The same, and the owner that a topic had when its treedb or msg2db is
+ *  closed and the tranger goes on: the topic keeps the mark `schema_owner`
+ *  while it is open. Its records are still nodes, that the next open loads.
+ ***************************************************************************/
+PRIVATE const char *schema_owner_or_mark(json_t *tranger, const char *topic_name)
+{
+    const char *owner = schema_owner_of_topic(tranger, topic_name);
+    if(owner) {
+        return owner;
+    }
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    return json_string_value(json_object_get(topic, "schema_owner"));
+}
+
+/***************************************************************************
  *  A write of a peer (add-record, delete-key, delete-topic) into a topic of
- *  a treedb or a msg2db open on this tranger: their topics are written
+ *  a treedb or a msg2db of this tranger, open or closed: their topics are written
  *  through THEM (C_NODE, the msg2db's code), which validate the record,
  *  keep the immutable seeds and ask their authz. A raw record appended to
  *  `users` was that node at the next load (the newest record of a key
@@ -1583,7 +1599,7 @@ PRIVATE BOOL refuse_peer_write_of_owned_topic(
     if(!peer) {
         return FALSE;
     }
-    const char *owner = schema_owner_of_topic(priv->tranger, topic_name);
+    const char *owner = schema_owner_or_mark(priv->tranger, topic_name);
     if(!owner) {
         return FALSE;
     }
@@ -1702,10 +1718,10 @@ PRIVATE json_t *refuse_peer_new_topic(
                     new_version != 0 && new_version != version) {
                 why = "a system topic: its topic_version cannot be changed";
             } else if(new_version > version &&
-                    (owner = schema_owner_of_topic(priv->tranger, topic_name))) {
+                    (owner = schema_owner_or_mark(priv->tranger, topic_name))) {
                 /*
                  *  The rule: the schema of a topic that a
-                 *  treedb or a msg2db open on this tranger declares is THEIRS,
+                 *  treedb or a msg2db of this tranger declares is THEIRS,
                  *  and it moves with theirs (a literal, save-schema +
                  *  apply-schema), never with a create-topic: written over
                  *  here, it lost its cols and pkey2s, and nothing wrote them
@@ -5472,7 +5488,7 @@ PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BO
      *  the treedb, and a purge of every key took every node whose last
      *  record was older than the cut
      */
-    const char *owner = schema_owner_of_topic(priv->tranger, topic_name);
+    const char *owner = schema_owner_or_mark(priv->tranger, topic_name);
     if(owner) {
         log_refusal(gobj, peer,
             "function",     "%s", __FUNCTION__,

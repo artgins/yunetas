@@ -729,6 +729,9 @@
 - **treedb: a snap is not activated while another treedb is open on the same tranger.** The other treedb loaded empty at its next open, with its
   records on disk. No yuno of the SDK has two treedbs on one tranger. See
   [One treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
+- **C_TRANGER: a client does not write in the topics of a closed treedb.** `add-record`, `delete-key` and `delete-topic` of a client are
+  refused in a topic of a treedb or of a msg2db. But when the treedb was closed and its tranger went on, they were done. Now they are refused
+  there too, with a new `topic_version` in `create-topic`.
 
 ### JavaScript
 

@@ -129,6 +129,7 @@ PRIVATE const char *topic_fields[] = {
     "iterators_by_id",  /*  now asked as lists a wrong type is an error      */
     "cache",
     "cipher_by_store",  /*  see apply_store_cipher()                         */
+    "schema_owner",     /*  the mark of its treedb or msg2db, in memory only */
     "rowid_mark",       /*  treedb's: see last_rowid_id() in tr_treedb.c     */
     "delete_seq",       /*  and the run-time state of deletes and long keys  */
     "delete_seq_max",
@@ -18938,6 +18939,9 @@ PRIVATE int remove_purged_links(
             char path[PATH_MAX];
             if(snprintf(filename, sizeof(filename), "%s.md2", json_string_value(jn_file_id)) >= (int)sizeof(filename)) {
                 continue;   // a name no file can have
+            }
+            if(strlen(disks_root) + strlen(entry->d_name) + strlen(key) + strlen(filename) + 3 >= sizeof(path)) {
+                continue;   // no link has a path that long
             }
             if(!build_path(path, sizeof(path), disks_root, entry->d_name, key, filename, NULL)) {
                 failed++;

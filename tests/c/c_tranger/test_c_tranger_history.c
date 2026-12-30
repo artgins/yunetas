@@ -21,6 +21,7 @@
  *      7. tranger2_delete_key_files() never takes the last file of a key of
  *         a treedb.
  *      8. With its treedb closed, and its topics still open in the tranger,
+ *         a peer writes and deletes nothing of them, and
  *         none of them is taken: nobody can say which are its nodes, nor
  *         which snaps hold them.
  *      9. The next open of the treedb has the same nodes.
@@ -500,6 +501,32 @@ PRIVATE void do_test(hgobj yuno)
     check_int("8. the function", tranger2_delete_key_files(tranger, "users", "ana",
         (uint64_t)in_year(LAST_YEAR)), -1);
     check_int("8. nothing is deleted", files_of("users", "ana"), 7);
+    const struct {
+        const char *command;
+        json_t *kw;
+    } writes[] = {
+        {"add-record",       json_pack("{s:s, s:{s:s, s:i}}", "topic_name", "users",
+            "record", "id", "ana", "year", 1999)},
+        {"delete-key",       json_pack("{s:s, s:s, s:b}", "topic_name", "users", "key", "ana", "force", 1)},
+        {"delete-key-files", json_pack("{s:s, s:s, s:s}", "topic_name", "users", "key", "ana",
+            "before", "2024-01-01T00:00:00+0000")},
+        {"create-topic",     json_pack("{s:s, s:s, s:s, s:{}, s:{s:i}}", "topic_name", "users",
+            "pkey", "id", "system_flag", "sf_string_key", "jn_cols", "jn_var", "topic_version", 1000)},
+        {"delete-topic",     json_pack("{s:s, s:b}", "topic_name", "users", "force", 1)},
+        {0, 0}
+    };
+    for(int i = 0; writes[i].command; i++) {
+        json_object_set_new(writes[i].kw, "__username__", json_string("peer@test"));
+        json_t *jn_resp = gobj_command(store, writes[i].command, writes[i].kw, yuno);
+        char what[NAME_MAX];
+        snprintf(what, sizeof(what), "8. %s of a peer", writes[i].command);
+        check_int(what, kw_get_int(0, jn_resp, "result", 0, 0), -1);
+        JSON_DECREF(jn_resp)
+        check_int(what, files_of("users", "ana"), 7);
+    }
+    json_t *jn_var = json_pack("{s:s}", "schema_owner", "");
+    check_int("8. nobody gives the mark in a topic_var", tranger2_topic_var_fault(jn_var) != NULL, TRUE);
+    JSON_DECREF(jn_var)
     remove_store(store);
 
     /*----------------------------------*/
@@ -546,6 +573,11 @@ PRIVATE int run(void)
         "Cannot delete the old files of a key of a topic of a treedb or a msg2db: its keys are its nodes, written through it",
         "keep_periods names a topic whose old files cannot be taken: they stay",    // logins, its treedb is closed
         "Cannot delete the old files of a key of a topic whose treedb or msg2db is closed: open it before",
+        "write of a topic of a treedb or a msg2db, refused",    // add-record
+        "write of a topic of a treedb or a msg2db, refused",    // delete-key
+        "purge of a topic of a treedb or a msg2db, refused",    // delete-key-files
+        "topic of a wrong shape, create refused",               // create-topic
+        "write of a topic of a treedb or a msg2db, refused",    // delete-topic
         with_pkey2s,
         NULL
     };
