@@ -26,6 +26,10 @@
 #   10. kill-yuno: an alert of the yuno is over, and nobody is told that it ended.
 #      The yuno is degraded too, and it says that it is ok while it stops, with
 #      its alert: that does not bring the alert back.
+#   11. A yuno that is launched and does not connect (alert_not_connected, 4 s
+#      here): one that ends by itself, one with a launch that fails, and one
+#      that nobody knows how it ended. Each one is an alert `down`, and it is
+#      over when the yuno connects. With 0 there is no alert.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -129,6 +133,104 @@ async def install(ws, role, binary, config):
     running = await sandbox.run_and_wait(ws, yid)
     check("%s runs" % role, running is not None)
     return yid, running
+
+
+async def write_agent(ws, attribute, value):
+    r = await ask(ws, "command-agent service=__yuno__ command=write-attr gobj_name=agent "
+        "attribute=%s value=%d" % (attribute, value), {})
+    check("11. %s=%d: %s" % (attribute, value, r.get("comment")), r.get("result") == 0)
+
+
+async def launch(ws, what, n, attrs):
+    """update-config and run-yuno. The answer of run-yuno waits for a yuno that does not come:
+    it goes on a session of its own"""
+    config = {"__version__": "1", "__description__": "sandbox", "global": dict(attrs, n=n)}
+    r = await ask(ws, "update-config", {"id": "status_teller.x",
+        "content64": base64.b64encode(json.dumps(config).encode()).decode()})
+    check("%s: update-config: %s" % (what, r.get("comment")), r.get("result") == 0)
+    await asyncio.sleep(1.2)        # the launch before is over: timeout_expiration, 1 s here
+    other, ack = await sandbox.session()
+    await other.send(sandbox.command("run-yuno", {"id": YID}))
+    return other
+
+
+async def never_connects(ws):
+    def one(detail):
+        return lambda rows: [(r.get("kind"), r.get("why")) for r in rows] == [("down", "not_connected")] \
+            and rows[0].get("yuno") == "status_teller^x" and detail in rows[0].get("detail", "")
+
+    await write_agent(ws, "timeout_expiration", 1000)
+    await write_agent(ws, "alert_not_connected", 4000)
+
+    #   It ends by itself
+    n = len(await emails(ws))
+    start = time.monotonic()
+    other = await launch(ws, "11. it ends", 11, {"C_STATUS_TELLER.end_at_start": "zero"})
+    await alerts_when(ws, "11. it ended by itself",
+        one("it was launched and did not connect: it ended by itself with exit code 0. "
+            "Its last error: It cannot go on: exiting"), secs=10)
+    check("11. not before its time: %.1f s" % (time.monotonic() - start), time.monotonic() - start >= 4)
+    await other.close()
+    await email_with(ws, "11. the email", n + 1, ["Started:", "status_teller^x: down (not_connected)"])
+
+    #   It connects
+    other = await launch(ws, "11. it runs", 12, {})
+    await alerts_when(ws, "11. over when it connects", lambda rows: rows == [])
+    await email_with(ws, "11. over", n + 1, ["Over:", "status_teller^x: down (not_connected)"])
+    await other.close()
+    await asyncio.sleep(5)
+    rows = await alerts(ws)
+    check("11. a yuno that connected has no alert after its time: %s" % rows, rows == [])
+    r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    check("11. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
+    end = time.monotonic() + 10
+    while sandbox.processes_named("status_teller") and time.monotonic() < end:
+        await asyncio.sleep(0.1)
+
+    #   Its launch fails: there is nothing to wait for
+    r = await ask(ws, "list-binaries", {"id": "status_teller"})
+    binary = (r.get("data") or [{}])[0].get("binary")
+    os.rename(binary, binary + ".good")
+
+    def program(text):
+        with open(binary, "w") as f:
+            f.write(text)
+        os.chmod(binary, 0o755)
+
+    program("#!/bin/sh\nexit 3\n")
+    other = await launch(ws, "11. a launch that fails", 13, {})
+    await alerts_when(ws, "11. a launch that fails", one("its launch failed. It ended before its start"), secs=3)
+    await other.close()
+
+    #   Nobody wrote how it ended. The alert that lasts keeps its text: it is ended before
+    await write_agent(ws, "alert_not_connected", 0)
+    os.unlink(binary)
+    os.rename(binary + ".good", binary)
+    other = await launch(ws, "11. it runs again", 14, {})
+    await alerts_when(ws, "11. over again", lambda rows: rows == [])
+    await other.close()
+    r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    check("11. kill-yuno again: %s" % r.get("comment"), r.get("result") == 0)
+    end = time.monotonic() + 10
+    while sandbox.processes_named("status_teller") and time.monotonic() < end:
+        await asyncio.sleep(0.1)
+    os.rename(binary, binary + ".good")
+    program("#!/bin/sh\nexit 0\n")
+
+    #   With 0, no alert
+    other = await launch(ws, "11. with no alert", 15, {})
+    await asyncio.sleep(5)
+    rows = await alerts(ws)
+    check("11. alert_not_connected 0: no alert: %s" % rows, rows == [])
+    await other.close()
+
+    await write_agent(ws, "alert_not_connected", 4000)
+    other = await launch(ws, "11. no end known", 16, {})
+    await alerts_when(ws, "11. no end known",
+        one("it was launched and did not connect in 4 s, and its end is not known"), secs=8)
+    await other.close()
+    os.unlink(binary)
+    os.rename(binary + ".good", binary)
 
 
 async def main(teller, emailsender):
@@ -285,15 +387,17 @@ async def main(teller, emailsender):
     check("10. nobody is told that it ended, nor a start: %s" % last,
         not any("down (" in body or "Started" in body for body in last))
 
+    await never_connects(ws)
+
     r = await ask(ws, "kill-yuno", {"id": EID}, secs=30)
     check("kill-yuno of the emailsender: %s" % r.get("comment"), r.get("result") == 0)
     await ws.close()
 
 
 try:
-    asyncio.run(asyncio.wait_for(main(*sys.argv[1:]), 110))
+    asyncio.run(asyncio.wait_for(main(*sys.argv[1:]), 170))
 except asyncio.TimeoutError:
-    check("the client ends in 110 s", False)
+    check("the client ends in 170 s", False)
 if sandbox.failures:
     print("%d check(s) failed" % len(sandbox.failures))
     sys.exit(1)

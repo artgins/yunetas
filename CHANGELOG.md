@@ -428,6 +428,16 @@
   `extended`. See [A restart that goes back by itself](https://doc.yuneta.io/yuneta-agent#yuneta-agent-confirm-restart).
 - **agent22 goes on with an empty `node_owner`.** It ended at once (exit 0), so a node with a wrong configuration lost its second agent when it was
   necessary. Now it says it with an ERROR, takes `none` and goes on with no link to a control center, as the main agent does.
+- **An alert for a yuno that the agent launched and that did not connect.** After a boot, for example, a yuno that ended before it connected had no
+  alert: only `check-yunos` said it. Now it has the alert `down`, with `not_connected` and how the yuno ended, and it is over when the yuno
+  connects. The new attribute `alert_not_connected` of the agent is the time to wait, 10 minutes. A yuno that ended has its alert after one
+  minute, and a launch that failed has it at once. If a yuno of the node needs more time to load its stores, set a longer time. `0` is no alert:
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_not_connected value=1800000'    # 30 minutes
+  ```
+
+  See [The alerts of a node](https://doc.yuneta.io/yuneta-agent#yuneta-agent-alerts).
 
 ### JavaScript
 

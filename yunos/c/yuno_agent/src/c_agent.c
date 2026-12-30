@@ -87,6 +87,7 @@
 #define RESTART_CONFIRM_LEAST       60              // s: left for the confirmation when the agent starts again
 #define RESTART_CONFIRM_EXTENSIONS  2               // times that a start of the agent gives that time: the next start goes back
 #define WHY_NOT_CONFIRMED           "not confirmed in time"
+#define LAUNCHED_FIRST_LOOK         60000           // ms: a yuno launched and not connected whose end is known has its alert then
 
 /*
  *  restart-agent22: agent22's binary, its unit, the pid file its worker
@@ -226,6 +227,8 @@ PRIVATE json_t *status_alerts(json_t *kw);
 PRIVATE void alerts_from_status(hgobj gobj, const char *yuno_id, const char *yuno, json_t *jn_status);
 PRIVATE void end_alerts_of_yuno(hgobj gobj, const char *yuno_id);
 PRIVATE void yuno_is_down(hgobj gobj, json_t *yuno, BOOL down);
+PRIVATE void wait_connection(hgobj gobj, const char *yuno_id);
+PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno);
 PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno);
 PRIVATE void end_alerts_of_gone_yunos(hgobj gobj);
 PRIVATE void arm_alerts_email(hgobj gobj);
@@ -1631,6 +1634,7 @@ SDATA (DTP_INTEGER,     "timeout_orderly_stop",SDF_WR|SDF_PERSIST,"0",          
 SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             "Destination of the emails with the alerts of the node (list-alerts), sent through the yuno emailsender of this node. Empty: no emails"),
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
+SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended, the alert comes in one minute at most. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
@@ -1774,6 +1778,8 @@ typedef struct _PRIVATE_DATA {
      */
     json_t *node_alerts;
     json_t *stopped_yunos;          // {yuno_id: true}: signalled by the agent, until its next card
+    json_t *launched_waiting;       // {yuno_id: {look, last}}: launched, it has to connect (msectimers of its next look and of the last one)
+    hgobj launched_timer;           // the next look at them
     hgobj alerts_timer;
     BOOL alerts_email_armed;
     BOOL alerts_email_failed;       // said: no emailsender takes it
@@ -2075,6 +2081,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->yunos_status = json_object();
     priv->node_alerts = json_object();
     priv->stopped_yunos = json_object();
+    priv->launched_waiting = json_object();
+    priv->launched_timer = gobj_create_pure_child("launched_look", C_TIMER, 0, gobj);
     priv->check_binaries_fd = -1;
 
     /*
@@ -2148,6 +2156,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->node_alerts);
     JSON_DECREF(priv->alerts_in_email);
     JSON_DECREF(priv->stopped_yunos);
+    JSON_DECREF(priv->launched_waiting);
     if(priv->check_binaries_fd >= 0) {
         close(priv->check_binaries_fd);
         priv->check_binaries_fd = -1;
@@ -2434,6 +2443,8 @@ PRIVATE int mt_pause(hgobj gobj)
      *  and the yunos were told nothing.
      */
     clear_timeout(priv->restart_confirm_timer); // its way back needs the treedb closed below
+    json_object_clear(priv->launched_waiting);  // and so does the look at them
+    clear_timeout(priv->launched_timer);
     stop_stats_history(gobj);
     json_object_clear(priv->watches);
     watch_rearm_timer(gobj);
@@ -20543,6 +20554,152 @@ PRIVATE void yuno_is_down(hgobj gobj, json_t *yuno, BOOL down)
 }
 
 /***************************************************************************
+ *  The next look at the yunos launched and not connected
+ ***************************************************************************/
+PRIVATE void arm_launched_timer(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    uint64_t next = 0;
+    const char *yuno_id; json_t *jn_wait;
+    json_object_foreach(priv->launched_waiting, yuno_id, jn_wait) {
+        uint64_t look = (uint64_t)json_integer_value(json_object_get(jn_wait, "look"));
+        if(next == 0 || look < next) {
+            next = look;
+        }
+    }
+    if(next == 0) {
+        clear_timeout(priv->launched_timer);
+        return;
+    }
+    uint64_t now = time_in_milliseconds_monotonic();
+    set_timeout(priv->launched_timer, next > now? (json_int_t)(next - now) : 1);
+}
+
+/***************************************************************************
+ *  A yuno launched, or alive and not known running: it has to connect, or
+ *  an alert says it (look_at_launched_yunos()). Its card ends the wait
+ ***************************************************************************/
+PRIVATE void wait_connection(hgobj gobj, const char *yuno_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t wait = gobj_read_integer_attr(gobj, "alert_not_connected");
+    if(wait <= 0) {
+        json_object_del(priv->launched_waiting, yuno_id);
+    } else {
+        json_object_set_new(priv->launched_waiting, yuno_id, json_pack("{s:I, s:I}",
+            "look", (json_int_t)start_msectimer((uint64_t)MIN(wait, LAUNCHED_FIRST_LOOK)),
+            "last", (json_int_t)start_msectimer((uint64_t)wait)
+        ));
+    }
+    arm_launched_timer(gobj);
+}
+
+/***************************************************************************
+ *  How a yuno ended, as check-yunos says it (yuno_end.h). Yours
+ ***************************************************************************/
+PRIVATE json_t *end_of_yuno(hgobj gobj, json_t *yuno)
+{
+    char bin_path[PATH_MAX];
+    char role_plus_name[NAME_MAX];
+    if(!build_yuno_bin_path(gobj, yuno, bin_path, sizeof(bin_path), FALSE) ||
+            build_role_plus_name(gobj, role_plus_name, sizeof(role_plus_name), yuno) < 0) {
+        bin_path[0] = 0;    // Error already logged: nothing known of its end
+        role_plus_name[0] = 0;
+    }
+    return read_yuno_end(gobj, bin_path, role_plus_name);
+}
+
+/***************************************************************************
+ *  The alert of a yuno that was launched and never connected, or whose
+ *  launch failed. It is over when the yuno connects (yuno_is_down()).
+ ***************************************************************************/
+PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *yuno_id = kw_get_str(gobj, yuno, "id", "", KW_REQUIRED);
+    json_object_del(priv->launched_waiting, yuno_id);
+    if(gobj_read_integer_attr(gobj, "alert_not_connected") <= 0) {
+        return;
+    }
+
+    json_t *jn_end = end_of_yuno(gobj, yuno);
+    const char *end = kw_get_str(gobj, jn_end, "end", "", 0);
+    const char *last_error = kw_get_str(gobj, jn_end, "end_last_error", "", 0);
+    const char *sep = empty_string(last_error)? "" : ". Its last error: ";
+    json_t *jn_detail;
+    if(strcmp(end, "exited")==0) {
+        jn_detail = json_sprintf("it was launched and did not connect: it ended by itself with exit code %d%s%s",
+            (int)kw_get_int(gobj, jn_end, "end_exit_code", 0, 0), sep, last_error);
+    } else if(strcmp(end, "killed")==0) {
+        jn_detail = json_sprintf("it was launched and did not connect: the signal %d ended it%s%s",
+            (int)kw_get_int(gobj, jn_end, "end_signal", 0, 0), sep, last_error);
+    } else if(strcmp(end, "not launched")==0) {
+        jn_detail = json_sprintf("its launch failed. %s", last_error);
+    } else {
+        jn_detail = json_sprintf("it was launched and did not connect in %d s, and its end is not known",
+            (int)(gobj_read_integer_attr(gobj, "alert_not_connected")/1000));
+    }
+
+    char name[NAME_MAX];
+    build_role_plus_name(gobj, name, sizeof(name), yuno);
+    start_alert(gobj, json_sprintf("%s`down", yuno_id), yuno_id, name, "down", json_pack("{s:s, s:s, s:s, s:o}",
+        "gobj", "",
+        "why", "not_connected",
+        "id", "",
+        "detail", jn_detail     // owned
+    ));
+    JSON_DECREF(jn_end)
+    arm_alerts_email(gobj);
+}
+
+/***************************************************************************
+ *  The yunos launched whose time to connect is over. The first look is only
+ *  for one that ended (its watcher wrote its end): one that lives can be
+ *  loading its stores yet, and has until its last look.
+ ***************************************************************************/
+PRIVATE void look_at_launched_yunos(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *key; json_t *jn_wait; void *n;
+    json_object_foreach_safe(priv->launched_waiting, n, key, jn_wait) {
+        if(!test_msectimer((uint64_t)json_integer_value(json_object_get(jn_wait, "look")))) {
+            continue;
+        }
+        BOOL last_look = test_msectimer((uint64_t)json_integer_value(json_object_get(jn_wait, "last")));
+
+        json_t *iter = gobj_list_nodes(
+            priv->resource,
+            "yunos",
+            json_pack("{s:s, s:b}", "id", key, "yuno_disabled", 0),
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            gobj
+        );
+        json_t *yuno = json_array_get(iter, 0);
+        if(!yuno || kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED)) {
+            json_object_del(priv->launched_waiting, key);
+            JSON_DECREF(iter)
+            continue;
+        }
+        json_t *jn_end = end_of_yuno(gobj, yuno);
+        const char *end = kw_get_str(gobj, jn_end, "end", "", 0);
+        if(strcmp(end, "stopped")==0) {
+            json_object_del(priv->launched_waiting, key);   // somebody stopped it
+        } else if(last_look || !empty_string(end)) {
+            yuno_never_connected(gobj, yuno);
+        } else {
+            json_object_set(jn_wait, "look", json_object_get(jn_wait, "last"));
+        }
+        JSON_DECREF(jn_end)
+        JSON_DECREF(iter)
+    }
+    arm_launched_timer(gobj);
+}
+
+/***************************************************************************
  *  A yuno plays: when it is an emailsender, the email that nobody took goes.
  *  Not before: an emailsender opens its queue when it plays.
  ***************************************************************************/
@@ -21717,6 +21874,7 @@ PRIVATE int run_yuno(
             role_plus_name,
             (ret > 0 && WIFEXITED(ret))? WEXITSTATUS(ret): -1
         );
+        yuno_never_connected(gobj, yuno);
     } else {
         /*
          *  Launched: mark it until its EV_ON_OPEN clears the mark, so nobody
@@ -21728,6 +21886,7 @@ PRIVATE int run_yuno(
             json_integer((json_int_t)start_msectimer(priv->timeout_expiration))
         );
         note_yuno_launch(gobj, priv->resource, yuno_id, yuno_bin_path, role_plus_name);
+        wait_connection(gobj, yuno_id);
     }
 
     int fd = newfile(script_path, yuneta_xpermission(), TRUE);
@@ -21901,6 +22060,7 @@ PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
 
     if(ret == 0) {
         json_object_set_new(priv->stopped_yunos, yuno_id, json_true());
+        json_object_del(priv->launched_waiting, yuno_id);
         end_alerts_of_yuno(gobj, yuno_id);
     }
 
@@ -22556,6 +22716,7 @@ PRIVATE void launch_enabled_yuno(hgobj gobj, json_t *yuno, BOOL spare_the_living
         return;
     }
     if(spare_the_living && yuno_lives_unregistered(gobj, yuno)) {
+        wait_connection(gobj, SDATA_GET_ID(yuno));
         return;   // Warning already logged
     }
     run_yuno(gobj, yuno, 0);
@@ -22608,6 +22769,7 @@ PRIVATE int run_util_yunos(hgobj gobj)
             BOOL running = kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED);
             if(!running && !is_launching(gobj, kw_get_str(gobj, yuno, "id", "", 0))) {
                 if(yuno_lives_unregistered(gobj, yuno)) {
+                    wait_connection(gobj, SDATA_GET_ID(yuno));
                     continue;   // Warning already logged
                 }
                 run_yuno(gobj, yuno, 0);
@@ -25990,6 +26152,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      */
     json_object_del(priv->yunos_status, yuno_id);   // it says its own after this open
     json_object_del(priv->stopped_yunos, yuno_id);
+    json_object_del(priv->launched_waiting, yuno_id);
     yuno_is_down(gobj, yuno, FALSE);
     BOOL launched_by_agent = json_object_get(priv->launching_yunos, yuno_id)? TRUE : FALSE;
     json_object_del(priv->launching_yunos, yuno_id);
@@ -26916,6 +27079,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->restart_confirm_timer) {
         restart_not_confirmed(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->launched_timer) {
+        look_at_launched_yunos(gobj);
         KW_DECREF(kw);
         return 0;
     }

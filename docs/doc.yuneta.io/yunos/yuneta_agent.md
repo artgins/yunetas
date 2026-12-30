@@ -2808,7 +2808,7 @@ An alert has one of three kinds:
 
 | `kind` | It starts | It is over |
 |---|---|---|
-| `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. | The yuno connects again, for example because its watcher launched it. |
+| `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. Or the agent launched the yuno and it did not connect (`not_connected`, 7.44.6+). | The yuno connects again, for example because its watcher launched it. |
 | `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
 | `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `restart_not_confirmed`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`. | It says that the alert is over. |
 
@@ -2817,7 +2817,7 @@ The three are over too when the agent stops the yuno (`kill-yuno`,
 faults with an empty `yuno_id`.
 
 The email goes through the yuno `emailsender` of the node, and its sender is
-the `from` of that yuno. `alert_to` takes a list of addresses with commas. Three
+the `from` of that yuno. `alert_to` takes a list of addresses with commas. Four
 attributes of the service `agent` control it:
 
 | Attribute | Default | Use |
@@ -2825,6 +2825,7 @@ attributes of the service `agent` control it:
 | `alert_to` | empty | Destination of the emails. With no value there is no email, and `list-alerts` works. |
 | `alert_delay` | `30000` | Milliseconds from an alert to its email. What starts or ends in that time goes in the same email. |
 | `alert_min_period` | `600000` | Minimum milliseconds between two emails. |
+| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.44.6+). `0`: no alert. |
 
 ```text
 Subject: web-01: 1 alerts started, 2 over
@@ -2842,6 +2843,28 @@ Over:
 Alerts now: 0. To see them: ycommand -c 'list-alerts'
 ```
 
+A yuno that the agent launches and that does not connect has an alert too, for example after a boot. Its `detail` says how
+the yuno ended, when it is known, with its last ERROR:
+
+```json
+{
+    "why": "not_connected",
+    "detail": "it was launched and did not connect: it ended by itself with exit code 0. Its last error: Cannot open the store",
+    "yuno": "db_history^one",
+    "kind": "down"
+}
+```
+
+- **The yuno ended.** The alert starts one minute after the launch.
+- **The launch failed.** The alert starts at once.
+- **The yuno lives and did not connect, or nobody knows how it ended.** The alert starts after `alert_not_connected`. That
+  time must be longer than the start of the slowest yuno of the node, because a large store takes time to load. If the
+  yuno connects later, the alert is over.
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_not_connected value=1800000'    # 30 minutes
+```
+
 What to know:
 
 - When no `emailsender` plays in the node, the agent logs one ERROR and keeps
@@ -2855,8 +2878,8 @@ What to know:
 - A node that is off sends no email. The control center says it, with the alert
   [`node_lost`](#controlcenter-node-lost) in the node of the control center. When the
   node of the control center is the one that is off, [another node says it](#yuneta-agent-link-lost).
-- A yuno that never connected has no alert. `check-yunos` says it, with the
-  verdict `not running`.
+- Up to 7.44.5 a yuno that never connected had no alert. `check-yunos` says it, with
+  the verdict `not running`.
 
 (yuneta-agent-link-lost)=
 ### The control center itself is lost (`link_lost`)

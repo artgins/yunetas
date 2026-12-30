@@ -4,9 +4,11 @@
 #   c_agent_yuno_status and the real emailsender. The emailsender has no
 #   account: it keeps the emails in its queue and sends none. See client.py.
 #
-#   The log of the agent has one ERROR, of the email with no emailsender to
-#   take it (case 3), but the ones of a sandbox with no certificate for its
-#   1993. Its end is with 0 and with no "system memory not free".
+#   The log of the agent has one ERROR of the email with no emailsender to
+#   take it (case 3), two of an email that emailsender does not queue, and two
+#   of a launch that fails (case 11), besides the ones of a sandbox with no
+#   certificate for its 1993. Its end is with 0 and with no "system memory not
+#   free".
 #
 #   Usage: run_test.sh <yuneta_agent binary> <status_teller binary> <emailsender binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -104,7 +106,7 @@ n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts is not in the queue of emailsender")
 [ "$n" = "2" ] || fail "$n ERRORs of an email that emailsender does not queue, expected 2 (refused, no answer)"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
-[ "$n" = "3" ] || fail "$n ERRORs in the log of the agent, expected 3"
+[ "$n" = "5" ] || fail "$n ERRORs in the log of the agent, expected 5"
 grep -aq "a gobj ended without saying" "$WORK/agent.log" "$WORK/yuno.log" && fail "an alert or a fault forgotten: its gobj is there"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"
