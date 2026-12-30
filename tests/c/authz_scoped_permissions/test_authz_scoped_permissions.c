@@ -54,6 +54,10 @@
  *                        a real (2 is 2.0): the deny applies to its value,
  *                        not to another one, and to a check that says the
  *                        key with another type
+ *            -  number_denier, text_denier  a `deny` of 1 or "true" in an
+ *                        entry of the role: the entry denies, with an
+ *                        error. Before, it granted. null_deny  a null is no
+ *                        deny
  *           10. what a deny is worth against a grant of the same user, in
  *               the two binaries of this file:
  *                 - test_authz_scoped_permissions, `deny_wins` false (the
@@ -409,6 +413,45 @@ PRIVATE char variable_config[]= "\
                             ]                                       \n\
                         },                                          \n\
                         {                                           \n\
+                            'id': 'number_denier',                  \n\
+                            'description': 'a deny that is a number',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': 1                       \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'text_denier',                    \n\
+                            'description': 'a deny that is a text', \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': 'true'                  \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'null_deny',                      \n\
+                            'description': 'a deny of null is none',\n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': null                    \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
                             'id': 'broken',                         \n\
                             'description': 'a scope not a dict',    \n\
                             'realm_id': '*',                        \n\
@@ -441,6 +484,9 @@ PRIVATE char variable_config[]= "\
                         {'id': 'pair_denier2', 'roles': ['roles^pair_denier2^users']}, \n\
                         {'id': 'level_denier', 'roles': ['roles^level_denier^users']}, \n\
                         {'id': 'weight_denier', 'roles': ['roles^weight_denier^users']}, \n\
+                        {'id': 'number_denier', 'roles': ['roles^number_denier^users']}, \n\
+                        {'id': 'text_denier', 'roles': ['roles^text_denier^users']}, \n\
+                        {'id': 'null_deny', 'roles': ['roles^null_deny^users']}, \n\
                         {'id': 'broken', 'roles': ['roles^broken^users']}  \n\
                     ]                                               \n\
                 }                                                   \n\
@@ -628,6 +674,16 @@ PRIVATE void run_checks(hgobj gobj)
     check_value(gobj, "weight_denier", "weigh-scenarios", "weight", json_integer(2), 0);
     check_value(gobj, "weight_denier", "weigh-scenarios", "weight", json_real(2.5), 1);
     check_int("a scope on a number logs no error", s_errors - errors0, 0);
+
+    /*  A `deny` that is not a boolean  */
+    errors0 = s_errors;
+    check_may(gobj, "number_denier", "run-scenarios", "s1", 0);
+    check_may(gobj, "text_denier", "run-scenarios", "s1", 0);
+    check_int("a deny that is not a boolean logs one error", s_errors - errors0, 2);
+    errors0 = s_errors;
+    check_may(gobj, "number_denier", "read-scenarios", "s1", 0);
+    check_may(gobj, "null_deny", "run-scenarios", "s1", 1);
+    check_int("not when another permission is asked, nor a null", s_errors - errors0, 0);
 
     /*  1 to 9 name no deny that a grant hides  */
     check_int("no deny not applied in 1 to 9", s_shadowed, 0);

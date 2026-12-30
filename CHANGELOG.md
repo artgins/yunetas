@@ -708,6 +708,9 @@
 - **`EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB` of `C_TREEDB` log a WARNING, and not an ERROR.** The two events do nothing, and any peer can send them.
 - **`disable-yuno` sends its pause to a yuno that plays.** Up to 7.44.5 the pause had no content and it did not go: the agent logged four
   ERRORs, *"kw NULL"* the first one, and the yuno was stopped with no pause before.
+- **A `deny` of a role that is not a boolean denies.** In a role written by hand, `"deny": 1` or `"deny": "true"` was read as a grant. Now the
+  entry denies, with an ERROR that names the role and the permission. Write `"deny": true`. See
+  [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).
 
 ### JavaScript
 

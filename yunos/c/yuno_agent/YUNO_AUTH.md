@@ -882,7 +882,9 @@ other keys, in any order, and
 `{"scenario_id": ["1"]}` is right. A check that says the key with another type
 is the same as a check that does not say it. For a key that is a real, 2 and
 2.0 are one value. `deny` of an entry is optional (false). Up to 7.27.13, an entry without it logged *"path NOT
-FOUND"* on every check.
+FOUND"* on every check. `deny` must be a boolean. An entry with another value, for example `"deny": 1` or
+`"deny": "true"`, denies, and it logs the ERROR *"`deny` of a permission of a role is not a boolean: the entry denies"*
+(after 7.44.5). Up to 7.44.5 such an entry was a grant, with nothing in the log.
 
 The scope is what the service asks with, so a service has to SAY which keys
 it builds: a scope can name only the keys the permission declares, the

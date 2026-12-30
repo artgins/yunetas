@@ -5452,6 +5452,36 @@ PRIVATE BOOL kw_in_scope(
 }
 
 /***************************************************************************
+ *  Does this entry of the `permissions` of a role deny? `deny` is optional:
+ *  absent (or null) is false. The entries are a json that no schema checks,
+ *  and one with a `deny` that is not a boolean (1, "true") was read as a
+ *  grant of what its author denies: it denies, and it is said.
+ ***************************************************************************/
+PRIVATE BOOL entry_denies(
+    hgobj gobj,
+    json_t *role,           // not owned
+    json_t *jn_permission   // not owned
+)
+{
+    json_t *jn_deny = json_object_get(jn_permission, "deny");
+    if(json_absent(jn_deny)) {
+        return FALSE;
+    }
+    if(!json_is_boolean(jn_deny)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "`deny` of a permission of a role is not a boolean: the entry denies",
+            "role",         "%s", kw_get_str(gobj, role, "id", "", 0),
+            "permission",   "%s", kw_get_str(gobj, jn_permission, "permission", "", 0),
+            NULL
+        );
+        return TRUE;
+    }
+    return json_is_true(jn_deny)? TRUE : FALSE;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *append_permission(
@@ -5492,15 +5522,16 @@ PRIVATE json_t *append_permission(
                 int idx; json_t *jn_permission;
                 json_array_foreach(permissions, idx, jn_permission) {
                     permission = kw_get_str(gobj, jn_permission, "permission", "", KW_REQUIRED);
-                    /*  `deny` of an entry is optional: false  */
-                    deny = kw_get_bool(gobj, jn_permission, "deny", FALSE, 0);
+                    if(!grant_is_asked(permission, authz)) {
+                        continue;
+                    }
+                    deny = entry_denies(gobj, role, jn_permission);
                     json_t *scope = json_is_object(jn_permission)?
                         json_object_get(jn_permission, "parameters") : NULL;
                     if(json_absent(scope)) {
                         scope = role_scope;
                     }
-                    if(!grant_is_asked(permission, authz) ||
-                            !kw_in_scope(gobj, role, scope, kw, declared, deny)) {
+                    if(!kw_in_scope(gobj, role, scope, kw, declared, deny)) {
                         continue;
                     }
                     if(!empty_string(permission)) {
