@@ -114,9 +114,24 @@ def keys_of(name):
         return json.load(f)
 
 
+def pieces_of(key):
+    """The pieces of 32 characters of a key: a log can cut a long text or
+    break it in lines, and a part of a key is a leak too. The private key of
+    the node (ML-KEM-768 and X25519) has its public half inside, which the
+    answers show: its secret parts are its first 1152 bytes and its last 32.
+    """
+    if len(key) == 64:
+        secrets = [key]
+    else:
+        if len(key) != 3244:
+            raise ValueError("a key of %d characters, not known here" % len(key))
+        secrets = [key[:1536], key[3200:3232]]
+    return [s[i:i + 32] for s in secrets for i in range(0, len(s), 32)]
+
+
 def has_a_key(answer, keys):
     text = json.dumps(answer)
-    return any(key in text for key in keys)
+    return any(piece in text for key in keys for piece in pieces_of(key))
 
 
 async def check_wraps(ws, keys, seen_keys):
@@ -238,6 +253,9 @@ async def main():
     keys = keys_of("mydb")
     key1 = keys["keys"]["1"]
     seen_keys.append(key1)
+    check("the control: a part of a key in an answer is seen",
+        has_a_key({"comment": "x" + key1[32:]}, seen_keys) and
+        not has_a_key({"comment": "x" + key1[1:32]}, seen_keys))
     check("the file has one key of 64 hex digits",
         list(keys["keys"]) == ["1"] and len(key1) == 64 and
         all(c in "0123456789abcdef" for c in key1))
@@ -488,7 +506,7 @@ async def main():
 
     await ws.close()
     with open(sys.argv[1], "w") as f:
-        f.write("\n".join(seen_keys) + "\n")
+        f.write("\n".join(piece for key in seen_keys for piece in pieces_of(key)) + "\n")
 
     if failures:
         print("%d checks failed" % len(failures))

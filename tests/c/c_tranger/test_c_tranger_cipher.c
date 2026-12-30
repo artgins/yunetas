@@ -148,6 +148,17 @@ PRIVATE int first_byte(const char *path)
     return ln == 1? byte: -1;
 }
 
+/*  Is the key of `version` of the file of keys `path` in `text`  */
+PRIVATE BOOL has_the_key(const char *text, const char *path, const char *version)
+{
+    json_t *jn_keys = json_load_file(path, 0, NULL);
+    const char *key = json_string_value(json_object_get(json_object_get(jn_keys, "keys"), version));
+    check_int("the key to look for has 64 digits", key? (json_int_t)strlen(key): -1, 64);
+    BOOL found = (!text || !key || strstr(text, key))? TRUE: FALSE;
+    JSON_DECREF(jn_keys)
+    return found;
+}
+
 PRIVATE void make_keys(const char *path)
 {
     json_t *jn_info = tranger2_keys_file_create(0, path);
@@ -226,7 +237,7 @@ PRIVATE int do_test(void)
     check_bool("cipher-info: it has the marker", kw_get_bool(0, jn_data, "required", 0, 0), TRUE);
     check_int("cipher-info: the current version", kw_get_int(0, jn_data, "current", 0, 0), 1);
     char *answer = json_dumps(r, JSON_COMPACT);
-    check_bool("cipher-info: no key in the answer", answer && strstr(answer, KEY_1) != NULL, FALSE);
+    check_bool("cipher-info: no key in the answer", has_the_key(answer, path_keys, "1"), FALSE);
     if(answer) {
         gbmem_free(answer);
     }
@@ -257,7 +268,8 @@ PRIVATE int do_test(void)
     check_int("after it the store has the version 2",
         kw_get_int(0, kw_get_dict(0, r, "data", 0, 0), "current", 0, 0), 2);
     answer = json_dumps(r, JSON_COMPACT);
-    check_bool("reload-keys: no key in the answer", answer && strstr(answer, KEY_1) != NULL, FALSE);
+    check_bool("reload-keys: the key 1 is not in the answer", has_the_key(answer, path_keys, "1"), FALSE);
+    check_bool("reload-keys: the key 2 is not in the answer", has_the_key(answer, path_keys, "2"), FALSE);
     if(answer) {
         gbmem_free(answer);
     }

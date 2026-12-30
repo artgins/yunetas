@@ -41,23 +41,6 @@ Severity in parentheses where one was assigned.
   once per new key (`node_id`, both keys), and decide whether the record
   should show the last key. Propose before touching (consolidated).
 
-- **`test_c_fs` stalled once in a full `-j8` suite on a staging node** (7.27.7
-  release suite, 2026-10-22; once already in the first 7.27.6 run, whose log
-  was lost). Phase 0 passed; right after the test replaces the two inotify
-  fds that have an io_uring read pending (`break_inotify_fds()`, a `dup2()`
-  of a directory over them), NOTHING ran for 10 s -- not the 300 ms timer of
-  phase 1, not the inotify completions -- until `set_auto_kill_time(10)`'s
-  alarm woke the loop; the completions ("inotify read FAILED: the watcher is
-  gone") were then processed during the shutdown. Not reproduced: 40 runs
-  alone, 8 under `ctest -j8` of a subset, 20 while a full suite loaded the
-  machine, and a second full suite: all green. Kernel 6.12 (Debian 13); never
-  seen on the dev machine (7.0). The scenario is the test's own sabotage of an
-  fd under a pending io_uring op, not a production path. The test traces
-  `liburing` and `liburing_timer` from phase 1 on: if it stalls again, its
-  output says what was submitted and which completion did not come. Nothing
-  more to do until then. Log: `LastTest.<node>-7.27.7.log`, `test_c_fs`
-  section, kept in the release notes of 7.27.7.
-
 - **`validate-locales` cannot see 69 keys of gui_agent and 35 of
   gui_treedb.** The apps use them (the 79 that nobody used were deleted on
   2026-12-30), but they reach `t()` through a helper of the app

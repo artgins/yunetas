@@ -49,6 +49,12 @@ FAILED"*) and read `size_dl_watch` 0. Up to 7.25.20 the watcher went silently
 and `C_FS` kept it. A start that fails (the other half of that change) cannot
 be made by a test: arming a read event does not fail on demand.
 
+In release 7.27.7 this last part stopped once, on a node with a kernel 6.12:
+nothing ran for 10 seconds after the `dup2`, not even a timer. It did not
+occur again, in 6,080 runs on a kernel 6.12.117 with a busy disk. From this
+part on, the test traces `liburing` and `liburing_timer`, so its output says
+which completion did not come.
+
 ## Run
 
 ```bash

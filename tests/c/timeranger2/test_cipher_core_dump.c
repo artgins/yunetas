@@ -54,6 +54,7 @@
 #if defined(CONFIG_HAVE_OPENSSL)
     #include <openssl/evp.h>
     #include <openssl/hmac.h>
+    #include <openssl/err.h>
 #endif
 
 #include <gobj.h>
@@ -85,6 +86,8 @@ typedef struct {
     uint8_t raw[32];
     uint8_t prk[32];
     uint8_t dek[32];
+    uint8_t info[256];          // what `dek` was derived with
+    size_t info_len;
     uint8_t priv[4096];
     struct {
         const char *name;
@@ -142,14 +145,19 @@ PRIVATE int on_record(
  *  The bytes of a key to look for, in pieces: one of its middle too, a
  *  block that was freed loses its first bytes
  ***************************************************************************/
-PRIVATE void look_for(const char *name, const uint8_t *key, size_t len)
+PRIVATE int look_for(const char *name, const uint8_t *key, size_t len)
 {
     size_t offsets[3] = {0, len/2 - PIECE/2, len - PIECE};
-    for(int i = 0; i < 3 && hidden->n_pieces < MAX_PIECES; i++) {
+    if(hidden->n_pieces + 3 > MAX_PIECES) {
+        printf("%sERROR --> %sno room to look for: %s\n", On_Red BWhite, Color_Off, name);
+        return -1;
+    }
+    for(int i = 0; i < 3; i++) {
         hidden->pieces[hidden->n_pieces].name = name;
         memcpy(hidden->pieces[hidden->n_pieces].bytes, key + offsets[i], PIECE);
         hidden->n_pieces++;
     }
+    return 0;
 }
 
 /***************************************************************************
@@ -271,6 +279,7 @@ PRIVATE int read_hidden(const char *path)
  ***************************************************************************/
 PRIVATE int learn_store_key(const char *path, const char *version, const char *label, size_t label_len)
 {
+    int result = 0;
     char name[16];
     if(read_hidden(path) < 0) {
         return -1;
@@ -281,35 +290,103 @@ PRIVATE int learn_store_key(const char *path, const char *version, const char *l
         return expect_true("the file of keys has not that version", FALSE);
     }
     hex += strlen(name);
-    look_for("text of the key", (const uint8_t *)hex, 64);
+    result += look_for("text of the key", (const uint8_t *)hex, 64);
     for(int i = 0; i < 32; i++) {
         int hi = (hex[2*i] <= '9')? hex[2*i] - '0': hex[2*i] - 'a' + 10;
         int lo = (hex[2*i + 1] <= '9')? hex[2*i + 1] - '0': hex[2*i + 1] - 'a' + 10;
         hidden->raw[i] = (uint8_t)((hi << 4) | lo);
     }
-    look_for("key", hidden->raw, 32);
+    result += look_for("key", hidden->raw, 32);
 
 #if defined(CONFIG_HAVE_OPENSSL)
     const uint8_t zero_salt[32] = {0};
     unsigned int out_len = 0;
     HMAC(EVP_sha256(), zero_salt, 32, hidden->raw, 32, hidden->prk, &out_len);
-    look_for("extracted key", hidden->prk, 32);
+    result += look_for("extracted key", hidden->prk, 32);
 
     /*
      *  The info of the file: its label, the topic, the key and the file
      */
-    uint8_t info[256];
+    uint8_t *info = hidden->info;
     size_t len = 0;
     memcpy(info, label, label_len);
     len += label_len;
     len += (size_t)snprintf((char *)info + len, 64, "%s", TOPIC_NAME) + 1;
     len += (size_t)snprintf((char *)info + len, 64, "%s", "A") + 1;
     len += (size_t)snprintf((char *)info + len, 64, "%s", FILE_ID);
+    hidden->info_len = len;
     info[len++] = 1;
     HMAC(EVP_sha256(), hidden->prk, 32, info, len, hidden->dek, &out_len);
-    look_for("data key", hidden->dek, 32);
+    result += look_for("data key", hidden->dek, 32);
 #endif
+    return result;
+}
+
+/***************************************************************************
+ *  The control of the search of the data key: the one that this test
+ *  derived opens the first record of the file, so it is the one that the
+ *  store used. With another one, a search that finds nothing says nothing.
+ ***************************************************************************/
+PRIVATE int expect_the_data_key(const char *path_json, BOOL of_group)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    char path_md2[PATH_MAX];
+    uint64_t row[4] = {0};      // __t__, __tm__, __offset__, __size__, big endian
+    build_path(path_md2, sizeof(path_md2), path_database, TOPIC_NAME, "keys", "A", FILE_ID ".md2", NULL);
+    int fd_md2 = open(path_md2, O_RDONLY|O_CLOEXEC);
+    int fd_json = open(path_json, O_RDONLY|O_CLOEXEC);
+    uint8_t frame[1024] = {0};
+    size_t size = 0;
+    if(fd_md2 >= 0 && fd_json >= 0 && read(fd_md2, row, sizeof(row)) == (ssize_t)sizeof(row)) {
+        size = (size_t)ntohll(row[3]);
+        if(size > sizeof(frame) || pread(fd_json, frame, size, (off_t)ntohll(row[2])) != (ssize_t)size) {
+            size = 0;
+        }
+    }
+    if(fd_md2 >= 0) {
+        close(fd_md2);
+    }
+    if(fd_json >= 0) {
+        close(fd_json);
+    }
+    size_t header_size = of_group? 24: 16;
+    if(size <= header_size + 16) {
+        return expect_true("the first record of the file cannot be read", FALSE);
+    }
+
+    /*
+     *  The associated data: the info, the place of the frame and its two
+     *  times, and the first 12 bytes of a frame of a group
+     */
+    uint8_t aad[sizeof(hidden->info) + 24 + 12];
+    size_t aad_len = hidden->info_len;
+    memcpy(aad, hidden->info, aad_len);
+    uint64_t place[3] = {row[2], htonll(DAY1), htonll(DAY1)};
+    memcpy(aad + aad_len, place, sizeof(place));
+    aad_len += sizeof(place);
+    if(of_group) {
+        memcpy(aad + aad_len, frame, 12);
+        aad_len += 12;
+    }
+
+    uint8_t plain[sizeof(frame) + 1] = {0};
+    int len = 0;
+    int plain_len = (int)(size - header_size - 16);
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    BOOL opened = (ctx &&
+        EVP_DecryptInit_ex(ctx, frame[1] == 2? EVP_chacha20_poly1305(): EVP_aes_256_gcm(),
+            NULL, hidden->dek, frame + header_size - 12) == 1 &&
+        EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) == 1 &&
+        EVP_DecryptUpdate(ctx, plain, &len, frame + header_size, plain_len) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, 16, frame + header_size + plain_len) == 1 &&
+        EVP_DecryptFinal_ex(ctx, plain + plain_len, &len) == 1)? TRUE: FALSE;
+    EVP_CIPHER_CTX_free(ctx);
+    ERR_clear_error();
+    return expect_true("the data key looked for is not the one of the file",
+        opened && strstr((char *)plain, "\"tm\"") != NULL);
+#else
     return 0;
+#endif
 }
 
 /***************************************************************************
@@ -397,7 +474,7 @@ PRIVATE int test_search(void)
     if(tranger2_generate_key(0, hidden->file, sizeof(hidden->file)) < 0) {
         return -1;
     }
-    look_for("control", (const uint8_t *)hidden->file, 64);
+    result += look_for("control", (const uint8_t *)hidden->file, 64);
     result += expect_true("a key that is nowhere is not found", search_core(found, sizeof(found)) == 0);
 
     char *copy = gbmem_malloc(200);
@@ -444,7 +521,6 @@ PRIVATE int test_store(const char *group, const char *suite)
     mkdir(path_groups, 0700);
 
     result += expect_info(tranger2_keys_file_create(0, path_keys));
-    result += expect_no_key("after the file of keys was created");
     if(!empty_string(suite)) {
         result += set_suite(path_keys, suite);
     }
@@ -510,14 +586,16 @@ PRIVATE int test_store(const char *group, const char *suite)
     result += expect_no_key(when);
 
     /*
-     *  What was written is encrypted: the data key looked for is the one
-     *  of a file that exists
+     *  What was written is encrypted, with the data key looked for
      */
     char path[PATH_MAX];
     build_path(path, sizeof(path), path_database, TOPIC_NAME, "keys", "A", FILE_ID ".json", NULL);
     result += read_hidden(path);
     result += expect_true("the records are encrypted",
-        hidden->file[0] == (group? 2: 1) && !strstr(hidden->file, "\"tm\""));
+        hidden->file[0] == (group? 2: 1) &&
+        hidden->file[1] == (strcmp(suite, "chacha20-poly1305") == 0? 2: 1) &&
+        !memmem(hidden->file, sizeof(hidden->file), "\"tm\"", 4));
+    result += expect_the_data_key(path, group? TRUE: FALSE);
     return result;
 }
 
@@ -568,9 +646,9 @@ PRIVATE int test_keys_files(void)
     if(priv_len < WRAP_PRIVATE_SIZE) {
         return expect_true("the size of the private key of the node", FALSE);
     }
-    look_for("text of the private key", (const uint8_t *)text, 4*1152/3);
-    look_for("text of the private key", (const uint8_t *)text + text_len - 44, 40);
-    look_for("private key", hidden->priv, 1152);
+    result += look_for("text of the private key", (const uint8_t *)text, 4*1152/3);
+    result += look_for("text of the private key", (const uint8_t *)text + text_len - 44, 40);
+    result += look_for("private key", hidden->priv, 1152);
     result += expect_no_key("after node-wrap-key");
 
     result += learn_store_key(path_keys, "2", "tr2", 4);

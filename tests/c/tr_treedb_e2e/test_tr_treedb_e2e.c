@@ -30,6 +30,9 @@
 #include <string.h>
 #include <signal.h>
 #include <limits.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <gobj.h>
 #include <timeranger2.h>
@@ -66,6 +69,34 @@ PRIVATE char path_root[PATH_MAX];
 PRIVATE char path_database[PATH_MAX];
 PRIVATE int bad_col_logs = 0;
 PRIVATE int bad_pkey2_logs = 0;
+
+#define NONCE   "AAAAAAAAAAAAAAAA"
+#define CIPHER  "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="
+#define ID_64   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/*
+ *  Values that have something of the shape of an encrypted one, and are
+ *  not it. The first ones carry a text in clear
+ */
+PRIVATE const struct {
+    const char *what;
+    const char *value;
+} bad_values[] = {
+    {"a plain text",                            "my plain secret"},
+    {"a plain text after an encrypted value",   E2E_1 " my plain secret"},
+    {"a plain text after a ':'",                E2E_1 ":my plain secret"},
+    {"a plain text before an encrypted value",  "my plain secret " E2E_1},
+    {"a plain text as the key id",              "e2e:1:my plain secret:" NONCE ":" CIPHER},
+    {"a plain text as the ciphertext",          "e2e:1:a1b2c3d4:" NONCE ":my plain secret, of 28 bytes"},
+    {"a nonce too short",                       "e2e:1:a1b2c3d4:short:" CIPHER},
+    {"a nonce too long",                        "e2e:1:a1b2c3d4:" NONCE "AAAA:" CIPHER},
+    {"another version",                         "e2e:2:a1b2c3d4:" NONCE ":" CIPHER},
+    {"no key id",                               "e2e:1::" NONCE ":" CIPHER},
+    {"a key id of 65",                          "e2e:1:" ID_64 "x:" NONCE ":" CIPHER},
+    {"no ciphertext",                           "e2e:1:a1b2c3d4:" NONCE ":"},
+    {"a ciphertext shorter than its tag",       "e2e:1:a1b2c3d4:" NONCE ":QUJDREVGR0hJSktMTU5P"},
+    {"a ciphertext that is not base64",         "e2e:1:a1b2c3d4:" NONCE ":QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo"},
+};
 
 /*
  *  The logs that say why an 'e2e' column is refused, counted
@@ -165,6 +196,64 @@ PRIVATE void close_store(json_t *tranger, BOOL opened)
 }
 
 /*
+ *  In how many files under `path` is `text`
+ */
+PRIVATE int files_with(const char *path, const char *text)
+{
+    int count = 0;
+    DIR *dir = opendir(path);
+    if(!dir) {
+        printf("%sERROR%s --> cannot read the directory %s\n", On_Red BWhite, Color_Off, path);
+        return -1;
+    }
+    struct dirent *entry;
+    while((entry = readdir(dir))) {
+        if(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        char entry_path[PATH_MAX];
+        build_path(entry_path, sizeof(entry_path), path, entry->d_name, NULL);
+        if(is_directory(entry_path)) {
+            int inside = files_with(entry_path, text);
+            if(inside < 0) {
+                closedir(dir);
+                return -1;
+            }
+            count += inside;
+            continue;
+        }
+        size_t size = (size_t)filesize(entry_path);
+        char *bf = gbmem_malloc(size + 1);
+        int fd = open(entry_path, O_RDONLY|O_CLOEXEC);
+        BOOL is_read = (bf && fd >= 0 && read(fd, bf, size) == (ssize_t)size)? TRUE: FALSE;
+        if(is_read && memmem(bf, size, text, strlen(text))) {
+            count++;
+        }
+        if(fd >= 0) {
+            close(fd);
+        }
+        GBMEM_FREE(bf)
+        if(!is_read) {
+            printf("%sERROR%s --> cannot read %s\n", On_Red BWhite, Color_Off, entry_path);
+            closedir(dir);
+            return -1;
+        }
+    }
+    closedir(dir);
+    return count;
+}
+
+PRIVATE int expect_files_with(const char *what, const char *text, BOOL some)
+{
+    int count = files_with(path_database, text);
+    if(count < 0 || (count > 0) != some) {
+        printf("%sERROR%s --> %s: \"%s\" is in %d files\n", On_Red BWhite, Color_Off, what, text, count);
+        return -1;
+    }
+    return 0;
+}
+
+/*
  *  The schema with another version, so that it goes over the one on disk
  */
 PRIVATE json_t *with_version(json_t *schema, const char *version)
@@ -203,35 +292,26 @@ PRIVATE int test_values(void)
     result += expect_str("1. a node with no value", kw_get_str(0, empty, "secret", "?", 0), "");
     node = treedb_update_node(tranger, node, json_pack("{s:s}", "secret", E2E_2), TRUE);
     result += expect_str("1. the value after an update", kw_get_str(0, node, "secret", "", 0), E2E_2);
+    json_t *longest = treedb_create_node(tranger, TREEDB, "notes",
+        json_pack("{s:s, s:s}", "id", "n64", "secret", "e2e:1:" ID_64 ":" NONCE ":" CIPHER));
+    result += expect_str("1. a value with a key id of 64",
+        kw_get_str(0, longest, "secret", "", 0), "e2e:1:" ID_64 ":" NONCE ":" CIPHER);
     result += test_json(NULL);
 
-    set_expected_results("2. a plain value is refused",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
-            "msg", MSG_NOT_E2E,
-            "msg", MSG_NOT_E2E,
-            "msg", MSG_NOT_E2E,
-            "msg", MSG_NOT_E2E,
-            "msg", MSG_NOT_E2E
-        ), NULL, NULL, 1
-    );
-    if(treedb_create_node(tranger, TREEDB, "notes",
-            json_pack("{s:s, s:s}", "id", "n3", "secret", "my plain secret"))) {
-        printf("%sERROR%s --> 2: a node with a plain value was created\n", On_Red BWhite, Color_Off);
-        result += -1;
+    json_t *jn_errors = json_array();
+    for(size_t i = 0; i < ARRAY_SIZE(bad_values) + 2; i++) {
+        json_array_append_new(jn_errors, json_pack("{s:s}", "msg", MSG_NOT_E2E));
     }
-    if(treedb_get_node(tranger, TREEDB, "notes", "n3")) {
-        printf("%sERROR%s --> 2: the refused node is in the treedb\n", On_Red BWhite, Color_Off);
-        result += -1;
-    }
-    if(treedb_create_node(tranger, TREEDB, "notes",
-            json_pack("{s:s, s:s}", "id", "n4", "secret", "e2e:1:a1b2c3d4:short:QUJD"))) {
-        printf("%sERROR%s --> 2: a value with another shape was taken\n", On_Red BWhite, Color_Off);
-        result += -1;
-    }
-    if(treedb_create_node(tranger, TREEDB, "notes",
-            json_pack("{s:s, s:s}", "id", "n5", "secret", "e2e:2:a1b2c3d4:AAAAAAAAAAAAAAAA:QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="))) {
-        printf("%sERROR%s --> 2: a value of another version was taken\n", On_Red BWhite, Color_Off);
-        result += -1;
+    set_expected_results("2. a plain value is refused", jn_errors, NULL, NULL, 1);
+    for(size_t i = 0; i < ARRAY_SIZE(bad_values); i++) {
+        char id[NAME_MAX];
+        snprintf(id, sizeof(id), "bad%d", (int)i);
+        if(treedb_create_node(tranger, TREEDB, "notes",
+                json_pack("{s:s, s:s}", "id", id, "secret", bad_values[i].value)) ||
+                treedb_get_node(tranger, TREEDB, "notes", id)) {
+            printf("%sERROR%s --> 2: %s was taken\n", On_Red BWhite, Color_Off, bad_values[i].what);
+            result += -1;
+        }
     }
     if(treedb_create_node(tranger, TREEDB, "notes",
             json_pack("{s:s, s:i}", "id", "n6", "secret", 7))) {
@@ -243,6 +323,12 @@ PRIVATE int test_values(void)
     node = treedb_get_node(tranger, TREEDB, "notes", "n1");
     result += expect_str("2. the value after a refused update", kw_get_str(0, node, "secret", "", 0), E2E_2);
     result += test_json(NULL);
+    /*
+     *  What was refused is in no file of the store; what was taken is
+     */
+    result += expect_files_with("2. the control, a value that was taken", E2E_2, TRUE);
+    result += expect_files_with("2. a refused value", "my plain secret", FALSE);
+    result += expect_files_with("2. a refused update", "plain again", FALSE);
 
     set_expected_results("1. the value after the treedb is opened again", NULL, NULL, NULL, 0);
     close_store(tranger, TRUE);
@@ -270,6 +356,12 @@ PRIVATE int test_bad_columns(void)
         "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['persistent','e2e','time']}",
         "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['persistent','e2e'], 'default': 'plain'}",
         "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['fkey','e2e']}",
+        "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['hook','e2e'], 'hook': {'notes': 'title'}}",
+        "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['fkey','file','e2e']}",
+        "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['persistent','e2e','now']}",
+        "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['persistent','e2e','rowid']}",
+        "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['persistent','e2e','template']}",
+        "{'header': 'x', 'fillspace': 10, 'type': 'string', 'flag': ['persistent','e2e','inherit']}",
         NULL
     };
     int result = 0;
@@ -300,6 +392,27 @@ PRIVATE int test_bad_columns(void)
         }
         close_store(tranger, treedb != NULL);
     }
+
+    /*
+     *  Nor the id of the topic
+     */
+    set_expected_results("3. an e2e id", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    json_t *tranger = startup();
+    json_t *schema = schema_with(GOOD_COL);
+    json_t *cols = json_object_get(json_array_get(json_object_get(schema, "topics"), 0), "cols");
+    json_array_append_new(json_object_get(json_object_get(cols, "id"), "flag"), json_string("e2e"));
+    bad_col_logs = 0;
+    json_t *treedb = treedb_open_db(tranger, TREEDB, schema, 0);
+    int seen = bad_col_logs;
+    discard_expected_results();
+    char topic_path[PATH_MAX];
+    build_path(topic_path, sizeof(topic_path), path_database, "notes", NULL);
+    if(is_directory(topic_path) || seen < 1) {
+        printf("%sERROR%s --> 3: a topic with an e2e id was made, or the cause was not said\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    close_store(tranger, treedb != NULL);
     return result;
 }
 

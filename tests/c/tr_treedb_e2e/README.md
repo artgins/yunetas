@@ -11,13 +11,18 @@ be.
    as it is, after an update with another encrypted value and after the
    treedb is closed and opened again.
 2. A plain value is refused, at the create and at the update, with *"Value
-   of an 'e2e' column is not encrypted by the client..."*. So are a value
-   with another shape, a value of another version and a value that is not a
-   string. The refused node is not in the treedb, and a refused update
-   leaves the value as it was.
+   of an 'e2e' column is not encrypted by the client..."*. So are a plain
+   text before or after an encrypted value, or in the place of its key id or
+   of its ciphertext. So are a nonce of another length, a key id of 65
+   characters, a ciphertext shorter than its tag, a value of another version
+   and a value that is not a string. The refused node is not in the treedb,
+   and a refused update leaves the value as it was. No file of the store has
+   the refused texts.
 3. A topic whose `e2e` column is an integer, an `enum`, a `time`, an `fkey`,
-   or has a `default`, is refused and not made, and the cause is said (*"An
-   'e2e' column is a plain string that the engine never reads"*).
+   a `hook`, a `file`, a `now`, a `rowid`, a `template` or an `inherit`, or
+   has a `default`, is refused and not made. So is a topic whose `id` is
+   `e2e`. The cause is said (*"An 'e2e' column is a plain string that the
+   engine never reads"*).
 
 4. A topic that names its `e2e` column in its `pkey2s` is refused and not
    made (*"Topic refused: its tkey or a pkey2 is an 'e2e' column"*): the

@@ -89,6 +89,10 @@ if grep -aq "system memory not free" "$WORK/agent.log"; then
     echo "TEST FAILED: the agent ended with memory not free"
     failed=1
 fi
+if ! grep -aq "Keys of a store rotated" "$WORK/agent.log"; then
+    echo "TEST FAILED: the log of the agent does not say what it did with the keys"
+    failed=1
+fi
 if ! cat "$WORK"/audit/*.log 2>/dev/null | grep -aq "create-store-key"; then
     echo "TEST FAILED: create-store-key is not in the audit of the commands"
     failed=1
@@ -97,16 +101,15 @@ if [ ! -s "$WORK/keys.txt" ]; then
     echo "TEST FAILED: the peer did not write the keys it read from the disk"
     failed=1
 else
-    while read -r key; do
-        if grep -aqF "$key" "$WORK/agent.log"; then
-            echo "TEST FAILED: the log of the agent has a key of a store"
-            failed=1
-        fi
-        if cat "$WORK"/audit/*.log 2>/dev/null | grep -aqF "$key"; then
-            echo "TEST FAILED: the audit of the commands has a key of a store"
-            failed=1
-        fi
-    done < "$WORK/keys.txt"
+    #   One piece of a key in each line
+    if grep -aqFf "$WORK/keys.txt" "$WORK/agent.log"; then
+        echo "TEST FAILED: the log of the agent has a key"
+        failed=1
+    fi
+    if cat "$WORK"/audit/*.log 2>/dev/null | grep -aqFf "$WORK/keys.txt"; then
+        echo "TEST FAILED: the audit of the commands has a key"
+        failed=1
+    fi
 fi
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"

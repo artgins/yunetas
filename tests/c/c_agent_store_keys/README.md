@@ -58,9 +58,12 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
   The one of a process that lives stays. A group with a name of 247 bytes, the
   longest one, is created, rotated and deleted.
 
-No answer has a key. After the agent stops in order, `run_test.sh` checks
-that its log and the audit of its commands have no key either, that
-`create-store-key` is in the audit, and that the agent left no memory.
+No answer has a key, nor a piece of 32 characters of a key: a log can cut a
+long text. After the agent stops in order, `run_test.sh` checks that its log
+and the audit of its commands have no piece of a key either. It checks that
+the log says that the keys were rotated, that `create-store-key` is in the
+audit, and that the agent left no memory. The keys are those of the stores
+and of the groups, and the secret parts of the private key of the node.
 
 It is skipped (exit 77) on a machine with no unprivileged namespaces, no
 `ip` command or no `websockets` module of python3.
