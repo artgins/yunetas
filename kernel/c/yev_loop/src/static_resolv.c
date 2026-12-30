@@ -230,15 +230,20 @@ static void parse_resolv_conf(
 
 /*
  * Encode a dotted hostname into DNS wire format.
- * Returns 0 on success, -1 on overflow.
+ * Returns 0 on success, -1 on overflow, or if the name is not one of DNS
+ * (RFC 1035: a label has 1 to 63 bytes, a name 255 at most).
  */
 static int dns_encode_name(
     uint8_t *buf, size_t bufsz, size_t *off, const char *name)
 {
     const char *p = name;
+    size_t start = *off;
     while(*p) {
         const char *dot = strchr(p, '.');
         size_t lablen = dot ? (size_t)(dot - p) : strlen(p);
+        if(lablen == 0 || lablen > 63) {
+            return -1;
+        }
         if(*off + 1 + lablen >= bufsz) return -1;
         buf[(*off)++] = (uint8_t)lablen;
         memcpy(buf + *off, p, lablen);
@@ -248,6 +253,9 @@ static int dns_encode_name(
     }
     if(*off >= bufsz) return -1;
     buf[(*off)++] = 0;  /* root label */
+    if(*off - start > 255) {
+        return -1;
+    }
     return 0;
 }
 
@@ -342,16 +350,24 @@ static int dns_query(
          * source other than the chosen nameserver — closes the "any source"
          * delivery used for off-path DNS response forgery. (F-001 spoofing) */
         if(connect(sock, (struct sockaddr *)&srv4, sizeof(srv4)) < 0) {
-            close(sock); return -1;
+            int err = errno;
+            close(sock);
+            errno = err;
+            return -1;
         }
         if(send(sock, query, qlen, 0) < 0) {
-            close(sock); return -1;
+            int err = errno;
+            close(sock);
+            errno = err;
+            return -1;
         }
         int n;
         do {
             n = (int)recv(sock, resp, resp_bufsz, 0);
         } while(n < 0 && errno == EINTR);   /* restart if interrupted by a signal */
+        int err = errno;
         close(sock);
+        errno = err;
         return n;
     }
 
@@ -368,19 +384,28 @@ static int dns_query(
          * source other than the chosen nameserver — closes the "any source"
          * delivery used for off-path DNS response forgery. (F-001 spoofing) */
         if(connect(sock, (struct sockaddr *)&srv6, sizeof(srv6)) < 0) {
-            close(sock); return -1;
+            int err = errno;
+            close(sock);
+            errno = err;
+            return -1;
         }
         if(send(sock, query, qlen, 0) < 0) {
-            close(sock); return -1;
+            int err = errno;
+            close(sock);
+            errno = err;
+            return -1;
         }
         int n;
         do {
             n = (int)recv(sock, resp, resp_bufsz, 0);
         } while(n < 0 && errno == EINTR);   /* restart if interrupted by a signal */
+        int err = errno;
         close(sock);
+        errno = err;
         return n;
     }
 
+    errno = EINVAL;     /* not an address: "fe80::1%eth0" */
     return -1;
 }
 
@@ -606,12 +631,17 @@ static void dns_unmark_silent(const char *ns)
 static void dns_order_to_ask(
     char nameservers[][YUNETA_NS_ADDRLEN], int count, int *order)
 {
+    int marked[YUNETA_MAX_NS];
     int n = 0;
-    for(int silent = 0; silent < 2; silent++) {
-        for(int i = 0; i < count; i++) {
-            if((dns_silent_slot(nameservers[i]) != NULL) == silent) {
-                order[n++] = i;
-            }
+    for(int i = 0; i < count; i++) {
+        marked[i] = (dns_silent_slot(nameservers[i]) != NULL);  /* once: a mark can end between two looks */
+        if(!marked[i]) {
+            order[n++] = i;
+        }
+    }
+    for(int i = 0; i < count; i++) {
+        if(marked[i]) {
+            order[n++] = i;
         }
     }
 }
@@ -984,6 +1014,8 @@ int yuneta_getaddrinfo(
             const char *ns = nameservers[order[nsi]];
             int last = (nsi + 1 == ns_count);
             int answered = 0;
+            int asked = 0;
+            int err = 0;        /* of the last query with no answer */
             uint64_t t_ns = monotonic_msec();
 
             /* A record query */
@@ -992,10 +1024,13 @@ int yuneta_getaddrinfo(
                 int qlen = dns_build_query(
                     qbuf, sizeof(qbuf), qid4, node, 1 /* A */);
                 if(qlen > 0) {
+                    asked = 1;
                     int rlen = dns_query(ns,
                                          qbuf, (size_t)qlen,
                                          rbuf, sizeof(rbuf), YUNETA_DNS_QUERY_TIMEOUT);
-                    if(rlen > 0) {
+                    if(rlen <= 0) {
+                        err = rlen < 0? errno : 0;
+                    } else {
                         answered = 1;
                         int naddrs6_dummy = 0;
                         dns_parse_response(rbuf, (size_t)rlen, qid4,
@@ -1012,10 +1047,13 @@ int yuneta_getaddrinfo(
                 int qlen = dns_build_query(
                     qbuf, sizeof(qbuf), qid6, node, 28 /* AAAA */);
                 if(qlen > 0) {
+                    asked = 1;
                     int rlen = dns_query(ns,
                                          qbuf, (size_t)qlen,
                                          rbuf, sizeof(rbuf), YUNETA_DNS_QUERY_TIMEOUT);
-                    if(rlen > 0) {
+                    if(rlen <= 0) {
+                        err = rlen < 0? errno : 0;
+                    } else {
                         answered = 1;
                         int naddrs4_dummy = 0;
                         dns_parse_response(rbuf, (size_t)rlen, qid6,
@@ -1027,13 +1065,22 @@ int yuneta_getaddrinfo(
 
             if(answered) {
                 dns_unmark_silent(ns);
-            } else if(dns_mark_silent(ns) && !last) {
-                resolv_warn(LOG_WARNING,
-                    "nameserver %s did not answer for '%s' in %llu ms, "
-                    "falling back to %s. It is asked after the others for %d s: "
-                    "check the 'nameserver' lines of /etc/resolv.conf",
-                    ns, node, (unsigned long long)(monotonic_msec() - t_ns),
-                    nameservers[order[nsi + 1]], YUNETA_DNS_SILENT_PERIOD);
+            } else if(asked && dns_mark_silent(ns) && !last) {
+                if(err == EAGAIN || err == EWOULDBLOCK || err == 0) {
+                    resolv_warn(LOG_WARNING,
+                        "nameserver %s did not answer for '%s' in %llu ms, "
+                        "falling back to %s. It is asked after the others for %d s: "
+                        "check the 'nameserver' lines of /etc/resolv.conf",
+                        ns, node, (unsigned long long)(monotonic_msec() - t_ns),
+                        nameservers[order[nsi + 1]], YUNETA_DNS_SILENT_PERIOD);
+                } else {
+                    resolv_warn(LOG_WARNING,
+                        "nameserver %s cannot be asked for '%s' (%s), "
+                        "falling back to %s. It is asked after the others for %d s: "
+                        "check the 'nameserver' lines of /etc/resolv.conf",
+                        ns, node, strerror(err),
+                        nameservers[order[nsi + 1]], YUNETA_DNS_SILENT_PERIOD);
+                }
             }
         }
 

@@ -4408,6 +4408,13 @@ PRIVATE void will_delay__check(hgobj gobj)
             }
         }
 
+
+    Return:
+        0  given to its connection, or saved in its queue
+        1  its client does not get it: it is the publisher, and its
+           subscription is noLocal; or it is not connected, and the message
+           is of QoS 0 or its queue is full
+        -1 error (already logged): not delivered
  ***************************************************************************/
 PRIVATE int subs__send(
     hgobj gobj,
@@ -4499,7 +4506,7 @@ PRIVATE int subs__send(
         );
         if(strcmp(client_id, publisher_client_id) == 0) {
             JSON_DECREF(session_view)
-            return 0; // Skip: noLocal prevents self-delivery
+            return 1; // Skip: noLocal prevents self-delivery
         }
     }
 
@@ -4587,7 +4594,7 @@ PRIVATE int subs__send(
              */
             KW_DECREF(new_msg)
             JSON_DECREF(session_view)
-            return 0;
+            return 1;
         }
 
         /*
@@ -4643,7 +4650,7 @@ PRIVATE int subs__send(
             tr2q_close(trq_out_msgs);
             KW_DECREF(new_msg)
             JSON_DECREF(session_view)
-            return 0;
+            return 1;
         }
 
         uint16_t user_flag = mqtt_mo_client | mqtt_md_out;
@@ -4656,7 +4663,7 @@ PRIVATE int subs__send(
             user_flag |= mqtt_m_retain;
         }
 
-        tr2q_append(
+        q2_msg_t *qmsg = tr2q_append(
             trq_out_msgs,
             tm,             // __t__ if 0 then the time it'll be set by TimeRanger with now time
             new_msg,        // owned
@@ -4669,7 +4676,7 @@ PRIVATE int subs__send(
 
         tr2q_close(trq_out_msgs);
         JSON_DECREF(session_view)
-        return 0;
+        return qmsg? 0 : -1;    // Error already logged
     }
 
     /*---------------------------------*
@@ -4857,8 +4864,8 @@ PRIVATE size_t sub__messages_queue(
 
     const char *client_id; json_t *sub;
     json_object_foreach(normal_subscribers, client_id, sub) {
-        if(subs__send(gobj, client_id, sub, kw_mqtt_msg, &msg)==0) {
-            total_sent++;
+        if(subs__send(gobj, client_id, sub, kw_mqtt_msg, &msg) >= 0) {
+            total_sent++;   // a subscriber, also the one that does not get this message
         }
     }
 
@@ -4866,7 +4873,9 @@ PRIVATE size_t sub__messages_queue(
      *  Search in shared_subs (shared subscriptions): each share group of a
      *  matching filter gets the message, delivered to ONE of its members
      *  [MQTT 5 4.8.2], in turn (round robin, as Mosquitto): the member whose
-     *  turn it is, or the next one that takes it.
+     *  turn it is, or the next one that takes it. Up to 7.44.5 a member with
+     *  no connection kept its turn for a message of QoS 0, or with its queue
+     *  full, and no member got it.
      *  A delivery can end a connection inside this loop, and with it
      *  subscriptions and groups: shared_publishing keeps the groups (and
      *  the keys this loop holds) in shared_subs until the loop ends. One
@@ -4894,6 +4903,7 @@ PRIVATE size_t sub__messages_queue(
         if(n > 0) {
             json_int_t turn = json_integer_value(json_object_get(priv->shared_rr, group));
             size_t first = (size_t)(turn % (json_int_t)n);
+            BOOL has_subscriber = FALSE;    // the message has one, also if no member gets it
             for(size_t k = 0; k < n; k++) {
                 size_t pos = (first + k) % n;
                 const char *member = NULL;
@@ -4917,11 +4927,17 @@ PRIVATE size_t sub__messages_queue(
                     );
                     continue;
                 }
-                if(subs__send(gobj, member, member_sub, kw_mqtt_msg, &msg)==0) {
-                    total_sent++;
+                int sent = subs__send(gobj, member, member_sub, kw_mqtt_msg, &msg);
+                if(sent >= 0) {
+                    has_subscriber = TRUE;
+                }
+                if(sent == 0) {
                     json_object_set_new(priv->shared_rr, group, json_integer((json_int_t)(pos + 1)));
                     break; // one member of the group
                 }
+            }
+            if(has_subscriber) {
+                total_sent++;
             }
             json_object_clear(shared_subscribers);
         }

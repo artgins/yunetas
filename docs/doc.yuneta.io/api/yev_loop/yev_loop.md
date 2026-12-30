@@ -412,6 +412,21 @@ event loop (see [Debugging](https://doc.yuneta.io/debugging)). Up to 7.44.5, eac
 lookup waited for a nameserver that was down, two times when it asked for IPv4 and
 IPv6 addresses.
 
+Two things follow from that rule:
+
+- A name that no other nameserver knows is asked to the silent one too, because
+  it can know names that the others do not. That lookup waits for it, 6 seconds
+  for a name with IPv4 and IPv6. A name that does not resolve is not kept, so
+  the next lookup of it waits again.
+- One lost answer is enough. If the first nameserver gives the private address of
+  a name and the second one the public address, a yuno can use the public address
+  for 5 minutes, and 5 minutes more from its cache. In such a network, write only
+  nameservers that give the same answers.
+
+A nameserver that is not an address (`fe80::1%eth0`) cannot be asked, and the
+warning says so. A name that is not one of DNS (a label of more than 63 bytes, or
+an empty one, as in `a..b`) is not asked to any nameserver: `EAI_NONAME`.
+
 Like glibc, it sends no numeric host to DNS. An address of the family asked
 for is answered directly. An address of the other family is answered at
 once, as glibc answers it: an IPv4 address in `AF_INET6` with `AI_V4MAPPED`

@@ -106,6 +106,24 @@ PRIVATE int lose_topic_desc(json_t *tranger, const char *directory)
 }
 
 /***************************************************************************
+ *  A power cut takes the bytes of every file under `directory`: how many
+ ***************************************************************************/
+PRIVATE int lose_files(const char *directory)
+{
+    dir_array_t da;
+    get_ordered_filename_array(0, directory, ".*", WD_RECURSIVE|WD_MATCH_REGULAR_FILE, &da);
+    int n = 0;
+    for(int i = 0; i < da.count; i++) {
+        chmod(da.items[i], 0660);
+        if(truncate(da.items[i], 0) == 0) {
+            n++;
+        }
+    }
+    dir_array_free(&da);
+    return n;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int append_records(json_t *tranger, const char *topic_name)
@@ -327,6 +345,29 @@ PRIVATE int do_test(void)
     result += lose_topic_desc(tranger, path_empty);
     result += expect_int("or deleted", tranger2_delete_topic(tranger, EMPTY_TOPIC), 0);
     result += expect_int("and it is gone", access(path_empty, F_OK) != 0, TRUE);
+    result += test_json(NULL);
+
+    /*
+     *  ... and those of the files of its first records
+     */
+    set_expected_results(
+        "a topic whose files are all of 0 bytes does not block its name",
+        json_pack("[{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "Creating topic",
+            "msg", HALF_TOPIC_MSG,
+            "msg", "Creating topic",
+            "msg", "Deleting topic"
+        ),
+        NULL, NULL, 1
+    );
+    result += expect_int("it is created", create_topic(tranger, EMPTY_TOPIC), TRUE);
+    result += append_records(tranger, EMPTY_TOPIC);
+    result += lose_topic_desc(tranger, path_empty);
+    build_path(path_key, sizeof(path_key), path_empty, "keys", NULL);
+    result += expect_int("the files of its keys", lose_files(path_key) > 0, TRUE);
+    result += expect_int("it is created again", create_topic(tranger, EMPTY_TOPIC), TRUE);
+    result += expect_int("with no record", (json_int_t)tranger2_topic_size(tranger, EMPTY_TOPIC), 0);
+    result += expect_int("and deleted", tranger2_delete_topic(tranger, EMPTY_TOPIC), 0);
     result += test_json(NULL);
 
     set_expected_results(

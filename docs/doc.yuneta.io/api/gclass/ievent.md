@@ -157,7 +157,11 @@ come, and why:
 | `max_subscriptions` | The channel holds the maximum number of subscriptions. |
 | `max_subscription_size` | Its `__config__`, `__filter__`, `__global__` or routing is too big. The `filter` is `null`. |
 | `authz` | The user has no permission to subscribe to the event. |
-| `not_public` | The service does not publish that event as public. |
+| `not_public` | The service does not publish that event as public. A user with no permission gets `authz`, so it does not learn which events are public. |
+
+The `service` is the name that the client gave in the subscription. If the server
+has no service of that name, its main service gets the subscription, and refuses
+it with one of these causes.
 
 The client says it with a WARNING (*"The server refused a subscription, its
 events will not come"*), at most one each 10 seconds. The number of the refusals
@@ -190,14 +194,20 @@ PRIVATE int ac_subscription_refused(hgobj gobj, gobj_event_t event, json_t *kw, 
 A service that does not declare the event gets nothing, so an older gclass needs
 no change. The event is not published to the subscribers of the link.
 
+Two conditions apply to the gobj that subscribes:
+
+- It must be a named service. The client finds it by its name (the `src_service` of
+  the subscription). A gobj that is not a service gets nothing.
+- Its FSM must take the event in each state in which it can hold a subscription. In
+  a state without it, the log says *"Event NOT DEFINED in state"*.
+
 The identity card of the client says `takes_subscription_refusals: true`, and
 the server tells only a client that says so. An older client closes the channel
 when it gets an event that it does not know. The gobj-js client does the same as the
 C client.
 
-A subscription to a service that does not exist, or that the channel is not
-allowed to reach, is not told. The server closes the channel, as before (see *A
-frame the gate cannot route*).
+A subscription to a service that the channel is not allowed to reach is not told.
+The server closes the channel, as before (see *A frame the gate cannot route*).
 
 ### Stopping with remote subscriptions open
 

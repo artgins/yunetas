@@ -8110,13 +8110,7 @@ PRIVATE int link_child_to_parent(
         break;
     case JSON_OBJECT:
         {
-            char pref_[NAME_MAX];
             if(is_child_hook) {
-                snprintf(pref_, sizeof(pref_), "%s~%s~%s",
-                    child_topic_name,
-                    child_id,
-                    fkey_col_name
-                );
                 json_object_set(parent_hook_data, pref, child_data);
             } else if(dict_hook_slot_taken(parent_hook_data, child_topic_name, child_id)) {
                 gobj_log_error(gobj, 0,
@@ -8763,6 +8757,9 @@ PRIVATE BOOL inherit_links(
                     ret = TRUE;
                 } else if(json_is_string(cell)) {
                     json_object_set_new(secondary_node, col_name, json_string(ref));
+                    ret = TRUE;
+                } else if(json_is_object(cell)) {
+                    json_object_set_new(cell, ref, json_true());
                     ret = TRUE;
                 }
             }

@@ -131,7 +131,7 @@ Events (output):
 
 | Event | Description |
 |-------|-------------|
-| `EV_MQTT_PUBLISH` | Outgoing publish acknowledged (QoS 0: sent, QoS 1: PUBACK, QoS 2: PUBCOMP) |
+| `EV_MQTT_PUBLISH` | Outgoing publish ended (QoS 0: sent, QoS 1: PUBACK, QoS 2: PUBCOMP or a PUBREC that refuses it): `mid`, `qos`, and with QoS 1 and 2 `reason_code`. A `reason_code` of `0x80` or more says that the server refused the message: `{"mid": 7, "qos": 1, "reason_code": 151}` |
 | `EV_MQTT_MESSAGE` | Incoming message received with QoS flow completed |
 | `EV_MQTT_SUBSCRIBE` | SUBACK received in response to SUBSCRIBE |
 | `EV_MQTT_UNSUBSCRIBE` | UNSUBACK received in response to UNSUBSCRIBE |

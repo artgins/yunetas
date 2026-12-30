@@ -6008,7 +6008,8 @@ PRIVATE int test_nodes_lost(hgobj gobj)
  *      leaves, and they are over when its next session says that it does
  *      not tell them, when the node is refused, and with the pause. What a
  *      node says stays in one line. A node has 20 of them at most, and all
- *      the nodes 500: the rest of a node are one that says how many. With
+ *      the nodes 500: the rest of a node, and the ones with a name over 512
+ *      bytes, are one that says how many. With
  *      node_alerts_period, a list that comes before its time waits, and the
  *      last one that came is taken then (check_last_told_alerts(), later).
  ***************************************************************************/
@@ -6182,11 +6183,17 @@ PRIVATE int test_alerts_of_a_node(hgobj gobj)
         alert_row("gate^two", "alert", "disk_low", "less than 5% free")));
     ret += check_node_alerts(gobj, disk_5, "62: one is over, and the other has another detail");
 
-    char long_name[2000];
+    char long_name[600];    // the agent cuts an id at 512 bytes
     memset(long_name, 'x', sizeof(long_name) - 1);
     long_name[sizeof(long_name) - 1] = 0;
-    agent_tells_alerts(gobj, channel, json_pack("[o, o, o, s]",
+    agent_tells_alerts(gobj, channel, json_pack("[o, o]",
         alert_row(long_name, "alert", "disk_low", ""),
+        alert_row("gate^two", "alert", "disk_low", "less than 5% free")));
+    ret += check_node_alerts(gobj,
+        "node 'host-alerts': gate^two: alert (disk_low): less than 5% free|"
+        "node 'host-alerts': 1 alerts more: list-alerts of the node says them",
+        "62: one with a name too long is counted");
+    agent_tells_alerts(gobj, channel, json_pack("[o, o, s]",
         alert_row("gate^two", "alert", "", "with no why"),
         alert_row("gate^two", "alert", "disk_low", "less than 5% free"),
         "not a dict"));

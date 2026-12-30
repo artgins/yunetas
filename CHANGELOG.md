@@ -419,7 +419,8 @@
 - **timeranger2: the delete of a topic is one step.** `tranger2_delete_topic()` removed the directory file by file. A stop in the middle left a directory
   that did not open, and a create or a delete with its name was refused. Now the directory is moved aside with a `rename()`, then removed. The next start of
   the master removes what is left. What a cut create left (an empty directory, or a `topic_desc.json` of 0 bytes
-  with no record) does not block its name either.
+  with no record) does not block its name either. After a power cut the files of its keys can be there with 0 bytes: such a
+  topic has no record.
 - **The type of an attached file is always checked against its bytes** (treedb, a `file` column). A row of `__assets__` can come before its bytes,
   from an `import-db` for example. When the bytes arrived, the `content_type` of that row won with no check, so they were served as what the row
   said. Now it stays only if it agrees with the bytes and the column accepts it. If not, it is corrected, and a WARNING says it.
@@ -478,8 +479,8 @@
   configuration when it launched the yuno. It launched it with the values of its program.
 - **`export-db` with `overwrite` keeps the old export when it fails**
   (`C_NODE`). The export is written in a file of its own, which takes the name
-  when it is whole. Before, a full disk left half an export in the place of the
-  good one. And a topic that cannot be listed makes the command answer `-1`:
+  when it is whole and on the disk. Before, a full disk left half an export in the place of the
+  good one, and a power cut left it empty at times. And a topic that cannot be listed makes the command answer `-1`:
   the export was written without it, with no error
   ([`C_NODE`](https://doc.yuneta.io/data#gclass-c-node)).
 - **`treedb-info` and `topics` of a treedb of another tranger answer what that
@@ -502,11 +503,16 @@
   is asked after the others for 5 minutes, and then in its place again. The
   loop of the yuno waited for it in each lookup of a name out of the cache
   ([`getaddrinfo() BLOCKED the event loop`](https://doc.yuneta.io/debugging)).
+  A name that the others do not resolve still waits for it, in each lookup.
+- **The static resolver does not ask for what is not a name.** A name with an empty label (`a..b`), a label of more than 63 bytes or more than 255
+  bytes in all went to each nameserver in a malformed query, and the yuno waited for the answer. Now the lookup fails at once. The WARNING of a
+  nameserver that cannot be asked (it is not an address, or there is no route) gives the cause. It said that it did not answer.
 - **C_IEVENT_SRV tells the client when it refuses a subscription.** A subscription has no answer, so the events of the refused one did not come and the
   client did not know why. The server now sends `EV_SUBSCRIPTION_REFUSED` with the event, the service, the cause (`max_subscriptions`,
   `max_subscription_size`, `authz` or `not_public`) and the filter. The client (C and gobj-js) writes a WARNING, at most one each 10 seconds, and gives
   the event to the service that subscribed, if it declares the event as public. The server tells only a client whose identity card says
-  `takes_subscription_refusals`: an older one closes the channel when it gets an event that it does not know. See
+  `takes_subscription_refusals`: an older one closes the channel when it gets an event that it does not know. A user with no permission gets `authz`
+  also for an event that is not public. See
   [`C_IEVENT_CLI`](https://doc.yuneta.io/ievent)
 - **timeranger2: a follower that starts while its master writes misses nothing.** The master fed a follower from the moment when it saw the
   directory of the feed, and the follower read the topic before that. What the master wrote in between came only when the key was written again,
@@ -525,6 +531,18 @@
   names them. In a control center with many nodes that is easy. Now the next email says them. The control center takes one list of alerts of each
   node every 5 seconds at most (`node_alerts_period`), so a node cannot fill its log. See
   [The alerts that a node tells](https://doc.yuneta.io/controlcenter#controlcenter-node-alerts).
+- **treedb: a new instance did not inherit the links of an fkey of type `dict`.** In a topic with `pkey2s`, a new instance of a node takes the
+  links of the primary one. That was so for an fkey that is a list or a string, and not for a `dict`. After the next start the new instance is
+  the primary one, and the node had no parents. Test: `test_tr_treedb_delete_instance`.
+- **MQTT: a QoS 2 message that the queue did not save was acknowledged.** `C_PROT_MQTT2` sent the PUBREC, the client deleted its copy, and the
+  message was lost. Now it sends no PUBREC and closes the connection, so the client sends the message again. The log says *"Mqtt: PUBLISH not
+  saved in the input queue: not acknowledged, disconnecting"*. `EV_SEND_MESSAGE` and `EV_MQTT_PUBLISH` answer `-1` when the output queue does
+  not save the message. A failed save also kept a reference of the payload in memory. Test: `c_mqtt/queued_in`.
+- **MQTT broker: a member of a share group with no connection lost messages of the group.** A message of QoS 0 whose turn was of that member, or
+  one that did not fit in its queue, reached nobody. Now the turn goes to the next member. Test: `c_mqtt/broker_session_subs`.
+- **MQTT client: `EV_MQTT_PUBLISH` says why the server refused a message.** With QoS 1 and QoS 2 its `kw` has `reason_code`. A value of `0x80` or
+  more says that the server refused the message (`0x97`, quota exceeded). Before, a message refused looked as one delivered. Test:
+  `c_mqtt/client_pubrec`.
 
 ### JavaScript
 

@@ -207,7 +207,9 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_array(),   // empty — we expect no errors
+        json_pack("[{s:s}]",
+            "msg", "Cannot append record, NO master"    // 4. the queue refuses the write
+        ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys
         TRUE            // verbose

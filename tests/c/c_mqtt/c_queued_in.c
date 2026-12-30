@@ -34,6 +34,15 @@
  *          client for its own id found nothing ("Message not found"), and
  *          the message was never released to its subscribers.
  *
+ *              4. The queues of the broker refuse a write (their store is
+ *                 not master for a moment), and session 2 sends a QoS 2
+ *                 PUBLISH, packet id 5. It gets NO PUBREC and the
+ *                 connection is closed: the client keeps its message. The
+ *                 queues take writes again, and session 3 (the same client
+ *                 id) sends the PUBLISH again: PUBREC 5, and PUBCOMP 5 to
+ *                 its PUBREL. Up to 7.44.5 the first PUBLISH had its
+ *                 PUBREC, and its message was in no queue: lost.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -67,6 +76,9 @@ PRIVATE const uint8_t expected_session2[] = {
 PRIVATE void send_bytes(hgobj gobj, const uint8_t *bf, size_t len);
 PRIVATE void send_connect(hgobj gobj);
 PRIVATE void set_broker_max_inflight(hgobj gobj, int max_inflight);
+PRIVATE void set_queues_master(hgobj gobj, BOOL master);
+PRIVATE void send_publish(hgobj gobj, uint8_t first_byte, uint8_t mid);
+PRIVATE void check_received(hgobj gobj, const uint8_t *expected, size_t len, const char *msg);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -91,7 +103,8 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj gobj_tcp;
-    int session;            // 1 or 2
+    int session;            // 1, 2 or 3
+    int disconnected;       // times that the connection ended
     int phase;
     gbuffer_t *rx;          // what the broker sent in this session
 } PRIVATE_DATA;
@@ -247,6 +260,29 @@ PRIVATE void set_broker_max_inflight(hgobj gobj, int max_inflight)
 }
 
 /***************************************************************************
+ *  The store of the queues takes writes, or refuses them
+ ***************************************************************************/
+PRIVATE void set_queues_master(hgobj gobj, BOOL master)
+{
+    json_t *tranger = gobj_read_pointer_attr(gobj_find_service("tranger_queues", TRUE), "tranger");
+    json_object_set_new(tranger, "master", json_boolean(master));
+}
+
+/***************************************************************************
+ *  PUBLISH of QoS 2 (0x34, 0x3C with DUP) to t/q
+ ***************************************************************************/
+PRIVATE void send_publish(hgobj gobj, uint8_t first_byte, uint8_t mid)
+{
+    const uint8_t publish[] = {
+        first_byte, 8,                  // PUBLISH, remaining length
+        0x00, 3, 't', '/', 'q',         // topic
+        0x00, mid,                      // packet id
+        'p'                             // payload
+    };
+    send_bytes(gobj, publish, sizeof(publish));
+}
+
+/***************************************************************************
  *  A printable dump of what was received
  ***************************************************************************/
 PRIVATE void print_bytes(char *bf, size_t bfsize, const uint8_t *p, size_t len)
@@ -256,6 +292,29 @@ PRIVATE void print_bytes(char *bf, size_t bfsize, const uint8_t *p, size_t len)
     for(size_t i = 0; i < len && ln + 4 < bfsize; i++) {
         ln += (size_t)snprintf(bf + ln, bfsize - ln, "%02X ", p[i]);
     }
+}
+
+/***************************************************************************
+ *  What the broker sent since the last time is this, and forget it
+ ***************************************************************************/
+PRIVATE void check_received(hgobj gobj, const uint8_t *expected, size_t len, const char *msg)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    size_t got = gbuffer_leftbytes(priv->rx);
+    const uint8_t *p = gbuffer_cur_rd_pointer(priv->rx);
+    if(got != len || (len > 0 && memcmp(p, expected, len) != 0)) {
+        char dump[256];
+        print_bytes(dump, sizeof(dump), p, got);
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", msg,
+            "received",     "%s", dump,
+            NULL
+        );
+    }
+    gbuffer_clear(priv->rx);
 }
 
 
@@ -358,7 +417,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        default:
+        case 5:
             {
                 size_t len = gbuffer_leftbytes(priv->rx);
                 const uint8_t *p = gbuffer_cur_rd_pointer(priv->rx);
@@ -384,6 +443,60 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                         NULL
                     );
                 }
+                gbuffer_clear(priv->rx);
+
+                /*
+                 *  4. The queue does not save the next one
+                 */
+                priv->disconnected = 0;
+                set_queues_master(gobj, FALSE);
+                send_publish(gobj, 0x34, 5);
+                set_timeout(priv->timer, 300);
+            }
+            break;
+
+        case 6:
+            check_received(gobj, NULL, 0, "TEST: a PUBLISH that no queue saved was acknowledged");
+            if(priv->disconnected != 1) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "TEST: the connection of a PUBLISH that no queue saved goes on",
+                    NULL
+                );
+            }
+            set_queues_master(gobj, TRUE);
+            if(gobj_is_running(priv->gobj_tcp)) {
+                gobj_stop(priv->gobj_tcp);
+            }
+            priv->session = 3;
+            set_timeout(priv->timer, 300);
+            break;
+
+        case 7:
+            gobj_start(priv->gobj_tcp);
+            set_timeout(priv->timer, 500);
+            break;
+
+        case 8:
+            {
+                static const uint8_t session3_expected[] = {
+                    0x20, 0x02, 0x01, 0x00,     // CONNACK, session present
+                    0x50, 0x02, 0x00, 0x05,     // PUBREC 5
+                };
+                check_received(gobj, session3_expected, sizeof(session3_expected),
+                    "TEST: the PUBLISH sent again did not get its PUBREC");
+                static const uint8_t pubrel[] = {0x62, 0x02, 0x00, 0x05};
+                send_bytes(gobj, pubrel, sizeof(pubrel));
+                set_timeout(priv->timer, 300);
+            }
+            break;
+
+        default:
+            {
+                static const uint8_t pubcomp[] = {0x70, 0x02, 0x00, 0x05};
+                check_received(gobj, pubcomp, sizeof(pubcomp),
+                    "TEST: the PUBLISH sent again did not get its PUBCOMP");
                 gobj_stop(priv->gobj_tcp);
                 set_yuno_must_die();
             }
@@ -395,7 +508,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  Connected: CONNECT, and in session 1 the four QoS 2 PUBLISH
+ *  Connected: CONNECT, and in session 1 the four QoS 2 PUBLISH, in session
+ *  3 the one that was not acknowledged
  ***************************************************************************/
 PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -404,16 +518,11 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     send_connect(gobj);
 
     if(priv->session == 1) {
-        uint8_t publish[] = {
-            0x34, 8,                        // PUBLISH, QoS 2, remaining length
-            0x00, 3, 't', '/', 'q',         // topic
-            0x00, 0x00,                     // packet id, set below
-            'p'                             // payload
-        };
         for(uint8_t mid = 1; mid <= 4; mid++) {
-            publish[8] = mid;
-            send_bytes(gobj, publish, sizeof(publish));
+            send_publish(gobj, 0x34, mid);
         }
+    } else if(priv->session == 3) {
+        send_publish(gobj, 0x3C, 5);    // DUP
     }
 
     KW_DECREF(kw)
@@ -431,6 +540,19 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(gbuf) {
         gbuffer_append_gbuf(priv->rx, gbuf);
     }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The connection ended
+ ***************************************************************************/
+PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->disconnected++;
 
     KW_DECREF(kw)
     return 0;
@@ -504,7 +626,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT,            ac_timeout,         0},
         {EV_CONNECTED,          ac_connected,       0},
         {EV_RX_DATA,            ac_rx_data,         0},
-        {EV_DISCONNECTED,       ac_transport_event, 0},
+        {EV_DISCONNECTED,       ac_disconnected,    0},
         {EV_TX_READY,           ac_transport_event, 0},
         {EV_STOPPED,            ac_transport_event, 0},
         {0, 0, 0}

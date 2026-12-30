@@ -2716,6 +2716,115 @@ PRIVATE int test_save_keeps_the_primary_in_its_slot(void)
 }
 
 /***************************************************************************
+ *  A new instance inherits the links of an fkey of type dict too.
+ *
+ *  The refs of a dict fkey are its keys. The new instance took only the
+ *  refs of an fkey that is a list or a string (up to 7.44.5): k/v2 hung
+ *  from nobody, and after the reopen, being the newest record, k was gone
+ *  from the hook of P.
+ ***************************************************************************/
+static char schema_dict_fkey[]= "\
+{                                                                   \n\
+    'topics': [                                                     \n\
+        {                                                           \n\
+            'topic_name': 'groups',                                 \n\
+            'pkey': 'id',                                           \n\
+            'system_flag': 'sf_string_key',                         \n\
+            'cols': {                                               \n\
+                'id': {'header': 'Id', 'type': 'string', 'flag': ['persistent','required']}, \n\
+                'kids': {'header': 'Kids', 'type': 'dict', 'flag': ['hook'], 'hook': {'kids': 'groups'}} \n\
+            }                                                       \n\
+        },                                                          \n\
+        {                                                           \n\
+            'topic_name': 'kids',                                   \n\
+            'pkey': 'id',                                           \n\
+            'pkey2s': 'version',                                    \n\
+            'system_flag': 'sf_string_key',                         \n\
+            'cols': {                                               \n\
+                'id': {'header': 'Id', 'type': 'string', 'flag': ['persistent','required']}, \n\
+                'version': {'header': 'Version', 'type': 'string', 'flag': ['persistent','required']}, \n\
+                'groups': {'header': 'Groups', 'type': 'dict', 'flag': ['fkey']} \n\
+            }                                                       \n\
+        }                                                           \n\
+    ]                                                               \n\
+}                                                                   \n\
+";
+
+PRIVATE json_t *open_dict_fkey_db(const char *path_root, const char *db)
+{
+    json_t *jn_tranger = json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root, "database", db, "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK
+    );
+    json_t *tranger = tranger2_startup(0, jn_tranger, 0);
+    treedb_open_db(tranger, "treedb_dict", legalstring2json(schema_dict_fkey, TRUE), 0);
+    return tranger;
+}
+
+PRIVATE int test_new_instance_inherits_a_dict_fkey(void)
+{
+    int result = 0;
+    const char *test = "a new instance inherits the links of a dict fkey";
+    const char *DB = "tr_delete_instance_dict_fkey";
+    char path_root[PATH_MAX];
+    char path_database[PATH_MAX];
+    build_path(path_root, sizeof(path_root), getenv("HOME"), "tests_yuneta", NULL);
+    build_path(path_database, sizeof(path_database), path_root, DB, NULL);
+    rmrdir(path_database);
+    helper_quote2doublequote(schema_dict_fkey);
+
+    set_expected_results(test,
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "Creating __timeranger2__.json",
+            "msg", "Creating topic",
+            "msg", "Creating topic",
+            "msg", "Creating topic",
+            "msg", "Creating topic",
+            "msg", "Creating topic",
+            "msg", "Creating topic"),
+        NULL, NULL, 1);
+    json_t *tranger = open_dict_fkey_db(path_root, DB);
+    json_t *P = treedb_create_node(tranger, "treedb_dict", "groups", json_pack("{s:s}", "id", "P"));
+    json_t *Q = treedb_create_node(tranger, "treedb_dict", "groups", json_pack("{s:s}", "id", "Q"));
+    json_t *k1 = treedb_create_node(tranger, "treedb_dict", "kids",
+        json_pack("{s:s, s:s}", "id", "k", "version", "v1"));
+    result += l_check(treedb_link_nodes(tranger, "kids", P, k1) == 0, "cannot link P <- k/v1");
+    result += l_check(treedb_link_nodes(tranger, "kids", Q, k1) == 0, "cannot link Q <- k/v1");
+
+    json_t *k2 = treedb_create_node(tranger, "treedb_dict", "kids",
+        json_pack("{s:s, s:s}", "id", "k", "version", "v2"));
+    result += l_check(k2 && k2 != k1, "k/v2 is not an instance of its own");
+    json_t *refs = json_object_get(k2, "groups");
+    result += l_check(
+        json_object_size(refs) == 2 &&
+        json_is_true(json_object_get(refs, "groups^P^kids")) &&
+        json_is_true(json_object_get(refs, "groups^Q^kids")),
+        "k/v2 did not inherit the refs of k/v1"
+    );
+    treedb_close_db(tranger, "treedb_dict");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    tranger = open_dict_fkey_db(path_root, DB);
+    json_t *k = treedb_get_node(tranger, "treedb_dict", "kids", "k");
+    result += l_check(k && strcmp(kw_get_str(0, k, "version", "", 0), "v2") == 0,
+        "k/v2 is not the primary after the reopen");
+    P = treedb_get_node(tranger, "treedb_dict", "groups", "P");
+    Q = treedb_get_node(tranger, "treedb_dict", "groups", "Q");
+    result += l_check(
+        json_object_size(json_object_get(P, "kids")) == 1 &&
+        json_object_size(json_object_get(Q, "kids")) == 1,
+        "after the reopen k hangs from nobody"
+    );
+    treedb_close_db(tranger, "treedb_dict");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  The gc holds the asset an instance that is not the primary names.
  *
  *  d/v1 holds photo A, d/v2 photo B. After a reopen only the primary
@@ -3338,6 +3447,7 @@ int main(int argc, char *argv[])
     result += test_relink_of_a_sibling_instance_is_quiet();
     result += test_snap_key_with_instances_and_no_primary();
     result += test_save_keeps_the_primary_in_its_slot();
+    result += test_new_instance_inherits_a_dict_fkey();
     result += test_gc_holds_the_asset_of_an_instance();
     result += test_unrefs_are_taken_back();
     result += test_forced_delete_keeps_the_newest_record();

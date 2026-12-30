@@ -84,6 +84,12 @@ typedef enum mqtt_err_s {
  */
 #define ANSWER_BUFFER_COST (sizeof(gbuffer_t) + 64)
 
+/*
+ *  What refuse_message_not_taken() says
+ */
+#define MSG_NOT_TAKEN "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting"
+#define MSG_NOT_SAVED "Mqtt: PUBLISH not saved in the input queue: not acknowledged, disconnecting"
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -1077,8 +1083,10 @@ PRIVATE int message__out_update(
  *  The packet id of an output message: taken from its rowid in the queue of
  *  the client, so it is the same at every send, after a reconnect and after a
  *  restart of the broker [MQTT-4.4.0-1] (resend "using their original Packet
- *  Identifiers"), with nothing to save. Unique while fewer than 65535 messages
- *  are in flight; the outgoing packet ids of a server number only its QoS 1/2
+ *  Identifiers"), with nothing to save. Unique while the oldest message in
+ *  flight is less than 65535 messages old: a client that never acknowledges
+ *  one of them, and acknowledges the 65535 next ones, gets its id again. The
+ *  outgoing packet ids of a server number only its QoS 1/2
  *  PUBLISHes. Up to 7.31.1 a new one was generated at each send, and a
  *  redelivery after a reconnect came with another id
  ***************************************************************************/
@@ -1309,6 +1317,9 @@ PRIVATE int message__release_to_inflight(hgobj gobj, enum mqtt_msg_direction dir
 
 /***************************************************************************
  *  Enqueue a message in the input or output queue
+ *
+ *  Return -1 if the queue did not save it: it is in no queue, and who gave
+ *  it must know (it was not said up to 7.44.5)
  ***************************************************************************/
 PRIVATE int message__queue(
     hgobj gobj,
@@ -1318,21 +1329,14 @@ PRIVATE int message__queue(
 ) {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(dir == mqtt_md_out) {
-        tr2q_append(
-            priv->trq_out_msgs,
-            0,              // __t__ if 0 then the time will be set by TimeRanger with now time
-            kw_mqtt_msg,    // owned
-            user_flag       // extra flags in addition to TRQ_MSG_PENDING
-        );
-
-    } else {
-        tr2q_append(
-            priv->trq_in_msgs,
-            0,              // __t__ if 0 then the time will be set by TimeRanger with now time
-            kw_mqtt_msg,    // owned
-            user_flag       // extra flags in addition to TRQ_MSG_PENDING
-        );
+    q2_msg_t *qmsg = tr2q_append(
+        dir == mqtt_md_out? priv->trq_out_msgs : priv->trq_in_msgs,
+        0,              // __t__ if 0 then the time will be set by TimeRanger with now time
+        kw_mqtt_msg,    // owned
+        user_flag       // extra flags in addition to TRQ_MSG_PENDING
+    );
+    if(!qmsg) {
+        return -1;  // Error already logged
     }
 
     return message__release_to_inflight(gobj, dir, FALSE);
@@ -7636,14 +7640,16 @@ PRIVATE int handle__unsuback(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
- *  Server: the upper level answered a negative to a PUBLISH of QoS 1 or 2,
- *  it did not take the message (a gate whose queue refused it: the disk
- *  full). It is not acknowledged, so the client keeps it and sends it
+ *  A PUBLISH of QoS 1 or 2 that was not taken: the upper level answered a
+ *  negative (a gate whose queue refused it: the disk full), or, QoS 2, the
+ *  input queue of the client did not save it (`msg` says which one). It is
+ *  not acknowledged, so the peer keeps it and sends it
  *  again, and the connection ends [MQTT-3.3.5-2]: MQTT 3.1.1 has no other
  *  way to say it. Up to 7.34.57 it was acknowledged (QoS 1 of MQTT 3.1.1,
- *  QoS 2 with no queues) and lost.
+ *  QoS 2 with no queues) and lost; up to 7.44.5, the one that the queue did
+ *  not save too.
  ***************************************************************************/
-PRIVATE void refuse_message_not_taken(hgobj gobj, uint8_t qos, uint16_t mid)
+PRIVATE void refuse_message_not_taken(hgobj gobj, const char *msg, uint8_t qos, uint16_t mid)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -7653,7 +7659,7 @@ PRIVATE void refuse_message_not_taken(hgobj gobj, uint8_t qos, uint16_t mid)
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_MQTT,
-        "msg",          "%s", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",
+        "msg",          "%s", msg,
         "client_id",    "%s", SAFE_PRINT(priv->client_id),
         "qos",          "%d", (int)qos,
         "mid",          "%d", (int)mid,
@@ -7812,7 +7818,7 @@ PRIVATE int deliver_qos2_without_queue(
         if(!ack_id) {
             // Error already logged
             KW_DECREF(kw_mqtt_msg)
-            refuse_message_not_taken(gobj, 2, mid);
+            refuse_message_not_taken(gobj, MSG_NOT_TAKEN, 2, mid);
             return 0; // ws_close already sent DISCONNECT, don't trigger another
         }
     }
@@ -7828,7 +7834,7 @@ PRIVATE int deliver_qos2_without_queue(
         kw_iev
     );
     if(rc < 0) {
-        refuse_message_not_taken(gobj, 2, mid);
+        refuse_message_not_taken(gobj, MSG_NOT_TAKEN, 2, mid);
         return 0; // ws_close already sent DISCONNECT, don't trigger another
     }
 
@@ -8392,12 +8398,15 @@ PRIVATE int handle__publish_s(
                  *  wait completion of the message
                  */
                 user_flag |= mqtt_ms_wait_for_pubrel;
-                message__queue(
+                rc = message__queue(
                     gobj,
                     kw_incref(kw_mqtt_msg), // owned
                     mqtt_md_in,
                     user_flag
                 );
+                if(rc < 0) {
+                    break;  // Error already logged. Not acknowledged, below
+                }
 
                 /*
                  *  Response acknowledge
@@ -8410,7 +8419,7 @@ PRIVATE int handle__publish_s(
     kw_decref(kw_mqtt_msg);
 
     if(rc < 0 && qos > 0) {
-        refuse_message_not_taken(gobj, qos, mid);
+        refuse_message_not_taken(gobj, qos == 2? MSG_NOT_SAVED : MSG_NOT_TAKEN, qos, mid);
         return 0; // ws_close already sent DISCONNECT, don't trigger another
     }
     if(rc < 0) {
@@ -8876,12 +8885,17 @@ PRIVATE int handle__publish_c(
                  *  wait completion of the message
                  */
                 user_flag |= mqtt_ms_wait_for_pubrel;
-                message__queue(
+                if(message__queue(
                     gobj,
                     kw_incref(kw_mqtt_msg), // owned
                     mqtt_md_in,
                     user_flag
-                );
+                ) < 0) {
+                    // Error already logged
+                    KW_DECREF(kw_mqtt_msg)
+                    refuse_message_not_taken(gobj, MSG_NOT_SAVED, qos, mid);
+                    return 0; // ws_close already sent DISCONNECT, don't trigger another
+                }
 
                 /*
                  *  Response acknowledge
@@ -9075,11 +9089,13 @@ PRIVATE int handle__pubackcomp(hgobj gobj, gbuffer_t *gbuf, mqtt_message_t comma
         if(rc == MQTT_ERR_SUCCESS) {
             /*
              *  Callback to user
-             *  Only inform the client the message has been sent once, qos 1/2
+             *  Only inform the client the message has been sent once, qos 1/2.
+             *  A reason_code of 0x80 or more: the server refused the message
              */
-            json_t *kw_publish = json_pack("{s:i, s:i}",
+            json_t *kw_publish = json_pack("{s:i, s:i, s:i}",
                 "mid", (int)mid,
-                "qos", qos
+                "qos", qos,
+                "reason_code", (int)reason_code
             );
             json_t *kw_iev = iev_create(
                 gobj,
@@ -9236,19 +9252,16 @@ PRIVATE int handle__pubrec(hgobj gobj, gbuffer_t *gbuf)
         if(reason_code < 0x80 || priv->protocol_version != mqtt_p_mqtt5) {
             rc = message__out_update(gobj, mid, mqtt_ms_wait_for_pubcomp, 2);
         } else {
-            if(!message__delete(gobj, mid, mqtt_md_out, 2)) {
-                /*
-                 *  Message not found: likely a retransmitted PUBREC for a
-                 *  message already acknowledged in a previous session.
-                 *  Still notify the user and release inflight quota.
-                 */
+            if(message__delete(gobj, mid, mqtt_md_out, 2) == MQTT_ERR_SUCCESS) {
                 /*
                  *  Callback to user
-                 *  Only inform the client the message has been sent once, qos 2
+                 *  The server refused the message: it ends here [MQTT-4.3.3],
+                 *  and reason_code says why
                  */
-                json_t *kw_publish = json_pack("{s:i, s:i}",
+                json_t *kw_publish = json_pack("{s:i, s:i, s:i}",
                     "mid", (int)mid,
-                    "qos", 2
+                    "qos", 2,
+                    "reason_code", (int)reason_code
                 );
                 json_t *kw_iev = iev_create(
                     gobj,
@@ -11065,12 +11078,16 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw_mqtt_msg,
 
         kw_delete_metadata_keys(kw_mqtt_msg);  // don't save __temp__
 
-        message__queue(
+        if(message__queue(
             gobj,
             kw_incref(kw_mqtt_msg), // owned
             mqtt_md_out,
             user_flag
-        );
+        ) < 0) {
+            // Error already logged
+            KW_DECREF(kw_mqtt_msg)
+            return -1;
+        }
     }
 
     KW_DECREF(kw_mqtt_msg)
@@ -11303,12 +11320,17 @@ PRIVATE int ac_mqtt_client_send_publish(hgobj gobj, gobj_event_t event, json_t *
             user_flag |= mqtt_m_retain;
         }
 
-        message__queue(
+        if(message__queue(
             gobj,
             kw_incref(kw_mqtt_msg),
             mqtt_md_out,
             user_flag
-        );
+        ) < 0) {
+            // Error already logged
+            KW_DECREF(kw_mqtt_msg)
+            KW_DECREF(kw)
+            return -1;
+        }
     }
 
     KW_DECREF(kw_mqtt_msg)

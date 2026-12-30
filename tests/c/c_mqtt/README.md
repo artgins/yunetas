@@ -62,6 +62,11 @@ no error: a queued message goes in flight when a slot frees, with its own
 packet id, as in mosquitto. Up to 7.25.4 the quota test was inverted and the
 moved message got a NEW packet id: the broker answered `PUBREC 1`, `PUBREC 2`,
 and the PUBREL of 3 and 4 logged *"Message not found"* (never released).
+Then the store of the queues refuses a write (the test takes its `master` away),
+and the client sends a QoS 2 PUBLISH with id 5. It must get no PUBREC, and the
+connection must close. With the store as before, session 3 sends the PUBLISH
+again and gets `PUBREC 5` and `PUBCOMP 5`. Up to 7.44.5 the first PUBLISH got
+its PUBREC, and the message was in no queue.
 
 `test_mqtt_client_queues` (`main_client_queues.c` + `c_client_queues.c`) is the
 other side: a C_PROT_MQTT2 CLIENT with persistent queues (`tranger_queues`)
@@ -479,6 +484,9 @@ connection to 10, and D subscribes `h/1` to `h/7`. On its next connection
 holds, is granted. After the UNSUBSCRIBEs of `h/2`, `h/3` and `h/4` the session
 holds 4, and `h/8` is granted. Red on 7.31.29: the 20 SUBSCRIBEs wrote the
 session 20 times (`i_rowid` 22, not 2), and `f/6` and `g/6` were granted.
+Last, B (clean session 0) and C subscribe `$share/g5/sh/y` with QoS 0, and B
+goes. C sends four PUBLISHes to `sh/y` and must get the four. Up to 7.44.5 it
+got two: the turns of B were lost.
 
 `test_mqtt_broker_takeover` (`main_broker_takeover.c` +
 `c_broker_takeover.c`) runs the broker on port 18120 with `timeout_close`
@@ -541,6 +549,9 @@ after 7.30.26: the gclass was removed once every gate was on `C_PROT_MQTT2`.
 of a packet id the client never used must be said once, as the WARNING *"Mqtt:
 Received PUBREC for an unknown packet ID"*, and answered with PUBREL (up to
 7.25.20 the client also logged an ERROR *"Message not found"* with a stack).
+Then the server refuses two messages of the client: one of QoS 1 with PUBACK
+`0x97`, one of QoS 2 with PUBREC `0x87`. The user must hear each one end with
+its `reason_code`.
 Then a QoS 1 PUBLISH of the client, and PUBREC of it: *"QoS mismatch"*, a
 WARNING that must name the client (`client_id`, checked in the log), and
 DISCONNECT 0x82.

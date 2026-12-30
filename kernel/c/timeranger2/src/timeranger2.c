@@ -4191,11 +4191,42 @@ PRIVATE void abandon_topic_create(
 }
 
 /***************************************************************************
+ *  Something in keys/ that is not a directory nor an empty file: a byte of a
+ *  record, or what the store does not write. A directory that cannot be read
+ *  (the walk skips it) can have it too
+ ***************************************************************************/
+PRIVATE BOOL find_a_record_cb(
+    hgobj gobj,
+    void *user_data,
+    wd_found_type type,
+    char *fullpath,
+    const char *directory,
+    char *name,
+    int level,
+    wd_option opt
+)
+{
+    BOOL *with_records = user_data;
+
+    struct stat st;
+    if(type == WD_TYPE_DIRECTORY) {
+        if(access(fullpath, R_OK|X_OK) == 0) {
+            return TRUE;
+        }
+    } else if(lstat(fullpath, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0) {
+        return TRUE;
+    }
+    *with_records = TRUE;
+    return FALSE;
+}
+
+/***************************************************************************
  *  A topic that a create left half made is removed: TRUE. A stop cut the
  *  create after its first mkdir(), or a power cut took the bytes of the new
- *  topic_desc.json (0 bytes). It has no record. Up to 7.44.5 its name could
- *  not be created nor deleted again. A directory that is not of a topic
- *  (saved_schemas/) has no topic_desc.json, and is not empty.
+ *  topic_desc.json (0 bytes), and those of its first records if it had them
+ *  (the files of its keys are empty too). It has no record. Up to 7.44.5 its
+ *  name could not be created nor deleted again. A directory that is not of a
+ *  topic (saved_schemas/) has no topic_desc.json, and is not empty.
  ***************************************************************************/
 PRIVATE BOOL remove_half_topic(
     hgobj gobj,
@@ -4219,8 +4250,24 @@ PRIVATE BOOL remove_half_topic(
         if(!format_path(gobj, path, sizeof(path), "%s/keys", directory)) {
             return FALSE;   // Error already logged
         }
-        if(rmdir(path) < 0 && errno != ENOENT) {
-            return FALSE;   // it has keys: its open says what is wrong
+        if(lstat(path, &st) == 0) {
+            if(!S_ISDIR(st.st_mode)) {
+                return FALSE;
+            }
+            BOOL with_records = FALSE;
+            if(walk_dir_tree(
+                gobj,
+                path,
+                0,
+                WD_RECURSIVE|WD_HIDDENFILES|WD_MATCH_DIRECTORY|WD_MATCH_REGULAR_FILE|
+                    WD_MATCH_PIPE|WD_MATCH_SYMBOLIC_LINK|WD_MATCH_SOCKET,
+                find_a_record_cb,
+                &with_records
+            ) < 0 || with_records) {
+                return FALSE;   // it has records, or it cannot be read: its open says what is wrong
+            }
+        } else if(errno != ENOENT) {
+            return FALSE;       // its open says what is wrong
         }
         if(rmrdir(directory) < 0) {
             return FALSE;   // Error already logged

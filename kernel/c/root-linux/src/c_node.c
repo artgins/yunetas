@@ -2752,7 +2752,7 @@ PRIVATE hgobj gobj_of_treedb(hgobj gobj, const char *treedb_name)
         return gobj;
     }
     hgobj gobj_other = gobj_find_service(treedb_name, FALSE);
-    if(gobj_other && gobj_typeof_gclass(gobj_other, C_NODE) &&
+    if(gobj_other && gobj_typeof_gclass(gobj_other, C_NODE) && gobj_is_running(gobj_other) &&
             strcmp(gobj_read_str_attr(gobj_other, "treedb_name"), treedb_name)==0) {
         return gobj_other;
     }
@@ -8241,8 +8241,10 @@ PRIVATE json_t *hidden_columns(hgobj gobj, hgobj src)
 
 /***************************************************************************
  *  The export is written in a file of its own beside `path`, that takes its
- *  name when it is whole: a failure leaves the export that was there. Up to
- *  7.44.5 `overwrite` wrote over it.
+ *  name when it is whole and in the disk: a failure, or a power cut, leaves
+ *  the export that was there. Up to 7.44.5 `overwrite` wrote over it. The
+ *  name of that file is one for each yuno and treedb: what a stop in the
+ *  middle leaves is written over by the next export.
  ***************************************************************************/
 PRIVATE int export_treedb(
     hgobj gobj,
@@ -8307,23 +8309,46 @@ PRIVATE int export_treedb(
     if(slash) {
         *slash = 0;
     }
-    snprintf(name, sizeof(name), ".export-db.%d.new", (int)getpid());
+    int len = snprintf(name, sizeof(name), ".export-db.%s.%s.new",
+        gobj_yuno_role_plus_name(), priv->treedb_name
+    );
+    if(len < 0 || (size_t)len >= sizeof(name)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "Cannot export the treedb, the name of its file is too long",
+            "treedb_name",  "%s", priv->treedb_name,
+            NULL
+        );
+        json_decref(jn_db);
+        return -1;
+    }
     if(!build_path(path_new, sizeof(path_new), dir, name, NULL)) {
         json_decref(jn_db);
         return -1;  // Error already logged
     }
     int ret = -1;
+    int err = 0;
     FILE *file = open_file_to_write(path_new, yuneta_rpermission() & ~S_IRWXO);
-    if(file) {
-        ret = json_dumpf(jn_db, file, JSON_INDENT(4));
-        if(fclose(file) != 0) {
+    if(!file) {
+        err = errno;
+    } else {
+        errno = 0;
+        if(json_dumpf(jn_db, file, JSON_INDENT(4)) == 0 &&
+                fflush(file) == 0 && fsync(fileno(file)) == 0) {
+            ret = 0;
+        } else {
+            err = errno;
+        }
+        if(fclose(file) != 0 && ret == 0) {
+            err = errno;
             ret = -1;
         }
-        if(ret == 0) {
-            ret = rename(path_new, path);
+        if(ret == 0 && rename(path_new, path) < 0) {
+            err = errno;
+            ret = -1;
         }
     }
-    int err = errno;
     if(ret < 0 && file) {
         unlink(path_new);
     }

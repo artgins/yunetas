@@ -60,7 +60,7 @@ hook `departments`), users under departments (`users`), items with a pkey2
   is refused, *"Filename too long"*, and writes no file (it wrote one under
   the name cut at 254 bytes, with no extension).
 - `export-db` over an export that is there. The file is written aside
-  (`.export-db.<pid>.new`) and takes the name when it is whole. A directory
+  (`.export-db.<yuno>.<treedb>.new`) and takes the name when it is whole. A directory
   with the name of the file aside makes the write fail: the answer is `-1`,
   and the old export stays with its inode and its size.
 - `treedb-info` and `topics` with the `treedb_name` of a treedb of another

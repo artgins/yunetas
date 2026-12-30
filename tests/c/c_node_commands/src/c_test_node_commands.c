@@ -612,7 +612,8 @@ PRIVATE int export_and_import(hgobj gobj)
 
 /***************************************************************************
  *  export-db over an export that is there: it is written aside
- *  (`.export-db.<pid>.new`) and takes the name when it is whole. With the
+ *  (`.export-db.<yuno>.<treedb>.new`) and takes the name when it is whole.
+ *  What a stop left of another export is written over. With the
  *  name of the file aside taken by a directory the write fails, and the
  *  export that was there stays: up to 7.44.5 `overwrite` wrote over it.
  ***************************************************************************/
@@ -631,8 +632,14 @@ PRIVATE int export_aside(hgobj gobj)
     char aside[PATH_MAX];
     char name_aside[NAME_MAX];
     yuneta_realm_file(path, sizeof(path), "temp", "aside.trdb.json", TRUE);
-    snprintf(name_aside, sizeof(name_aside), ".export-db.%d.new", (int)getpid());
+    snprintf(name_aside, sizeof(name_aside), ".export-db.%s.%s.new",
+        gobj_yuno_role_plus_name(), TREEDB
+    );
     yuneta_realm_file(aside, sizeof(aside), "temp", name_aside, TRUE);
+    FILE *left = fopen(aside, "w");
+    if(!left || fputs("left by a stop", left) < 0 || fclose(left) != 0) {
+        result += fail(gobj, "cannot write what a stop leaves", NULL);
+    }
 
     json_t *resp = ask(gobj, "export-db", json_pack("{s:s}", "filename", "aside"));
     JSON_DECREF(resp)

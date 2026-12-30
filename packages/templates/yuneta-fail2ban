@@ -584,7 +584,8 @@ EOF
 #
 #   ss reads an address that is not there, and a network /0, as "any
 #   address": with -K it closes every TCP connection of the machine, ssh too.
-#   So the address must be one, or a network of /10 or longer.
+#   So the address must be one, or a network of /10 or longer, and every
+#   line of it.
 #
 #   No `;` in the command: fail2ban reads a line that starts with one, and
 #   anything after a space and a `;`, as a comment (a `case` lost its `;;`).
@@ -598,7 +599,8 @@ actionstart =
 actionstop =
 actioncheck =
 actionban = failed=0
-            if ! echo "<ip>" | grep -qE '^[0-9A-Fa-f.:]+(/[1-9][0-9]+)?$'
+            address='^[0-9A-Fa-f.:]+(/[1-9][0-9]+)?$'
+            if ! echo "<ip>" | grep -qE "$address" || echo "<ip>" | grep -qvE "$address"
             then
                 echo "'<ip>' is not an address, nor a network of /10 or longer: its open connections stay" >&2
                 exit 1

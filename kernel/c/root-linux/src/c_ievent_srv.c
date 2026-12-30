@@ -105,6 +105,12 @@ PRIVATE void filter_peer_subscription_config(
     gobj_event_t event,
     BOOL warn
 );
+PRIVATE BOOL user_may_subscribe(
+    hgobj gobj,
+    hgobj gobj_service,
+    gobj_event_t event,
+    json_t *kw_subs     // not owned
+);
 PRIVATE BOOL is_subscription_authorized(
     hgobj gobj,
     hgobj gobj_service,
@@ -140,6 +146,12 @@ PRIVATE json_int_t count_refused_subscription(
     hgobj gobj_service,
     gobj_event_t event,
     int add
+);
+PRIVATE const char *cause_of_not_public(
+    hgobj gobj,
+    hgobj gobj_service,
+    json_t *iev_kw,         // not owned
+    gobj_event_t event
 );
 PRIVATE void tell_refused_subscription(
     hgobj gobj,
@@ -1653,6 +1665,36 @@ PRIVATE const char *subscription_permission(hgobj gobj_service)
 }
 
 /***************************************************************************
+ *  Has the principal of this channel the permission to subscribe events of
+ *  `gobj_service`? TRUE when the yuno does not gate the subscriptions.
+ ***************************************************************************/
+PRIVATE BOOL user_may_subscribe(
+    hgobj gobj,
+    hgobj gobj_service,
+    gobj_event_t event,
+    json_t *kw_subs     // not owned
+)
+{
+    hgobj yuno = gobj_yuno();
+    BOOL authz_enabled = yuno &&
+        gobj_has_attr(yuno, "enable_subscription_authz") &&
+        gobj_read_bool_attr(yuno, "enable_subscription_authz");
+    if(!authz_enabled) {
+        return TRUE;
+    }
+
+    const char *username = gobj_read_str_attr(gobj, "__username__");
+    json_t *kw_authz = json_pack("{s:s, s:s, s:O}",
+        "event", event,
+        "__username__", username?username:"",
+        "kw", kw_subs
+    );
+    return gobj_user_has_authz(
+        gobj_service, subscription_permission(gobj_service), kw_authz, gobj
+    );
+}
+
+/***************************************************************************
  *  May the principal of this channel subscribe `event` of `gobj_service`?
  *
  *  Gated opt-in, like the per-command check of command_parser(): it runs
@@ -1678,36 +1720,22 @@ PRIVATE BOOL is_subscription_authorized(
     BOOL log_refusal
 )
 {
-    hgobj yuno = gobj_yuno();
-    BOOL authz_enabled = yuno &&
-        gobj_has_attr(yuno, "enable_subscription_authz") &&
-        gobj_read_bool_attr(yuno, "enable_subscription_authz");
-    if(!authz_enabled) {
-        return TRUE;
-    }
     if(!gobj_has_output_event(gobj_service, event, EVF_AUTHZ_SUBSCRIBE)) {
         return TRUE;
     }
-
-    const char *permission = subscription_permission(gobj_service);
-    const char *username = gobj_read_str_attr(gobj, "__username__");
-    json_t *kw_authz = json_pack("{s:s, s:s, s:O}",
-        "event", event,
-        "__username__", username?username:"",
-        "kw", kw_subs
-    );
-    if(gobj_user_has_authz(gobj_service, permission, kw_authz, gobj)) {
+    if(user_may_subscribe(gobj, gobj_service, event, kw_subs)) {
         return TRUE;
     }
 
     if(log_refusal) {
+        const char *username = gobj_read_str_attr(gobj, "__username__");
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_AUTH,
             "msg",          "%s", "No permission to subscribe event",
             "service",      "%s", gobj_short_name(gobj_service),
             "event",        "%s", event,
-            "permission",   "%s", permission,
+            "permission",   "%s", subscription_permission(gobj_service),
             "username",     "%s", username?username:"",
             NULL
         );
@@ -2183,11 +2211,39 @@ PRIVATE json_int_t count_refused_subscription(
 }
 
 /***************************************************************************
+ *  The cause to tell of a subscription to an event that `gobj_service` does
+ *  not publish as public. A user with no permission is told that, the same
+ *  as of an event that is public: it does not learn which ones are.
+ ***************************************************************************/
+PRIVATE const char *cause_of_not_public(
+    hgobj gobj,
+    hgobj gobj_service,
+    json_t *iev_kw,         // not owned
+    gobj_event_t event
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->takes_subscription_refusals) {
+        return "not_public";    // nobody is told
+    }
+    json_t *kw_subs = peer_subscription_kw(gobj, iev_kw, event, FALSE);
+    if(!kw_subs) {
+        return "max_subscription_size";     // its filter is not sent back
+    }
+    BOOL may = user_may_subscribe(gobj, gobj_service, event, kw_subs);
+    KW_DECREF(kw_subs)
+    return may? "not_public" : "authz";
+}
+
+/***************************************************************************
  *  Tell the peer that its subscription is refused, and why (see
  *  EV_SUBSCRIPTION_REFUSED in msg_ievent.h): a subscription has no other
  *  answer, and up to 7.44.5 the peer never knew that its events would not
  *  come. An older client closes the channel of an event it does not know,
- *  so only one that says it takes it is told.
+ *  so only one that says it takes it is told. `service` is the name the
+ *  peer asked, for the peer to know which subscription it was: if this yuno
+ *  has no service of that name, it is the main service that refused it.
  ***************************************************************************/
 PRIVATE void tell_refused_subscription(
     hgobj gobj,
@@ -3292,7 +3348,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     NULL
                 );
             }
-            tell_refused_subscription(gobj, iev_kw, jn_ievent_id, iev_event, "not_public", src);
+            tell_refused_subscription(gobj, iev_kw, jn_ievent_id, iev_event,
+                cause_of_not_public(gobj, gobj_service, iev_kw, iev_event), src
+            );
             KW_DECREF(iev_kw)
             KW_DECREF(kw)
             return 0;   // the channel stays open: only this subscription is refused

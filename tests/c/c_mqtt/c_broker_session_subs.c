@@ -42,6 +42,12 @@
  *                 it holds, is granted, and the session still holds 7.
  *             10. UNSUBSCRIBE h/2, h/3, h/4: the session holds 4, under the
  *                 limit, and SUBSCRIBE h/8 is granted: it holds 5.
+ *              B, MQTT 3.1.1, clean session 0, and C, clean session 1:
+ *             11. Both SUBSCRIBE $share/g5/sh/y QoS 0, and B goes. C sends
+ *                 4 PUBLISHes of sh/y QoS 0, and gets the four: B, with no
+ *                 connection, cannot get a message of QoS 0, and the turn
+ *                 goes to the next member. Up to 7.44.5 the turns of B were
+ *                 lost: C got two.
  *
  *          Up to 7.31.29 step 2 wrote the session 20 times (about 30 KB
  *          each with 100 filters of 250 bytes), and the limit counted only
@@ -68,6 +74,7 @@
 #define TREEDB_SERVICE      "treedb_mqtt_broker"
 
 #define REPEATS             20          // SUBSCRIBEs of a filter held, unchanged
+#define SHARE_MESSAGES      4           // PUBLISHes to a share group with a member gone
 #define STEP_MSEC           5000        // a step that takes longer failed
 #define RX_MAX              (16*1024)
 #define MAX_CODES           16
@@ -870,6 +877,46 @@ PRIVATE void run_step(hgobj gobj)
                 check(gobj, session_filters(gobj, "ss_d") == 5, "TEST: D's session filters",
                     session_filters(gobj, "ss_d"), 5
                 );
+                client_connect(gobj, b, 4, "ss_e", FALSE, -1);
+                next_step(gobj);
+            }
+            break;
+        case 25:
+            if(b->connack == 1) {
+                const char *f[] = {"$share/g5/sh/y"};
+                client_subscribe(gobj, b, 1, f, 1, 0);
+                next_step(gobj);
+            }
+            break;
+        case 26:
+            if(b->suback == 1) {
+                client_disconnect(gobj, b);
+                client_connect(gobj, c, 4, "ss_c", TRUE, -1);
+                next_step(gobj);
+            }
+            break;
+        case 27:
+            if(c->connack == 1) {
+                const char *f[] = {"$share/g5/sh/y"};
+                client_subscribe(gobj, c, 1, f, 1, 0);
+                next_step(gobj);
+            }
+            break;
+        case 28:
+            if(c->suback == 1) {
+                for(int k=0; k<SHARE_MESSAGES; k++) {
+                    client_publish0(gobj, c, "sh/y");
+                }
+                client_unsubscribe(gobj, c, 2, "$share/g5/sh/y");   // answered after them
+                next_step(gobj);
+            }
+            break;
+        case 29:
+            if(c->unsuback == 1) {
+                check(gobj, c->publish == SHARE_MESSAGES,
+                    "TEST: a member with no connection kept messages of QoS 0 of its share group",
+                    c->publish, SHARE_MESSAGES
+                );
                 next_step(gobj);
             }
             break;
@@ -900,7 +947,7 @@ PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgob
     client_read(gobj, &priv->c);
     client_read(gobj, &priv->d);
 
-    if(priv->step == 25) {
+    if(priv->step == 30) {
         clear_timeout(priv->timer);
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,

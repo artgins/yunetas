@@ -13,6 +13,12 @@
  *                 PUBREC for an unknown packet ID", with client_id, mid and
  *                 peername), and answer PUBREL. Up to 7.25.20 the client
  *                 also logged an ERROR "Message not found", with a stack.
+ *              2b. The client publishes a QoS 1 message, and the "broker"
+ *                 refuses it: PUBACK with the reason 0x97 (Quota exceeded).
+ *                 Then a QoS 2 one, and PUBREC with 0x87 (Not authorized).
+ *                 The user of the client hears each one end, with its
+ *                 packet id and its `reason_code`. Up to 7.44.5 the event
+ *                 had no reason: a message refused looked as delivered.
  *              3. The client publishes a QoS 1 message, and the "broker"
  *                 answers PUBREC, the ack of QoS 2: a protocol error of the
  *                 peer. The client must say "QoS mismatch" as a WARNING
@@ -78,6 +84,8 @@ typedef struct _PRIVATE_DATA {
     int publish_mid;        // -1 none
     int publish_qos;
     int disconnect_reason;  // -1 none
+    int ended_mid;          // the last message that the user heard to end, -1 none
+    int ended_reason;       // and its reason_code, -1 none
 } PRIVATE_DATA;
 
 
@@ -305,6 +313,57 @@ PRIVATE void test_error(hgobj gobj, const char *msg, int got, int expected)
 }
 
 /***************************************************************************
+ *  The user of the client publishes a message
+ ***************************************************************************/
+PRIVATE void user_publishes(hgobj gobj, int qos)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->publish_mid = -1;
+    gbuffer_t *gbuf = gbuffer_create(1, 1);
+    gbuffer_append_string(gbuf, "p");
+    gobj_send_event(
+        priv->prot,
+        EV_MQTT_PUBLISH,
+        json_pack("{s:s, s:i, s:I}",
+            "topic", "t/p",
+            "qos", qos,
+            "gbuffer", (json_int_t)(uintptr_t)gbuf  // the kw owns it
+        ),
+        gobj
+    );
+    parse_rx(gobj);
+}
+
+/***************************************************************************
+ *  The broker answers the last PUBLISH with a reason, by PUBACK (0x40) or
+ *  PUBREC (0x50), and the user of the client hears it
+ ***************************************************************************/
+PRIVATE void broker_refuses(hgobj gobj, uint8_t command, uint8_t reason)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->ended_mid = -1;
+    priv->ended_reason = -1;
+    uint8_t ack[] = {
+        command, 0x03,
+        (uint8_t)(priv->publish_mid >> 8), (uint8_t)(priv->publish_mid & 0xFF),
+        reason
+    };
+    broker_sends(gobj, ack, sizeof(ack));
+    if(priv->publish_mid < 0 || priv->ended_mid != priv->publish_mid) {
+        test_error(gobj, "TEST: the user did not hear the end of its message",
+            priv->ended_mid, priv->publish_mid
+        );
+    }
+    if(priv->ended_reason != reason) {
+        test_error(gobj, "TEST: the user did not hear why its message was refused",
+            priv->ended_reason, reason
+        );
+    }
+}
+
+/***************************************************************************
  *  PUBREC of `mid`, MQTT 5 short form
  ***************************************************************************/
 PRIVATE void broker_sends_pubrec(hgobj gobj, uint16_t mid)
@@ -367,20 +426,17 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 }
 
                 /*
+                 *  2b. Two messages that the server refuses
+                 */
+                user_publishes(gobj, 1);
+                broker_refuses(gobj, 0x40, 0x97);
+                user_publishes(gobj, 2);
+                broker_refuses(gobj, 0x50, 0x87);
+
+                /*
                  *  3. A QoS 1 PUBLISH of the client
                  */
-                gbuffer_t *gbuf = gbuffer_create(1, 1);
-                gbuffer_append_string(gbuf, "p");
-                gobj_send_event(
-                    priv->prot,
-                    EV_MQTT_PUBLISH,
-                    json_pack("{s:s, s:i, s:I}",
-                        "topic", "t/p",
-                        "qos", 1,
-                        "gbuffer", (json_int_t)(uintptr_t)gbuf  // the kw owns it
-                    ),
-                    gobj
-                );
+                user_publishes(gobj, 1);
                 set_timeout(priv->timer, 100);
             }
             break;
@@ -455,6 +511,23 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  What the user of the client hears: the end of a message it published
+ ***************************************************************************/
+PRIVATE int ac_on_iev_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_event_t iev_event = (gobj_event_t)(uintptr_t)kw_get_int(gobj, kw, "__iev_event__", 0, KW_REQUIRED);
+    if(iev_event == EV_MQTT_PUBLISH) {
+        priv->ended_mid = (int)kw_get_int(gobj, kw, "mid", -1, KW_REQUIRED);
+        priv->ended_reason = (int)kw_get_int(gobj, kw, "reason_code", -1, 0);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The client's other output events: nothing to do
  ***************************************************************************/
 PRIVATE int ac_prot_event(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -523,7 +596,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_RX_DATA,            ac_rx_data,         0},
         {EV_ON_OPEN,            ac_on_open,         0},
         {EV_ON_CLOSE,           ac_prot_event,      0},
-        {EV_ON_IEV_MESSAGE,     ac_prot_event,      0},
+        {EV_ON_IEV_MESSAGE,     ac_on_iev_message,  0},
         {0, 0, 0}
     };
 

@@ -751,12 +751,19 @@ int ret = gobj_publish_event(gobj, EV_ON_MESSAGE, kw_frame);
 return ret < 0? -1 : 1;     // -1: not in the queue, the client keeps it
 ```
 
+The protocol does the same with a QoS 2 message that its own input queue does
+not save. The log then says *"Mqtt: PUBLISH not saved in the input queue: not
+acknowledged, disconnecting"*. Up to 7.44.5 the message had its PUBREC and was
+in no queue.
+
 Do not return a negative for a message that is not good. The client sends
 the same message again at each connection. Take it, log it, and return `0`.
 The broker never returns a negative for a topic that nobody can subscribe to
 (`$share/a/b`: a share group is for a subscription, not for a PUBLISH): it has
 no subscribers, and it is not retained. The log has
 one WARNING every 10 seconds at most, and `suppressed` counts the others.
+A message with such a topic that a broker of 7.44.5 or before retained stays. Nobody
+gets it and no PUBLISH removes it. Remove it with the command `remove-retains`.
 
 With QoS 0 there is nothing to acknowledge and the client keeps no copy. The
 message is lost, the connection stays open, and the log has one WARNING for
@@ -1066,7 +1073,9 @@ kept in the session (`will_expiry_interval`, `sessions` topic version 9). Up to
 members.** `$share/<group>/<filter>` keeps one topic tree per group, and a
 message matching the filter of two groups goes to one member of each [MQTT 5
 4.8.2]. Within a group, the members take turns (round robin, as Mosquitto), and
-a member that does not take it passes the turn to the next. A client in two
+a member that does not take it passes the turn to the next. A member with no
+connection does not take a message of QoS 0, nor one that does not fit in its
+queue. Up to 7.44.5 that message was lost. A client in two
 groups gets the message once per group. The command `shared-subs` shows the
 group first:
 

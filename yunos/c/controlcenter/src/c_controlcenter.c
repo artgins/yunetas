@@ -267,7 +267,7 @@
 #define MAX_NODE_ALERTS     20      // alerts of a node, the last one says how many more it has
 #define MAX_NODES_ALERTS    500     // of all the nodes: with no room, a node has the one that says how many
 #define MAX_ALERT_DETAIL    1024    // bytes of the text of each one
-#define MAX_ALERT_ID        1024    // and of what names it: its yuno, its kind, its gobj, why
+#define MAX_ALERT_ID        512     // and of what names it (its yuno, its kind, its gobj, why): what the agent keeps of an id
 
 /*  A store event that does not come from the store: one warning per this
  *  window, in ms  */
@@ -6748,6 +6748,8 @@ PRIVATE void forget_lost_nodes(hgobj gobj)
  *  this node says it. NOT the address: an agent never says who gets an
  *  email. Those that the agent does not tell any more are over. A node that
  *  leaves keeps its own: nobody knows if they ended, and node_lost says it.
+ *  One whose name does not fit in an id is one of the `more`: cut, two of
+ *  them can be the same.
  *  Return how many it did not take because they are no alert.
  ***************************************************************************/
 PRIVATE int set_node_alerts(
@@ -6786,9 +6788,13 @@ PRIVATE int set_node_alerts(
         const char *detail = text_of_alert(jn_alert, "detail");
         json_t *jn_id = one_line(json_sprintf("%s`%s`%s`%s`%s`%s", node_id, yuno, kind,
             text_of_alert(jn_alert, "gobj"), why, text_of_alert(jn_alert, "id")));
-        if(empty_string(why) || !str_in_list(alert_kinds, kind, FALSE) ||
-                json_string_length(jn_id) > MAX_ALERT_ID) {
+        if(empty_string(why) || !str_in_list(alert_kinds, kind, FALSE)) {
             ignored++;
+            JSON_DECREF(jn_id)
+            continue;
+        }
+        if(json_string_length(jn_id) > MAX_ALERT_ID) {
+            more++;
             JSON_DECREF(jn_id)
             continue;
         }
@@ -6893,7 +6899,7 @@ PRIVATE void take_node_alerts(
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PROTOCOL,
-            "msg",          "%s", "The agent of a node tells alerts too long, or with no known kind, or no why: ignored",
+            "msg",          "%s", "The agent of a node tells alerts with no known kind, or no why: ignored",
             "node",         "%s", node_id,
             "alerts",       "%d", (int)json_array_size(jn_alerts),
             "ignored",      "%d", ignored,

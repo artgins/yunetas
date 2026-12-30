@@ -557,7 +557,9 @@ PRIVATE const char *expected_msgs[] = {
     "Alert: somebody has to look at it||||WARNING",                                 // 62: two alerts
     "Alert: somebody has to look at it||||WARNING",
     "Alert over",                                                                   // 62: one of them
-    "The agent of a node tells alerts too long, or with no known kind, or no why: ignored||||WARNING",
+    "Alert: somebody has to look at it||||WARNING",                                 // 62: one with a long name, counted
+    "Alert over",
+    "The agent of a node tells alerts with no known kind, or no why: ignored||||WARNING",
     "20 x Alert: somebody has to look at it||||WARNING",                            // 62: 20 alerts
     "Alert over",
     "Alert: somebody has to look at it||||WARNING",                                 // 62: 31, one says how many more

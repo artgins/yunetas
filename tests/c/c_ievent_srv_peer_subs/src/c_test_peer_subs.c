@@ -127,7 +127,9 @@
  *                 alice's frames name, gets the event, the service, the
  *                 cause and the filter of each one, with no filter when the
  *                 cause is the size. An event that `publisher` does not
- *                 publish is refused, and told, too. The client says it in
+ *                 publish is refused, and told, too: `not_public` to bob,
+ *                 and `authz` to alice, who has no permission and so does
+ *                 not learn which events are public. The client says it in
  *                 ONE warning. Up to 7.44.5 the client knew nothing.
  *
  *          A wrong result is logged as an error, which the expected-logs
@@ -384,24 +386,24 @@ PRIVATE int mt_pause(hgobj gobj)
 
 
 /***************************************************************************
- *  11. The refusals of `cause` that `tester` got: all of `event` of
+ *  11. The refusals of `event` by `cause` that `tester` got: all of
  *  `publisher`, each with the filter its frame had, or with none
  ***************************************************************************/
 PRIVATE void check_refusals(hgobj gobj, const char *cause, int count, gobj_event_t event, BOOL filter)
 {
-    json_t *jn_list = json_object_get(refusals, cause);
     char what[NAME_MAX];
-    snprintf(what, sizeof(what), "%d refusals told by '%s' (got %d)",
-        count, cause, (int)json_array_size(jn_list)
+    snprintf(what, sizeof(what), "%s %s", cause, event);
+    json_t *jn_list = json_object_get(refusals, what);
+    snprintf(what, sizeof(what), "%d refusals of %s told by '%s' (got %d)",
+        count, event, cause, (int)json_array_size(jn_list)
     );
     check(gobj, what, (int)json_array_size(jn_list) == count);
 
     json_int_t last_n = -1;
     int idx; json_t *kw;
     json_array_foreach(jn_list, idx, kw) {
-        snprintf(what, sizeof(what), "'%s' names its event and its service", cause);
+        snprintf(what, sizeof(what), "'%s' names its service", cause);
         check(gobj, what,
-            strcmp(kw_get_str(gobj, kw, "event", "", KW_REQUIRED), event)==0 &&
             strcmp(kw_get_str(gobj, kw, "service", "", KW_REQUIRED), "publisher")==0
         );
         json_t *jn_filter = json_object_get(kw, "filter");
@@ -794,18 +796,23 @@ PRIVATE int ac_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  A subscription of alice that the gate refused
+ *  A subscription that the gate refused: `not_public` to bob, the others
+ *  to alice
  ***************************************************************************/
 PRIVATE int ac_subscription_refused(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    check(gobj, "the refusal comes by alice's client", src == priv->cli_alice);
     const char *cause = kw_get_str(gobj, kw, "cause", "", KW_REQUIRED);
-    json_t *jn_list = json_object_get(refusals, cause);
+    check(gobj, "the refusal comes by the client that asked",
+        src == (strcmp(cause, "not_public")==0? priv->cli_bob : priv->cli_alice)
+    );
+    char key[NAME_MAX];
+    snprintf(key, sizeof(key), "%s %s", cause, kw_get_str(gobj, kw, "event", "", KW_REQUIRED));
+    json_t *jn_list = json_object_get(refusals, key);
     if(!jn_list) {
         jn_list = json_array();
-        json_object_set_new(refusals, cause, jn_list);
+        json_object_set_new(refusals, key, jn_list);
     }
     json_array_append(jn_list, kw);
 
@@ -1005,10 +1012,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             );
 
             /*
-             *  11. An event that `publisher` does not publish
+             *  11. An event that `publisher` does not publish, and the same
+             *  with a __filter__ over the 512 bytes
              */
             send_raw_iev(gobj, priv->cli_alice, "__subscribing__", EV_MT_COMMAND_ANSWER,
                 json_pack("{s:{s:i}}", "__filter__", "n", 11)
+            );
+            send_raw_iev(gobj, priv->cli_alice, "__subscribing__", EV_MT_COMMAND_ANSWER,
+                json_pack("{s:{s:s}}", "__filter__", "id", big)
             );
 
             /*
@@ -1042,8 +1053,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check_refusals(gobj, "max_subscription_size", 3, EV_TEST_OPEN, FALSE);
             check_refusals(gobj, "max_subscriptions", 3, EV_TEST_OPEN, TRUE);
             check_refusals(gobj, "authz", 4, EV_TEST_SECRET, TRUE);
-            check_refusals(gobj, "not_public", 1, EV_MT_COMMAND_ANSWER, TRUE);
-            check(gobj, "no other cause", json_object_size(refusals) == 4);
+            check_refusals(gobj, "authz", 1, EV_MT_COMMAND_ANSWER, TRUE);
+            check_refusals(gobj, "max_subscription_size", 1, EV_MT_COMMAND_ANSWER, FALSE);
+            check(gobj, "no other cause", json_object_size(refusals) == 5);
 
             /*
              *  6. alice repeats a subscription she holds
@@ -1140,10 +1152,20 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             send_raw_iev2(gobj, priv->cli_bob, "__command__", EV_MT_COMMAND,
                 json_pack("{s:s}", "__command__", "help"), "tester", ""
             );
+
+            /*
+             *  11. bob, who has the permission, asks an event that
+             *  `publisher` does not publish
+             */
+            send_raw_iev(gobj, priv->cli_bob, "__subscribing__", EV_MT_COMMAND_ANSWER,
+                json_pack("{s:{s:i}}", "__filter__", "n", 11)
+            );
             set_timeout(priv->timer, 300);
             break;
 
         case 4:
+            check_refusals(gobj, "not_public", 1, EV_MT_COMMAND_ANSWER, TRUE);
+            check(gobj, "bob is told nothing else", json_object_size(refusals) == 6);
             check(gobj, "a service of bob withdraws its own subscription, not the other's",
                 count_subscriptions_of(gobj, priv->publisher, EV_TEST_FEED, "bob") == 1
             );

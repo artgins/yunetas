@@ -21,6 +21,10 @@
  *    5. the two are silent: the lookup fails, and the two were asked
  *    6. the second answers "no such name" and the first is marked: the first
  *       is asked too (it can know names that the second does not)
+ *    7. a name that is not one of DNS (a label of 70 bytes, or an empty
+ *       one): no nameserver is asked, and none is marked for it
+ *    8. a first nameserver that is not an address (fe80::1%eth0): the
+ *       warning says that it cannot be asked, not that it did not answer
  *
  *  Self-contained: libc only, no io_uring, no kernel libs, no root.
  *
@@ -32,6 +36,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -48,7 +53,14 @@ static char resolv_conf[] = "/tmp/test_static_resolv_silent.XXXXXX";
 /* The warnings are counted, and stay out of the syslog of the machine */
 #include <syslog.h>
 static int warnings = 0;
-#define syslog(priority, ...)   (warnings += ((priority) == LOG_WARNING))
+static char last_warning[2048];
+#define syslog(priority, ...) \
+    do { \
+        if((priority) == LOG_WARNING) { \
+            warnings++; \
+            snprintf(last_warning, sizeof(last_warning), __VA_ARGS__); \
+        } \
+    } while(0)
 
 /* Pull in the unit under test, with the static helpers visible. */
 #include "static_resolv.c"
@@ -238,6 +250,29 @@ int main(void)
     dns_mark_silent("127.0.0.2");
     look_up("6. only the marked one knows it", "seven.test", 0, 2, 2, 0);
     look_up("6. and it has no mark now     ", "eight.test", 0, 2, 0, 0);
+
+    char long_label[80];
+    memset(long_label, 'x', 70);
+    snprintf(long_label + 70, sizeof(long_label) - 70, ".test");
+    look_up("7. a name with no query       ", long_label, -1, 0, 0, 0);
+    look_up("7. and with an empty label    ", "ten..test", -1, 0, 0, 0);
+    if(dns_silent_slot("127.0.0.2") || dns_silent_slot("127.0.0.3")) {
+        printf("7. ... FAIL: a nameserver that nobody asked is marked\n");
+        failed++;
+    }
+
+    conf = "nameserver fe80::1%eth0\nnameserver 127.0.0.2\n";
+    fd_conf = open(resolv_conf, O_WRONLY|O_TRUNC);
+    if(fd_conf < 0 || write(fd_conf, conf, strlen(conf)) != (ssize_t)strlen(conf)) {
+        printf("8. ... FAIL: cannot write %s\n", resolv_conf);
+        failed++;
+    }
+    close(fd_conf);
+    look_up("8. not an address             ", "nine.test", 0, 2, 0, 1);
+    if(!strstr(last_warning, "cannot be asked")) {
+        printf("8. ... FAIL: the warning is \"%s\"\n", last_warning);
+        failed++;
+    }
 
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);

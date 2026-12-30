@@ -519,8 +519,10 @@ cut_command() {     # what ss writes to stderr, what conntrack writes, its exit,
     stub "${STUBS}/conntrack" "echo '$2' >&2; exit $3"
     : > "$LOG"
     RC=0
-    env PATH="${STUBS}:${TOOLS}" sh -c "$(sed -n '/^actionban = /,/^actionunban/p' "$CUT_ACTION" \
-        | sed -e 's/^actionban = //' -e '/^actionunban/d' -e "s#<ip>#${4-2001:db8::7}#g")" > "$OUT" 2>&1 || RC=$?
+    local address="${4-2001:db8::7}" command
+    command="$(sed -n '/^actionban = /,/^actionunban/p' "$CUT_ACTION" \
+        | sed -e 's/^actionban = //' -e '/^actionunban/d')"
+    env PATH="${STUBS}:${TOOLS}" sh -c "${command//<ip>/"$address"}" > "$OUT" 2>&1 || RC=$?
 }
 NONE="conntrack v1.4.8 (conntrack-tools): 0 flow entries have been deleted."
 cut_command "" "conntrack v1.4.8 (conntrack-tools): 2 flow entries have been deleted." 0
@@ -534,7 +536,8 @@ check "the command of the cut, ss cannot close: an error, and conntrack runs" \
     "$RC $(said 'ss -K: SOCK_DESTROY answers') $(calls '^conntrack')" "1 1 1"
 cut_command "" "conntrack v1.4.8 (conntrack-tools): Operation failed: Operation not permitted" 1
 check "the command of the cut, conntrack fails: an error" "$RC $(said 'Operation failed')" "1 1"
-for address in "" "0.0.0.0/0" "::/0" "10.0.0.0/8" "192.0.2.7 or src 0.0.0.0/0" "a.host"; do
+for address in "" "0.0.0.0/0" "::/0" "10.0.0.0/8" "192.0.2.7 or src 0.0.0.0/0" "a.host" \
+        $'192.0.2.7\na.host'; do
     cut_command "" "$NONE" 1 "$address"
     check "the command of the cut, '$address': an error, and nothing is closed" \
         "$RC $(said 'its open connections stay') $(wc -c < "$LOG")" "1 1 0"

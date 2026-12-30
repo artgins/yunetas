@@ -740,7 +740,8 @@ ignores them, with one WARNING for the session.
 No node can hide the alerts of the others:
 
 - A node has 20 alerts at most. When it has more, the last one says how many:
-  *"node 'web-02': 12 alerts more: list-alerts of the node says them"*.
+  *"node 'web-02': 12 alerts more: list-alerts of the node says them"*. An alert whose name (its yuno, kind, gobj, `why`
+  and `id`) has more than 512 bytes is one of those.
 - All the nodes have 500. When there is no more room, each new node has one alert, which says how many it has.
 - In the email, the alerts of the node of the control center go before the ones of the other nodes. A section of the email
   has 100 lines, and [the next email](#yuneta-agent-alerts) says the rest.
@@ -758,6 +759,8 @@ An alert is over in these cases:
 - The control center pauses.
 
 It is not over when the node disconnects, because nobody knows if it is.
+
+When the control center starts again, each node says its alerts again, so the next email says them as new ones.
 
 ## Reaching nodes through the control center (ycommand)
 
