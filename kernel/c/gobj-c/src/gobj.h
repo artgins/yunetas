@@ -1598,6 +1598,7 @@ PUBLIC int gobj_unsubscribe_list(
 /*
  *  The first subscriber a publication of `event` would reach that does not
  *  take it in its current state ("Event NOT DEFINED in state"), or NULL.
+ *  NULL also when another subscriber takes it, or can take it (__filter__).
  *  For a gclass that publishes again what a peer sent, to refuse it at the
  *  frontier. No allocation.
  */

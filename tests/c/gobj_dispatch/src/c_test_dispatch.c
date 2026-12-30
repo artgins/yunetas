@@ -123,6 +123,12 @@
  *          steps over a leaf without the watch: the end of the walk must
  *          hold there too.
  *
+ *          Phase 16 -- gobj_find_subscriber_refusing_event(): the subscriber
+ *          that refuses the event is found when no other one takes it. When
+ *          one takes it, or can take it (a subscription with a __filter__),
+ *          the answer is NULL, in both orders of the subscriptions. Up to
+ *          7.44.5 the first one that refused it was enough.
+ *
  *          And in phase 9, gobj_destroy_named_children() without a name
  *          fails with an ERROR.
  *
@@ -160,6 +166,8 @@ PRIVATE int run_phase12(hgobj gobj);
 PRIVATE int run_phase13(hgobj gobj);
 PRIVATE int run_phase14(hgobj gobj);
 PRIVATE int run_phase15(hgobj gobj);
+PRIVATE int run_phase16(hgobj gobj);
+PRIVATE int check_refusing(hgobj gobj, hgobj pub, hgobj expected, const char *what);
 PRIVATE int cb_note_and_grow(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE int cb_count_and_kill(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE uint64_t time_stop_children(hgobj gobj, int n);
@@ -1399,6 +1407,85 @@ PRIVATE int run_phase15(hgobj gobj)
     return 0;
 }
 
+/***************************************************************************
+ *  Who refuses EV_TEST_PING of `pub`, against `expected`
+ ***************************************************************************/
+PRIVATE int check_refusing(hgobj gobj, hgobj pub, hgobj expected, const char *what)
+{
+    hgobj refusing = gobj_find_subscriber_refusing_event(pub, EV_TEST_PING);
+    if(refusing != expected) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The subscriber that refuses the event is not the expected one",
+            "case",         "%s", what,
+            "refusing",     "%s", refusing? gobj_short_name(refusing) : "none",
+            "expected",     "%s", expected? gobj_short_name(expected) : "none",
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  driver
+ *    └── host
+ *        ├── refuser       (in ST_TEST_MOVED: it does not take EV_TEST_PING)
+ *        ├── refuser2      (the same)
+ *        ├── taker         (in ST_IDLE: it takes it)
+ *        └── pub
+ ***************************************************************************/
+PRIVATE int run_phase16(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->phase = 16;
+
+    hgobj host = gobj_create("host", C_TEST_NODE, 0, gobj);
+    hgobj refuser = gobj_create("refuser", C_TEST_NODE, 0, host);
+    hgobj refuser2 = gobj_create("refuser2", C_TEST_NODE, 0, host);
+    hgobj taker = gobj_create("taker", C_TEST_NODE, 0, host);
+    hgobj pub = gobj_create("pub", C_TEST_NODE, json_pack("{s:b}", "silent", 1), host);
+    if(!host || !refuser || !refuser2 || !taker || !pub) {
+        // Error already logged
+        return -1;
+    }
+    gobj_change_state(refuser, ST_TEST_MOVED);
+    gobj_change_state(refuser2, ST_TEST_MOVED);
+
+    check_refusing(gobj, pub, NULL, "no subscriber");
+
+    gobj_subscribe_event(pub, EV_TEST_PING, 0, refuser);
+    check_refusing(gobj, pub, refuser, "one that refuses it");
+    gobj_subscribe_event(pub, EV_TEST_PING, 0, refuser2);
+    check_refusing(gobj, pub, refuser, "two that refuse it: the first");
+
+    gobj_subscribe_event(pub, EV_TEST_PING, 0, taker);
+    check_refusing(gobj, pub, NULL, "the last one takes it");
+    gobj_unsubscribe_event(pub, EV_TEST_PING, 0, refuser);
+    gobj_unsubscribe_event(pub, EV_TEST_PING, 0, refuser2);
+    gobj_subscribe_event(pub, EV_TEST_PING, 0, refuser);
+    check_refusing(gobj, pub, NULL, "the first one takes it");
+
+    gobj_unsubscribe_event(pub, EV_TEST_PING, 0, taker);
+    check_refusing(gobj, pub, refuser, "the one that took it is gone");
+    gobj_subscribe_event(pub, EV_TEST_PING,
+        json_pack("{s:{s:s}}", "__filter__", "id", "none"),
+        taker
+    );
+    check_refusing(gobj, pub, NULL, "another one has a filter: it can be for it");
+
+    gobj_destroy(host);
+
+    gobj_log_info(gobj, 0,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "phase 16 ok",
+        NULL
+    );
+    return 0;
+}
+
 
 
 
@@ -1431,6 +1518,7 @@ PRIVATE int ac_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     run_phase13(gobj);
     run_phase14(gobj);
     run_phase15(gobj);
+    run_phase16(gobj);
 
     set_yuno_must_die();
     return 0;

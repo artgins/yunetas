@@ -1247,9 +1247,9 @@ PRIVATE int refuse_request(
 }
 
 /***************************************************************************
- *  An event of the server that a subscriber of this link does not take in
- *  its current state: the event is dropped, for every subscriber, and the
- *  channel stays. Said at most once per REFUSED_LOG_INTERVAL_MS,
+ *  An event of the server that no subscriber of this link takes in its
+ *  current state: the event is dropped, and the channel stays. Said at
+ *  most once per REFUSED_LOG_INTERVAL_MS,
  *  `suppressed` the ones not said since; the rest are said at the end.
  *  The same rule as C_IOGATE. Up to 7.44.5 each one was an "Event NOT
  *  DEFINED in state", an ERROR with a stack, in the subscriber.
@@ -2008,7 +2008,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     /*
-     *  The event is the server's: one a subscriber does not take now is the
+     *  The event is the server's: one that no subscriber takes now is the
      *  server's fault, not the yuno's
      */
     hgobj subscriber = gobj_find_subscriber_refusing_event(gobj, iev_event);

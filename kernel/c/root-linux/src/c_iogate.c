@@ -911,8 +911,8 @@ PRIVATE void end_without_channel(hgobj gobj, uint32_t *run, const char *msg, con
 }
 
 /***************************************************************************
- *  An event of a peer that a subscriber of the gate does not take in its
- *  current state: the frame is dropped, the channel stays. Said at most
+ *  An event of a peer that no subscriber of the gate takes in its current
+ *  state: the frame is dropped, the channel stays. Said at most
  *  once per REFUSED_LOG_INTERVAL_MS per channel, `suppressed` the ones not
  *  said since; the rest are said when the channel closes or the gate stops
  *  (end_refused_peer_events()). Up to 7.30.26 each frame was an "Event NOT
@@ -1384,7 +1384,7 @@ PRIVATE int ac_on_iev_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
     priv->rxMsgs++;
 
     /*
-     *  The event is the peer's: one a subscriber does not take now is the
+     *  The event is the peer's: one that no subscriber takes now is the
      *  peer's fault, not the yuno's (the subscriber is often the yuno's
      *  main gclass, subscribed to every event of the gate)
      */

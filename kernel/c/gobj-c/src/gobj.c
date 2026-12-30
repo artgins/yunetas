@@ -10872,10 +10872,11 @@ PUBLIC int gobj_unsubscribe_list(
  *  The first subscriber that a publication of `event` by `publisher` would
  *  reach and that does not take the event in its current state (no action
  *  for it there, no mt_inject_event): gobj_send_event() would answer it
- *  "Event NOT DEFINED in state", an ERROR with a stack. NULL when every
- *  one takes it, or when it cannot be told before publishing (a hook of
- *  the publisher that decides the publication; a subscription with a
- *  __filter__ is not judged).
+ *  "Event NOT DEFINED in state", an ERROR with a stack. NULL when no one
+ *  refuses it, and when another subscriber takes it: that one is not to lose
+ *  its event (up to 7.44.5 one that refused it was enough). NULL also when
+ *  it cannot be told before publishing (a hook of the publisher that decides
+ *  the publication, a subscription with a __filter__).
  *
  *  For a gclass that publishes again what a PEER sent (C_IOGATE): an
  *  event of a peer that the yuno does not take now is the peer's fault,
@@ -10909,6 +10910,7 @@ PUBLIC hgobj gobj_find_subscriber_refusing_event(
         return NULL;
     }
 
+    hgobj refusing = NULL;
     for(size_t idx = 0; idx < publisher->subs_recs_size; idx++) {
         const subs_rec_t *rec = publisher->subs_recs[idx];
         gobj_t *subscriber = rec->subscriber;
@@ -10922,7 +10924,7 @@ PUBLIC hgobj gobj_find_subscriber_refusing_event(
         }
 
         if(json_size(rec->__filter__)>0) {
-            continue;
+            return NULL;    // it can be for this one
         }
 
         event_type_t *ev_ = gobj_event_type(subscriber, event, TRUE);
@@ -10941,15 +10943,17 @@ PUBLIC hgobj gobj_find_subscriber_refusing_event(
             continue;   // gobj_send_event() says it
         }
         if(_find_event_action(subscriber->current_state, event_name)) {
-            continue;
+            return NULL;
         }
         if(subscriber->gclass->gmt->mt_inject_event) {
-            continue;
+            return NULL;
         }
-        return subscriber;
+        if(!refusing) {
+            refusing = subscriber;
+        }
     }
 
-    return NULL;
+    return refusing;
 }
 
 /***************************************************************************

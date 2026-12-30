@@ -227,10 +227,13 @@ gobj_find_subscriber_refusing_event(publisher, event)
 
 **Returns**
 
-The first subscriber that refuses the event, or `null` when every subscriber
-takes it. It is also `null` when the GClass of the publisher decides the
-publication itself (`mt_publish_event`, `mt_publication_pre_filter` or
-`mt_publication_filter`). A subscription with a `__filter__` is not judged.
+The first subscriber that refuses the event, or `null` when no subscriber
+refuses it. It is also `null` in these cases:
+
+- Another subscriber takes the event. That subscriber must get its event.
+- A subscription to the event has a `__filter__`. The event can be for it.
+- The GClass of the publisher decides the publication itself
+  (`mt_publish_event`, `mt_publication_pre_filter` or `mt_publication_filter`).
 
 **Notes**
 

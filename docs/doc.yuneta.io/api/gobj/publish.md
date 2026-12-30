@@ -109,11 +109,11 @@ hgobj gobj_find_subscriber_refusing_event(
 
 **Returns**
 
-The first subscriber that refuses the event, or `NULL` when every subscriber takes it (an action for it in its current state, or a `mt_inject_event`). Also `NULL` when it cannot be told before publishing: the publisher's gclass has `mt_publish_event`, `mt_publication_pre_filter` or `mt_publication_filter`. A subscription with a `__filter__` is not judged. A system event that a subscriber does not have is skipped, as [`gobj_publish_event()`](#gobj_publish_event) skips it.
+The first subscriber that refuses the event, or `NULL` when no subscriber refuses it. Also `NULL` when another subscriber takes the event (an action for it in its current state, or a `mt_inject_event`): that one must get its event. Up to 7.44.5, one subscriber that refused it was enough. Also `NULL` when it cannot be told before publishing: the publisher's gclass has `mt_publish_event`, `mt_publication_pre_filter` or `mt_publication_filter`, or a subscription to the event has a `__filter__`. A system event that a subscriber does not have is skipped, as [`gobj_publish_event()`](#gobj_publish_event) skips it.
 
 **Notes**
 
-For a gclass that publishes again what a PEER sent. An event of a peer that the yuno does not take now is the peer's fault and is refused at the frontier with a warning. The same event sent by the yuno's own code stays the loud error. It allocates nothing: pointer compares over the subscriptions and the actions of each subscriber's state. Used by `C_IOGATE` for every inter-event a session receives (7.30.27+).
+For a gclass that publishes again what a PEER sent. An event of a peer that the yuno does not take now is the peer's fault and is refused at the frontier with a warning. If one subscriber takes the event and another one does not, the event is published. The second subscriber then says its *"Event NOT DEFINED in state"*, because it subscribed to an event that it does not take: that is a fault of the yuno, not of the peer. The same event sent by the yuno's own code stays the loud error. It allocates nothing: pointer compares over the subscriptions and the actions of each subscriber's state. Used by `C_IOGATE` for every inter-event a session receives (7.30.27+).
 
 ```C
 hgobj subscriber = gobj_find_subscriber_refusing_event(gobj, iev_event);
