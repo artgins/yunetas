@@ -15,6 +15,7 @@
 
 #include "c_mock_keycloak.h"
 #include "c_test4_refresh.h"
+#include "test_helpers.h"
 
 /***************************************************************************
  *                      Names
@@ -254,6 +255,8 @@ static int register_yuno_and_more(void)
         TRUE
     );
 
+    res += test_helpers_watch_task_traces("fake-refresh-token-for-test-4", NULL);
+
     MT_START_TIME(time_measure)
 
     return res;
@@ -265,6 +268,7 @@ static void cleaning(void)
     MT_PRINT_TIME(time_measure, APP_NAME)
 
     result += test_json(NULL);
+    result += test_helpers_check_task_traces();
     mock_keycloak_end_jwk();
 }
 

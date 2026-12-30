@@ -844,6 +844,23 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 
     len += sizeof(HEADER_ERPL4);
     new_gbuf = gbuffer_create(len, len);
+    if(!new_gbuf) {
+        // Error already logged
+        if(internal_gbuf) {
+            gbuffer_decref(gbuf);
+        }
+        KW_DECREF(kw)
+        return -1;
+    }
+
+    /*
+     *  The frame is a copy: a secret keeps its mark, or C_TCP dumps it
+     */
+    json_t *jn_secret = json_object_get(kw, "__secret__");
+    if(gbuffer_is_secret(gbuf) || json_is_true(jn_secret)) {
+        gbuffer_set_secret(new_gbuf, TRUE);
+    }
+
     header_erpl4.len = htonl(len);
     gbuffer_append(
         new_gbuf,
@@ -854,6 +871,9 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 
     json_t *kw_tx = json_object();
     json_object_set_new(kw_tx, "gbuffer", json_integer((json_int_t)(uintptr_t)new_gbuf));
+    if(jn_secret) {
+        json_object_set(kw_tx, "__secret__", jn_secret);  // C_TCP hides its dump
+    }
     int ret = gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kw_tx, gobj);
 
     if(internal_gbuf) {

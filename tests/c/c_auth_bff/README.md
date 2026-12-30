@@ -28,10 +28,10 @@ fixed test key so the BFF's payload decode sees a well-formed token.
 
 | Binary | What it exercises |
 |--------|--------------------|
-| `test_auth_bff_test1_login` | Happy path `POST /auth/login`. BFF calls mock KC, mock KC returns a signed token, BFF responds 200 with `Set-Cookie` + body `{username, email}`. Asserts `requests_total=1, kc_calls=1, kc_ok=1, bff_errors=0`. |
+| `test_auth_bff_test1_login` | Happy path `POST /auth/login`. BFF calls mock KC, mock KC returns a signed token, BFF responds 200 with `Set-Cookie` + body `{username, email}`. Asserts `requests_total=1, kc_calls=1, kc_ok=1, bff_errors=0`. With the level `messages2` of `C_TASK`, no line of the log shows the password. |
 | `test_auth_bff_test2_kc_401` | Mock KC returns 401 on `/token`. BFF must forward as HTTP 400, body `{success:false, error}`. Asserts `kc_calls=1, kc_ok=0, kc_errors=1, bff_errors=1`. |
-| `test_auth_bff_test3_callback` | Happy path `POST /auth/callback` with PKCE `{code, code_verifier, redirect_uri}`. BFF `allowed_redirect_uri` active. Asserts the same success profile as test1. |
-| `test_auth_bff_test4_refresh` | Happy path `POST /auth/refresh`. Cookie header carries a fake `refresh_token`, and the JSON body is empty. Response has `{success, expires_in, refresh_expires_in}`, with no username/email. |
+| `test_auth_bff_test3_callback` | Happy path `POST /auth/callback` with PKCE `{code, code_verifier, redirect_uri}`. BFF `allowed_redirect_uri` active. Asserts the same success profile as test1. No line of the log shows the code nor its verifier. |
+| `test_auth_bff_test4_refresh` | Happy path `POST /auth/refresh`. Cookie header carries a fake `refresh_token`, and the JSON body is empty. Response has `{success, expires_in, refresh_expires_in}`, with no username/email. No line of the log shows the refresh token. |
 | `test_auth_bff_test5_logout` | Happy path `POST /auth/logout`. Mock KC returns the spec-compliant 204 No Content. BFF stats (post-fix) count 2xx as `kc_ok`. Browser-facing response is 200 + clear-cookie `Set-Cookie` headers. |
 | `test_auth_bff_test6_invalid_body` | Negative: `POST /auth/login` with a body missing `password`. BFF must reject with 400 *before* touching the queue or Keycloak. Asserts `kc_calls=0, bff_errors=1`. |
 | `test_auth_bff_test7_slow_login` | Happy path against a slow mock Keycloak (`latency_ms=200`). The mock's new deferred-response path holds each `/token` reply on an internal `C_TIMER` child for 200 ms. Asserts both the BFF stats (same profile as test1) and the mock KC's own stats (`deferred_responses=1, pending_cancelled=0`). First test that exercises the latency code path end-to-end, and a prerequisite for F2 browser-cancel / KC-silence tests. |

@@ -73,7 +73,7 @@
                 "src",          "%s", gobj_full_name(src),
                 NULL
             );
-            gobj_trace_json(gobj, kw, "Task End with error");
+            gobj_trace_json_masked(gobj, kw, "Task End with error");
             break;
         case -2:
             // Error from task manager: timeout, incomplete task
@@ -85,7 +85,7 @@
                 "src",          "%s", gobj_full_name(src),
                 NULL
             );
-            gobj_trace_json(gobj, kw, "Task End by timeout");
+            gobj_trace_json_masked(gobj, kw, "Task End by timeout");
             break;
         case 0:
             // Task end ok
@@ -495,7 +495,7 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
                 "src",          "%s", gobj_full_name(src),
                 NULL
             );
-            gobj_trace_json(gobj, kw, "Task End with error");
+            gobj_trace_json_masked(gobj, kw, "Task End with error");
             break;
         case -2:
             // Error from task manager: timeout, incomplete task
@@ -507,7 +507,7 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
                 "src",          "%s", gobj_full_name(src),
                 NULL
             );
-            gobj_trace_json(gobj, kw, "Task End by timeout");
+            gobj_trace_json_masked(gobj, kw, "Task End by timeout");
             break;
         case 0:
             // Task end ok
@@ -527,12 +527,12 @@ PRIVATE int stop_task(hgobj gobj, int result)
     if(gobj_trace_level(gobj) & TRACE_MESSAGES2) {
         if(result < 0) {
             if(result == -2) {
-                gobj_trace_json(gobj, kw_task, "💎💎Task END ⏫⏫ ⏳ ERROR, gobj %s", gobj_name(gobj));
+                gobj_trace_json_masked(gobj, kw_task, "💎💎Task END ⏫⏫ ⏳ ERROR, gobj %s", gobj_name(gobj));
             } else {
-                gobj_trace_json(gobj, kw_task, "💎💎Task END ⏫⏫ 🔴 ERROR, gobj %s", gobj_name(gobj));
+                gobj_trace_json_masked(gobj, kw_task, "💎💎Task END ⏫⏫ 🔴 ERROR, gobj %s", gobj_name(gobj));
             }
         } else {
-            gobj_trace_json(gobj, kw_task, "💎💎Task END ⏫⏫ 🔵 OK, gobj %s", gobj_name(gobj));
+            gobj_trace_json_masked(gobj, kw_task, "💎💎Task END ⏫⏫ 🔵 OK, gobj %s", gobj_name(gobj));
         }
     } else if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
         if(result < 0) {
@@ -633,12 +633,12 @@ PRIVATE int execute_action(hgobj gobj)
             "output_data", gobj_read_json_attr(gobj, "output_data")
         );
         if(ret < 0) {
-            gobj_trace_json(gobj, kw_task,
+            gobj_trace_json_masked(gobj, kw_task,
                 "💎💎Task ⏪ exec ACTION %s(%d '%s') 🔴 ERROR",
                 gobj_name(gobj), priv->idx_job, action
             );
         } else {
-            gobj_trace_json(gobj, kw_task,
+            gobj_trace_json_masked(gobj, kw_task,
                 "💎💎Task ⏪ exec ACTION %s(%d '%s') 🔵 OK",
                 gobj_name(gobj), priv->idx_job, action
             );
@@ -737,12 +737,12 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             "output_data", gobj_read_json_attr(gobj, "output_data")
         );
         if(ret < 0) {
-            gobj_trace_json(gobj, kw_task,
+            gobj_trace_json_masked(gobj, kw_task,
                 "💎💎Task ⏪ exec RESULT %s(%d '%s') 🔴 ERROR",
                 gobj_name(gobj), priv->idx_job, action
             );
         } else {
-            gobj_trace_json(gobj, kw_task,
+            gobj_trace_json_masked(gobj, kw_task,
                 "💎💎Task ⏪ exec RESULT %s(%d '%s') 🔵 OK",
                 gobj_name(gobj), priv->idx_job, action
             );

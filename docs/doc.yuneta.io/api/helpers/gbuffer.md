@@ -857,6 +857,8 @@ as data, such as an SMTP `AUTH` line. A secret gbuffer:
   (a kw with it that crosses an ievent loses its `gbuffer`, logged too).
 
 `C_TCP` also sets it from the kw of `EV_TX_DATA`: `"__secret__": true`.
+`C_WEBSOCKET` and `C_PROT_TCP4H` pass that key on from the kw of
+`EV_SEND_MESSAGE` (`C_PROT_TCP4H` after 7.44.5).
 
 ```C
 int gbuffer_set_secret(

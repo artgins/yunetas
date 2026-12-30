@@ -79,6 +79,20 @@ PUBLIC void test_helpers_check_stats(
     const test_stat_expect_t *expected
 );
 
+/*
+ *  The credentials of a request in the traces of C_TASK.  The BFF keeps
+ *  the request in the `output_data` of its task, and the level `messages2`
+ *  of C_TASK prints it.
+ *
+ *  test_helpers_watch_task_traces() arms that level and looks for the
+ *  two texts in every line of the log (from register_yuno_and_more();
+ *  `secret2` can be NULL).
+ *  test_helpers_check_task_traces() (from cleaning()) returns -1 when one
+ *  of them was printed, or when the task printed no data at all.
+ */
+PUBLIC int test_helpers_watch_task_traces(const char *secret1, const char *secret2);
+PUBLIC int test_helpers_check_task_traces(void);
+
 /***************************************************************
  *      Macros
  ***************************************************************/

@@ -127,3 +127,51 @@ PUBLIC void test_helpers_check_stats(
 
     JSON_DECREF(resp)
 }
+
+/***************************************************************************
+ *  The credentials of a request in the traces of C_TASK
+ ***************************************************************************/
+PRIVATE const char *s_secrets[2];
+PRIVATE int s_task_data_seen = 0;
+PRIVATE int s_secrets_seen = 0;
+
+PRIVATE int look_for_secrets(void *h, int priority, const char *bf, size_t len)
+{
+    if(strstr(bf, "\"output_data\"")) {
+        s_task_data_seen++;
+    }
+    for(int i = 0; i < 2; i++) {
+        if(s_secrets[i] && strstr(bf, s_secrets[i])) {
+            s_secrets_seen++;
+        }
+    }
+    return 0;
+}
+
+PUBLIC int test_helpers_watch_task_traces(const char *secret1, const char *secret2)
+{
+    s_secrets[0] = secret1;
+    s_secrets[1] = secret2;
+
+    if(gobj_log_register_handler("task_traces", 0, look_for_secrets, 0) < 0 ||
+            gobj_log_add_handler("task_traces", "task_traces", LOG_OPT_ALL, 0) < 0) {
+        printf("ERROR --> cannot look into the log\n");
+        return -1;
+    }
+    return gobj_set_gclass_trace(gclass_find_by_name(C_TASK), "messages2", TRUE);
+}
+
+PUBLIC int test_helpers_check_task_traces(void)
+{
+    int result = 0;
+
+    if(!s_task_data_seen) {
+        printf("ERROR --> C_TASK did not print the data of the task\n");
+        result = -1;
+    }
+    if(s_secrets_seen) {
+        printf("ERROR --> the traces show a credential of the request, %d times\n", s_secrets_seen);
+        result = -1;
+    }
+    return result;
+}

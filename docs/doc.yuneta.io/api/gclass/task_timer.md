@@ -193,6 +193,24 @@ code still running on it, and `C_TIMER`, `execute_action()` and the kernel
 read it afterwards (the kernel now says it with an ERROR, see
 [`gobj_destroy()`](../gobj/creation.md#gobj_destroy)). `tests/c/c_task`.
 
+### Trace levels
+
+| Level | What it prints |
+|---|---|
+| `messages` | One line for each job that runs, for each result, and for the end of the task. |
+| `messages2` | The same, with the `input_data` and the `output_data` of the task. |
+
+`output_data` can hold a credential. `messages2`, and the traces of a task that
+ends with an error, show `********` for each key with the name of a secret
+([`json_mask_secrets()`](#json_mask_secrets)). Up to 7.44.5 they showed the
+value. So give such a key a name that says it:
+
+```c
+json_object_set_new(output_data, "_password", json_string(password));       // masked
+json_object_set_new(output_data, "_secret_code", json_string(code));        // masked
+json_object_set_new(output_data, "_code", json_string(code));               // printed
+```
+
 ---
 
 (gclass-c-task-manager)=

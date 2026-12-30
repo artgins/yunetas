@@ -16,6 +16,10 @@
  *              the queue;
  *            - a frame written at once on the connected client (ac_tx_data).
  *
+ *          And so is a protocol that builds a frame of its own with a copy of
+ *          the bytes (C_PROT_TCP4H): a gbuffer marked secret, and a message
+ *          sent with `"__secret__": true`, stay hidden in the C_TCP below.
+ *
  *          And the memory of a secret gbuffer is wiped when it is freed,
  *          and when it grows (the old block): the test wraps the gbmem
  *          allocators (gbmem_set_allocators) and looks into every block
@@ -30,8 +34,9 @@
  *          json "pin":, and a JWT or a Bearer token wherever they are).
  *
  *          Topology: the pepon server (C_IOGATE -> C_TCP_S + C_CHANNEL ->
- *          C_PROT_RAW -> C_TCP, no echo) and a pure C_TCP client, the only
- *          gobj with the `traffic` trace armed.
+ *          C_PROT_RAW -> C_TCP, no echo), a pure C_TCP client and a
+ *          C_PROT_TCP4H client: only the C_TCP of the clients have the
+ *          `traffic` trace armed.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -54,6 +59,14 @@
 #define PLAIN_FRAME         "VISIBLE-FRAME-01\r\n"
 #define SECRET_QUEUED       "HUNTER2-QUEUED-1\r\n"
 #define SECRET_DIRECT       "HUNTER2-DIRECT-1\r\n"
+
+/*
+ *  With the four bytes of the header of C_PROT_TCP4H, the marker starts a
+ *  line of the dump
+ */
+#define TCP4H_PLAIN         "............VISIBLE-FRAME-01\r\n"
+#define TCP4H_SECRET_GBUF   "............HUNTER2-TCP4H-01\r\n"
+#define TCP4H_SECRET_KW     "............HUNTER2-TCP4H-02\r\n"
 
 /***************************************************************
  *              Data
@@ -86,6 +99,8 @@ typedef enum {
     PHASE_INIT = 0,
     PHASE_CONNECTING,
     PHASE_CONNECTED,
+    PHASE_TCP4H_CONNECTING,
+    PHASE_TCP4H_SENT,
     PHASE_DONE,
 } phase_t;
 
@@ -93,6 +108,7 @@ typedef struct {
     hgobj   timer;
     hgobj   pepon;
     hgobj   clitcp;
+    hgobj   cliprot;
     phase_t phase;
 } PRIVATE_DATA;
 
@@ -159,7 +175,7 @@ PRIVATE char variable_config[]= "\
                 }                                                   \n\
             ],                                                      \n\
             '[^^children^^]': {                                     \n\
-                '__range__': [1,1],                                 \n\
+                '__range__': [1,2],                                 \n\
                 '__vars__': {},                                     \n\
                 '__content__': {                                    \n\
                     'name': '(^^__input_port__^^)-(^^__range__^^)', \n\
@@ -660,6 +676,27 @@ PRIVATE void send_frame(hgobj gobj, const char *frame, BOOL secret)
     gobj_send_event(priv->clitcp, EV_TX_DATA, kw_tx, gobj);
 }
 
+/*
+ *  A message through C_PROT_TCP4H, which copies it into a frame of its own
+ */
+PRIVATE void send_tcp4h(hgobj gobj, const char *message, BOOL secret_gbuf, BOOL secret_kw)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gbuffer_t *gbuf = gbuffer_create(64, 64);
+    if(secret_gbuf) {
+        gbuffer_set_secret(gbuf, TRUE);
+    }
+    gbuffer_append_string(gbuf, message);
+    json_t *kw_tx = json_pack("{s:I}",
+        "gbuffer", (json_int_t)(uintptr_t)gbuf
+    );
+    if(secret_kw) {
+        json_object_set_new(kw_tx, "__secret__", json_true());
+    }
+    gobj_send_event(priv->cliprot, EV_SEND_MESSAGE, kw_tx, gobj);
+}
+
 /***************************************************************
  *              Framework Methods
  ***************************************************************/
@@ -686,6 +723,16 @@ PRIVATE void mt_create(hgobj gobj)
         gobj
     );
     gobj_set_gobj_trace(priv->clitcp, "traffic", TRUE, 0);
+
+    priv->cliprot = gobj_create_pure_child("cliprot", C_PROT_TCP4H, 0, gobj);
+    hgobj prot_tcp = gobj_create_pure_child(
+        "cliprot",
+        C_TCP,
+        json_pack("{s:s}", "url", CLIENT_URL),
+        priv->cliprot
+    );
+    gobj_set_bottom_gobj(priv->cliprot, prot_tcp);
+    gobj_set_gobj_trace(prot_tcp, "traffic", TRUE, 0);
 }
 
 PRIVATE int mt_start(hgobj gobj)
@@ -705,6 +752,9 @@ PRIVATE int mt_stop(hgobj gobj)
     gobj_stop(priv->timer);
     if(gobj_is_running(priv->clitcp)) {
         gobj_stop(priv->clitcp);
+    }
+    if(gobj_is_running(priv->cliprot)) {
+        gobj_stop_tree(priv->cliprot);
     }
     gobj_stop(priv->pepon);
     return 0;
@@ -751,10 +801,24 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
         case PHASE_CONNECTED:
             s_capturing = FALSE;
-            priv->phase = PHASE_DONE;
             check_true("the plain frame is in the traffic trace", s_plain_seen > 0);
             check_int("no secret frame is in the traffic trace", s_secret_seen, 0);
             check_int("both secret frames are dumped as hidden", s_hidden_seen, 2);
+
+            s_plain_seen = 0;
+            s_secret_seen = 0;
+            s_hidden_seen = 0;
+            priv->phase = PHASE_TCP4H_CONNECTING;
+            gobj_start(priv->cliprot);
+            set_timeout(priv->timer, 3000);     // the connection must come
+            break;
+
+        case PHASE_TCP4H_SENT:
+            s_capturing = FALSE;
+            priv->phase = PHASE_DONE;
+            check_true("tcp4h: the plain message is in the traffic trace", s_plain_seen > 0);
+            check_int("tcp4h: no secret message is in the traffic trace", s_secret_seen, 0);
+            check_int("tcp4h: both secret messages are dumped as hidden", s_hidden_seen, 2);
             set_yuno_must_die();
             break;
 
@@ -777,6 +841,23 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(priv->phase == PHASE_CONNECTING) {
         priv->phase = PHASE_CONNECTED;
         send_frame(gobj, SECRET_DIRECT, TRUE);
+        set_timeout(priv->timer, 300);  // let the writes complete
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->phase == PHASE_TCP4H_CONNECTING) {
+        priv->phase = PHASE_TCP4H_SENT;
+        s_capturing = TRUE;
+        send_tcp4h(gobj, TCP4H_PLAIN, FALSE, FALSE);
+        send_tcp4h(gobj, TCP4H_SECRET_GBUF, TRUE, FALSE);
+        send_tcp4h(gobj, TCP4H_SECRET_KW, FALSE, TRUE);
         set_timeout(priv->timer, 300);  // let the writes complete
     }
 
@@ -814,6 +895,9 @@ PRIVATE int register_c_test_secret_traffic(void)
         {EV_RX_DATA,        0},
         {EV_TX_READY,       0},
         {EV_STOPPED,        0},
+        {EV_ON_OPEN,        0},
+        {EV_ON_CLOSE,       0},
+        {EV_ON_MESSAGE,     0},
         {0, 0}
     };
 
@@ -824,6 +908,9 @@ PRIVATE int register_c_test_secret_traffic(void)
         {EV_RX_DATA,        ac_ignore,      0},
         {EV_TX_READY,       ac_ignore,      0},
         {EV_STOPPED,        ac_ignore,      0},
+        {EV_ON_OPEN,        ac_on_open,     0},
+        {EV_ON_CLOSE,       ac_ignore,      0},
+        {EV_ON_MESSAGE,     ac_ignore,      0},
         {0, 0, 0}
     };
 

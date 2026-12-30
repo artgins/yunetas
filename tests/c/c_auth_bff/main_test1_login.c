@@ -25,6 +25,7 @@
 
 #include "c_mock_keycloak.h"
 #include "c_test1_login.h"
+#include "test_helpers.h"
 
 /***************************************************************************
  *                      Names
@@ -285,6 +286,8 @@ static int register_yuno_and_more(void)
         TRUE            // verbose
     );
 
+    res += test_helpers_watch_task_traces("testpass", NULL);
+
     MT_START_TIME(time_measure)
 
     return res;
@@ -299,6 +302,7 @@ static void cleaning(void)
     MT_PRINT_TIME(time_measure, APP_NAME)
 
     result += test_json(NULL);  // check captured error log
+    result += test_helpers_check_task_traces();
     mock_keycloak_end_jwk();
 }
 

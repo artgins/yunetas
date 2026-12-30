@@ -3831,8 +3831,8 @@ PRIVATE json_t *get_token_from_idp(
     json_t *jn_data;
 
     if(action == BFF_CALLBACK) {
-        const char *code          = kw_get_str(gobj, output_data, "_code",          "", 0);
-        const char *code_verifier = kw_get_str(gobj, output_data, "_code_verifier", "", 0);
+        const char *code          = kw_get_str(gobj, output_data, "_secret_code",          "", 0);
+        const char *code_verifier = kw_get_str(gobj, output_data, "_secret_code_verifier", "", 0);
         const char *redirect_uri  = kw_get_str(gobj, output_data, "_redirect_uri",  "", 0);
 
         jn_data = json_pack("{s:s, s:s, s:s, s:s, s:s}",
@@ -5308,10 +5308,10 @@ PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
 
         pa.action = BFF_CALLBACK;
         pa.jn_request = json_pack("{s:s, s:s, s:s, s:i}",
-            "_code",            code,
-            "_code_verifier",   cv,
-            "_redirect_uri",    ruri,
-            "_idp",             0   /* the first IdP: the SPA sent the browser to it */
+            "_secret_code",             code,   /* a name that C_TASK masks in its traces */
+            "_secret_code_verifier",    cv,
+            "_redirect_uri",            ruri,
+            "_idp",                     0   /* the first IdP: the SPA sent the browser to it */
         );
         if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
             char quoted[160];
