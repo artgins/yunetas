@@ -27,6 +27,12 @@
   link slower than the disk, the file waited in the memory of the sender. With a file of some GB the yuno died, and the next try died in the same
   file. Now the keeper says what it took, and the sender has no more than its `window` on its way (2 MB). It needs the new `archive_keeper` too:
   with an old one the sender works as before. An old sender works with a new keeper.
+- **`archive_sender` goes on with the live replicas when somebody deletes `.ready` in a directory of journals.** The journal makes the directory
+  again, but the watch was of the deleted one. The rounds stayed in the node until the link closed, and `list-replicated` said that the keeper
+  had all, with no alert. It was the same when inotify did not let the watch start. Now the yuno watches the directory again at once, and each
+  10 minutes it reads each journal, with or without a mark. `rescan` does it too.
+- **`can-execute` of the agent answers a repeated name once, and takes 500 names at most in each list.** The answer has a row for each command
+  and each inner command, so now its size has a limit. With more names it answers *"too many names"*.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

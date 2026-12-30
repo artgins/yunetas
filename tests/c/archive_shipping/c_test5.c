@@ -23,6 +23,8 @@
  *             the store was promoted: the alerts of the sender. In that sender,
  *             journals that are not good: two of the same name, a path that is not
  *             absolute, a directory that comes later.
+ *          8. The directory of the marks of the rounds is deleted, and a watch of
+ *             it does not run: the rounds go to the keeper again.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
@@ -1010,12 +1012,52 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(all_even(gobj), "7. the real replicas go on");
             gobj_pause(priv->sender_hand);
             gobj_stop_tree(priv->input_hand);
+            check(in_base(gobj, "rm -r journals/.ready"), "8. the directory of the marks");
+            next_step(gobj);
+            break;
+
+        case 16:
+            if(priv->polls == 6) {
+                add_records(gobj, 0, 5);
+            }
+            if(priv->polls < 6 || !all_even(gobj)) {
+                break;
+            }
+            {
+                char journals[PATH_MAX];
+                build_path(journals, sizeof(journals), priv->base, "journals", NULL);
+                hgobj watcher = gobj_child_by_name(priv->sender, journals);
+                check(watcher && gobj_is_running(watcher), "8. the watch of the marks");
+                gobj_stop(watcher);     // as one that inotify did not let start
+            }
+            next_step(gobj);
+            break;
+
+        case 17:
+            if(priv->polls == 2) {
+                add_records(gobj, 0, 5);
+            }
+            if(priv->polls == 10) {
+                check(!all_even(gobj), "8. a round with no watch went by itself");
+                command_ok(priv->sender, "rescan", json_object());
+            }
+            if(priv->polls <= 10 || !all_even(gobj)) {
+                break;
+            }
+            add_records(gobj, 0, 5);
+            next_step(gobj);
+            break;
+
+        case 18:
+            if(priv->polls < 4 || !all_even(gobj)) {
+                break;      // the watch is there again
+            }
             gobj_pause(priv->sender);
             gobj_pause(priv->keeper);
             next_step(gobj);
             break;
 
-        case 16:
+        case 19:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_hand);
                 gobj_stop(priv->sender);

@@ -60,6 +60,7 @@
 
 #define AUDIT_TTY_BURST_SECONDS 60  // console writes: one record per burst, see audit_tty_command()
 #define MAX_FAILED_YUNOS_NAMED  50  // the answer of kill-yuno names these, and counts the rest
+#define MAX_CAN_EXECUTE_NAMES   500 // of each list of can-execute
 #define ANSWER_DROP_LOG_INTERVAL_MS (10*1000)   // one WARNING of each kind of answer dropped per interval
 #define SDK_VERSION_MAX         32  // the text of a version of the SDK
 #define SDK_SAYS_STORES         "7.41.0"    // the first one whose yunos say their stores
@@ -2547,15 +2548,22 @@ PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  "kill-yuno, delete-yuno" -> ["kill-yuno", "delete-yuno"]
+ *  "kill-yuno, delete-yuno" -> ["kill-yuno", "delete-yuno"], each name once.
+ *  NULL (not logged): more than `max` names
  ***************************************************************************/
-PRIVATE json_t *names_to_list(const char *line)
+PRIVATE json_t *names_to_list(const char *line, int max, BOOL ignore_case)
 {
-    json_t *jn_names = json_array();
     int size = 0;
     const char **names = split2(line, ", ", &size);
+    if(size > max) {
+        split_free2(names);
+        return NULL;
+    }
+    json_t *jn_names = json_array();
     for(int i=0; i<size; i++) {
-        json_array_append_new(jn_names, json_string(names[i]));
+        if(!json_str_in_list(0, jn_names, names[i], ignore_case)) {
+            json_array_append_new(jn_names, json_string(names[i]));
+        }
     }
     split_free2(names);
     return jn_names;
@@ -2616,8 +2624,31 @@ PRIVATE json_t *cmd_can_execute(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  The names asked, or every command of the table (a row with no name is
      *  the title of a section)
      */
-    json_t *jn_names = names_to_list(kw_get_str(gobj, kw, "commands", "", 0));
-    json_t *jn_inner_names = names_to_list(kw_get_str(gobj, kw, "inner_commands", "", 0));
+    json_t *jn_names = names_to_list(kw_get_str(gobj, kw, "commands", "", 0), MAX_CAN_EXECUTE_NAMES, TRUE);
+    json_t *jn_inner_names = names_to_list(
+        kw_get_str(gobj, kw, "inner_commands", "", 0), MAX_CAN_EXECUTE_NAMES, FALSE
+    );
+    if(!jn_names || !jn_inner_names) {
+        JSON_DECREF(jn_names)
+        JSON_DECREF(jn_inner_names)
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "can-execute refused: too many names",
+            "max",          "%d", MAX_CAN_EXECUTE_NAMES,
+            "username",     "%s", username,
+            NULL
+        );
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: too many names, %d at most in 'commands' and in 'inner_commands'",
+                gobj_yuno_role_plus_name(), MAX_CAN_EXECUTE_NAMES),
+            0,
+            0,
+            kw  // owned
+        );
+    }
     BOOL ask_reset = strstr(kw_get_str(gobj, kw, "stats", "", 0), "__reset__")? TRUE : FALSE;
     json_t *iter = NULL;
     if(json_array_size(jn_inner_names)>0 || ask_reset) {

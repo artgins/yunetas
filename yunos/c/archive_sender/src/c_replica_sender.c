@@ -61,7 +61,7 @@
  ***************************************************************************/
 #define SLICE_MS            5
 #define MAX_RETRY_S         (10*60)
-#define LOOK_MS             (10*60*1000)    // a store with no mark can be new, or not there any more
+#define LOOK_MS             (10*60*1000)    // a store with no mark can be new, or not there any more, or its watch is gone
 #define MIN_CHUNK_SIZE      4096
 
 /***************************************************************************
@@ -99,7 +99,7 @@ PRIVATE void end_replica(replica_t *replica);
 PRIVATE void end_all_replicas(hgobj gobj);
 PRIVATE void remove_replica(hgobj gobj, replica_t *replica);
 PRIVATE void add_journal_directory(hgobj gobj, json_t *jn_directory);
-PRIVATE void turn_watchers(hgobj gobj, BOOL on);
+PRIVATE void stop_watchers(hgobj gobj);
 PRIVATE void wait_answer(hgobj gobj, replica_t *replica);
 PRIVATE void say_alert(hgobj gobj, BOOL on, BOOL *said, const char *why, const char *id, json_t *jn_detail);
 PRIVATE json_t *replica_row(hgobj gobj, replica_t *replica);
@@ -206,6 +206,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_rest;                // msectimer: when timer0 comes, 0: not set
     uint64_t t_look;                // msectimer: the next look at the directories
     BOOL step_posted;
+    BOOL look_posted;
 } PRIVATE_DATA;
 
 
@@ -344,7 +345,7 @@ PRIVATE int mt_stop(hgobj gobj)
     clear_timeout0(priv->timer0);
     priv->t_rest = 0;
     end_all_replicas(gobj);
-    turn_watchers(gobj, FALSE);
+    stop_watchers(gobj);
     if(priv->gobj_output_side) {
         gobj_unsubscribe_event(priv->gobj_output_side, 0, 0, gobj);
         priv->gobj_output_side = 0;
@@ -365,7 +366,6 @@ PRIVATE int mt_play(hgobj gobj)
     if(!priv->gobj_output_side) {
         return -1;  // Error already logged, in mt_start
     }
-    turn_watchers(gobj, TRUE);
     look_at_journals(gobj);
     gobj_start_tree(priv->gobj_output_side);
     return 0;
@@ -382,7 +382,7 @@ PRIVATE int mt_pause(hgobj gobj)
     clear_timeout0(priv->timer0);
     priv->t_rest = 0;
     end_all_replicas(gobj);
-    turn_watchers(gobj, FALSE);     // they are freed by the loop: while it turns
+    stop_watchers(gobj);     // they are freed by the loop: while it turns
     if(priv->gobj_output_side) {
         gobj_stop_tree(priv->gobj_output_side);
     }
@@ -573,7 +573,10 @@ PRIVATE const char *bad_journal_directory(json_t *jn_directory)     // its cause
 }
 
 /***************************************************************************
- *  A child for the marks of a directory of journals, that is there
+ *  The child for the marks of a directory of journals, that is there. Not
+ *  running: whoever calls starts it. A watch can be gone and nothing says it
+ *  (somebody deleted .ready, and the journal made another one), so one that
+ *  runs is stopped, to begin again
  ***************************************************************************/
 PRIVATE hgobj watch_journal_directory(hgobj gobj, const char *journal_directory)
 {
@@ -581,6 +584,13 @@ PRIVATE hgobj watch_journal_directory(hgobj gobj, const char *journal_directory)
     if(!build_path(path, sizeof(path), journal_directory, JOURNAL_READY, NULL) ||
             (!is_directory(path) && mkrdir(path, 02770) < 0)) {
         return NULL;    // Error already logged
+    }
+    hgobj watcher = gobj_child_by_name(gobj, journal_directory);
+    if(watcher) {
+        if(gobj_is_running(watcher)) {
+            gobj_stop(watcher);
+        }
+        return watcher;
     }
     return gobj_create_pure_child(journal_directory, C_FS,
         json_pack("{s:s, s:b}", "path", path, "recursive", 0), gobj);
@@ -622,15 +632,10 @@ PRIVATE void add_journal_directory(hgobj gobj, json_t *jn_directory)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE void turn_watchers(hgobj gobj, BOOL on)
+PRIVATE void stop_watchers(hgobj gobj)
 {
     for(hgobj child = gobj_first_child(gobj); child; child = gobj_next_child(child)) {
-        if(gobj_gclass_name(child) != C_FS || gobj_is_running(child) == on) {
-            continue;
-        }
-        if(on) {
-            gobj_start(child);
-        } else {
+        if(gobj_gclass_name(child) == C_FS && gobj_is_running(child)) {
             gobj_stop(child);
         }
     }
@@ -737,11 +742,9 @@ PRIVATE void look_at_journal_directory(hgobj gobj, json_t *jn_directory)
     if(!dir) {
         return;     // Error already logged, at the start
     }
-    if(!gobj_child_by_name(gobj, journal_directory)) {      // it was not there at the start
-        hgobj watcher = watch_journal_directory(gobj, journal_directory);
-        if(watcher) {
-            gobj_start(watcher);    // Error already logged
-        }
+    hgobj watcher = watch_journal_directory(gobj, journal_directory);
+    if(watcher) {
+        gobj_start(watcher);    // Error already logged
     }
     struct dirent *entry;
     while((entry = readdir(dir)) != NULL) {
@@ -793,6 +796,11 @@ PRIVATE void look_at_journals(hgobj gobj)
     size_t idx; json_t *jn_directory;
     json_array_foreach(gobj_read_json_attr(gobj, "journal_directories"), idx, jn_directory) {
         look_at_journal_directory(gobj, jn_directory);
+    }
+    replica = dl_first(&priv->dl_replicas);
+    while(replica) {
+        replica->ready = replica->sender? TRUE: FALSE;      // the mark of a round can be lost
+        replica = dl_next(replica);
     }
     priv->t_look = start_msectimer(LOOK_MS);
     look_at_times(gobj);
@@ -1335,13 +1343,9 @@ PRIVATE int ac_fs_changed(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 replica->since_t = (json_int_t)time_in_seconds();
             }
             look_at_times(gobj);
-        } else {
-            replica = dl_first(&priv->dl_replicas);
-            while(replica) {
-                replica->ready = replica->sender? TRUE: FALSE;
-                replica = dl_next(replica);
-            }
-            look_at_journals(gobj);
+        } else if(!priv->look_posted) {
+            // not here: the look stops the watch that is publishing this
+            priv->look_posted = gobj_post_event(gobj, EV_LOOK_AT_JOURNALS, 0, gobj) < 0? FALSE: TRUE;  // Error already logged
         }
     }
 
@@ -1365,6 +1369,22 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         } else {
             look_at_times(gobj);
         }
+    }
+
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int ac_look_at_journals(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->look_posted = FALSE;
+    if(gobj_is_playing(gobj)) {
+        look_at_journals(gobj);
     }
 
     KW_DECREF(kw);
@@ -1423,6 +1443,7 @@ GOBJ_DEFINE_GCLASS(C_REPLICA_SENDER);
  *      Events
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_SEND_REPLICA_STEP);
+GOBJ_DEFINE_EVENT(EV_LOOK_AT_JOURNALS);
 
 /***************************************************************************
  *          Create the GClass
@@ -1447,6 +1468,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     ev_action_t st_disconnected[] = {
         {EV_ON_OPEN,                ac_on_open,             0},
         {EV_FS_CHANGED,             ac_fs_changed,          0},
+        {EV_LOOK_AT_JOURNALS,       ac_look_at_journals,    0},
         {EV_TIMEOUT,                ac_timeout,             0},
         {EV_STOPPED,                0,                      0},     // timer0: nothing waits for it
         {EV_SEND_REPLICA_STEP,      ac_send_replica_step,   0},
@@ -1456,6 +1478,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,             ac_on_message,          0},
         {EV_SEND_REPLICA_STEP,      ac_send_replica_step,   0},
         {EV_FS_CHANGED,             ac_fs_changed,          0},
+        {EV_LOOK_AT_JOURNALS,       ac_look_at_journals,    0},
         {EV_TIMEOUT,                ac_timeout,             0},
         {EV_STOPPED,                0,                      0},     // timer0: nothing waits for it
         {EV_ON_CLOSE,               ac_on_close,            0},
@@ -1477,6 +1500,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,             0},
         {EV_FS_CHANGED,             0},
         {EV_SEND_REPLICA_STEP,      0},
+        {EV_LOOK_AT_JOURNALS,       0},
         {EV_TIMEOUT,                0},
         {EV_STOPPED,                0},
         {NULL, 0}

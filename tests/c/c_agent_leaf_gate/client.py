@@ -325,6 +325,15 @@ async def main():
     check("center: can-execute with no name: the %d commands of the agent, with no title" % len(names),
         len(names) > 100 and "" not in names and names.get("delete-yuno") is True
         and names.get("command-agent") is False)
+    r = await ask(ws, "can-execute commands=command-yuno,COMMAND-YUNO,command-yuno inner_commands=help,help")
+    rows = (r.get("data") or {}).get("commands") or []
+    check("center: can-execute answers a repeated name once: %s" % (rows,),
+        len(rows) == 1 and len(rows[0].get("inner_commands") or []) == 1)
+    many = ",".join("c%d" % x for x in range(501))
+    for line in ("commands=" + many, "commands=command-yuno inner_commands=" + many):
+        r = await ask(ws, "can-execute " + line)
+        check("center: can-execute of 501 names refused: %s" % r.get("comment"),
+            r.get("result") == -1 and "too many names" in (r.get("comment") or "") and not r.get("data"))
     data = await can_execute(root, "command-agent,disable-yuno")
     check("root: can-execute: everything: %s" % (data.get("commands"),),
         [x["can_execute"] for x in data.get("commands") or []] == [True, True])

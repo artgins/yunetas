@@ -32,6 +32,7 @@ GOBJ_DECLARE_GCLASS(C_REPLICA_SENDER);
  *      Events
  *------------------------*/
 GOBJ_DECLARE_EVENT(EV_SEND_REPLICA_STEP);
+GOBJ_DECLARE_EVENT(EV_LOOK_AT_JOURNALS);
 
 /***************************************************************
  *              Prototypes

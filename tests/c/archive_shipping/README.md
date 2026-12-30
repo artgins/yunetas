@@ -185,6 +185,8 @@ compares each replica with its store (`diff -r`).
 - A keeper written by hand (port 7910) that does not answer (`answer_timeout`), and later says that the store was promoted.
 - A bad configuration of the sender: two stores with the same name, a path that is not absolute, a name
   that is not UTF-8, and a directory that appears later.
+- The directory of the marks (`.ready`) is deleted while the sender runs, and then a watch of it that does not run: the
+  rounds go to the keeper again, the second time with `rescan`.
 
 ## test6: the promotion of the replicas
 

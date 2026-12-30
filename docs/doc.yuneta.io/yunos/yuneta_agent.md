@@ -1683,6 +1683,10 @@ command, as in the examples: a `service` in the kw of the message is the
 service of the agent that gets the command. An agent before 7.44.5 refuses the
 new parameters with *"command has no option"* and executes nothing.
 
+A name that you write two times is in the answer one time. Each of the two
+lists takes 500 names at most. With more, the command answers *"too many
+names"* and nothing else.
+
 The snaps are not in the answer: `shoot-snap`, `activate-snap`,
 `deactivate-snap` and `remove-snap` ask `create`, `update` or `delete` in the
 treedb of the agent.
