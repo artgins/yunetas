@@ -183,10 +183,13 @@ PRIVATE char fixed_config[]= "\
  *  `agent-deploy-configs-store`, creates realms, configurations and the
  *  records of yunos, and promotes them with its snaps; it installs no
  *  binary: for a node that takes only its configurations from a deploy
- *  center. `agent-console` (7.44.6+), with its child
- *  `agent-console-agent22`, opens a console, which is a shell: who has it
- *  can do everything in the node, so no other role gives it and set-leaf
- *  does not link it. Nobody has these two until an administrator links them.
+ *  center. It keeps the binaries of the node, and it is no barrier against
+ *  who has it: a configuration chooses the services of a yuno, and C_PTY,
+ *  which every yuno registers, runs a process. `agent-console` (7.44.6+),
+ *  with its child `agent-console-agent22`, opens a console, which is a
+ *  shell: who has it can do everything in the node, so no other role gives
+ *  it and set-leaf does not link it. Nobody has these two until an
+ *  administrator links them.
  *  With the gate off they grant what they name and change nothing else. What
  *  all of these but the ones of a treedb grant (`permission`, `permissions`,
  *  `parameters`) follows this binary (7.34.46+): the seeds never rewrite a
@@ -606,7 +609,7 @@ PRIVATE char variable_config[]= "\
                 {                                                   \n\
                     'id': 'agent-deploy-configs',                   \n\
                     'disabled': false,                              \n\
-                    'description': 'Deploy realms and configurations, never a binary', \n\
+                    'description': 'Deploy realms and configurations, never a binary. A configuration can make a yuno run a command of the system, as the user of the agents', \n\
                     'realm_id': '*',                                \n\
                     'parent_role_id': '',                           \n\
                     'service': 'agent',                             \n\

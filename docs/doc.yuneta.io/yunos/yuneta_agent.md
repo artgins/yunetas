@@ -1450,7 +1450,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | Role | The commands |
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap`, `confirm-restart` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
-| `agent-deploy-configs` | (7.44.6+) `create-realm`, `create-config`, `create-yuno`, `shoot-snap` and `deactivate-snap`: a node that takes its configurations from a deploy center, and never a binary ([below](#agent-deploy-configs)). Its child role `agent-deploy-configs-store` gives what the snaps ask in the treedb of the agent. |
+| `agent-deploy-configs` | (7.44.6+) `create-realm`, `create-config`, `create-yuno`, `shoot-snap` and `deactivate-snap`: a node that takes its configurations from a deploy center, and never a binary ([below](#agent-deploy-configs)). A configuration can make a yuno run a command of the system, so give it only to a deploy center that you trust. Its child role `agent-deploy-configs-store` gives what the snaps ask in the treedb of the agent. |
 | `agent-console` | (7.44.6+) `open-console`, `write-tty`, `list-consoles` and `close-console`, and nothing else. A console is a shell: who has this role can do everything in the node ([below](#agent-console)). Its child role `agent-console-agent22` gives the same in agent22. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
 | `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
@@ -1525,6 +1525,12 @@ promotes them with `shoot-snap` and `deactivate-snap`. It gets -403 for
 `install-binary`, `run-yuno`, `kill-yuno` and all the deletes. A new record
 of a yuno uses a binary that the node has already. `set-leaf` can link this
 role.
+
+Link this role only to a deploy center that you trust with the node. The role
+keeps the binaries of the node as they are. It does not protect the node from
+the user that has it: a configuration says which services a yuno starts, and
+a service can run a command of the system as the user of the agents
+(`C_PTY`, for example, runs a process).
 
 `command-yuno` passes the gate with `agent-operate`. On a leaf the agent then
 asks the permission `command-yuno`, with two keys that it builds itself: the

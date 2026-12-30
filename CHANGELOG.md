@@ -14,7 +14,8 @@
 
   See [Who can open a console](https://doc.yuneta.io/yuneta-agent#agent-console).
 - **The agent: the role `agent-deploy-configs`, for a node that takes only its configurations from a deploy center.** It creates realms,
-  configurations and the records of the yunos, and promotes them with its snaps. It installs no binary and deletes nothing.
+  configurations and the records of the yunos, and promotes them with its snaps. It installs no binary and deletes nothing. A configuration
+  can make a yuno run a command of the system, so give the role only to a deploy center that you trust with the node.
   Up to now such a node wrote the role in its json file. A role with that name and the same content goes on, and from now on what it grants follows
   the binary. `set-leaf` can link it. See
   [A node that takes only configurations](https://doc.yuneta.io/yuneta-agent#agent-deploy-configs).
