@@ -12673,12 +12673,11 @@ PRIVATE fs_event_t *monitor_disks_directory_by_master(
     }
 
     /*
-     *  Find current rt_id's of clients, open a tranger2_open_rt_mem for each
-     */
-    find_rt_disk(tranger, full_path);
-
-    /*
-     *  Monitor future rt_id's of clients, will open a tranger2_open_rt_mem for each
+     *  Monitor future rt_id's of clients, will open a tranger2_open_rt_mem for each.
+     *  The watch goes BEFORE the list of the current ones: up to 7.44.5 it
+     *  went after, and the directory of a client that started at the same
+     *  time as the master, made between the two, was in neither. That client
+     *  heard nothing of the topic until it was started again.
      */
     fs_event_t *fs_event = fs_create_watcher_event(
         yev_loop,
@@ -12696,9 +12695,7 @@ PRIVATE fs_event_t *monitor_disks_directory_by_master(
             "msg",          "%s", "fs_create_watcher_event FAILED",
             NULL
         );
-        return NULL;
-    }
-    if(fs_start_watcher_event(fs_event) < 0) {
+    } else if(fs_start_watcher_event(fs_event) < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -12707,8 +12704,15 @@ PRIVATE fs_event_t *monitor_disks_directory_by_master(
             NULL
         );
         fs_stop_watcher_event(fs_event);   // not running: destroyed now
-        return NULL;
+        fs_event = NULL;
     }
+
+    /*
+     *  Find current rt_id's of clients, open a tranger2_open_rt_mem for each.
+     *  Without the watch too: the ones that are there are fed.
+     */
+    find_rt_disk(tranger, full_path);
+
     return fs_event;
 }
 
@@ -12776,6 +12780,9 @@ PRIVATE int master_fs_callback(fs_event_t *fs_event)
                 }
                 if(rt_id[0] == '.') {
                     break;  // no rt id (rt_id_is_confined()): a feed being removed
+                }
+                if(tranger2_get_rt_mem_by_id(tranger, topic_name, rt_id, "")) {
+                    break;  // made after the watch and before the list: fed by the list
                 }
 
                 json_t *rt = tranger2_open_rt_mem(
@@ -12849,6 +12856,21 @@ PRIVATE int master_fs_callback(fs_event_t *fs_event)
                     rt_id,
                     ""
                 );
+                if(!rt) {
+                    /*
+                     *  Gone after the watch and before the list, or its
+                     *  open failed (logged there): there is nothing to close
+                     */
+                    gobj_log_info(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_TRANGER,
+                        "msg",          "%s", "rt_disk directory gone, and it had no feed",
+                        "topic_name",   "%s", topic_name,
+                        "rt_id",        "%s", rt_id,
+                        NULL
+                    );
+                    break;
+                }
                 tranger2_close_rt_mem(tranger, rt);
             }
             break;

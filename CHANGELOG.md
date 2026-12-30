@@ -240,6 +240,12 @@
 - **`ycli` does not read the name of a window that it closed.** When a connection closed, it said the name of its window after the window was
   freed.
 
+- **A replica that starts at the same time as its master hears every change.** When the master opened a topic, it listed the realtime feeds of
+  `disks/` and set its watch after. The feed of a replica that came between the two was in neither, so the replica got no change of that topic
+  until its next start, and no log said so. It can happen when a node starts all its yunos at once: the replica of the users and roles of a
+  gate is one of them. The only sign was the ERROR *"tranger2_close_rt_mem(): mem NULL"* of the master, at the next start of the replica. Now the
+  watch is set first. The master is the only one that needs this version. Test: `test_rt_disk_feed_at_open`.
+
 ### JavaScript
 
 - **gobj-js: a subscriber can change the subscriptions, or the link, inside an event.** A subscription removed during a publication gets nothing,
