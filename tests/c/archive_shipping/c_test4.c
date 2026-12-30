@@ -41,6 +41,7 @@
  *         14. A node whose copies cannot be read does not stop the others, nor
  *             does the lost+found of a disk that has the copies of one node.
  *             A result of a check that cannot be read does not end its alert.
+ *             A command about a copy of that node says why it does nothing.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
@@ -1218,6 +1219,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 check(strstr(kw_get_str(0, jn_partial, "comment", "", KW_REQUIRED), "of 1 nodes cannot be read") != NULL,
                     "14. it says that a node is not there");
                 JSON_DECREF(jn_partial)
+                const char *commands[] = {"check-copy", "delete-copy"};
+                for(size_t i = 0; i < ARRAY_SIZE(commands); i++) {
+                    json_t *jn_resp = gobj_command(priv->keeper, commands[i],
+                        json_pack("{s:s, s:s, s:s}", "copy_node", "n", "copy_name", "b", "copy_id", "1600"), priv->keeper);
+                    check(kw_get_int(0, jn_resp, "result", 0, KW_REQUIRED) == -1 && strstr(
+                        kw_get_str(0, jn_resp, "comment", "", KW_REQUIRED), "the node 'n' cannot be read") != NULL, commands[i]);
+                    JSON_DECREF(jn_resp)
+                }
                 dir_not_read = NULL;
                 check(!has_alert("copy_damaged", "m/c/1600"), "14. the alerts of the other node go on");
                 check(has_alert("copy_damaged", "n/b/1600"), "14. and the ones of this one stay");

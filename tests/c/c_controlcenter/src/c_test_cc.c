@@ -196,7 +196,9 @@ typedef struct _PRIVATE_DATA {
     hgobj node_back;        // case 61: the session of the node that comes back in time
     hgobj node_not_it;      // case 61: a session with the uuid of a node, and not its key
     int nodes_seen;         // case 61: records of uuid-lost-10 written with the last_seen of now
-    hgobj node_always;      // case 61: a node connected while timeout_node_lost goes from 0 to 1
+    hgobj node_always;      // case 61: a node connected while timeout_node_lost goes from 0 to 2
+    hgobj node_twice;       // case 61: the second session of uuid-lost-11
+    time_t t_lost_11;       // case 61: when the last session of uuid-lost-11 closed
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
     int result;
@@ -5721,7 +5723,7 @@ PRIVATE int test_drops_counted_again(hgobj gobj)
 /***************************************************************************
  *  61. The alert node_lost of the yuno: an accepted node whose agent is not
  *      connected for timeout_node_lost seconds. Phase 3: five nodes leave,
- *      with timeout_node_lost 1. One comes back in time; one is refused in
+ *      with timeout_node_lost 2. One comes back in time; one is refused in
  *      time; three are said. Phase 4, past that time: the first comes back
  *      and the second is refused, and their alerts are over. The third is
  *      over with the pause (phase 5).
@@ -5732,14 +5734,19 @@ PRIVATE int test_drops_counted_again(hgobj gobj)
  *      command takes the alert of uuid-lost-3 away, and list-nodes says
  *      which nodes have it.
  *      With timeout_node_lost 0 one node leaves (uuid-lost-9) and one stays
- *      (uuid-lost-10): once it is 1 again, the first has its alert.
+ *      (uuid-lost-10): once it is 2 again, the first has its alert.
  *      The alert says since when, or, of a node whose close was not noted
  *      (uuid-lost-9), when it was last seen: a close writes its last_seen,
  *      and the pause (phase 5) the one of the nodes connected.
+ *      uuid-lost-11 has two sessions, the old one closed 1.1 s before the
+ *      new one: its alert says when the new one closed. A session of a token
+ *      does not write the last_seen of the node whose uuid it gives
+ *      (uuid-lost-3).
  ***************************************************************************/
-#define LOST_NODES 8
+#define LOST_NODES 9
 #define LOST_9     6    // it leaves with timeout_node_lost 0
 #define LOST_10    7    // connected all the time
+#define LOST_11    8    // with two sessions: the old one is closed first, late
 
 PRIVATE const struct {
     const char *uuid;
@@ -5753,7 +5760,8 @@ PRIVATE const struct {
     {"uuid-lost-5", "host-lost-5", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"},
     {"uuid-lost-6", "host-lost-6", "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a"},
     {"uuid-lost-9", "host-lost-9", "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e"},
-    {"uuid-lost-10", "host-lost-10", "8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e"}
+    {"uuid-lost-10", "host-lost-10", "8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e"},
+    {"uuid-lost-11", "host-lost-11", "7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e"}
 };
 
 PRIVATE hgobj open_lost_node(hgobj gobj, int n, const char *name)
@@ -5804,6 +5812,16 @@ PRIVATE int check_last_seen(hgobj gobj, json_t *node, const char *what)
     char text[NAME_MAX];
     snprintf(text, sizeof(text), "last_seen %lld", (long long)last_seen);
     return (time(NULL) - last_seen < 60)? 0 : fail(gobj, what, text);
+}
+
+/*  0: its last_seen is the one of set_last_seen_old() yet  */
+PRIVATE int check_node_not_seen(hgobj gobj, const char *uuid, const char *what)
+{
+    json_t *jn_node = gobj_get_node(gobj_find_service("treedb_controlcenter", TRUE), "nodes",
+        json_pack("{s:s}", "id", uuid), 0, gobj);
+    BOOL seen = kw_get_int(gobj, jn_node, "last_seen", 0, KW_WILD_NUMBER) != 1000000000;
+    JSON_DECREF(jn_node)
+    return seen? fail(gobj, what, "it writes last_seen") : 0;
 }
 
 PRIVATE int refuse_node(hgobj gobj, const char *uuid)
@@ -5878,7 +5896,7 @@ PRIVATE int test_nodes_leave(hgobj gobj)
     set_last_seen_old(gobj, lost_nodes[LOST_9].uuid);
     close_session(channel9);
     priv->node_always = open_lost_node(gobj, LOST_10, lost_nodes[LOST_10].host);
-    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 1);
+    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 2);
 
     for(int i = 0; i < LOST_9; i++) {
         hgobj channel = open_lost_node(gobj, i, lost_nodes[i].host);
@@ -5891,7 +5909,23 @@ PRIVATE int test_nodes_leave(hgobj gobj)
     ret += node_without_key_leaves(gobj, "uuid-lost-7", "host-lost-7", FALSE);
     ret += node_without_key_leaves(gobj, "uuid-lost-8", "host-lost-8", TRUE);
     ret += check_lost_nodes(gobj, "", "61: no alert before its time");
+
+    hgobj channel11 = open_lost_node(gobj, LOST_11, "lost-11-old");
+    priv->node_twice = open_lost_node(gobj, LOST_11, "lost-11-new");
+    agent_channel_closes(gobj, channel11);
+    close_session(channel11);
     return ret;
+}
+
+/*  Another second than the one of its old session  */
+PRIVATE void new_session_of_lost_11_closes(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    agent_channel_closes(gobj, priv->node_twice);
+    close_session(priv->node_twice);
+    priv->node_twice = 0;
+    priv->t_lost_11 = time(NULL);
 }
 
 PRIVATE int test_nodes_lost(hgobj gobj)
@@ -5899,17 +5933,26 @@ PRIVATE int test_nodes_lost(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
 
-    ret += check_lost_nodes(gobj, "uuid-lost-9 uuid-lost-1 uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
+    ret += check_lost_nodes(gobj,
+        "uuid-lost-9 uuid-lost-1 uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8 uuid-lost-11",
         "61: the nodes that did not come back");
     ret += check_lost_detail(gobj, "uuid-lost-1", "is not connected since 20");
     ret += check_lost_detail(gobj, "uuid-lost-9", "is not connected, last seen 2001-09-09");
+    char when[90];
+    t2timestamp(when, sizeof(when), priv->t_lost_11, TRUE);
+    ret += check_lost_detail(gobj, "uuid-lost-11", when);
+    ret += set_lost_alert(gobj, "uuid-lost-11", FALSE);
     ret += set_lost_alert(gobj, "uuid-lost-9", FALSE);
     hgobj channel = open_lost_node(gobj, 0, "lost-1-back");
     ret += check_lost_nodes(gobj, "uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
         "61: a node that comes back");
     ret += refuse_node(gobj, "uuid-lost-2");
     ret += check_lost_nodes(gobj, "uuid-lost-3 uuid-lost-6 uuid-lost-8", "61: a node refused");
+    set_last_seen_old(gobj, "uuid-lost-3");
     hgobj channel2 = open_keyed_session(gobj, "lost-3-not-it", "uuid-lost-3", "host-lost-3", NULL);
+    ret += check_node_not_seen(gobj, "uuid-lost-3", "61: the open of a session without the key of its node");
+    agent_channel_closes(gobj, channel2);
+    ret += check_node_not_seen(gobj, "uuid-lost-3", "61: the close of a session without the key of its node");
     ret += check_lost_nodes(gobj, "uuid-lost-3 uuid-lost-6 uuid-lost-8",
         "61: a session of its uuid without its key");
     ret += set_lost_alert(gobj, "uuid-lost-3", FALSE);
@@ -5986,6 +6029,13 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
     }
 
+    if(priv->phase == 4 && priv->node_twice) {
+        new_session_of_lost_11_closes(gobj);
+        set_timeout(priv->timer, 2*RATES_TICK_MS + 500 - 1100);     // past two ticks since the phase 3
+        KW_DECREF(kw)
+        return 0;
+    }
+
     if(priv->phase == 5) {
         if(gobj_read_integer_attr(priv->cc, "txMsgsec") == 0 ||
                 gobj_read_integer_attr(priv->cc, "rxMsgsec") == 0) {
@@ -6022,7 +6072,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             priv->result += test_drops_timer_said(gobj);
             priv->result += test_nodes_leave(gobj);
             priv->result += test_rates_traffic(gobj);
-            set_timeout(priv->timer, 2*RATES_TICK_MS + 500);    // past two ticks
+            set_timeout(priv->timer, 1100);
             KW_DECREF(kw)
             return 0;
         case 4:

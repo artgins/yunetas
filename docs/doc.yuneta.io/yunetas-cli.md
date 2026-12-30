@@ -69,7 +69,9 @@ out: run `git submodule update --init --recursive` again in the SDK.
 The package gives that directory to the user `yuneta`, and git refuses a
 directory of another user (*"detected dubious ownership"*). When you run the
 command with your own user, it first adds the directory to `safe.directory` of
-your git configuration (`git config --global`), and says so (CLI 1.8.2+).
+your git configuration (`git config --global`), and says so (CLI 1.8.2+). git then obeys
+the `.git/config` of that directory when you use it, and `yuneta` can write that file.
+If other people can log in as `yuneta`, run the command as `yuneta`.
 
 After the checkout, `clone-sdk` lists the files of the package that the tag
 does not have or that differ from it (`git status --short`). When the tag is
@@ -513,6 +515,17 @@ binary each agent runs, to keep a copy of it and to restart the unit. The
 agents run as `yuneta` again. An agent that runs outside its unit is restarted
 only by its own user, because it runs as the user that starts it. For the same
 reason, a start with `--start` is refused to root.
+
+When the user `yuneta` runs the command, `sudo` must let it restart the units. If the
+administrator permits only these commands, nothing asks for a password (CLI 1.8.3+). Example of
+`/etc/sudoers.d/yuneta-agents`:
+
+```text
+yuneta ALL=(root) NOPASSWD: /usr/bin/systemctl restart yuneta_agent, \
+    /usr/bin/systemctl restart yuneta_agent22, \
+    /usr/bin/systemctl start yuneta_agent, \
+    /usr/bin/systemctl start yuneta_agent22
+```
 
 An agent restarted or started outside its unit does not inherit the
 credentials of the operator (`YUNETA_OAUTH_PASSW`,

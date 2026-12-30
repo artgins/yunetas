@@ -90,6 +90,26 @@
 - **A kept copy whose manifest or check cannot be read is not a copy that is gone.** With an error of the disk in those files,
   `archive_keeper` ended its alert `copy_damaged`.
 - **`C_QIOGATE` waits again for an `emailsender` that did not take its subscription.** The next alert tries it again. Before, it did not.
+- **Two gobjs with the same full name can both be busy.** `EV_YUNO_BUSY`, `EV_YUNO_DEGRADED` and `EV_YUNO_ALERT` kept what a gobj says by its
+  full name. With two brothers of the same name, the second one replaced the first, and it was forgotten in each look. Then the yuno was not busy,
+  and a restart did not wait for its work. Each yuno takes the fix with its next build.
+- **The alert `restart_not_confirmed` was lost with a restart of the agent.** The node was back in the snap, and nothing said it. Now the alert
+  stays until the next restart of the node that somebody asks for.
+- **The control center said `node_lost` too early for a node with two sessions.** An agent that connects again can have its old session open for some
+  seconds. The time counted from the close of the first one. Now it counts from the last one.
+- **A session with no key does not write the `last_seen` of an accepted node.** Without `enforce_node_keys`, a session with a token can give the uuid of
+  any node, and the control center wrote its time as the one of the node.
+- **`test-sdk` puts back an agent that a killed job left not whole.** A job that ends by a SIGKILL or a power cut in the middle of the build left the
+  copies of the agents and did not use them.
+- **`check-copy` and `delete-copy` of `archive_keeper` say when the copies of a node cannot be read.** They said that there was no such copy.
+- **A copy of a store whose manifest cannot be read is said, with a WARNING.** The store does not count it and does not remove it, so it stays in the disk.
+- **An append says why it is refused when the size of a compressed content cannot be read.** It said that the record goes inside the compressed part.
+- **A live replica reads less in each round.** For each send, the sender read the names of all the epochs of the journal and the newest one.
+  Now it reads the one of the round.
+- **`stats_list` prints `null` for a value that cannot be read, and its errors go to stderr.** It printed `0`, and with `--raw` an error
+  was in the middle of the json.
+- **`yuneta-fail2ban remove` cleans a node that has no fail2ban now.** When somebody removed the package of fail2ban first, the removal of Yuneta left
+  the file of the escalation, the one of the history and the rule of SELinux.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

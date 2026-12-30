@@ -27,7 +27,8 @@ A file `/yuneta/hold-build` or `/yuneta/hold-test` holds the job at that point,
 so that the test can send commands while a job runs.
 
 Six phases run at the same time: `projects`, `read`, `again`, `suite`, `stop` and
-`development`. The control center waits 2 seconds for each command, and with
+`development`. In `stop`, a `test-sdk` job is killed with a SIGKILL in its build, and
+the next one puts the main agent back. The control center waits 2 seconds for each command, and with
 one phase the test takes more than two minutes. The header of `run_test.sh` says
 what each phase makes sure of.
 

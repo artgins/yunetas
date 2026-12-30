@@ -28,6 +28,8 @@
 #   8. In a wait the yuno says that its stores need an SDK that s1 has not:
 #      at its time the node does not go back, and it is said. The same pid.
 #   9. That snap is refused at once then.
+#   Then the agent is started again (--after-another-restart):
+#   10. The alert of 8 is there yet, until a restart that somebody asks for.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -287,7 +289,24 @@ async def after_restart():
     await ws.close()
 
 
-asyncio.run(after_restart() if sandbox.AFTER_RESTART else main())
+async def after_another_restart():
+    ws, ack = await sandbox.session()
+    check("after another restart of the agent: a session", ack.get("result") == 0)
+
+    #   10. the alert of case 8 is there yet
+    await alert(ws, "10. after a restart of the agent", "cannot go back to the snap 's1': the snap has 1 yuno(s)")
+    said, row = await confirm_state(ws)
+    check("10. how it ended: %s" % said, said.get("state") == "cannot go back")
+    r = await ask(ws, "deactivate-snap", {})
+    check("10. deactivate-snap: %s" % r.get("comment"), r.get("result") == 0)
+    await alert(ws, "10. over with a restart that somebody asks for", "")
+    await ws.close()
+
+
+if sys.argv[1:2] == ["--after-another-restart"]:
+    asyncio.run(after_another_restart())
+else:
+    asyncio.run(after_restart() if sandbox.AFTER_RESTART else main())
 if sandbox.failures:
     print("%d check(s) failed" % len(sandbox.failures))
     sys.exit(1)

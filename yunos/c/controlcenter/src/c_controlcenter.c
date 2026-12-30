@@ -4821,7 +4821,8 @@ PRIVATE void remember_evicted_knock(hgobj gobj, const char *node_id, json_t *kno
  *  record at every open. The hostname and the address of an ACCEPTED node
  *  are written only by a session that logged in by its key (`by_key`):
  *  they name the node (find_agent_channel()), and a session of a token
- *  could rename it and take its name.
+ *  could rename it and take its name. Its last_seen, only by one that
+ *  presents its key: another is not the node (session_is_of_node()).
  ***************************************************************************/
 PRIVATE const char *record_node_key(
     hgobj gobj,
@@ -4930,6 +4931,9 @@ PRIVATE const char *record_node_key(
                 *warning = refusal = "The agent of an accepted node presents another key";
             }
             json_object_set_new(update, "presented_spki", json_string(refusal? spki : ""));
+            if(refusal) {
+                json_object_del(update, "last_seen");
+            }
         } else {
             json_object_set_new(update, "presented_spki", json_string(spki));
             if(strcmp(state, "refused")==0) {
@@ -4958,7 +4962,8 @@ PRIVATE const char *record_node_key(
                 same_address(kw_get_str(gobj, node, "peername", "", 0), json_string_value(jn_address))) &&
             strcmp(kw_get_str(gobj, node, "presented_spki", "", 0),
                 kw_get_str(gobj, update, "presented_spki", "", 0))==0 &&
-            now - kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER) < LAST_SEEN_STEP
+            (!json_object_get(update, "last_seen") ||
+                now - kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER) < LAST_SEEN_STEP)
         );
         JSON_DECREF(node)
     }
@@ -6386,9 +6391,25 @@ PRIVATE json_t *presented_keys_by_uuid(hgobj gobj)
 }
 
 /***************************************************************************
- *  Is the agent of the node in session? The one of an accepted node presents
- *  its key: without enforce_node_keys, a session with a token gives any uuid
- *  in its card, and it would hide that the node is lost.
+ *  Is a session that gives the uuid of the node and presents `spki` the one
+ *  of its agent? The agent of an accepted node presents its key: without
+ *  enforce_node_keys, a session with a token gives any uuid in its card, and
+ *  it would hide that the node is lost.
+ ***************************************************************************/
+PRIVATE BOOL session_is_of_node(
+    hgobj gobj,
+    json_t *node,       // NOT owned
+    const char *spki    // NULL or "": no key
+)
+{
+    if(strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
+        return TRUE;
+    }
+    return strcmp(kw_get_str(gobj, node, "spki_sha256", "", 0), spki? spki : "")==0;
+}
+
+/***************************************************************************
+ *  Is the agent of the node in session (session_is_of_node())?
  ***************************************************************************/
 PRIVATE BOOL node_is_connected(
     hgobj gobj,
@@ -6460,7 +6481,8 @@ PRIVATE void save_last_seen_of_connected(hgobj gobj)
 /***************************************************************************
  *  A node without its agent. Whether another agent of it is connected is
  *  looked at when its time ends (say_lost_nodes()). `since`: when its agent
- *  left, 0 when this process did not see it.
+ *  left, 0 when this process did not see it. A node in the list whose agent
+ *  leaves again had two sessions, the old one closed late: it left now.
  ***************************************************************************/
 PRIVATE void note_lost_node(
     hgobj gobj,
@@ -6472,8 +6494,15 @@ PRIVATE void note_lost_node(
 
     const char *node_id = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
     json_int_t timeout = gobj_read_integer_attr(gobj, "timeout_node_lost");
-    if(timeout <= 0 || json_object_get(priv->lost_nodes, node_id) ||
-            !node_has_lost_alert(gobj, node) ||
+    json_t *jn_lost = json_object_get(priv->lost_nodes, node_id);
+    if(jn_lost) {
+        if(since && !json_is_true(json_object_get(jn_lost, "said"))) {
+            json_object_set_new(jn_lost, "since", json_integer(since));
+            json_object_set_new(jn_lost, "until", json_integer((json_int_t)start_msectimer(timeout * 1000)));
+        }
+        return;
+    }
+    if(timeout <= 0 || !node_has_lost_alert(gobj, node) ||
             kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER) <= 0) {  // it never connected
         return;
     }
@@ -6720,7 +6749,10 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
         hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
         if(channel_gobj) {
+            json_t *peer_cert = kw_get_dict(gobj, kw, "peer_cert", 0, 0);
             gobj_write_user_data(channel_gobj, "node_id", json_string(node_id));
+            gobj_write_user_data(channel_gobj, "node_key",
+                json_string(peer_cert? kw_get_str(gobj, peer_cert, "spki_sha256", "", 0) : ""));
         }
     }
 
@@ -6804,12 +6836,13 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 0,
                 gobj
             );
-            if(jn_node) {
+            if(jn_node && session_is_of_node(gobj, jn_node,
+                    json_string_value(gobj_read_user_data(channel_gobj, "node_key")))) {
                 json_int_t now = (json_int_t)time(NULL);
                 save_last_seen(gobj, jn_node, now);
                 note_lost_node(gobj, jn_node, now);
-                JSON_DECREF(jn_node)
             }
+            JSON_DECREF(jn_node)
         }
         gobj_write_user_data(channel_gobj, "node_id", json_string(""));
     }

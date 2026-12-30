@@ -85,6 +85,7 @@
 #define STATS_HISTORY_SLACK         1000            // ms that a reading can come before its period: the C_TIMERs tick each second
 #define RESTART_CONFIRM_MAX         86400           // s: confirm_within of deactivate-snap
 #define RESTART_CONFIRM_LEAST       60              // s: left for the confirmation when the agent starts again
+#define WHY_NOT_CONFIRMED           "not confirmed in time"
 
 /*
  *  restart-agent22: agent22's binary, its unit, the pid file its worker
@@ -11382,15 +11383,46 @@ PRIVATE void forget_restart_confirm(hgobj gobj)
 }
 
 /***************************************************************************
+ *  How the last restart to confirm ended, when nobody confirmed it in time
+ *  (yours), NULL when it ended another way
+ ***************************************************************************/
+PRIVATE json_t *restart_not_confirmed_detail(hgobj gobj)
+{
+    json_t *jn_confirm = gobj_read_json_attr(gobj, "restart_confirm");  // not owned
+    const char *state = kw_get_str(gobj, jn_confirm, "state", "", 0);
+    const char *why = kw_get_str(gobj, jn_confirm, "why", "", 0);
+    const char *back_to = kw_get_str(gobj, jn_confirm, "back_to", "", 0);
+    int confirm_within = (int)kw_get_int(gobj, jn_confirm, "confirm_within", 0, 0);
+
+    if(strcmp(state, "went back")==0 && strcmp(why, WHY_NOT_CONFIRMED)==0) {
+        return json_sprintf("nobody confirmed the restart in %d s: the node went back to the snap '%s'",
+            confirm_within, back_to);
+    }
+    if(strcmp(state, "cannot go back")==0) {
+        return json_sprintf(
+            "nobody confirmed the restart in %d s, and the node cannot go back to the snap '%s': %s",
+            confirm_within, back_to, why);
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  The agent starts, or a confirmation was not written: the wait goes on.
  *  While the agent was down nobody could confirm, so there is some time in
  *  any case; and never more than the time asked, whatever the clock did.
+ *  With no wait, the alert of a restart that nobody confirmed is said again:
+ *  only a restart that somebody asks for ends it.
  ***************************************************************************/
 PRIVATE void rearm_restart_confirm(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(!restart_waits_confirm(gobj)) {
+        json_t *jn_detail = restart_not_confirmed_detail(gobj);
+        if(jn_detail) {
+            restart_confirm_alert(gobj, TRUE, json_string_value(jn_detail));
+            JSON_DECREF(jn_detail)
+        }
         return;
     }
     json_t *jn_confirm = json_deep_copy(gobj_read_json_attr(gobj, "restart_confirm"));
@@ -11444,7 +11476,6 @@ PRIVATE void restart_not_confirmed(hgobj gobj)
         JSON_DECREF(jn_resp)
     }
 
-    json_t *jn_detail;
     if(jn_why) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -11456,9 +11487,6 @@ PRIVATE void restart_not_confirmed(hgobj gobj)
             "yunos",        "%j", jn_old? jn_old : json_null(),
             NULL
         );
-        jn_detail = json_sprintf(
-            "nobody confirmed the restart in %d s, and the node cannot go back to the snap '%s': %s",
-            confirm_within, back_to, json_string_value(jn_why));
         end_restart_confirm(gobj, "cannot go back", json_string_value(jn_why)); // Error already logged
     } else {
         gobj_log_warning(gobj, 0,
@@ -11469,11 +11497,9 @@ PRIVATE void restart_not_confirmed(hgobj gobj)
             "confirm_within", "%d", confirm_within,
             NULL
         );
-        jn_detail = json_sprintf(
-            "nobody confirmed the restart in %d s: the node went back to the snap '%s'",
-            confirm_within, back_to);
-        end_restart_confirm(gobj, "went back", "not confirmed in time");    // Error already logged
+        end_restart_confirm(gobj, "went back", WHY_NOT_CONFIRMED);  // Error already logged
     }
+    json_t *jn_detail = restart_not_confirmed_detail(gobj);
     restart_confirm_alert(gobj, TRUE, json_string_value(jn_detail));
     BOOL goes_back = jn_why? FALSE : TRUE;
     JSON_DECREF(jn_detail)

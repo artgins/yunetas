@@ -510,7 +510,8 @@ PRIVATE const char *expected_msgs[] = {
     "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)||1",
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)|its window ended|3",
-    "Node key decided",                                                             // 61: accept of the eight nodes
+    "Node key decided",                                                             // 61: accept of the nine nodes
+    "Node key decided",
     "Node key decided",
     "Node key decided",
     "Node key decided",
@@ -525,12 +526,15 @@ PRIVATE const char *expected_msgs[] = {
     "A node recorded pending: its agent presents no key (a session of a token)",    // 61: uuid-lost-8
     "Node key decided",                                                             // 61: accepted without key
     "Alert node_lost of a node decided",                                            // 61: uuid-lost-8, on
-    "Alert: somebody has to look at it||||WARNING",                                 // 61: six nodes lost
+    "Alert: somebody has to look at it||||WARNING",                                 // 61: seven nodes lost
     "Alert: somebody has to look at it||||WARNING",
     "Alert: somebody has to look at it||||WARNING",
     "Alert: somebody has to look at it||||WARNING",
     "Alert: somebody has to look at it||||WARNING",
     "Alert: somebody has to look at it||||WARNING",
+    "Alert: somebody has to look at it||||WARNING",
+    "Alert node_lost of a node decided",                                            // 61: uuid-lost-11, off
+    "Alert over",
     "Alert node_lost of a node decided",                                            // 61: uuid-lost-9, off
     "Alert over",
     "Alert over",                                                                   // 61: uuid-lost-1 comes back

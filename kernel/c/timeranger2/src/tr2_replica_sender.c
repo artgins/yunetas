@@ -550,23 +550,32 @@ PRIVATE BOOL is_epoch_there(tr2_replica_sender_t *sender, json_int_t epoch)
 }
 
 /***************************************************************************
+ *  What an epoch says of itself, yours. NULL: nothing
+ ***************************************************************************/
+PRIVATE json_t *read_epoch(tr2_replica_sender_t *sender, json_int_t epoch)
+{
+    char path[PATH_MAX];
+    if(epoch_path(sender, epoch, JOURNAL_EPOCH, path, sizeof(path)) < 0) {
+        return NULL;
+    }
+    json_t *jn_epoch = tr2_read_json_file(path);
+    look_at_errno(sender, jn_epoch? 0: errno);
+    if(json_integer_value(json_object_get(jn_epoch, "epoch")) != epoch) {
+        JSON_DECREF(jn_epoch)
+    }
+    return jn_epoch;
+}
+
+/***************************************************************************
  *  The newest epoch that says where it comes from, yours. NULL: none
  ***************************************************************************/
 PRIVATE json_t *read_newest_epoch(tr2_replica_sender_t *sender)
 {
-    char path[PATH_MAX];
     json_t *jn_epoch = NULL;
     json_t *jn_names = tr2_list_copy_names(sender->journal);
     look_at_errno(sender, errno);
     for(size_t i = json_array_size(jn_names); i > 0 && !jn_epoch; i--) {
-        json_int_t epoch = (json_int_t)atoll(json_string_value(json_array_get(jn_names, i - 1)));
-        if(epoch_path(sender, epoch, JOURNAL_EPOCH, path, sizeof(path)) == 0) {
-            jn_epoch = tr2_read_json_file(path);
-            look_at_errno(sender, jn_epoch? 0: errno);
-        }
-        if(json_integer_value(json_object_get(jn_epoch, "epoch")) != epoch) {
-            JSON_DECREF(jn_epoch)
-        }
+        jn_epoch = read_epoch(sender, (json_int_t)atoll(json_string_value(json_array_get(jn_names, i - 1))));
     }
     JSON_DECREF(jn_names)
     return jn_epoch;
@@ -1261,7 +1270,7 @@ PRIVATE tr2_ship_t send_next(tr2_replica_sender_t *sender, json_t **pjn_frame)
     /*
      *  The store can begin to encrypt or to compress with the link open
      */
-    json_t *jn_epoch = read_newest_epoch(sender);
+    json_t *jn_epoch = read_epoch(sender, next->epoch);
     json_t *jn_encrypted = json_object_get(jn_epoch, "encrypted");
     json_t *jn_min_read_version = json_object_get(jn_epoch, "min_read_version");
     if(jn_encrypted && jn_min_read_version) {

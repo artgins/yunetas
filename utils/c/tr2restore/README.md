@@ -17,7 +17,8 @@ and it must not exist.
 |--------|--------------|
 | `--check` / `-c` | Only make sure that every file of the copy is there, and that none is shorter than its list says. It writes nothing. |
 
-The exit code is 0 for done, and 1 for error. The manifest of the copy goes to
+The exit code is 0 for done, 1 for error, and 64 for a command line that is not
+right. The manifest of the copy goes to
 stdout as one JSON document. The messages and the logs go to stderr.
 
 ## Example
@@ -43,12 +44,17 @@ nothing. Then it copies the bytes in `<DIRECTORY>.new`, syncs them to the disk, 
 gives the directory its name. So a `DIRECTORY` that exists is a whole store. The new
 store shares no file with the copy, and you can restore the same copy again.
 
-It keeps the mode, the times and the holes of each file. When root runs it, it keeps the
+It keeps the mode, the time of modification and the holes of each file. When root runs it, it keeps the
 owner of the files too. If another user runs it, the files are of that user:
 run it as the user of the yuno.
 
-If the machine stops in the middle, `<DIRECTORY>.new` stays. Remove it, and run the
-command again.
+If something stops it in the middle (Ctrl+C, a `kill`, a power cut), `<DIRECTORY>.new`
+stays, and the next `tr2restore` refuses to start. Remove it, and run the command again:
+
+```bash
+rm -rf /yuneta/store/myapp/myapp.new
+tr2restore /yuneta/copies/myapp/myapp/1798201046 /yuneta/store/myapp/myapp
+```
 
 The copy of an encrypted store is encrypted, and its keys are not in the copy.
 The restored store needs the file of keys of the original one.

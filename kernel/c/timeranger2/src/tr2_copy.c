@@ -402,8 +402,16 @@ PUBLIC json_t *tr2_read_json_file(const char *path)
         return NULL;
     }
     errno = 0;
-    json_t *jn = json_loadfd(fd, 0, NULL);
-    int err = jn? 0: errno == EIO? EIO: EBADMSG;
+    json_error_t error;
+    json_t *jn = json_loadfd(fd, 0, &error);
+    int err = errno;
+    if(jn) {
+        err = 0;
+    } else if(json_error_code(&error) == json_error_out_of_memory) {
+        err = ENOMEM;
+    } else if(err == 0 || err == ERANGE) {      // ERANGE: a number that is too big, the read was good
+        err = EBADMSG;
+    }
     close(fd);
     errno = err;
     return jn;
@@ -1206,6 +1214,18 @@ PRIVATE void name_copy(tranger2_copy_t *job)
 PRIVATE BOOL is_own_copy(const tranger2_copy_t *job, const char *name)
 {
     json_t *jn_manifest = manifest_of_copy(job->base, name);
+    if(!jn_manifest && errno != 0 && errno != ENOENT && errno != ENOTDIR) {
+        gobj_log_warning(job->gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The manifest of a copy cannot be read: the copy is not counted, and it is not removed when it is too old",
+            "path",         "%s", job->base,
+            "copy_id",      "%s", name,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
     const char *directory = json_string_value(json_object_get(jn_manifest, "directory"));
     BOOL own = (directory && strcmp(directory, job->store) == 0)? TRUE: FALSE;
     JSON_DECREF(jn_manifest)

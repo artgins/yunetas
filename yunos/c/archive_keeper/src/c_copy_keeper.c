@@ -512,15 +512,17 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
 /***************************************************************************
  *  The row of a copy, yours. With no copy_id, the newest one that is whole.
- *  NULL: there is none, or the copies cannot be read (logged)
+ *  NULL: there is none, or the copies cannot be read (logged): `not_read`
  ***************************************************************************/
-PRIVATE json_t *find_row(hgobj gobj, const char *node, const char *name, const char *copy_id)
+PRIVATE json_t *find_row(hgobj gobj, const char *node, const char *name, const char *copy_id, BOOL *not_read)
 {
+    *not_read = FALSE;
     if(!node[0] || !name[0]) {
         return NULL;    // it would be the one of any source
     }
     json_t *jn_rows = list_rows(gobj, node, name, NULL);
     json_t *jn_found = NULL;
+    *not_read = !jn_rows;
     size_t idx; json_t *jn_row;
     json_array_foreach(jn_rows, idx, jn_row) {
         const char *state = text_of(jn_row, "state");
@@ -534,24 +536,37 @@ PRIVATE json_t *find_row(hgobj gobj, const char *node, const char *name, const c
 }
 
 /***************************************************************************
+ *  The comment of a command about a copy that cannot be looked for (yours)
+ ***************************************************************************/
+PRIVATE json_t *copies_not_read(const char *node)
+{
+    return json_sprintf("%s: the copies of the node '%s' cannot be read, see the log",
+        gobj_yuno_role_plus_name(), node);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_check_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *node = kw_get_str(gobj, kw, "copy_node", "", 0);
     const char *name = kw_get_str(gobj, kw, "copy_name", "", 0);
-    json_t *jn_row = find_row(gobj, node, name, kw_get_str(gobj, kw, "copy_id", "", 0));
+    BOOL not_read = FALSE;
+    json_t *jn_row = find_row(gobj, node, name, kw_get_str(gobj, kw, "copy_id", "", 0), &not_read);
     json_t *jn_comment = NULL;
     int result = 0;
     if(!gobj_is_playing(gobj)) {
         result = -1;
         jn_comment = json_sprintf("%s: not playing, it checks nothing", gobj_yuno_role_plus_name());
+    } else if(not_read) {
+        result = -1;
+        jn_comment = copies_not_read(node);
     } else if(!jn_row || strcmp(text_of(jn_row, "state"), "whole") != 0) {
         result = -1;
         jn_comment = json_sprintf("%s: there is no such copy, or it is not whole, see list-copies",
             gobj_yuno_role_plus_name());
     } else {
-        json_t *jn_newest = find_row(gobj, node, name, "");
+        json_t *jn_newest = find_row(gobj, node, name, "", &not_read);
         queue_check(gobj, jn_row, strcmp(text_of(jn_newest, "copy_id"), text_of(jn_row, "copy_id")) == 0);
         JSON_DECREF(jn_newest)
         jn_comment = json_sprintf("%s: the copy %s of '%s/%s' will be read, see the result in list-copies",
@@ -578,12 +593,15 @@ PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *node = kw_get_str(gobj, kw, "copy_node", "", 0);
     const char *name = kw_get_str(gobj, kw, "copy_name", "", 0);
     const char *copy_id = kw_get_str(gobj, kw, "copy_id", "", 0);
-    json_t *jn_row = copy_id[0]? find_row(gobj, node, name, copy_id): NULL;
+    BOOL not_read = FALSE;
+    json_t *jn_row = copy_id[0]? find_row(gobj, node, name, copy_id, &not_read): NULL;
     json_t *jn_comment = NULL;
     int result = -1;
     char node_directory[PATH_MAX];
     if(!gobj_is_playing(gobj)) {
         jn_comment = json_sprintf("%s: not playing, it deletes nothing", gobj_yuno_role_plus_name());
+    } else if(not_read) {
+        jn_comment = copies_not_read(node);
     } else if(!jn_row || strcmp(text_of(jn_row, "state"), "missing") == 0) {
         jn_comment = json_sprintf("%s: there is no such copy, see list-copies", gobj_yuno_role_plus_name());
     } else {

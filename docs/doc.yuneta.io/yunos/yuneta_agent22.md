@@ -1437,6 +1437,13 @@ in the middle of the build:
 $CC -c 'command-agent agent_id=<node> cmd2agent="test-sdk-stop"'
 ```
 
+If the job is killed in the middle of the build, or the machine stops, an agent on disk can be not whole. The next
+`test-sdk` first puts back the one that the job kept (7.45.0+). To put it back by hand:
+
+```bash
+ls /yuneta/agent/test-sdk/before/        # the agents that the job kept
+```
+
 The job gives way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. By default it runs `build_jobs` jobs, or half
 of the cores when `build_jobs` is 0. A test with a limit of time can fail (`"result": "timeout"`) only because the machine has a
 high load. Run it again alone before you look for a defect. The tests use fixed ports of `127.0.0.1`. In a source node,

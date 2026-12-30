@@ -4,7 +4,8 @@
 #   yuno with a restart to confirm (back_to of deactivate-snap). See client.py.
 #
 #   The agent is stopped in order while a restart waits, and started again: the
-#   client runs with --after-restart. Both ends are with 0 and with no "system
+#   client runs with --after-restart. And once more, with the alert of a node
+#   that cannot go back (--after-another-restart). The three ends are with 0 and with no "system
 #   memory not free". The log has two WARNINGs of a node that went back
 #   (cases 3 and 7), one ERROR of one that cannot (case 8), and no other ERROR
 #   but the ones of a sandbox with no certificate for its 1993.
@@ -76,6 +77,7 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     }
     run_agent '$WORK/agent.log' first '$WORK/status_teller'
     run_agent '$WORK/agent2.log' second --after-restart
+    run_agent '$WORK/agent3.log' third --after-another-restart
 "
 
 #
@@ -88,11 +90,11 @@ fail() {
     echo "TEST FAILED: $1"
     failed=1
 }
-for run in first second; do
+for run in first second third; do
     grep -q "^$run client exit code 0$" "$WORK/client.rc" || fail "a check of the $run client"
     grep -q "^$run agent exit code 0$" "$WORK/client.rc" || fail "the $run agent did not end in order"
 done
-cat "$WORK/agent2.log" >> "$WORK/agent.log"
+cat "$WORK/agent2.log" "$WORK/agent3.log" >> "$WORK/agent.log"
 grep -aq "system memory not free" "$WORK/agent.log" && fail "memory not free at the end of the agent"
 n=$(grep -ac '"msg": "Restart of the node not confirmed in time: back to the snap"' "$WORK/agent.log")
 [ "$n" = "2" ] || fail "$n WARNINGs of a node that went back, expected 2"

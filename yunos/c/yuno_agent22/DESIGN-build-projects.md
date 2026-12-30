@@ -270,7 +270,8 @@ What a stop leaves:
   copy, and the ones after it stay `waiting`.
 - `test-sdk`: the counts and the `failed_tests` that it had. **The two agents on disk stay whole.** While the job builds, it keeps the ones
   that it found. If an agent on disk is not the one of the tree when the build ends before its time (a stop, a failure, a full disk), it
-  puts the one that it kept in its place. The rest of the SDK can be half installed: the next `yunetas build`, `build-package` or `test-sdk`
+  puts the one that it kept in its place. A job that somebody kills (SIGKILL, a power cut) puts nothing back: the next `test-sdk`
+  does it when it starts, only for an agent that does not answer to `--print-role`. The rest of the SDK can be half installed: the next `yunetas build`, `build-package` or `test-sdk`
   installs it again.
 
 `build-package` has no stop: it makes `outputs/` again from nothing, and a node with a half of it can build no project.

@@ -506,6 +506,19 @@ printf '[yuneta-nginx-probe]\nenabled = true\n' > "$ENABLED"
 f2b remove
 check "remove: a file of the node stays, and it is said" \
     "$(there "$ENABLED") $(said 'keeps the jail yuneta-nginx-probe on')" "yes 1"
+reset
+stub "${STUBS}/getenforce" 'echo Enforcing'
+stub "${STUBS}/matchpathcon" 'echo system_u:object_r:default_t:s0'
+stub "${STUBS}/semanage" ':'
+stub "${STUBS}/restorecon" ':'
+f2b setup --installing
+check "remove, fail2ban purged before: there is something to take away" \
+    "$(there "${JAIL_D}/zz-yuneta-nginx-escalation.conf")" "yes"
+mv "${STUBS}/fail2ban-client" "$FAKE/fail2ban-client"
+f2b remove
+check "remove, fail2ban purged before: the escalation and the rule of SELinux go" \
+    "$RC $(there "${JAIL_D}/zz-yuneta-nginx-escalation.conf") $(there "${ROOT}/etc/fail2ban/fail2ban.d/yuneta-ban-history.conf") $(calls '^semanage fcontext -d')" \
+    "0 no no 1"
 
 if [ "$FAILED" -ne 0 ]; then
     echo "FAILED"

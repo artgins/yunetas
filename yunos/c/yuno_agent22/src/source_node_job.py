@@ -690,7 +690,22 @@ def put_agents_back(status):
             say(f"{agent} was not whole: the one of before is back")
 
 
+#
+#   A job that was killed in its build (SIGKILL, a restart of the machine) put
+#   nothing back: its copies are there yet. Only the agent that does not
+#   answer is changed: somebody can have installed another one meanwhile.
+#
+def put_agents_of_a_dead_job_back():
+    for agent in AGENTS:
+        before = os.path.join(BEFORE, os.path.basename(agent))
+        if os.path.exists(before) and not print_role(agent) and print_role(before):
+            os.replace(before, agent)
+            say(f"a job that died left {agent} not whole: the one of before is back")
+
+
 def job_test_sdk(status, request, _home):
+    put_agents_of_a_dead_job_back()
+
     status["sdk_version"] = read_match("YUNETA_VERSION", r"^YUNETA_VERSION=(\S+)")
     rc, commit = git(SDK, "rev-parse", "--verify", "HEAD")
     status["sdk_commit"] = commit if rc == 0 else ""

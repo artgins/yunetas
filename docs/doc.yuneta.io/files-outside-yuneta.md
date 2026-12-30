@@ -203,7 +203,18 @@ trigger on `/etc/fail2ban`. The program writes these files:
 | `/var/lib/yuneta/fail2ban/` | What the package put. It does not put the same thing a second time. |
 
 On a node where `yuneta` is in the group `adm` and `/var/log/fail2ban.log` is
-not `root:adm 0640`, it also changes the owner and the mode of that log.
+not `root:adm 0640`, it also changes the owner and the mode of that log. If
+`/etc/logrotate.d/fail2ban`, a file of the package of fail2ban, has no line `create`, it
+adds one there: `create 0640 root adm`. Then the next update of fail2ban can ask about that
+file, or leave an `.rpmnew`.
+
+An administrator can also run the program by hand. It then installs what is not
+there (`fail2ban`, and `nftables`, or `iptables` and `conntrack`), and it puts `yuneta` in the
+group `adm`:
+
+```bash
+sudo /usr/libexec/yuneta/yuneta-fail2ban setup
+```
 
 If a file of the node already names these jails, the program does not write the
 first file. If the file `/etc/yuneta/no-fail2ban-setup` exists, it does nothing:

@@ -18,7 +18,8 @@
 #   4. ignore_busy=1 restarts it; the new one is not busy.
 #   5. Degraded: the verdict, its cause, its count; and ok again.
 #   6. Two gobjs busy: the first said is shown until it ends, then the other.
-#      One destroyed with its work said is forgotten.
+#      One destroyed with its work said is forgotten, and a brother of it with
+#      the same name is not.
 #   7. disable-yuno is refused too, and the yuno is not disabled. kill-yuno
 #      ignore_busy=1 kills it.
 #   8. disable-yuno ignore_busy=1 stops a busy yuno, and it is enabled again.
@@ -382,8 +383,13 @@ async def main():
     await row_when(ws, "6. the first said is shown", lambda r: r["busy_why"] == "first")
     await tell(ws, "tell-busy is_busy=0")
     await row_when(ws, "6. then the other", lambda r: r["busy_why"] == "second")
+    await tell(ws, "tell-busy is_busy=1 why=third by_brother=1")
+    await asyncio.sleep(2.5)    # past two ticks of the yuno, which look for the gobjs that are gone
     await tell(ws, "end-child")
-    await row_when(ws, "6. destroyed with its work said: not busy", lambda r: r["busy"] is False)
+    await row_when(ws, "6. destroyed with its work said: its brother of the same name, yet",
+        lambda r: r["busy_why"] == "third")
+    await tell(ws, "tell-busy is_busy=0 by_brother=1")
+    await row_when(ws, "6. nobody is busy", lambda r: r["busy"] is False)
 
     #   7. kill-yuno
     await tell(ws, "tell-busy is_busy=1 why=job")

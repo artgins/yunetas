@@ -2943,7 +2943,9 @@ So the one who confirms decides what to look at.
   agent then gives at least 60 seconds to confirm, or `confirm_within` if that is less.
 - **When the node goes back by itself, it is said.** The log has a WARNING, or an ERROR when the node cannot go back. The
   [alert](#yuneta-agent-alerts) `restart_not_confirmed` starts, and it is over at the next restart of the node
-  that somebody asks for.
+  that somebody asks for. A restart of the agent does not end it (7.45.0+).
+- **Each start of the agent gives the time again.** If the agent restarts again and again, for example because the machine
+  does, the node does not go back by itself. Send `activate-snap` with the name of the snap.
 - **After the way back the snap is active.** To leave it, see [Recipe E](#dy-recipe-rollback).
 
 `confirm-restart` answers `-1` when no restart waits, and its data has the last one. If the answer to a

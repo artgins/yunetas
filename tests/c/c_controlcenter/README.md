@@ -502,7 +502,9 @@ still reported and fails the test.
     time. The other three are said, each with its uuid and its hostname. Then
     one connects, one is refused, and `set-lost-alert alert=0` ends the third. A
     session of a token with the uuid of a lost node, and not its key, does not
-    end its alert. A node accepted without key has the alert only after
+    end its alert, and does not write its `last_seen`. Another node has two sessions with its key.
+    The old one closes first and the new one later: its time counts from the
+    second close. A node accepted without key has the alert only after
     `set-lost-alert alert=1`. What is left is over when the control center
     pauses.
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,

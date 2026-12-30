@@ -161,7 +161,7 @@ what it gives.
 - A name that is too long, and a part of a copy with no name.
 - One source more than `max_sources_per_node`.
 - A directory of the copies that cannot be read (`--wrap=opendir`): `list-copies` answers with an error, and no
-  alert starts or ends.
+  alert starts or ends. `check-copy` and `delete-copy` say that the copies cannot be read, and not that there is no copy.
 - A copy with the name of one that is whole here: with the same list it is stored with no transfer, and with
   another list it is refused.
 - The number `try` of the node, in what the keeper asks for and in what it refuses.

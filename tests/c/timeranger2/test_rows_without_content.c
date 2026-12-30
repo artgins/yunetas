@@ -791,11 +791,24 @@ PRIVATE int test_compressed(const char *case_name, compressed_case_t what, BOOL 
     open_topic(tranger);
     result += test_json(NULL);
 
+    BOOL not_read = what == HOLE_SHORT_ROWS && geteuid() != 0;      // root reads any file
     snprintf(test, sizeof(test), "%s: the records", case_name);
     set_expected_results(test,
+        not_read? json_pack("[{s:s}, {s:s}, {s:s}]",
+            "msg", "The size of a compressed content cannot be read: all of it is taken as compressed",
+            "msg", "Cannot append record, the size of the compressed part of its content file cannot be read",
+            "msg", MSG_REFUSED
+        ):
         refused? json_pack("[{s:s}]", "msg", MSG_REFUSED): NULL, NULL, NULL, 1);
     result += expect_int("the md2", size_of_a(FILE2, "md2"), (kept - 2)*ROW);
     result += expect(test, load(tranger), numbers(1, kept, ""));
+    if(not_read) {
+        char path[PATH_MAX];
+        file_of_a(path, sizeof(path), FILE2, "zjson");
+        chmod(path, 0);
+        result += expect_int("append, the .zjson cannot be read", append(tranger, 1, 1001), -1);
+        chmod(path, 0660);
+    }
     result += expect_int("append", append(tranger, 1, 1001), refused? -1: 0);
     const char *more = refused? "": "1001";
     result += expect(test, load(tranger), numbers(1, kept, more));

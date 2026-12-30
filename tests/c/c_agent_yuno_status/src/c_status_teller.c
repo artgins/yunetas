@@ -60,6 +60,7 @@ SDATAPM (DTP_BOOLEAN,   "is_busy",      0,              "0",        "Busy or not
 SDATAPM (DTP_STRING,    "why",          0,              "",         "Short code"),
 SDATAPM (DTP_STRING,    "detail",       0,              "",         "Text"),
 SDATAPM (DTP_BOOLEAN,   "by_child",     0,              "0",        "Said by a child gobj, not by this one"),
+SDATAPM (DTP_BOOLEAN,   "by_brother",   0,              "0",        "Said by a second child gobj with the name of the first"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_tell_health[] = {
@@ -155,6 +156,7 @@ SDATA_END()
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj child;            // it says what it is told, and it is destroyed by end-child
+    hgobj brother;          // of `child`, with its name
     int32_t timeout;
     json_int_t block_seconds;
     BOOL degraded;
@@ -181,6 +183,7 @@ PRIVATE void mt_create(hgobj gobj)
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     priv->child = gobj_create_pure_child("child", C_TIMER, 0, gobj);
+    priv->brother = gobj_create_pure_child("child", C_TIMER, 0, gobj);
 
     /*
      *  SERVICE subscription model
@@ -357,7 +360,8 @@ PRIVATE json_t *cmd_tell_busy(hgobj gobj, const char *cmd, json_t *kw, hgobj src
 
     gobj_write_integer_attr(gobj, "orders", gobj_read_integer_attr(gobj, "orders") + 1);
 
-    hgobj teller = kw_get_bool(gobj, kw, "by_child", 0, 0)? priv->child : gobj;
+    hgobj teller = kw_get_bool(gobj, kw, "by_child", 0, 0)? priv->child :
+        kw_get_bool(gobj, kw, "by_brother", 0, 0)? priv->brother : gobj;
     int ret = -1;
     if(teller) {
         ret = gobj_send_event(gobj_yuno(), EV_YUNO_BUSY, json_pack("{s:b, s:s, s:s}",

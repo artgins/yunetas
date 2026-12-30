@@ -19684,7 +19684,7 @@ PRIVATE uint64_t size_of_compressed_part(hgobj gobj, const char *content_path)
     gobj_log_critical(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_SYSTEM,
-        "msg",          "%s", "Cannot look for a content that a power cut lost, the compressed content cannot be read: taken as written",
+        "msg",          "%s", "The size of a compressed content cannot be read: all of it is taken as compressed",
         "path",         "%s", zjson_path,
         "errno",        "%d", errno,
         "serrno",       "%s", strerror(errno),
@@ -20219,6 +20219,19 @@ PRIVATE int check_content_before_append(
         if(compressed_size <= (uint64_t)content_st.st_size) {
             json_object_del(file_cell, "content_short");    // repaired by hand
             return 0;
+        }
+        if(compressed_size == UINT64_MAX) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "Cannot append record, the size of the compressed part of its content file cannot be read",
+                "topic",        "%s", tranger2_topic_name(topic),
+                "key",          "%s", key,
+                "file_id",      "%s", file_id,
+                "path",         "%s", content_path,
+                NULL
+            );
+            return -1;
         }
         content_expected = compressed_size;     // a record there is read from the compressed part
     }

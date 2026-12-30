@@ -320,6 +320,8 @@ be read. If no node can be read, the command fails. The keeper does not look at 
 
 ### `check-copy` and `delete-copy`
 
+When the copies of the node cannot be read, both answer -1 with *"the copies of the node '...' cannot be read, see the log"*.
+
 ```bash
 ycommand -c 'command-yuno id=<id> service=archive_keeper command=check-copy copy_node=node-b copy_name=treedb_myapp'
 ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy copy_node=node-b copy_name=treedb_myapp copy_id=1798201046'

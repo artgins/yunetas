@@ -127,6 +127,8 @@ after its time.
    The directories inside the copy have no sync of their own. ext4 and XFS write the changes of names
    in their order, so the disk has all of them when it has the manifest, that is the last one.
    The event loop of the yuno does it (`tr2_sync.h`), so the job has nothing to do meanwhile.
+   ext2, ext3 and an ext4 made with no journal say that they are ext4, and the first and the last one keep no order
+   of names: a power cut there can leave a copy with files missing. Do not put the copies in them.
    In any other filesystem (btrfs), or if the kernel writes nothing by itself
    (`vm.dirty_writeback_centisecs` is 0), the job makes one `syncfs()`, that blocks the yuno.
 7. **End.** `rename()` `.new-<t0>` to `<copy_id>`, and wait until the disk has the name.

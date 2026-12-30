@@ -118,7 +118,8 @@ uuid. Each record holds:
   record). A close writes `last_seen` too, when it is an hour old, and an
   orderly stop of the control center writes the one of each node connected
   (7.40.0+). Before, `last_seen` was the time of the last open: for a node
-  connected during 20 days, 20 days ago.
+  connected during 20 days, 20 days ago. For an `accepted` node, only a session that presents
+  its key writes `last_seen` (7.45.0+).
 - `lost_alert`: what `set-lost-alert` said, `on` or `off`
   ([A node that is lost](#controlcenter-node-lost)). Empty: nobody decided.
 
@@ -679,6 +680,9 @@ ycommand -c 'command-yuno id=<cc> service=controlcenter command=list-nodes'
 For a node accepted by its key, only a session that presents this key counts as
 its agent. Without `enforce_node_keys`, a session with a token can give any uuid.
 Such a session does not end the alert.
+
+An agent that connects again can have two sessions for some seconds, because the control center closes the old one
+late. The time then counts from the close of the last session (7.45.0+).
 
 When the network of many nodes fails, they are in the same email, because the agent
 waits 30 seconds (`alert_delay`).

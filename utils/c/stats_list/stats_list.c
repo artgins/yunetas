@@ -217,6 +217,28 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
 }
 
 /***************************************************************************
+ *  Logs go to stderr: stdout has only the result, json with --raw
+ ***************************************************************************/
+PRIVATE int stderr_write(void *h, int priority, const char *bf, size_t len)
+{
+    if(len > 0) {
+        fwrite(bf, 1, len, stderr);
+        fputc('\n', stderr);
+    }
+    return 0;
+}
+
+PRIVATE int stderr_fwrite(void *h, int priority, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    return 0;
+}
+
+/***************************************************************************
  *  A line for each value: "<time>  <variable>  <value>"
  ***************************************************************************/
 PRIVATE void print_points(json_t *jn_data, BOOL verbose)
@@ -232,8 +254,10 @@ PRIVATE void print_points(json_t *jn_data, BOOL verbose)
             printf("%s  %s  ", json_string_value(json_object_get(jn_point, "t2")), name);
             if(json_is_integer(jn_value)) {
                 printf("%"JSON_INTEGER_FORMAT"\n", json_integer_value(jn_value));
-            } else {
+            } else if(json_is_real(jn_value)) {
                 printf("%.15g\n", json_real_value(jn_value));
+            } else {
+                printf("null\n");    // its record cannot be read
             }
             total_counter++;
         }
@@ -518,7 +542,8 @@ int main(int argc, char *argv[])
     /*--------------------------------*
      *      Log handlers
      *--------------------------------*/
-    gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);
+    gobj_log_register_handler("stderr", 0, stderr_write, stderr_fwrite);
+    gobj_log_add_handler("stderr", "stderr", LOG_OPT_UP_WARNING, 0);
 
     /*----------------------------------*
      *  What is asked

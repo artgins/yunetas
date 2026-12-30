@@ -100,6 +100,7 @@ ACCESS_LOG="${LOGS_DIR}/access.log"
 F2B_LOG="${ROOT}/var/log/fail2ban.log"
 ENABLED_FILE="${F2B_DIR}/jail.d/zz-yuneta-nginx-enabled.conf"
 ESCALATION_FILE="${F2B_DIR}/jail.d/zz-yuneta-nginx-escalation.conf"
+HISTORY_FILE="${F2B_DIR}/fail2ban.d/yuneta-ban-history.conf"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ESCALATION="${HERE}/install-probe-ban-escalation.sh"
 READABLE="${HERE}/make-fail2ban-log-readable.sh"
@@ -801,11 +802,12 @@ cmd_remove() {
         rm -rf "$STATE_DIR"
         rmdir --ignore-fail-on-non-empty "$(dirname "$STATE_DIR")"
     fi
-    if ! have fail2ban-client; then
-        return 0
-    fi
     if have getenforce && [ "$(getenforce)" != "Disabled" ] && have semanage; then
         semanage fcontext -d "$LOGS_RULE" >/dev/null 2>&1 || true     # it can be not there
+    fi
+    if ! have fail2ban-client; then
+        rm -f "$ESCALATION_FILE" "$HISTORY_FILE"    # its script needs fail2ban
+        return 0
     fi
     if [ -f "$ESCALATION_FILE" ] && [ -x "$ESCALATION" ]; then
         "$ESCALATION" --remove >/dev/null || warn "$ESCALATION --remove failed"

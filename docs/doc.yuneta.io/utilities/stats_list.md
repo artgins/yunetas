@@ -31,6 +31,12 @@ Group '7601', metric 'hours' (HOUR), max
 2026-12-25T16:00:00.0+0000  state.yuno_running  1
 ```
 
+A value whose record cannot be read is `null`. The errors go to stderr, so `--raw` gives only json in stdout:
+
+```bash
+stats_list -a <store> -b __node__ --metric=hours --raw 2>/dev/null | jq .
+```
+
 `stats_list` takes no positional arguments:
 
 | Option | Purpose |

@@ -56,7 +56,8 @@
 #    14. A build that fails is build-failed, a ctest with no test no-tests.
 #   Phase "stop", of test-sdk-stop:
 #    15. With no job: not-running. In the middle of the build, that left a part
-#        of the main agent on disk: the agent of before is back, whole.
+#        of the main agent on disk: the agent of before is back, whole. Of a
+#        job killed with SIGKILL there, the next job puts it back.
 #    16. In the middle of the tests: the job keeps its counts, and nothing of
 #        it lives, not even a process that left its session and ignores the
 #        SIGTERM.
@@ -455,9 +456,14 @@ timeout 300 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "$WAIT_TEST" \
     'DATA test-sdk-status lines=18' \
     'SH cmp /yuneta/whole /yuneta/agent/yuneta_agent && test -x /yuneta/agent/yuneta_agent && test ! -e /yuneta/agent/test-sdk/before' \
+    'DATA test-sdk jobs=1' \
+    'SH for i in $(seq 1 100); do cmp -s /yuneta/whole /yuneta/agent/yuneta_agent || exit 0; sleep 0.1; done; exit 1' \
+    'SH kill -9 $(cat /yuneta/agent/test-sdk/pid); sleep 0.5; ! cmp -s /yuneta/whole /yuneta/agent/yuneta_agent' \
     "SH rm /yuneta/hold-build /yuneta/cut-agent; cp $WORK/ctest.out /yuneta/ctest.out && touch /yuneta/hold-test /yuneta/stray" \
     'DATA test-sdk jobs=2 serial=1' \
     "$(until_status test-sdk '"failed": 1')" \
+    'SH cmp /yuneta/whole /yuneta/agent/yuneta_agent' \
+    'DATA test-sdk-status lines=20' \
     'SH for i in $(seq 1 50); do kill -0 $(cat /yuneta/stray.pid) && exit 0; sleep 0.1; done; exit 1' \
     'DATA test-sdk-stop' \
     'DATA build-projects-stop' \
@@ -664,6 +670,9 @@ sh_ok "cmp -s /yuneta/whole /yuneta/agent/yuneta_agent || exit 0"
 N=2 stopping "test-sdk-stop"
 data_has "test-sdk-status lines=18" "d['state'] == 'failed' and d['reason'] == 'stopped' and d['step'] == 'build' and d['total'] == 0 and any('the one of before is back' in l for l in d['log'])"
 sh_ok "cmp /yuneta/whole /yuneta/agent/yuneta_agent && test -x"
+sh_ok "kill -9"
+sh_ok "cmp /yuneta/whole /yuneta/agent/yuneta_agent'"
+data_has "test-sdk-status lines=20" "d['step'] == 'test' and any('a job that died left /yuneta/agent/yuneta_agent not whole' in l for l in d['log'])"
 sh_ok 'do kill -0 $(cat /yuneta/stray.pid) && exit 0'
 N=3 stopping "test-sdk-stop"
 refused "build-projects-stop" not-running

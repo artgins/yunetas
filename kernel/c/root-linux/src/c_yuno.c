@@ -671,10 +671,10 @@ typedef struct _PRIVATE_DATA {
     json_t *publications;       // publish-stats: {"<requester> <service>": {...}}, see publish_stats_tick()
     uint64_t t_disk_paths;      // when the filesystems are looked for again
 
-    json_t *busy_gobjs;         // {gobj_full_name: {gobj, why, detail, since}}, the first said first
+    json_t *busy_gobjs;         // {"gobj_full_name`pointer": {gobj, why, detail, since}}, the first said first
     json_t *degraded_gobjs;     // the same, of EV_YUNO_HEALTH
     BOOL default_service_fault_said;    // its default service does not play: the yuno said degraded of itself
-    json_t *alert_gobjs;        // the same, of EV_YUNO_ALERT: {"gobj_full_name`why`id": ...}
+    json_t *alert_gobjs;        // the same, of EV_YUNO_ALERT: {"gobj_full_name`pointer`why`id": ...}
     json_int_t disk_alert_percent;
     BOOL disk_alert_said;
     BOOL status_to_tell;        // its alerts or its stores changed: EV_YUNO_STATUS in the next tick
@@ -7127,6 +7127,37 @@ PRIVATE void tell_yuno_status(hgobj gobj)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int cb_is_that_gobj(hgobj child, void *user_data, void *user_data2, void *user_data3)
+{
+    if(child == user_data && strcmp(gobj_full_name(child), (const char *)user_data2)==0) {
+        *((BOOL *)user_data3) = TRUE;
+        return -1;  // stop the walk
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Is `src`, a pointer that nobody promises, a gobj of the yuno yet? A full
+ *  name can be of several gobjs (brothers with one name), and the search by
+ *  name gives the first one: the tree is walked only then.
+ ***************************************************************************/
+PRIVATE BOOL is_gobj_alive(hgobj gobj, hgobj src, const char *full_name)
+{
+    if(src == gobj) {
+        return TRUE;    // gobj_find_gobj() does not find the yuno by its full name
+    }
+    hgobj found = gobj_find_gobj(full_name);
+    if(!found || found == src) {
+        return found? TRUE : FALSE;
+    }
+    BOOL alive = FALSE;
+    gobj_walk_gobj_children_tree(gobj, WALK_TOP2BOTTOM, cb_is_that_gobj, src, (void *)full_name, &alive);
+    return alive;
+}
+
+/***************************************************************************
  *  A gobj destroyed with its work or its fault said, and never said over:
  *  said for it, or the yuno would be busy or degraded until its end
  ***************************************************************************/
@@ -7146,8 +7177,8 @@ PRIVATE void forget_status_of_gone_gobjs(hgobj gobj)
         json_object_foreach_safe(jn_lists[i], n, key, jn_said) {
             const char *full_name = said_text(jn_said, "full_name");
             hgobj src = (hgobj)(size_t)json_integer_value(json_object_get(jn_said, "gobj"));
-            if(src == gobj || gobj_find_gobj(full_name) == src) {
-                continue;   // gobj_find_gobj() does not find the yuno by its full name
+            if(is_gobj_alive(gobj, src, full_name)) {
+                continue;
             }
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -7165,6 +7196,14 @@ PRIVATE void forget_status_of_gone_gobjs(hgobj gobj)
     if(gone) {
         update_yuno_status(gobj, TRUE);
     }
+}
+
+/***************************************************************************
+ *  The key of what `src` says (yours): several gobjs can have one full name
+ ***************************************************************************/
+PRIVATE json_t *said_key(hgobj src)
+{
+    return json_sprintf("%s`%p", gobj_full_name(src), (void *)src);
 }
 
 /***************************************************************************
@@ -7328,10 +7367,12 @@ PRIVATE int ac_yuno_busy(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_t *jn_key = said_key(src);
     note_said(
-        gobj, priv->busy_gobjs, gobj_full_name(src), kw_get_bool(gobj, kw, "busy", 0, KW_REQUIRED), kw, src
+        gobj, priv->busy_gobjs, json_string_value(jn_key), kw_get_bool(gobj, kw, "busy", 0, KW_REQUIRED), kw, src
     );
 
+    JSON_DECREF(jn_key)
     KW_DECREF(kw)
     return 0;
 }
@@ -7360,8 +7401,10 @@ PRIVATE int ac_yuno_health(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         return -1;
     }
 
-    note_said(gobj, priv->degraded_gobjs, gobj_full_name(src), degraded, kw, src);
+    json_t *jn_key = said_key(src);
+    note_said(gobj, priv->degraded_gobjs, json_string_value(jn_key), degraded, kw, src);
 
+    JSON_DECREF(jn_key)
     KW_DECREF(kw)
     return 0;
 }
@@ -7381,7 +7424,7 @@ PRIVATE int ac_yuno_alert(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     const char *why = kw_get_str(gobj, kw, "why", "", KW_REQUIRED);
     const char *id = kw_get_str(gobj, kw, "id", "", 0);
 
-    json_t *jn_key = json_sprintf("%s`%s`%s", gobj_full_name(src), why, id);
+    json_t *jn_key = json_sprintf("%s`%p`%s`%s", gobj_full_name(src), (void *)src, why, id);
     const char *key = json_string_value(jn_key);
     if(!key) {
         gobj_log_error(gobj, 0,

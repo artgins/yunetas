@@ -933,9 +933,15 @@ PRIVATE int test_walks(void)
 PRIVATE int test_owner(void)
 {
     int result = 0;
-    set_expected_results("15. a directory that does not say its store", geteuid() == 0? NULL: json_pack("[{s:s}]",
-        "msg", "Cannot copy the store, the file that says of which store are the copies cannot be read"
-    ), NULL, NULL, 1);
+    const char *not_counted = "The manifest of a copy cannot be read: the copy is not counted, and it is not removed when it is too old";
+    json_t *jn_expected = json_pack("[{s:s}, {s:s}]",
+        "msg", "Cannot copy the store, the file that says of which store are the copies cannot be read",
+        "msg", not_counted
+    );
+    if(geteuid() == 0) {
+        json_array_remove(jn_expected, 0);
+    }
+    set_expected_results("15. a directory that does not say its store", jn_expected, NULL, NULL, 1);
     json_t *tranger = fill_store(FALSE, FALSE);
     in_root("rm -rf copies/*");
     json_decref(run_copy(tranger, 1, TRANGER2_COPY));
@@ -969,6 +975,9 @@ PRIVATE int test_owner(void)
             "test $(ls copies/store/*/manifest.json | wc -l) = 2 && "
             "test $(grep -l /other/ copies/store/*/manifest.json | wc -l) = 1"), 0);
     }
+    in_root("echo '{' > $(grep -L /other/ copies/store/*/manifest.json)");
+    json_decref(run_copy(other, 1, TRANGER2_COPY));
+    result += expect_int("15. the damaged one stays", in_root("test $(ls copies/store/*/manifest.json | wc -l) = 2"), 0);
     tranger2_shutdown(other);
     in_root("rm -rf other");
     close_store(tranger);
