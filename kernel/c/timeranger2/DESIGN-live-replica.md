@@ -203,9 +203,9 @@ the round 1234 comes"*. The keeper gives no instant between the two.
 **In the base** it is the same: a file that is gone is said (`gone`), and the first rounds after the base go up to `until`.
 
 **A file that no round explains** was removed by a person, or by a program that is not the yuno of the store. The sender waits 60 seconds for a
-round, and then it fails and says the file. With the window full that time does not run out: the sender waits for its keeper then. The program must call `tranger2_file_replaced()` for each file that it changes by itself.
+round, and then it fails and says the file. While the window is full it does not fail, also after that time: the sender waits for its keeper then. The program must call `tranger2_file_replaced()` for each file that it changes by itself.
 
-**A journal that is damaged** in one line cannot be read after it. The sender says it, and waits for the next epoch. A start of the yuno of the store
+**A journal that is damaged** in one line cannot be read after it. A line longer than any that the journal writes is damaged too. The sender says it, and waits for the next epoch. A start of the yuno of the store
 makes one. The first line of a segment, and the `after` of an epoch, say which round goes before. If the sender reads that round nowhere, the journal is damaged
 too. It looks two times, because the yuno can write a round and a segment between two reads.
 
@@ -234,7 +234,7 @@ They are as the ones of a copy: a compact json, and with bytes a NUL and the byt
 | `replica-want` | keeper | As `copy-want` | `replica-data` |
 | `replica-data` | sender | As `copy-data`. `gone`: the file is not there any more | `replica-ack` with `bytes` |
 | `replica-whole` | keeper | It has all the files of the base | `replica-round` with `base` |
-| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base`. `renames`: how many renamed names its list has | |
+| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base`. `renames`: how many renamed names its list has. `encrypted`, `min_read_version`: as in `replica-begin`, because a store can begin to encrypt or to compress with the link open (SDK later than 7.44.5) | |
 | `replica-bytes` | sender | `offset`, then NUL and the bytes. The last one has `end`: `size`, `list` (where the list begins), `sha256`, `until`, `even` | `replica-ack` |
 | `replica-even` | sender | The journal has nothing more | |
 | `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, or of this base, for the window. One each 256 KB | |
@@ -275,7 +275,7 @@ looked at before, in the same place. Its work with no link and no timer is in `t
 ### 7.1 A round
 
 1. The bytes go to the log. When the round is whole, the keeper looks at its `sha256` and at each line of its list. Then it writes the header
-   of the round, and one `fsync()` takes the log to the disk.
+   of the round, with the `encrypted` and `min_read_version` of its frame, and one `fsync()` takes the log to the disk.
 2. `replica-ack`. From here on the round is not lost.
 3. After `checkpoint_ms` or `checkpoint_bytes`, the log is closed and another one begins. A log is closed only at an instant: never
    before the `until` of its rounds.

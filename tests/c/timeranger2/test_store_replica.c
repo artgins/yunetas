@@ -2687,6 +2687,8 @@ PRIVATE int test_damaged_segment(void)
         {"a round that it has already", "echo '{\"segment\": 2, \"round\": '$((R-1))'}'" NEXT_SEGMENT, FALSE},
         {"a round that is lost before the next epoch",
             "mkdir ../$((E+1)) && echo '{\"epoch\": '$((E+1))', \"after\": {\"epoch\": '$E', \"round\": '$((R+1))'}}'" NEXT_EPOCH, FALSE},
+        {"a line that is not whole", "printf '{\"file\": \"tra' >> 000001.rounds", TRUE},
+        {"a line longer than any", "head -c 60000 /dev/zero | tr '\\0' x >> 000001.rounds", FALSE},
     };
     int result = 0;
     for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
@@ -2725,6 +2727,55 @@ PRIVATE int test_damaged_segment(void)
         close_world(&world);
         result += test_json(NULL);
     }
+    return result;
+}
+
+/***************************************************************************
+ *  The store begins to compress, and to encrypt, with the link open: the replica says
+ *  which SDK reads it with the first round that needs it
+ ***************************************************************************/
+PRIVATE int expect_needs(world_t *world, const char *what, const char *min_read_version, BOOL encrypted)
+{
+    json_t *jn_report = tr2_replica_keeper_report(world->keeper);
+    int ret = 0;
+    ret += expect_answer(what, kw_get_str(0, jn_report, "min_read_version", "?", KW_REQUIRED), min_read_version);
+    ret += expect_int(what, kw_get_bool(0, jn_report, "encrypted", !encrypted, KW_REQUIRED), encrypted);
+    JSON_DECREF(jn_report)
+    return ret;
+}
+
+PRIVATE int test_store_that_begins_to_compress(void)
+{
+    int result = 0;
+    set_expected_results("5. a store that begins to compress", NULL, NULL, NULL, 1);
+    world_t world = {.what = "a store that begins to compress", .max_bytes = BIG, .with_pictures = TRUE};
+    seed = 7;
+    open_world(&world, FALSE, FALSE);
+    to_the_end(&world, FALSE);
+    world.is_end = FALSE;
+    result += expect_needs(&world, "5. any SDK reads it", "", FALSE);
+    append(world.tranger, "tracks", "IN_PLACE", DAY1);  // the next round says its files, whose time changes
+    age_key("IN_PLACE");
+    json_t *jn_zip = tranger2_compress_key_files(world.tranger, "tracks", "IN_PLACE", DAY1 + N_DAYS*ONE_DAY);
+    result += expect_int("5. files compressed", kw_get_int(0, jn_zip, "files", 0, 0) > 0, TRUE);
+    JSON_DECREF(jn_zip)
+    round_arrives(&world);
+    result += expect_int("5. it is the same link", world.cuts, 0);
+    result += expect_int("5. it is the same keeper", world.kills, 0);
+    result += expect_needs(&world, "5. not any SDK reads it", "7.36.0", FALSE);
+    kill_keeper(&world);
+    for(int step = 0; step < 1000 && world.is_opening; step++) {   // with nothing of its node
+        tr2_replica_keeper_step(world.keeper, SLICE_MS);
+        json_t *jn_report = tr2_replica_keeper_report(world.keeper);
+        world.is_opening = kw_get_int(0, jn_report, "round", 0, KW_REQUIRED) != world.picture_round? TRUE: FALSE;
+        JSON_DECREF(jn_report)
+    }
+    result += expect_int("5. it read its logs", world.is_opening, FALSE);
+    result += expect_needs(&world, "5. its log says it", "7.36.0", FALSE);
+    to_the_end(&world, FALSE);
+    result += expect_int("5. it is good", world.broken, FALSE);
+    close_world(&world);
+    result += test_json(NULL);
     return result;
 }
 
@@ -3393,6 +3444,8 @@ PRIVATE int test_check_frames(void)
     result += expect_int("6. too many bytes", answer_sender(&world, json_pack("{s:s, s:I, s:i, s:[[s, I], [s, i]]}",
         "cmd", "replica-check", "try", world.last_try + 1, "number", 1,
         "files", "tracks/x", (json_int_t)1 << 40, "tracks/y", 1)), -1);
+    BOOL is_promoted = FALSE;
+    result += expect_answer("6. and why", tr2_replica_sender_why(world.sender, &is_promoted), "a check that cannot be answered");
     cut_link(&world);
     some_turns(&world, 400);
     result += expect_int("6. what no replica has", in_root(
@@ -3801,6 +3854,7 @@ int main(int argc, char *argv[])
     } else if(argc > 1 && strcmp(argv[1], "journal") == 0) {
         result += test_journal_not_read();
         result += test_damaged_segment();
+        result += test_store_that_begins_to_compress();
         result += test_segment_while_read();
         result += test_removed_epoch();
         result += test_old_epoch();
@@ -3841,6 +3895,7 @@ int main(int argc, char *argv[])
         result += test_missing_file();
         result += test_journal_not_read();
         result += test_damaged_segment();
+        result += test_store_that_begins_to_compress();
         result += test_segment_while_read();
         result += test_removed_epoch();
         result += test_old_epoch();

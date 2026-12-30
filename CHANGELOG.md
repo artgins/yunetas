@@ -73,6 +73,13 @@
   itself. And the files that it syncs are the ones of the time that the kernel waits in that machine, not the ones of the last 60 seconds.
 - **A record went inside the compressed part of a file, and the key had no records to read.** It needs a `.json` that something cut outside of
   Yuneta, shorter than the compressed part of its file, and a `.md2` with fewer rows than that part. Now the append is refused, with an ERROR.
+- **A live replica said that any SDK reads it, after its store began to compress or to encrypt.** The two sides said it only when their link
+  opened. Now each round says it (`encrypted` and `min_read_version`), and the replica knows it also after a crash of its keeper.
+- **A live replica waited forever at a line of the journal longer than its buffer.** The sender took it for a line that was not whole yet. No
+  line of a journal is so long, so now the journal is damaged: the sender says it with an ERROR, and the replica goes on with the next epoch.
+- **A sender of a live replica that refuses the question of a check says why.** It said that the question came at a wrong moment.
+- **The history of statistics forgot groups that failed while it was stopped.** With many groups that fail and the store stopped for more than an
+  hour, a group with readings was taken for a group that is gone. Later there was no INFO *"A group of the statistics is written again"*.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

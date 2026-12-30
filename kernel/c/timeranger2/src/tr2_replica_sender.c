@@ -140,7 +140,7 @@ struct tr2_replica_sender_s {
     int segment;
     FILE *file;
     json_t *known;          // the lines {"file", "ino", "born"} of the segment
-    char *line;             // gbmem, COPY_LINE_SIZE
+    char *line;             // gbmem, JOURNAL_LINE_SIZE
     json_int_t skip_round;
     send_state_t after_skip;
 
@@ -590,7 +590,7 @@ PRIVATE FILE *open_segment(tr2_replica_sender_t *sender, json_int_t epoch, int s
     }
     json_t *jn_first = NULL;
     BOOL whole = FALSE;
-    if(fgets(sender->line, COPY_LINE_SIZE, file) && strchr(sender->line, '\n')) {
+    if(fgets(sender->line, JOURNAL_LINE_SIZE, file) && strchr(sender->line, '\n')) {
         whole = TRUE;
         jn_first = json_loads(sender->line, 0, NULL);
     } else if(ferror(file)) {
@@ -723,7 +723,11 @@ PRIVATE read_round_t read_round(tr2_replica_sender_t *sender, changes_t *changes
         json_t *jn_lines = json_array();
         json_t *jn_end = NULL;
         BOOL damaged = FALSE;
-        while(!jn_end && !damaged && fgets(sender->line, COPY_LINE_SIZE, sender->file) && strchr(sender->line, '\n')) {
+        while(!jn_end && !damaged && fgets(sender->line, JOURNAL_LINE_SIZE, sender->file)) {
+            if(!strchr(sender->line, '\n')) {
+                damaged = strlen(sender->line) == JOURNAL_LINE_SIZE - 1? TRUE: FALSE;   // no line is so long
+                break;      // if not, it is being written
+            }
             json_t *jn_line = json_loads(sender->line, 0, NULL);
             damaged = (!jn_line || json_array_append_new(jn_lines, jn_line) < 0)? TRUE: FALSE;
             jn_end = json_object_get(jn_line, "round");
@@ -1254,6 +1258,17 @@ PRIVATE tr2_ship_t send_next(tr2_replica_sender_t *sender, json_t **pjn_frame)
         "renames", next->renames,
         "base", sender->base_first
     );
+    /*
+     *  The store can begin to encrypt or to compress with the link open
+     */
+    json_t *jn_epoch = read_newest_epoch(sender);
+    json_t *jn_encrypted = json_object_get(jn_epoch, "encrypted");
+    json_t *jn_min_read_version = json_object_get(jn_epoch, "min_read_version");
+    if(jn_encrypted && jn_min_read_version) {
+        json_object_set(*pjn_frame, "encrypted", jn_encrypted);
+        json_object_set(*pjn_frame, "min_read_version", jn_min_read_version);
+    }
+    JSON_DECREF(jn_epoch)
     return TR2_SHIP_BUSY;
 }
 
@@ -1560,7 +1575,7 @@ PUBLIC tr2_replica_sender_t *tr2_open_replica_sender(hgobj gobj, const tr2_repli
     sender->window = MAX(cfg->window, 2*REPLICA_ACK_BYTES);
     sender->round_bytes = cfg->round_bytes > 0? cfg->round_bytes: 1;
     sender->try_number = cfg->last_try;
-    sender->line = GBMEM_MALLOC(COPY_LINE_SIZE);
+    sender->line = GBMEM_MALLOC(JOURNAL_LINE_SIZE);
     if(!sender->line) {
         GBMEM_FREE(sender)
         return NULL;    // Error already logged
@@ -1710,6 +1725,8 @@ PUBLIC int tr2_replica_sender_take(tr2_replica_sender_t *sender, json_t *kw)
         if(sender->answering) {
             return 0;
         }
+        sender_failed(sender, "its keeper asks for a check that cannot be answered", cmd, 0);
+        return -1;
     }
     if(strcmp(cmd, "replica-whole") == 0 && sender->state == SEND_BASE) {
         sender->base_whole = TRUE;

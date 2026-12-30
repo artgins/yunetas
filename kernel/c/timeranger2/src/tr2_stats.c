@@ -598,11 +598,14 @@ PRIVATE int write_unit(wstats_t *stats, const char *metric_id, const char *group
     if(json_object_size(jn_values) == 0) {
         return 0;
     }
+    json_t *jn_failing = json_object_get(json_object_get(stats->failing, metric_id), group);
     if(stats->t_retry && !test_msectimer(stats->t_retry)) {
         stats->lost++;
+        if(jn_failing) {
+            json_object_set_new(jn_failing, "t_forget", time_to_forget(stats, metric_id));  // it has readings
+        }
         return -1;  // Error already logged, by the writes that failed
     }
-    json_t *jn_failing = json_object_get(json_object_get(stats->failing, metric_id), group);
     uint64_t t_retry = (uint64_t)json_integer_value(json_object_get(jn_failing, "t_retry"));
     if(t_retry && !test_msectimer(t_retry)) {
         record_lost(stats, metric_id, group, FALSE);

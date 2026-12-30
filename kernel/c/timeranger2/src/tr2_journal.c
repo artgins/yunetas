@@ -1423,16 +1423,22 @@ PUBLIC int tranger2_journal_round(tranger2_journal_t *journal)
         return 0;   // files that were only opened
     }
 
+    if(journal->said_encrypted != is_encrypted(journal) ||
+            strncmp(journal->said_min_read, min_read_version(journal), sizeof(journal->said_min_read) - 1) != 0) {
+        /*
+         *  The store began to encrypt, or to compress: whoever reads this round finds
+         *  it said
+         */
+        if(write_epoch(journal) < 0) {
+            return -1;  // Error already logged
+        }
+    }
     journal->round++;
     journal->t = (json_int_t)time_in_milliseconds();
     if(add_json_line(journal, json_pack("{s:I, s:I, s:I}",
             "round", journal->round, "t", journal->t, "lines", journal->lines)) < 0 ||
             flush_lines(journal) < 0) {
         return -1;  // Error already logged
-    }
-    if(journal->said_encrypted != is_encrypted(journal) ||
-            strncmp(journal->said_min_read, min_read_version(journal), sizeof(journal->said_min_read) - 1) != 0) {
-        write_epoch(journal);   // Error already logged. The store began to encrypt, or to compress
     }
     say_round_ready(journal);
     if(!journal->failed && renamed && journal->walking) {

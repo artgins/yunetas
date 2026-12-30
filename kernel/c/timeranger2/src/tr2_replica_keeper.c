@@ -64,7 +64,7 @@
 #define COMPARE_REST_MS     20              // the disk is of the rounds
 #define COMPARE_AGAIN_MS    (60*1000)
 #define COMPARE_ANSWER_MS   (30*60*1000)    // of the biggest file, that its node reads with rests
-#define LIST_LINE_SIZE      (2*COPY_LINE_SIZE + 48*TR2_MAX_RANGES)  // a rename has two paths
+#define LIST_LINE_SIZE      JOURNAL_LINE_SIZE
 
 /***************************************************************
  *              Structures
@@ -86,6 +86,9 @@ typedef struct {
     json_int_t list;        // where its list begins
     BOOL base;              // the first one after a base
     char sha256[SHA256_HEX_LEN + 1];
+    BOOL says_needs;        // the next two. The nodes up to SDK 7.44.5 do not
+    BOOL encrypted;         // the store with this round
+    char min_read_version[32];  // of the SDK that reads it, "": any
 } round_t;
 
 typedef struct {
@@ -535,6 +538,20 @@ PRIVATE BOOL take_place(json_t *jn_place, place_t *place)
 }
 
 /***************************************************************************
+ *  What a store needs to be read, from the frame of a round or from its header
+ ***************************************************************************/
+PRIVATE void take_needs(json_t *jn_round, round_t *round)
+{
+    json_t *jn_encrypted = json_object_get(jn_round, "encrypted");
+    const char *min_read_version = json_string_value(json_object_get(jn_round, "min_read_version"));
+    if(json_is_boolean(jn_encrypted) && min_read_version && strlen(min_read_version) < sizeof(round->min_read_version)) {
+        round->says_needs = TRUE;
+        round->encrypted = json_is_true(jn_encrypted)? TRUE: FALSE;
+        snprintf(round->min_read_version, sizeof(round->min_read_version), "%s", min_read_version);
+    }
+}
+
+/***************************************************************************
  *  The header of the round of a log at `offset`. FALSE: there is none
  ***************************************************************************/
 PRIVATE BOOL read_header(int fd, json_int_t offset, json_int_t log_size, round_t *round)
@@ -558,6 +575,7 @@ PRIVATE BOOL read_header(int fd, json_int_t offset, json_int_t log_size, round_t
         round->size <= log_size - offset - REPLICA_HEADER)? TRUE: FALSE;
     if(good) {
         snprintf(round->sha256, sizeof(round->sha256), "%s", sha256);
+        take_needs(jn_header, round);
     }
     JSON_DECREF(jn_header)
     return good;
@@ -576,6 +594,10 @@ PRIVATE int write_header(tr2_replica_keeper_t *keeper)
         "base", round->base,
         "sha256", round->sha256
     );
+    if(round->says_needs) {
+        json_object_set_new(jn_header, "encrypted", json_boolean(round->encrypted));
+        json_object_set_new(jn_header, "min_read_version", json_string(round->min_read_version));
+    }
     memset(bf, ' ', sizeof(bf));
     size_t len = json_dumpb(jn_header, bf, sizeof(bf) - 1, JSON_COMPACT);
     JSON_DECREF(jn_header)
@@ -594,6 +616,10 @@ PRIVATE void add_round(tr2_replica_keeper_t *keeper, round_log_t *log, const rou
 {
     log->size += REPLICA_HEADER + round->size;
     keeper->end = round->to;
+    if(round->says_needs) {
+        json_object_set_new(keeper->jn_origin, "encrypted", json_boolean(round->encrypted));
+        json_object_set_new(keeper->jn_origin, "min_read_version", json_string(round->min_read_version));
+    }
     if(compare(&round->until, &keeper->until) > 0) {
         keeper->until = round->until;
     }
@@ -1881,6 +1907,7 @@ PRIVATE int take_round(tr2_replica_keeper_t *keeper, json_t *kw)
     } else if(keeper->open.size == 0) {
         keeper->open_is_base = FALSE;       // the first round of a base did not arrive whole
     }
+    take_needs(kw, round);
     keeper->received = 0;
     keeper->acked = 0;
     keeper->even = FALSE;

@@ -28,6 +28,8 @@
  *     10. a group with no more readings: wstats_save_ended() writes its unit.
  *     11. a store that cannot be written, with twelve groups: one write is
  *         tried in each minute, and all are written when one of them can.
+ *         And with sixty groups that failed before it, more than are tried in
+ *         the time to forget a group: each one says that it is written again.
  *     12. a time in a period that was purged is not a fault of the store: ONE
  *         WARNING for each group, and the hours of the same groups go on.
  *     13. a group that fails and has no more readings is forgotten after an
@@ -65,6 +67,8 @@ PRIVATE BOOL wait_is_over = FALSE;  // of the groups that fail, not the time to 
 PRIVATE int looks_in_time = 0;      // the time is over after so many looks
 PRIVATE uint64_t clock_ms = 0;      // the time of the msectimers, 0: the one of the machine
 PRIVATE int appends = 0;
+PRIVATE int said_failed = 0;        // logs of the case 11
+PRIVATE int said_written = 0;
 
 /***************************************************************
  *              Wrap
@@ -110,6 +114,16 @@ int __wrap_tranger2_append_record(
 /***************************************************************
  *              Helpers
  ***************************************************************/
+PRIVATE int count_logs(void *h, int priority, const char *bf, size_t len)
+{
+    if(strstr(bf, "A group of the statistics cannot be written")) {
+        said_failed++;
+    } else if(strstr(bf, "A group of the statistics is written again")) {
+        said_written++;
+    }
+    return -1;  // the other handlers go on
+}
+
 PRIVATE json_t *startup(BOOL master)
 {
     return tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
@@ -532,6 +546,41 @@ PRIVATE int test_faults(void)
             json_pack("{s:I}", "from_t", (json_int_t)T0 + 86400 + 41*60)),
             "[[88860, {\"v\": 41.0}], [88920, {\"v\": 42.0}]]");
     }
+    gobj_log_del_handler("stdout");
+    gobj_log_add_handler("count", "counter", LOG_OPT_UP_INFO, 0);
+    char crowd[90][8];      // of each three, the first one is good until the store fails
+    const char *crowded[90 + 1] = {0};
+    for(int i=0; i<90; i++) {
+        snprintf(crowd[i], sizeof(crowd[i]), "c%02d", i);
+        crowded[i] = crowd[i];
+        result += wstats_add_values(stats, crowded[i], T0, json_pack("{s:i}", "v", 0));
+    }
+    result += wstats_save_ended(stats, T0 + 60);
+    clock_ms = 1000;
+    for(int minute=-1; minute<103; minute++) {
+        time_t t = T0 + (minute < 0? DAY: 2*DAY + minute*60);
+        if(minute == -1) {
+            for(int i=0; i<90; i+=3) {
+                make_writable(&crowded[i + 1], 2, FALSE);
+            }
+        } else if(minute == 0) {
+            result += expect("11. they failed, and the store is well", json_integer(said_failed), "60");
+            make_writable(crowded, 90, FALSE);
+        } else if(minute == 100) {
+            result += expect("11. nobody is written", json_integer(said_written), "0");
+            make_writable(crowded, 90, TRUE);
+        }
+        for(int i=0; crowded[i]; i++) {
+            result += wstats_add_values(stats, crowded[i], t, json_pack("{s:i}", "v", minute));
+        }
+        wstats_save_ended(stats, t + 60);
+        clock_ms += 60*1000;
+    }
+    clock_ms = 0;
+    gobj_log_del_handler("count");
+    gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
+    result += expect("11. each one that failed says it is written again",
+        json_boolean(said_failed > 60 && said_written == said_failed), "true");
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
     wstats_close(stats);
 
@@ -644,6 +693,7 @@ int main(int argc, char *argv[])
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
     gobj_log_register_handler("testing", 0, capture_log_write, 0);
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
+    gobj_log_register_handler("counter", 0, count_logs, 0);
 
     yev_loop_create(0, 2024, 10, NULL, &yev_loop);
 

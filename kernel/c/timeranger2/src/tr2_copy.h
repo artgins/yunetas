@@ -36,6 +36,7 @@ extern "C"{
 #define COPY_PATH_DEPTH     (COPY_WALK_DEPTH - 2)   // of a path of a list: over it are its copy and COPY_TREE
 #define COPY_IO_SIZE        (256*1024)
 #define COPY_LINE_SIZE      (PATH_MAX*6 + 128)  // a path with every byte written \uXXXX
+#define JOURNAL_LINE_SIZE   (2*COPY_LINE_SIZE + 48*TR2_MAX_RANGES)  // a rename has two paths
 
 #define COPY_TREE           "store"
 #define COPY_LIST           "files.jsonl"
