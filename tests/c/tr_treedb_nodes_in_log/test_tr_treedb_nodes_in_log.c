@@ -10,6 +10,11 @@
  *          keys. Each record carries a mark in a column, and a log handler
  *          with every level says whether the mark came to the log.
  *
+ *          Then the store opens a treedb with an 'e2e' column. The log does
+ *          not show a record of its topic, in a plain store either: one that
+ *          is refused can have the column in clear. Nor does it show, from
+ *          then on, a node that does not say its topic.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -33,6 +38,7 @@
  ***************************************************************/
 #define DATABASE    "tr_treedb_nodes_in_log"
 #define TREEDB      "treedb_notes"
+#define TREEDB_E2E  "treedb_secrets"
 #define MSG2DB      "msg2db_alarms"
 #define KEY_1       "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 #define MARK        "the-text-of-the-record"
@@ -80,6 +86,33 @@ PRIVATE char treedb_schema[]= "\
                     'header': 'Group',                              \n\
                     'type': 'string',                               \n\
                     'flag': ['fkey']                                \n\
+                }                                                   \n\
+            }                                                       \n\
+        }                                                           \n\
+    ]                                                               \n\
+}                                                                   \n\
+";
+
+PRIVATE char e2e_schema[]= "\
+{                                                                   \n\
+    'id': 'treedb_secrets',                                         \n\
+    'schema_version': '1',                                          \n\
+    'topics': [                                                     \n\
+        {                                                           \n\
+            'id': 'secrets',                                        \n\
+            'pkey': 'id',                                           \n\
+            'system_flag': 'sf_string_key',                         \n\
+            'topic_version': '1',                                   \n\
+            'cols': {                                               \n\
+                'id': {                                             \n\
+                    'header': 'Id',                                 \n\
+                    'type': 'string',                               \n\
+                    'flag': ['persistent','required']               \n\
+                },                                                  \n\
+                'secret': {                                         \n\
+                    'header': 'Secret',                             \n\
+                    'type': 'string',                               \n\
+                    'flag': ['persistent','writable','e2e']         \n\
                 }                                                   \n\
             }                                                       \n\
         }                                                           \n\
@@ -200,6 +233,24 @@ PRIVATE void not_a_pure_node(json_t *tranger)
     JSON_DECREF(copy)
 }
 
+PRIVATE void node_without_metadata(json_t *tranger)
+{
+    json_t *copy = json_deep_copy(treedb_get_node(tranger, TREEDB, "groups", "g1"));
+    json_object_del(copy, "__md_treedb__");
+    treedb_save_node(tranger, copy);
+    JSON_DECREF(copy)
+}
+
+PRIVATE void close_of_an_unknown_msg2db(json_t *tranger)
+{
+    msg2db_close_db(tranger, "msg2db_unknown");
+}
+
+PRIVATE void e2e_node_without_id(json_t *tranger)
+{
+    treedb_create_node(tranger, TREEDB_E2E, "secrets", json_pack("{s:s}", "secret", MARK));
+}
+
 PRIVATE void autolink_without_its_fkey(json_t *tranger)
 {
     json_t *node = treedb_get_node(tranger, TREEDB, "groups", "g1");
@@ -226,37 +277,59 @@ PRIVATE void message_without_pkey2(json_t *tranger)
             "id", "d1", "tm", (json_int_t)1700000000, "alarm", "", "description", MARK), "");
 }
 
+/*
+ *  What the log does with the record
+ */
+typedef enum {
+    NOT_TRACED = 0,     // the fault says no record
+    SHOWN_IF_PLAIN,     // shown in the plain store, hidden in the encrypted one
+    ALWAYS_HIDDEN,      // hidden in both
+} in_log_t;
+
 typedef struct {
     const char *what;
     void (*fault)(json_t *tranger);
-    BOOL shown;     // in the plain store. In the encrypted one, never
+    in_log_t in_log;
 } fault_t;
 
 PRIVATE const fault_t faults[] = {
-    {"a node without id",                       node_without_id,            TRUE},
-    {"not a pure node",                         not_a_pure_node,            TRUE},
-    {"an autolink without its fkey",            autolink_without_its_fkey,  FALSE},
-    {"a node linked with itself",               link_with_itself,           FALSE},
-    {"a message without id",                    message_without_id,         TRUE},
-    {"a message without pkey2",                 message_without_pkey2,      TRUE},
+    {"a node without id",               node_without_id,            SHOWN_IF_PLAIN},
+    {"not a pure node",                 not_a_pure_node,            SHOWN_IF_PLAIN},
+    {"a node without metadata",         node_without_metadata,      SHOWN_IF_PLAIN},
+    {"an autolink without its fkey",    autolink_without_its_fkey,  NOT_TRACED},
+    {"a node linked with itself",       link_with_itself,           NOT_TRACED},
+    {"a message without id",            message_without_id,         SHOWN_IF_PLAIN},
+    {"a message without pkey2",         message_without_pkey2,      SHOWN_IF_PLAIN},
+    {"the close of an unknown msg2db",  close_of_an_unknown_msg2db, NOT_TRACED},
+};
+
+/*
+ *  With a treedb open that has an 'e2e' column
+ */
+PRIVATE const fault_t faults_with_e2e[] = {
+    {"a node of an e2e topic, without id",      e2e_node_without_id,    ALWAYS_HIDDEN},
+    {"a node without metadata, e2e in store",   node_without_metadata,  ALWAYS_HIDDEN},
+    {"a node without id, e2e in store",         node_without_id,        SHOWN_IF_PLAIN},
 };
 
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE int check_the_log(const char *store, const char *what, BOOL encrypted, BOOL shown)
+PRIVATE int check_the_log(const char *store, const char *what, BOOL encrypted, in_log_t in_log)
 {
     int result = 0;
+    BOOL shown = (in_log == SHOWN_IF_PLAIN && !encrypted)? TRUE : FALSE;
+    BOOL hidden = (in_log == ALWAYS_HIDDEN || (in_log == SHOWN_IF_PLAIN && encrypted))? TRUE : FALSE;
     if(all_logs == 0) {
         printf("%sERROR%s --> %s, %s: nothing was said\n", On_Red BWhite, Color_Off, store, what);
         result += -1;
     }
-    if((shown_marks > 0) != (!encrypted && shown)) {
+    if((shown_marks > 0) != shown) {
         printf("%sERROR%s --> %s, %s: the record is %s the log\n",
             On_Red BWhite, Color_Off, store, what, shown_marks > 0? "in" : "not in");
         result += -1;
     }
-    if(hidden_records != ((encrypted && shown)? 1 : 0)) {
+    if(hidden_records != (hidden? 1 : 0)) {
         printf("%sERROR%s --> %s, %s: hidden records said %d\n",
             On_Red BWhite, Color_Off, store, what, hidden_records);
         result += -1;
@@ -268,6 +341,24 @@ PRIVATE void start_looking(void)
 {
     shown_marks = hidden_records = all_logs = 0;
     gobj_log_add_handler("mark", "mark", LOG_OPT_ALL, 0);
+}
+
+PRIVATE int make_faults(
+    json_t *tranger,
+    const char *store,
+    BOOL encrypted,
+    const fault_t *list,
+    size_t n
+)
+{
+    int result = 0;
+    for(size_t i = 0; i < n; i++) {
+        start_looking();
+        list[i].fault(tranger);
+        gobj_log_del_handler("mark");
+        result += check_the_log(store, list[i].what, encrypted, list[i].in_log);
+    }
+    return result;
 }
 
 PRIVATE int test_store(BOOL encrypted)
@@ -288,11 +379,14 @@ PRIVATE int test_store(BOOL encrypted)
         result += -1;
     }
 
-    for(size_t i = 0; i < ARRAY_SIZE(faults); i++) {
-        start_looking();
-        faults[i].fault(tranger);
-        gobj_log_del_handler("mark");
-        result += check_the_log(store, faults[i].what, encrypted, faults[i].shown);
+    result += make_faults(tranger, store, encrypted, faults, ARRAY_SIZE(faults));
+    if(!treedb_open_db(tranger, TREEDB_E2E, legalstring2json(e2e_schema, TRUE), 0)) {
+        printf("%sERROR%s --> %s: the treedb of the e2e column did not open\n",
+            On_Red BWhite, Color_Off, store);
+        result += -1;
+    } else {
+        result += make_faults(tranger, store, encrypted, faults_with_e2e, ARRAY_SIZE(faults_with_e2e));
+        treedb_close_db(tranger, TREEDB_E2E);
     }
 
     /*
@@ -309,7 +403,7 @@ PRIVATE int test_store(BOOL encrypted)
     start_looking();
     tranger = open_store(encrypted);
     gobj_log_del_handler("mark");
-    result += check_the_log(store, "a message of the disk without pkey2", encrypted, TRUE);
+    result += check_the_log(store, "a message of the disk without pkey2", encrypted, SHOWN_IF_PLAIN);
     if(tranger) {
         close_store(tranger);
     }
@@ -330,6 +424,7 @@ PRIVATE int do_test(void)
     build_path(path_database, sizeof(path_database), path_root, DATABASE, NULL);
     helper_quote2doublequote(treedb_schema);
     helper_quote2doublequote(msg2db_schema);
+    helper_quote2doublequote(e2e_schema);
     gobj_log_register_handler("mark", 0, look_at_the_log, 0);
 
     result += test_store(FALSE);

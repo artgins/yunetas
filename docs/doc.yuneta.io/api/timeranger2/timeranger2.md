@@ -693,7 +693,7 @@ The text keeps its spaces and its escapes. A read gets back the same json, not t
 (tranger2_trace_record)=
 ## [`tranger2_trace_record()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)
 
-Traces the record that caused an ERROR, next to that ERROR. The log is not encrypted. Thus the function does not show the record when its store or its topic encrypts: it says only the topic and the `id`.
+Traces the record that caused an ERROR, next to that ERROR. The log is not encrypted. Thus the function does not show the record when its store or its topic encrypts, or when its topic has an `e2e` column: it says only the topic and the `id`.
 
 ```C
 void tranger2_trace_record(
@@ -709,7 +709,7 @@ void tranger2_trace_record(
 | Key | Type | Description |
 |---|---|---|
 | `tranger` | `json_t *` | Pointer to the TimeRanger database instance. Not owned. |
-| `topic_name` | `const char *` | The topic of the record. |
+| `topic_name` | `const char *` | The topic of the record. If the topic is not open, the record is not shown. `NULL` when you do not know it: then the record is shown only if no open topic of the store hides its records. |
 | `record` | `json_t *` | The record, or a node of a treedb. Not owned. |
 | `msg` | `const char *` | The text of the trace, usually the `msg` of the ERROR. |
 

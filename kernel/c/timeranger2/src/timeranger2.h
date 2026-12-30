@@ -1443,8 +1443,10 @@ PUBLIC int tranger2_append_record_text(
     Trace a record (or a node, that is a record) next to the ERROR it caused:
     whole, or only its topic and its "id" when the log must not show it.
     The log is not encrypted. It does not show a record of a store with
-    keys, of a topic created with sf_cipher_record, nor of a topic that is
-    not open (or NULL), of which nobody knows if it encrypts.
+    keys, of a topic created with sf_cipher_record or that has an 'e2e'
+    column, nor of a topic that is not open, of which nobody knows if it
+    encrypts. With a NULL topic_name (not known) it shows the record when no
+    open topic of the store hides its own.
     It is for an ERROR that nobody asked to trace. A dump behind a trace
     level is the choice of who sets the level, and uses gobj_trace_json().
 */

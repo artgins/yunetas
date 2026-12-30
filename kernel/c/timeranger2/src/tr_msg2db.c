@@ -648,7 +648,6 @@ PUBLIC int msg2db_close_db(
             "msg2db_name",  "%s", msg2db_name,
             NULL
         );
-        gobj_trace_json(gobj, tranger, "Msg2db not found");
         return -1;
     }
 

@@ -9824,7 +9824,8 @@ PRIVATE const char *node_md_str(json_t *node, const char *key)
 
 /***************************************************************************
  *  The node that caused an ERROR, in the trace: only its topic and its id
- *  when its store or its topic encrypts, or when it does not say its topic
+ *  when its store or its topic encrypts. A node that is not a pure one can
+ *  come with no metadata, so with no topic (see tranger2_trace_record())
  ***************************************************************************/
 PRIVATE void trace_node(
     json_t *tranger,    // NOT owned

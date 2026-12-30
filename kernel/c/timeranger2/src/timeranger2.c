@@ -6907,30 +6907,86 @@ PUBLIC uint64_t tranger2_record_tkey_time(
 }
 
 /***************************************************************************
+ *  Whether a column of the topic has the flag 'e2e' of a treedb: only its
+ *  end user reads its value
+ ***************************************************************************/
+PRIVATE BOOL topic_has_e2e_column(json_t *topic)
+{
+    hgobj gobj = 0;
+    json_t *cols = json_object_get(topic, "cols");
+    json_t *col;
+    if(json_is_array(cols)) {
+        size_t idx;
+        json_array_foreach(cols, idx, col) {
+            if(kw_has_word(gobj, json_object_get(col, "flag"), "e2e", 0)) {
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+    const char *col_name;
+    json_object_foreach(cols, col_name, col) {
+        if(kw_has_word(gobj, json_object_get(col, "flag"), "e2e", 0)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  why_not_shown() for an open topic, by the topic alone
+ ***************************************************************************/
+PRIVATE const char *why_topic_not_shown(json_t *topic)
+{
+    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+    if(system_flag & sf_cipher_record) {
+        return "its topic is encrypted";
+    }
+    if(topic_has_e2e_column(topic)) {
+        return "its topic has an 'e2e' column";
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  Why the log does not show a record of this topic, or NULL if it can.
  *  The log is not encrypted: it does not show a record that goes encrypted.
  *  It is so in a store with keys, whatever they say ("encrypt": false
  *  leaves topics that encrypt), and in a topic created with
  *  sf_cipher_record. Nor is the record of a topic that is not open: nobody
- *  knows here if it encrypts.
+ *  knows here if it encrypts. Nor one of a topic with an 'e2e' column: a
+ *  record that is refused, or older than the flag, can have it in clear.
+ *
+ *  With no topic (a node that lost its metadata does not say it) the record
+ *  can be of any: it is shown when no open topic hides its records.
  ***************************************************************************/
 PRIVATE const char *why_not_shown(
     json_t *tranger,        // NOT owned
-    const char *topic_name
+    const char *topic_name  // NULL or empty: not known
 )
 {
-    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    if(tranger_keyring(tranger) ||
+            json_is_true(json_object_get(tranger, "cipher_records")) ||
+            json_is_true(json_object_get(tranger, "cipher_required"))) {
+        return "its store is encrypted";
+    }
+
+    json_t *topics = json_object_get(tranger, "topics");
+    if(empty_string(topic_name)) {
+        const char *name; json_t *topic_;
+        json_object_foreach(topics, name, topic_) {
+            if(why_topic_not_shown(topic_)) {
+                return "its topic is not known, and a topic of its store does not show its records";
+            }
+        }
+        return NULL;
+    }
+
+    json_t *topic = json_object_get(topics, topic_name);
     if(!topic) {
         return "its topic is not open";
     }
-    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
-    if((system_flag & sf_cipher_record) ||
-            tranger_keyring(tranger) ||
-            json_is_true(json_object_get(tranger, "cipher_records")) ||
-            json_is_true(json_object_get(tranger, "cipher_required"))) {
-        return "its store or its topic is encrypted";
-    }
-    return NULL;
+    return why_topic_not_shown(topic);
 }
 
 /***************************************************************************

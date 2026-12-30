@@ -64,6 +64,26 @@
  *         before: the marks of closed files stayed (harmless in a
  *         master, whose keys/<key>/ is what it wrote).
  *
+ *  A process with MORE TRANGERS than the timeranger remembers the room of
+ *  (8: the files each can open before its descriptors are counted):
+ *     10. One tranger writes its 400 keys, and after each key nine others
+ *         open their topic, write a record and close it. So the first one
+ *         has lost its place at each of its opens, and takes the one of
+ *         another: it must count again, not go on with the room of that
+ *         one. No EMFILE, never more than half of the limit held (and the
+ *         two of each of the others), and every record in its order.
+ *
+ *  The ceiling is of a tranger, so two of them can use up the limit. Then a
+ *  file cannot be opened (EMFILE), and the tranger closes the descriptors
+ *  of that topic and opens it again:
+ *     11. A first tranger holds its 256 descriptors. A second one writes
+ *         200 keys (400 descriptors): one ERROR, "TOO MANY OPEN FILES 2",
+ *         and every record is written. Its topic is closed and opened
+ *         again, and a keyless list loads the 200 keys: one ERROR,
+ *         "TOO MANY OPEN FILES 3", and every record is read. It is done
+ *         twice, the second time with one descriptor more in use: once the
+ *         content of a record finds no descriptor, once its md2.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -94,6 +114,10 @@
 #define MASTER_FEED_KEYS    40      // the keys a master fed by disk reads the links of
 #define DAY1        946684800   // 2000-01-01
 #define FEED_KEYS   10          // the keys the follower's feed is handed records of
+#define DATABASE_LIGHT  "tr_fd_cache_limit_light"   // the directory of the light trangers
+#define LIGHT_TRANGERS  9       // with the heavy one, more than the rooms remembered (8)
+#define FIRST_KEYS      (SOFT_LIMIT/4)  // two descriptors each: the first tranger at its ceiling
+#define SECOND_KEYS     200     // more than what is left holds, less than twice that
 
 /***************************************************************
  *              Data
@@ -828,6 +852,191 @@ PRIVATE int do_test_follower(const char *path_root, int base)
 }
 
 /***************************************************************************
+ *  A master with its topic TOPIC_NAME just created. NULL: said
+ ***************************************************************************/
+PRIVATE json_t *open_master_with_topic(const char *path, const char *database)
+{
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path,
+        "database", database,
+        "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK
+    ), 0);
+    if(!tranger) {
+        printf("%sERROR%s --> the tranger %s did not start\n", On_Red BWhite, Color_Off, database);
+        return NULL;
+    }
+    if(!tranger2_create_topic(
+        tranger, TOPIC_NAME, "id", "tm", NULL, sf_string_key,
+        json_pack("{s:s, s:I, s:s}", "id", "", "tm", (json_int_t)0, "content", ""),
+        0
+    )) {
+        printf("%sERROR%s --> the topic of %s was not created\n", On_Red BWhite, Color_Off, database);
+        tranger2_shutdown(tranger);
+        return NULL;
+    }
+    return tranger;
+}
+
+/***************************************************************************
+ *  A heavy tranger that loses its room at each of its opens
+ ***************************************************************************/
+PRIVATE int do_test_many_trangers(const char *path_root, int base)
+{
+    int result = 0;
+    char path_heavy[PATH_MAX];
+    char path_light[PATH_MAX];
+    build_path(path_heavy, sizeof(path_heavy), path_root, DATABASE, NULL);
+    build_path(path_light, sizeof(path_light), path_root, DATABASE_LIGHT, NULL);
+    rmrdir(path_heavy);
+    rmrdir(path_light);
+    mkrdir(path_light, 02770);
+
+    json_t *starts = json_array();
+    for(int i = 0; i < LIGHT_TRANGERS + 1; i++) {
+        json_array_append_new(starts, json_pack("{s:s}", "msg", "Creating __timeranger2__.json"));
+        json_array_append_new(starts, json_pack("{s:s}", "msg", "Creating topic"));
+    }
+    set_expected_results("fd cache: ten trangers in turn", starts, NULL, NULL, 1);
+
+    json_t *lights[LIGHT_TRANGERS] = {0};
+    json_t *heavy = open_master_with_topic(path_root, DATABASE);
+    BOOL opened = heavy? TRUE : FALSE;
+    for(int i = 0; opened && i < LIGHT_TRANGERS; i++) {
+        char database[NAME_MAX];
+        snprintf(database, sizeof(database), "light%d", i);
+        lights[i] = open_master_with_topic(path_light, database);
+        opened = lights[i]? TRUE : FALSE;
+    }
+    if(!opened) {
+        result += -1;
+    }
+
+    int base_open = count_open_fds();
+    int most = 0;
+    for(int k = 0; opened && result == 0 && k < KEYS; k++) {
+        if(append_one(heavy, k, 1) < 0) {
+            printf("%sERROR%s --> ten trangers: the record of key %d not appended\n",
+                On_Red BWhite, Color_Off, k);
+            result += -1;
+        }
+        for(int i = 0; i < LIGHT_TRANGERS; i++) {
+            tranger2_close_topic(lights[i], TOPIC_NAME);
+            if(!tranger2_open_topic(lights[i], TOPIC_NAME, TRUE) ||
+                    append_one(lights[i], 0, k + 1) < 0) {
+                printf("%sERROR%s --> ten trangers: the record %d of the light %d not appended\n",
+                    On_Red BWhite, Color_Off, k + 1, i);
+                result += -1;
+            }
+        }
+        int held = count_open_fds() - base_open;
+        if(held > most) {
+            most = held;
+        }
+    }
+    if(opened && (most < SOFT_LIMIT/4 || most > SOFT_LIMIT/2 + 2*LIGHT_TRANGERS)) {
+        printf("%sERROR%s --> ten trangers: %d descriptors held, expected up to %d (and more than %d)\n",
+            On_Red BWhite, Color_Off, most, SOFT_LIMIT/2 + 2*LIGHT_TRANGERS, SOFT_LIMIT/4);
+        result += -1;
+    }
+
+    if(opened) {
+        result += load_all(heavy, "the heavy of ten trangers", 1);
+    }
+    for(int i = 0; i < LIGHT_TRANGERS; i++) {
+        if(opened) {
+            result += load_total(lights[i], "a light of ten trangers", KEYS);
+        }
+        if(lights[i]) {
+            tranger2_shutdown(lights[i]);
+        }
+    }
+    if(heavy) {
+        tranger2_shutdown(heavy);
+    }
+    if(count_open_fds() != base) {
+        printf("%sERROR%s --> ten trangers: %d descriptors left open by the shutdowns\n",
+            On_Red BWhite, Color_Off, count_open_fds() - base);
+        result += -1;
+    }
+    result += test_json(NULL);
+    rmrdir(path_light);
+    return result;
+}
+
+/***************************************************************************
+ *  Two trangers that use up the limit: what the second one does when it
+ *  cannot open a file. `one_more`: with one descriptor more in use
+ ***************************************************************************/
+PRIVATE int do_test_no_descriptors_left(const char *path_root, int base, BOOL one_more)
+{
+    int result = 0;
+    const char *what = one_more? "no descriptors left, one more in use" : "no descriptors left";
+    char path_first[PATH_MAX];
+    char path_light[PATH_MAX];
+    build_path(path_first, sizeof(path_first), path_root, DATABASE, NULL);
+    build_path(path_light, sizeof(path_light), path_root, DATABASE_LIGHT, NULL);
+    rmrdir(path_first);
+    rmrdir(path_light);
+    mkrdir(path_light, 02770);
+
+    set_expected_results(what,
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "Creating __timeranger2__.json",
+            "msg", "Creating topic",
+            "msg", "Creating __timeranger2__.json",
+            "msg", "Creating topic",
+            "msg", "TOO MANY OPEN FILES 2",
+            "msg", "TOO MANY OPEN FILES 3"
+        ),
+        NULL, NULL, 1
+    );
+
+    int fd = one_more? dup(STDOUT_FILENO) : -1;
+    json_t *first = open_master_with_topic(path_root, DATABASE);
+    json_t *second = first? open_master_with_topic(path_light, "second") : NULL;
+    if(!second || (one_more && fd < 0)) {
+        result += -1;
+    }
+    for(int k = 0; result == 0 && k < FIRST_KEYS; k++) {
+        result += append_one(first, k, 1);
+    }
+    for(int k = 0; result == 0 && k < SECOND_KEYS; k++) {
+        if(append_one(second, k, 1) < 0) {
+            printf("%sERROR%s --> %s: the record of key %d not appended\n",
+                On_Red BWhite, Color_Off, what, k);
+            result += -1;
+        }
+    }
+    if(result == 0) {
+        tranger2_close_topic(second, TOPIC_NAME);
+        if(!tranger2_open_topic(second, TOPIC_NAME, TRUE)) {
+            result += -1;
+        } else {
+            result += load_total(second, what, SECOND_KEYS);
+        }
+    }
+
+    if(second) {
+        tranger2_shutdown(second);
+    }
+    if(first) {
+        tranger2_shutdown(first);
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    if(count_open_fds() != base) {
+        printf("%sERROR%s --> %s: %d descriptors left open by the shutdowns\n",
+            On_Red BWhite, Color_Off, what, count_open_fds() - base);
+        result += -1;
+    }
+    result += test_json(NULL);
+    rmrdir(path_light);
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -987,6 +1196,9 @@ PRIVATE int do_test(void)
 
     result += do_test_follower(path_root, base);
     result += do_test_master_feed(path_root, base);
+    result += do_test_many_trangers(path_root, base);
+    result += do_test_no_descriptors_left(path_root, base, FALSE);
+    result += do_test_no_descriptors_left(path_root, base, TRUE);
 
     setrlimit(RLIMIT_NOFILE, &rl_saved);
     return result;

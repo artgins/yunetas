@@ -156,26 +156,13 @@ application's gate (one application).
       `test_rt_disk_overflow`, `command_shutdown`): reproduced only from the
       console of the control center of the dev machine. Run the suite from
       there after any change to those tests.
-    - More than 20 MQTT sessions with queues against the real
-      `fs.inotify.max_user_instances`, and a real `tr2list --follow` of a
-      store opened with `watch_rt_disks` false (said from reading: history,
-      then nothing, no error).
     - The ceiling of descriptors of a follower of timeranger2 in two real
       yunos: it was measured with the library, master and follower in two
       processes of a bench. (`test_c_agent22_authz_replica` tests that a real
       replica follows its master.)
-    - A process with more than 8 trangers opening files in turn (the room of
-      the ceiling is kept in a table of 8).
-    - `ycommand -c "*list-yunos realm_id=..." | jq` (the example of
-      `REALMS.md`): read in the code, not run against an agent.
     - The release workflow with the hardening flags of `project.cmake`
       (Debian 13, Rocky 9), and the ssh tunnel of `yunetas` 1.1.2
       (`ssh -N -L 127.0.0.1:... -- <target>`) against a real OpenSSH.
-- **No test forces the reaction of a master tranger to `EMFILE` any more.**
-  `test_tr_msg2` expected its 100 *"TOO MANY OPEN FILES 2"*. With the
-  ceiling of descriptors they never happen, and it expects no log. The
-  reaction is still the backstop (another tranger of the process, a process
-  with more than its share of descriptors).
 - **`c_tcp/test10` failed once in 27 runs** with the `c_tcp.c` that reacts to
   a read that does not start, under the load of four other jobs. Its output
   was not kept, and 26 more runs (20 under load) passed, as 26 of the

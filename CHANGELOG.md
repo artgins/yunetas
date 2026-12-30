@@ -150,7 +150,10 @@
 - **An error of an encrypted treedb or msg2db does not show the node in the log.** A node with no `id`, a node that is not a pure one, an
   autolink with no fkey, a node linked with itself, or a message with no `pkey2` put the whole node in the log, in clear. So did an answer to a
   message of a queue with no metadata, and each link that `import-db` could not make. Now the log has the topic and the id. A store with no
-  encryption shows the node as before. In C, `tranger2_trace_record()` does it for the errors of an application.
+  encryption shows the node as before, except a node of a topic with an `e2e` column. In C, `tranger2_trace_record()` does it for the errors of
+  an application.
+- **The close of a msg2db that is not open does not put the whole store in the log.** The ERROR *"Msg2db not found"* came with all that the
+  store had in memory: the records of the other msg2dbs and the nodes of the treedbs. Now it has the name only.
 - **The keys of a store are refused inside the directory of the store.** Each copy, archive batch and replica of the store carried them. It is
   so for `keys_file` and for `groups_keys_dir`, also through a link. Before you update a yuno with such a configuration, move the file, for
   example to `/yuneta/agent/keys`.
