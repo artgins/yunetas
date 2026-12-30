@@ -38,6 +38,8 @@ LOG="${WORK}/calls.log"
 OUT="${WORK}/out.log"
 JAIL_D="${ROOT}/etc/fail2ban/jail.d"
 ENABLED="${JAIL_D}/zz-yuneta-nginx-enabled.conf"
+CUT_JAILS="${JAIL_D}/zz-yuneta-cut-open-connections.conf"
+CUT_ACTION="${ROOT}/etc/fail2ban/action.d/yuneta-cut-open-connections.conf"
 ACCESS_LOG="${ROOT}/yuneta/bin/nginx/logs/access.log"
 STATE="${ROOT}/var/lib/yuneta/fail2ban"
 FAILED=0
@@ -130,7 +132,7 @@ reset() {    # a node of Debian 13, with the package and fail2ban running
     cat > "${STUBS}/fail2ban-client" <<STUB
 #!/bin/bash
 echo "fail2ban-client \$*" >> "$LOG"
-FAKE="$FAKE"; JAIL_D="$JAIL_D"; ACCESS_LOG="$ACCESS_LOG"
+FAKE="$FAKE"; JAIL_D="$JAIL_D"; ACCESS_LOG="$ACCESS_LOG"; CUT_JAILS="$CUT_JAILS"; CUT_ACTION="$CUT_ACTION"
 STUB
     cat >> "${STUBS}/fail2ban-client" <<'STUB'
 configured() {
@@ -145,9 +147,24 @@ loads() {
         echo "ERROR Errors in jail 'broken'." >&2
         return 1
     fi
+    if [ -e "$CUT_JAILS" ] && [ ! -e "$CUT_ACTION" ]; then
+        echo "ERROR Unable to read action 'yuneta-cut-open-connections'" >&2
+        return 1
+    fi
     if configured | grep -v '^sshd$' | grep -q . && [ ! -e "$ACCESS_LOG" ]; then
         echo "ERROR Have not found any log file" >&2
         return 1
+    fi
+}
+actions() {    # the node's, and the one that the file of the cut adds
+    if [ ! -e "$CUT_JAILS" ]; then
+        cat "$FAKE/action"
+    elif [ -e "$FAKE/own-action-wins" ]; then       # it is in jail.local
+        cat "$FAKE/action"
+    elif [ -e "$FAKE/own-action-lost" ]; then       # it is in jail.d/a.conf
+        echo "firewallcmd-rich-rules yuneta-cut-open-connections"
+    else
+        echo "$(cat "$FAKE/action") yuneta-cut-open-connections"
     fi
 }
 apply() {    # the bans of a jail, when the command of its action is there
@@ -158,7 +175,7 @@ apply() {    # the bans of a jail, when the command of its action is there
     fi
 }
 start_jail() {
-    cp "$FAKE/action" "$FAKE/run/$1.actions"
+    actions > "$FAKE/run/$1.actions"
     touch "$FAKE/run/$1.banned"
     apply "$1"
 }
@@ -171,7 +188,7 @@ case "$1" in
         loads || exit 255
         for jail in $(configured); do
             echo "['add', '$jail', 'auto']"
-            for action in $(cat "$FAKE/action"); do
+            for action in $(actions); do
                 echo "['set', '$jail', 'addaction', '$action']"
             done
         done
@@ -256,11 +273,15 @@ case "$1" in
         ;;
 esac'
     stub "${STUBS}/nft" "cat '$FAKE/firewall'"
+    stub "$FAKE/conntrack" ':'
     stub "${STUBS}/apt-get" "FAKE='$FAKE'; STUBS='$STUBS'"'
 for name in "$@"; do
     case "$name" in
         nftables)
             mv "$FAKE/nft" "$STUBS/nft"
+            ;;
+        conntrack)
+            mv "$FAKE/conntrack" "$STUBS/conntrack"
             ;;
         fail2ban)
             mv "$FAKE/fail2ban-client" "$STUBS/fail2ban-client"
@@ -369,7 +390,7 @@ check "only the jail with bans is restarted" "$(calls 'reload --restart')" "1"
 reset
 f2b setup
 echo "nftables yuneta-cut-open-connections" > "$FAKE/action"
-stub "${STUBS}/conntrack" ':'
+mv "$FAKE/conntrack" "${STUBS}/conntrack"
 f2b check
 check "another action: check fails" "$RC" "1"
 f2b setup
@@ -391,6 +412,82 @@ check "firewalld stopped: fail2ban enabled, not started" "$(cat "$FAKE/state") $
 touch "$FAKE/firewalld-runs"
 f2b setup --installing
 check "firewalld runs: the next install starts fail2ban" "$RC $(there "$FAKE/running")" "0 yes"
+
+#
+#   7b. A ban of firewalld also cuts the connections that are open
+#
+firewalld_node() {
+    reset
+    echo firewallcmd-rich-rules > "$FAKE/action"
+    stub "${STUBS}/firewall-cmd" ':'
+    touch "$FAKE/firewalld-runs"
+    PATH="${STUBS}:${TOOLS}" fail2ban-client reload --restart sshd
+}
+both_files() {
+    echo "$(there "$CUT_JAILS") $(there "$CUT_ACTION")"
+}
+f2b check
+check "the cut: nftables cuts by itself, nothing is added" "$(both_files)" "no no"
+firewalld_node
+f2b setup --installing
+check "the cut, an install with no conntrack: said, nothing added" \
+    "$RC $(both_files) $(said 'That needs conntrack') $(calls '^apt-get')" "0 no no 1 0"
+f2b check
+check "the cut, not there: check says it, and it is no error" "$RC $(said 'do not cut the connections')" "0 1"
+f2b setup
+check "the cut, by hand: conntrack installed" "$RC $(calls '^apt-get install -y -q conntrack$')" "0 1"
+check "the cut, by hand: the two files" "$(both_files)" "yes yes"
+check "the cut, by hand: after the ban action, in the jails that run" \
+    "$(cat "$FAKE"/run/*.actions | sort | uniq -c | sed 's/^ *//')" "3 firewallcmd-rich-rules yuneta-cut-open-connections"
+firewalld_node
+mv "$FAKE/conntrack" "${STUBS}/conntrack"
+f2b setup --installing
+check "the cut, an install with conntrack: exit and files" "$RC $(both_files)" "0 yes yes"
+BEFORE="$(sum "$JAIL_D"/* "$CUT_ACTION")"
+f2b setup --installing
+check "the cut, an upgrade: no file changes, no jail restarts" \
+    "$RC $(sum "$JAIL_D"/* "$CUT_ACTION") $(calls 'reload --restart')" "0 $BEFORE 0"
+sed -i 's/^actionstop =$/actionstop = old/' "$CUT_ACTION"
+f2b setup --installing
+check "the cut, a newer package corrects its action" "$RC $(sum "$JAIL_D"/* "$CUT_ACTION")" "0 $BEFORE"
+rm "$CUT_JAILS"
+f2b setup --installing
+check "the cut, taken away: an install does not put it" "$RC $(both_files)" "0 no yes"
+f2b setup
+check "the cut, taken away: setup by hand puts it" "$RC $(both_files)" "0 yes yes"
+f2b remove
+check "the cut, remove: the two files go" "$RC $(both_files)" "0 no no"
+#   The files of the node, with no mark of ours, are the node's
+firewalld_node
+mv "$FAKE/conntrack" "${STUBS}/conntrack"
+printf '[Definition]\nactionban = own\n' > "$CUT_ACTION"
+printf '[DEFAULT]\naction = own\n' > "$CUT_JAILS"
+BEFORE="$(sum "$CUT_JAILS" "$CUT_ACTION")"
+f2b setup
+check "the cut, files of the node: they stay" "$RC $(sum "$CUT_JAILS" "$CUT_ACTION")" "0 $BEFORE"
+f2b remove
+check "the cut, remove: the files of the node stay" "$(sum "$CUT_JAILS" "$CUT_ACTION")" "$BEFORE"
+#   The node has an action of its own: ours would do nothing, or take it away
+for own in wins lost; do
+    firewalld_node
+    mv "$FAKE/conntrack" "${STUBS}/conntrack"
+    echo "firewallcmd-rich-rules sendmail-whois" > "$FAKE/action"
+    touch "$FAKE/own-action-$own"
+    PATH="${STUBS}:${TOOLS}" fail2ban-client reload --restart sshd
+    f2b setup --installing
+    check "the cut, an own action that $own: the jails stay, and it is said" \
+        "$RC $(both_files) $(said "This node has an 'action' of its own")" "0 no yes 1"
+    check "the cut, an own action that $own: it goes on" \
+        "$(cat "$FAKE"/run/*.actions | sort | uniq -c | sed 's/^ *//')" "3 firewallcmd-rich-rules sendmail-whois"
+    f2b setup --installing
+    check "the cut, an own action that $own: an upgrade does not say it again" "$RC $(said "of its own")" "0 0"
+done
+firewalld_node
+mv "$FAKE/conntrack" "${STUBS}/conntrack"
+f2b setup
+printf '[other]\naction = yuneta-cut-open-connections\n' > "${JAIL_D}/own.conf"
+f2b remove
+check "the cut, remove: an action that the node names stays" "$(both_files) $(said 'names it')" "no yes 1"
 
 #
 #   8. What the operator takes away

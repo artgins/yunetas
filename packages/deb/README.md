@@ -646,10 +646,12 @@ the install, and again when fail2ban or nftables is installed later. In order:
 3. It enables the jails in `jail.d/zz-yuneta-nginx-enabled.conf`, when no file
    of the node names them. It tests the configuration again, and it removes the
    file when the test fails.
-4. It makes sure that the command of the ban action is there (`nft`, `iptables`,
-   `firewall-cmd`).
-5. It starts fail2ban, or reloads it, and applies the bans that failed before.
-6. It enables the bans that grow (`install-probe-ban-escalation.sh`) and the
+4. Where firewalld applies the bans, it adds the action
+   `yuneta-cut-open-connections` to the jails (7.44.6+, see below).
+5. It makes sure that the command of the ban action is there (`nft`, `iptables`,
+   `firewall-cmd`, `conntrack`).
+6. It starts fail2ban, or reloads it, and applies the bans that failed before.
+7. It enables the bans that grow (`install-probe-ban-escalation.sh`) and the
    permission to read `fail2ban.log` (`make-fail2ban-log-readable.sh`).
 
 A failure of this program does not fail the install. The install says it with a
@@ -686,6 +688,7 @@ The package keeps the decisions of the operator:
 | The package sets up nothing of fail2ban | `sudo mkdir -p /etc/yuneta && sudo touch /etc/yuneta/no-fail2ban-setup`, before the install or after it |
 | One jail off | `enabled = false` in `zz-yuneta-nginx-enabled.conf`, then `sudo systemctl reload fail2ban` |
 | Both jails off | Remove `zz-yuneta-nginx-enabled.conf`. An upgrade does not write it again |
+| Bans of firewalld that do not cut the open connections | Remove `zz-yuneta-cut-open-connections.conf`, then `sudo systemctl restart fail2ban`. An upgrade does not write it again |
 | fail2ban stopped | `sudo systemctl disable --now fail2ban`. An upgrade does not start it |
 
 The package puts each thing one time, and `/var/lib/yuneta/fail2ban/` has the
@@ -695,6 +698,31 @@ The enable goes in a separate file, because `jail.d/yuneta-nginx.conf` is a
 conffile, and an edit to it earns a prompt on every upgrade. fail2ban reads
 `jail.d` in alphabetical order. After its first write, the `zz-` file belongs
 to the node: the package does not write it again.
+
+firewalld applies a ban with a rule that comes after its own `ct state
+established,related accept`. So the ban refuses only new connections, and an
+address that has a connection open goes on with it. A scanner made 242 more
+requests that way after its ban. The bans of nftables and iptables come before
+that rule, and cut the connection. So where a jail bans with an action
+`firewallcmd-*`, the program writes two files (7.44.6+):
+
+- `action.d/yuneta-cut-open-connections.conf`: `conntrack -D -s <ip>`. The next
+  packet of an open connection is then a new connection, and the ban refuses
+  it.
+- `jail.d/zz-yuneta-cut-open-connections.conf`: it gives that action to each
+  jail, after the ban action.
+
+```ini
+[DEFAULT]
+action = %(action_)s
+         yuneta-cut-open-connections
+```
+
+`setup` by hand installs `conntrack` if it is not there. An install does not:
+it says that the bans do not cut the open connections, and `check` says it too.
+The node can have an `action` of its own in its `[DEFAULT]`, one that sends an
+email for example. That file takes it away. So the program then leaves the
+jails as they are, and says it. Put the second line in the `action` of the node.
 
 On RHEL the package installs firewalld and does not start it, because its zone
 must open the ports of the node first. The ban action needs firewalld. Thus on

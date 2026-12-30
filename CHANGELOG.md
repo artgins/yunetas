@@ -19,6 +19,20 @@
   Up to now such a node wrote the role in its json file. A role with that name and the same content goes on, and from now on what it grants follows
   the binary. `set-leaf` can link it. See
   [A node that takes only configurations](https://doc.yuneta.io/yuneta-agent#agent-deploy-configs).
+- **A ban of fail2ban also cuts the connections that the address has open, where firewalld applies the bans.** firewalld refuses only the new
+  ones: a scanner made 242 more requests after its ban, on the connection that it had. Now `yuneta-fail2ban setup` adds an action to the
+  jails that ends them, with `conntrack`. The `.rpm` recommends `conntrack-tools`. In a node with an `action` of its own nothing changes, and the
+  program says it. Nodes with nftables or iptables did not need it. To see it:
+
+  ```bash
+  sudo /usr/libexec/yuneta/yuneta-fail2ban check
+  ```
+
+  ```text
+  yuneta-fail2ban: jail sshd: on, 0 banned now, action firewallcmd-rich-rules yuneta-cut-open-connections
+  ```
+
+  See [fail2ban](https://doc.yuneta.io/files-outside-yuneta#files-outside-yuneta-fail2ban).
 
 ### Fixed
 

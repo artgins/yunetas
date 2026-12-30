@@ -1793,7 +1793,7 @@ PKGS=(
     perl dos2unix tree wget
     libpq-devel
     telnet
-    patch gettext fail2ban rsync gh
+    patch gettext fail2ban conntrack-tools rsync gh
     pkgconf-pkg-config ca-certificates glibc-devel kernel-headers
     glibc-static libstdc++-static libxcrypt-static
     rpm-build
@@ -1979,6 +1979,9 @@ Requires:       glibc-langpack-en, glibc-langpack-es
 Requires(post): (policycoreutils-python-utils if selinux-policy)
 Requires(postun): (policycoreutils-python-utils if selinux-policy)
 Recommends:     vim-enhanced, tree, pipx, fail2ban, net-tools, mlocate, curl, telnet, qrencode, librsvg2-tools, python3
+# conntrack: firewalld applies the bans of fail2ban here, and they do not cut
+# the connections that the address has open. yuneta-fail2ban does it with this
+Recommends:     conntrack-tools
 # cpio is for a deploy center: it takes the yuneta_agent out of each .rpm of
 # a release with rpm2cpio (in rpm) | cpio. A .deb needs dpkg-deb (dpkg, in
 # EPEL), which is not recommended: no deploy center runs on RHEL today.

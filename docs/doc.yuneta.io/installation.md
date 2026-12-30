@@ -1451,7 +1451,9 @@ that probes the node for `.php` paths, `.env`, `.git` or the WordPress paths. A
 Yuneta node serves none of these, thus such a request cannot be an error. The
 package sets the jails up at the end of the install. It also installs `nftables`
 and `iptables`, because without the command of the ban action fail2ban counts
-the bans and applies none.
+the bans and applies none. Where firewalld applies the bans (RHEL, for
+example), each ban also cuts the connections that the address has open
+(7.44.6+), with `conntrack`.
 
 To see the jails and to make sure that their bans work:
 
@@ -1710,7 +1712,7 @@ sudo dnf -y install \
   perl dos2unix tree wget \
   libpq-devel \
   telnet \
-  patch gettext fail2ban rsync gh \
+  patch gettext fail2ban conntrack-tools rsync gh \
   pkgconf-pkg-config ca-certificates glibc-devel kernel-headers \
   glibc-static libstdc++-static libxcrypt-static \
   rpm-build

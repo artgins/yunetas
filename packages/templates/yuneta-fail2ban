@@ -31,20 +31,23 @@
 #        from then on: it is never written again.
 #     6. `fail2ban-client -t` again. When it fails, the previous files come
 #        back.
-#     7. The command of each ban action must be there: nft, iptables,
+#     7. Where firewalld applies the bans, each jail also cuts the connections
+#        that the address has open (see put_cut()): firewalld refuses only new
+#        ones. Not where the node has its own word on it.
+#     8. The command of each ban action must be there: nft, iptables,
 #        firewall-cmd or conntrack. Without it fail2ban COUNTS every ban and
 #        applies none, and only its log says so (seen on six nodes). Its
 #        package is installed (not with --installing: it is said).
-#     8. fail2ban is enabled and started, or reloaded. A jail is restarted
+#     9. fail2ban is enabled and started, or reloaded. A jail is restarted
 #        when it runs with other actions than its configuration (a reload
 #        does not add a new action to a running jail, fail2ban 1.1.0), and
 #        when its bans are not in the firewall (they failed before the
 #        command was there; the restart applies them).
-#     9. The bans of yuneta-nginx-probe grow for an address that comes back
+#    10. The bans of yuneta-nginx-probe grow for an address that comes back
 #        (install-probe-ban-escalation.sh), and yuneta can read
 #        fail2ban.log, for webstats (make-fail2ban-log-readable.sh). Both are
 #        beside this program, and in tools/fail2ban/ of the SDK.
-#    10. The state of the jails is shown, as `check` does.
+#    11. The state of the jails is shown, as `check` does.
 #
 #   What it does NOT do: it makes no jail for sshd (Debian has one of its
 #   own; on RHEL, tools/sshd/install-fail2ban-sshd-jail.sh), it installs or
@@ -53,8 +56,8 @@
 #
 #   The decisions of the node are kept:
 #     - With the file /etc/yuneta/no-fail2ban-setup, `setup` does nothing.
-#     - The package puts each thing ONE time: the enabling file, the start of
-#       fail2ban, the escalation, the log. What the operator then removes or
+#     - The package puts each thing ONE time: the enabling file, the cut of the
+#       open connections, the start of fail2ban, the escalation, the log. What the operator then removes or
 #       stops, an upgrade does not put again (/var/lib/yuneta/fail2ban/ has
 #       what was put). `setup` by hand puts everything.
 #     - A fail2ban that is masked, or disabled where the distribution enables
@@ -101,6 +104,9 @@ F2B_LOG="${ROOT}/var/log/fail2ban.log"
 ENABLED_FILE="${F2B_DIR}/jail.d/zz-yuneta-nginx-enabled.conf"
 ESCALATION_FILE="${F2B_DIR}/jail.d/zz-yuneta-nginx-escalation.conf"
 HISTORY_FILE="${F2B_DIR}/fail2ban.d/yuneta-ban-history.conf"
+CUT_ACTION="yuneta-cut-open-connections"
+CUT_ACTION_FILE="${F2B_DIR}/action.d/${CUT_ACTION}.conf"
+CUT_JAILS_FILE="${F2B_DIR}/jail.d/zz-${CUT_ACTION}.conf"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ESCALATION="${HERE}/install-probe-ban-escalation.sh"
 READABLE="${HERE}/make-fail2ban-log-readable.sh"
@@ -257,6 +263,18 @@ is_configured() {
 configured_actions() {    # of a jail, or of every jail
     local jail="${1:-[^\']+}"
     printf '%s\n' "$DUMP" | sed -nE "s/^\['set', '${jail}', 'addaction', '([^']+)'.*/\1/p" | sort -u | paste -sd ' '
+}
+
+#   The jails whose bans firewalld applies and that do not cut the connections
+#   that are open
+jails_that_do_not_cut() {
+    local jail actions
+    for jail in $(configured_jails); do
+        actions=" $(configured_actions "$jail") "
+        if [[ "$actions" == *" firewallcmd"* ]] && [[ "$actions" != *" ${CUT_ACTION} "* ]]; then
+            echo "$jail"
+        fi
+    done | paste -sd ' '
 }
 
 running_actions() {
@@ -514,6 +532,184 @@ enable_jails() {
     return "$rc"
 }
 
+write_cut_action() {
+    cat > "$1" <<EOF
+#
+#   Yuneta: cut the connections that a banned address has open.
+#
+#   ${WRITTEN_BY} of the yuneta-agent package, where firewalld
+#   applies the bans. The package writes it again when it changes: to have
+#   your own, take this line away.
+#
+EOF
+    cat >> "$1" <<'EOF'
+#   It deletes the connection-tracking entries of the address. The next
+#   packet of an open connection then starts a new entry, as a NEW
+#   connection, and the ban rule refuses it. So it runs AFTER the ban action
+#   of the jail, when that rule is in place
+#   (jail.d/zz-yuneta-cut-open-connections.conf).
+#
+#   conntrack answers exit 1 and "0 flow entries have been deleted." when the
+#   address has no open connection: a ban restored when fail2ban starts, a
+#   scanner that has already gone. That is not an error. Any other failure
+#   is shown, and fail2ban logs it as an ERROR.
+#
+#   No `;` in the command: fail2ban reads a line that starts with one, and
+#   anything after a space and a `;`, as a comment (a `case` lost its `;;`).
+#
+#   Needs /usr/sbin/conntrack: package conntrack (Debian), conntrack-tools
+#   (Rocky). With SELinux it is iptables_exec_t, so fail2ban runs it in
+#   iptables_t, as it runs iptables.
+#
+[Definition]
+actionstart =
+actionstop =
+actioncheck =
+actionban = if ! out="$(conntrack -D -s <ip> 2>&1)"
+            then
+                if ! echo "$out" | grep -qF "0 flow entries have been deleted."
+                then
+                    echo "$out" >&2
+                    exit 1
+                fi
+            fi
+actionunban =
+EOF
+}
+
+write_cut_jails() {
+    cat > "$1" <<EOF
+#
+#   A ban also cuts the connections that the address has open.
+#
+#   ${WRITTEN_BY} of the yuneta-agent package, one time,
+#   because firewalld applies the bans of this node. From now on this file is
+#   of the node: the package does not write it again. To take it away: remove
+#   it, and \`systemctl restart fail2ban\`.
+#
+#   firewalld bans with rich rules, and they come after its own
+#   \`ct state established,related accept\`: a ban refuses NEW connections only.
+#   A scanner that was banned kept its keep-alive connection, and made 242 more
+#   requests. The bans of nftables and iptables come before that accept, and
+#   cut it.
+#
+#   The ban action of each jail goes first: its rule must be in place before
+#   the connection is cut.
+#
+[DEFAULT]
+action = %(action_)s
+         ${CUT_ACTION}
+EOF
+}
+
+written_by_us() {
+    [ -f "$1" ] && grep -qF "$WRITTEN_BY" "$1"
+}
+
+#   Our action, when a newer package corrects it. A file of the node stays
+update_cut_action() {
+    local tmp rc=0
+    if ! written_by_us "$CUT_ACTION_FILE"; then
+        return 0
+    fi
+    if ! tmp="$(mktemp)"; then
+        err "cannot make a temporary file"
+        return 1
+    fi
+    write_cut_action "$tmp"
+    if ! cmp -s "$tmp" "$CUT_ACTION_FILE"; then
+        if install -m 0644 "$tmp" "$CUT_ACTION_FILE"; then
+            say "installed $CUT_ACTION_FILE"
+            read_dump || rc=1
+        else
+            err "cannot install $CUT_ACTION_FILE"
+            rc=1
+        fi
+    fi
+    rm -f "$tmp"
+    return "$rc"
+}
+
+#
+#   Where firewalld applies the bans, a ban does not cut the connections that
+#   the address has open: action.d/yuneta-cut-open-connections.conf does, and
+#   jail.d/zz-yuneta-cut-open-connections.conf gives it to every jail, as the
+#   `action` of [DEFAULT]. The node can have an `action` of its own (one that
+#   sends an email): our file would take it away, or do nothing. So the
+#   configuration of fail2ban with the file must have every line that it had
+#   without it, and each of those jails must have the cut. If not, the file of
+#   the jails goes, and it is said. The action stays: the node can name it.
+#
+put_cut() {
+    local jails before tmp rc=0 made_action=0 right=0
+
+    update_cut_action || return 1
+    jails="$(jails_that_do_not_cut)"
+    if [ -z "$jails" ]; then
+        if [[ " $(configured_actions) " == *" ${CUT_ACTION} "* ]]; then
+            set_put cut
+        fi
+        return 0
+    fi
+    if [ -e "$CUT_JAILS_FILE" ] || taken_away cut; then
+        return 0            # the node decided
+    fi
+    if ! have conntrack; then
+        if [ "$INSTALLING" -eq 1 ]; then
+            say "firewalld applies the bans, so they do not cut the connections that the address has open. That needs conntrack, which is not installed: $0 setup"
+            return 0
+        fi
+        say "installing conntrack, so that a ban cuts the connections that the address has open"
+        if have dnf; then
+            install_packages conntrack-tools
+        else
+            install_packages conntrack
+        fi
+        if ! have conntrack; then
+            err "cannot install conntrack: the bans do not cut the connections that the address has open"
+            return 1
+        fi
+    fi
+
+    if ! tmp="$(mktemp)"; then
+        err "cannot make a temporary file"
+        return 1
+    fi
+    before="$DUMP"
+    if [ ! -e "$CUT_ACTION_FILE" ]; then
+        made_action=1
+        write_cut_action "$tmp"
+        install -m 0644 "$tmp" "$CUT_ACTION_FILE" || rc=1
+    fi
+    write_cut_jails "$tmp"
+    install -m 0644 "$tmp" "$CUT_JAILS_FILE" || rc=1
+    if [ "$rc" -ne 0 ]; then
+        err "cannot install $CUT_ACTION_FILE and $CUT_JAILS_FILE"
+    elif test_configuration && read_dump; then
+        printf '%s\n' "$DUMP" > "$tmp"
+        if [ -z "$(grep -vxF -f "$tmp" <<<"$before")" ] && [ -z "$(jails_that_do_not_cut)" ]; then
+            right=1
+        fi
+    fi
+    rm -f "$tmp"
+    if [ "$right" -eq 1 ]; then
+        say "installed $CUT_JAILS_FILE: a ban also cuts the connections that the address has open"
+        set_put cut
+        return 0
+    fi
+
+    rm -f "$CUT_JAILS_FILE"
+    DUMP="$before"
+    if [ "$rc" -ne 0 ]; then
+        if [ "$made_action" -eq 1 ]; then
+            rm -f "$CUT_ACTION_FILE"
+        fi
+        return 1
+    fi
+    warn "the bans of $jails do not cut the connections that the address has open. This node has an 'action' of its own, so its jails stay as they are. To cut them, put $CUT_ACTION in it, after the ban action"
+    set_put cut             # an install says it one time
+}
+
 put_missing_commands() {
     local problem
     look_for_commands
@@ -648,7 +844,7 @@ show_state() {
     if [ -e "$MARK" ]; then
         say "this node has the mark $MARK: the package sets nothing up"
     fi
-    local jail wrong=0 running configured banned problem paths
+    local jail wrong=0 running configured banned problem paths jails
     if ! have fail2ban-client; then
         say "fail2ban is not installed"
         return 1
@@ -698,6 +894,10 @@ show_state() {
             wrong=1
         fi
     done
+    jails="$(jails_that_do_not_cut)"
+    if [ -n "$jails" ]; then
+        say "firewalld applies the bans of $jails, and they do not cut the connections that the address has open"
+    fi
     if ! is_configured sshd; then
         say "no jail of fail2ban looks at sshd: tools/sshd/install-fail2ban-sshd-jail.sh of the SDK makes one"
     fi
@@ -757,6 +957,7 @@ cmd_setup() {
     set_put jails
     read_dump || return 1
 
+    put_cut || rc=1
     put_missing_commands || rc=1
     start_server || started=$?
     if [ "$started" -eq 1 ]; then
@@ -789,8 +990,26 @@ cmd_setup() {
 
 #
 #   Without the package, its filter goes too, and a jail that stays on with
-#   no filter makes fail2ban refuse the whole configuration
+#   no filter makes fail2ban refuse the whole configuration. An action that a
+#   file of the node still names, the same: it stays
 #
+remove_cut() {
+    local file
+    if written_by_us "$CUT_JAILS_FILE" && rm -f "$CUT_JAILS_FILE"; then
+        say "removed $CUT_JAILS_FILE"
+    fi
+    if ! written_by_us "$CUT_ACTION_FILE"; then
+        return 0
+    fi
+    for file in "${F2B_DIR}/jail.local" "${F2B_DIR}"/jail.d/*.conf "${F2B_DIR}"/jail.d/*.local; do
+        if [ -f "$file" ] && grep -qF "$CUT_ACTION" "$file"; then
+            say "$CUT_ACTION_FILE stays: $file names it"
+            return 0
+        fi
+    done
+    rm -f "$CUT_ACTION_FILE" && say "removed $CUT_ACTION_FILE"
+}
+
 cmd_remove() {
     local jail
     if [ -f "$ENABLED_FILE" ] && grep -qF "$WRITTEN_BY" "$ENABLED_FILE"; then
@@ -798,6 +1017,7 @@ cmd_remove() {
             say "removed $ENABLED_FILE"
         fi
     fi
+    remove_cut
     if [ -d "$STATE_DIR" ]; then
         rm -rf "$STATE_DIR"
         rmdir --ignore-fail-on-non-empty "$(dirname "$STATE_DIR")"

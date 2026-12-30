@@ -833,14 +833,6 @@ out of this file with the release that has it.
       file: a topic of history must be out of the snaps, or its marked files stay. (3) How many periods `users_accesses` keeps by default, or
       none: today it keeps everything.
 
-- **The action `yuneta-cut-open-connections` in the package.** On a node
-  whose ban action is firewalld, a ban does not cut the connections that the
-  address already has open. Two nodes have an action of fail2ban for it
-  (`conntrack -D`), from the files of their operations repository. It can go
-  in the package, next to the filter, and `yuneta-fail2ban setup` can add it
-  where the ban action is firewalld. `yuneta-fail2ban` already knows that this
-  action needs `conntrack`.
-
 ### gui_agent
 
 - **gui_agent stays as it is** (user, 2026-12-15). The GUI of the scenarios

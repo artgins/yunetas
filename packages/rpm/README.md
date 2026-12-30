@@ -116,9 +116,11 @@ of [`../deb/README.md`](../deb/README.md) tells what it rotates and why.
 The fail2ban filter and jails are also the same in both packages, and both
 packages enable the jails with the same program, `yuneta-fail2ban` (7.43.0+).
 See the *Intrusion Banning* section of [`../deb/README.md`](../deb/README.md).
-Two things are of RHEL only. The program labels the logs for SELinux and uses a
-literal `logpath`, because the globs cannot work there. And it does not start
-fail2ban while firewalld is stopped.
+Three things are of RHEL only. The program labels the logs for SELinux and uses a
+literal `logpath`, because the globs cannot work there. It does not start
+fail2ban while firewalld is stopped. And the package recommends
+`conntrack-tools`, because a ban of firewalld does not cut the connections that
+the address has open, and the program adds the action that does it (7.44.6+).
 
 ### io_uring (critical on RHEL)
 

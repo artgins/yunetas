@@ -200,6 +200,8 @@ trigger on `/etc/fail2ban`. The program writes these files:
 | `/etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf` | Enables `yuneta-nginx-probe` and `nginx-botsearch`. After the first write, it belongs to the node. |
 | `/etc/fail2ban/jail.d/zz-yuneta-nginx-escalation.conf` | The bans of `yuneta-nginx-probe` grow for an address that returns. |
 | `/etc/fail2ban/fail2ban.d/yuneta-ban-history.conf` | fail2ban keeps 30 days of bans, for the file above. |
+| `/etc/fail2ban/jail.d/zz-yuneta-cut-open-connections.conf` | Only where firewalld applies the bans (7.44.6+): each ban also cuts the connections that the address has open. After the first write, it belongs to the node. |
+| `/etc/fail2ban/action.d/yuneta-cut-open-connections.conf` | The action of the file above (`conntrack -D`). A newer package writes it again if it changed, unless the node made its own. |
 | `/var/lib/yuneta/fail2ban/` | What the package put. It does not put the same thing a second time. |
 
 On a node where `yuneta` is in the group `adm` and `/var/log/fail2ban.log` is
@@ -224,7 +226,8 @@ sudo mkdir -p /etc/yuneta
 sudo touch /etc/yuneta/no-fail2ban-setup
 ```
 
-The uninstall removes these files, but not one that the operator wrote. To see
+The uninstall removes these files, but not one that the operator wrote, nor the
+action if a file of the node names it. To see
 the state of the jails:
 
 ```bash
