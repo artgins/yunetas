@@ -405,6 +405,12 @@ here is a candidate for promotion to Tier 1:
   on the node, then the relay through the agent (Tier 1). Same gap as the
   missing `write-file`. A `move-file`, or a command of the yuno itself that
   re-seeds its copy, is the Tier-1 answer.
+- **Taking away the schema file of a treedb that a yuno no longer opens**
+  (2026-12-30). While the file is in the directory of the tranger, the gc of
+  the attached files refuses (*"a treedb of this tranger with files is
+  closed"*). No command removes it (`delete-treedb` of `C_TREEDB` does not
+  touch the store), so it is an `rm` on the node. It is seen only where two
+  treedbs share a tranger.
 - **Publishing a SPA bundle** into a vhost (`rsync dist/ → /yuneta/gui/<fqdn>/`).
   Tier 1 since 7.34.48 (`upload-gui`, above), and `yunetas publish-gui`
   (CLI 1.7.4) sends a `dist/` that way. The SPA of the deploy center moved

@@ -5355,6 +5355,15 @@ PRIVATE int migrate_schema_ids_to_qualified(
         json_array_foreach(legacy_cols, idx2, stored_col) {
             const char *col_name = kw_get_str(gobj, stored_col, "value", "", 0);
             if(empty_string(col_name)) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_TREEDB,
+                    "msg",          "%s", "A column with no name in a topic of an older release: not moved",
+                    "treedb_name",  "%s", treedb_name,
+                    "topic_name",   "%s", topic_name,
+                    "id",           "%s", kw_get_str(gobj, stored_col, "id", "", 0),
+                    NULL
+                );
                 continue;
             }
             char col_id[RECORD_KEY_VALUE_MAX];

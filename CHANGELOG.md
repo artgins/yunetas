@@ -492,6 +492,11 @@
   WARNING for the command). Each one was an ERROR with a stack.
 - **`EV_TREEDB_NODE_CREATED` comes when the node is in every index of its
   topic.** It came before the indexes of its `pkey2s`.
+- **The schema file of one topic does not stop the gc of files.**
+  `treedb_create_topic()` with `create_schema` leaves
+  `<treedb>-<topic>.treedb_schema.json` in the store. It was read as the
+  schema of a closed treedb with no topics, and each gc was refused
+  ([`treedb_gc_files()`](https://doc.yuneta.io/treedb#treedb_gc_files)).
 
 ### JavaScript
 

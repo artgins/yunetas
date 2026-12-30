@@ -21480,7 +21480,9 @@ PRIVATE int schema_has_file_columns(hgobj gobj, json_t *jn_schema)
  *  nodes link is not in memory, so nothing here can say that an asset is
  *  free. It is known by its schema file, that a treedb opened "persistent"
  *  leaves in the directory of the tranger; one whose file was taken away is
- *  gone for good. In `bf` its name.
+ *  gone for good. The file of ONE topic, `<treedb>-<topic>.treedb_schema.json`
+ *  (treedb_create_topic() with create_schema), is not of a treedb. In `bf`
+ *  its name.
  *  Return 1 if there is one, 0 if none, -1 if it cannot be told (logged).
  ***************************************************************************/
 PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size_t bfsize)
@@ -21505,6 +21507,9 @@ PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size
         json_t *jn_schema = load_json_from_file(gobj, directory, filename, 0);
         if(!jn_schema) {
             ret = -1;   // Error already logged
+        } else if(!json_object_get(jn_schema, "topics") &&
+                json_object_get(jn_schema, "topic_name") && json_object_get(jn_schema, "cols")) {
+            // of one topic: its treedb has a file of its own
         } else {
             ret = schema_has_file_columns(gobj, jn_schema);
             if(ret < 0) {

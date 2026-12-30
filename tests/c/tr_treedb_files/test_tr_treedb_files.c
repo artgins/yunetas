@@ -1514,7 +1514,23 @@ PRIVATE int test_closed_treedb_of_the_tranger(json_t *tranger)
         printf("%s  FAIL: no schema file%s\n", On_Red BWhite, Color_Off);
         result += -1;
     }
+
+    /*  The schema file of ONE topic (treedb_create_topic() with
+     *  create_schema) is not a closed treedb: up to 7.44.5 it refused
+     *  every gc  */
+    const char *topic_file = TREEDB_NAME "-photos.treedb_schema.json";
+    save_json_to_file(0, directory, topic_file, 02770, 0660, 0, TRUE, FALSE,
+        json_pack("{s:s, s:s, s:{s:{s:s, s:[s,s]}}}",
+            "topic_name", "photos", "pkey", "id",
+            "cols", "photo", "type", "string", "flag", "fkey", "file"
+        )
+    );
     taken = treedb_gc_files(tranger, TREEDB_NAME, FALSE);
+    build_path(path, sizeof(path), directory, topic_file, NULL);
+    if(unlink(path) < 0) {
+        printf("%s  FAIL: no schema file of the topic%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
     if(!json_str_in_list(0, taken, id_m, 0) || blob_exists(tranger, id_m, "image/png")) {
         printf("%s  FAIL: the gc did not take the asset of a treedb that is gone%s\n", On_Red BWhite, Color_Off);
         result += -1;
