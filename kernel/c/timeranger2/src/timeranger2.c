@@ -4116,6 +4116,56 @@ PRIVATE void abandon_topic_create(
 }
 
 /***************************************************************************
+ *  A topic that a create left half made is removed: TRUE. A stop cut the
+ *  create after its first mkdir(), or a power cut took the bytes of the new
+ *  topic_desc.json (0 bytes). It has no record. Up to 7.44.5 its name could
+ *  not be created nor deleted again. A directory that is not of a topic
+ *  (saved_schemas/) has no topic_desc.json, and is not empty.
+ ***************************************************************************/
+PRIVATE BOOL remove_half_topic(
+    hgobj gobj,
+    json_t *tranger,
+    const char *directory,
+    const char *topic_name
+)
+{
+    if(json_object_get(json_object_get(tranger, "topics"), topic_name)) {
+        return FALSE;   // open
+    }
+    char path[PATH_MAX];
+    if(!format_path(gobj, path, sizeof(path), "%s/topic_desc.json", directory)) {
+        return FALSE;   // Error already logged
+    }
+    struct stat st;
+    if(stat(path, &st) == 0) {
+        if(!S_ISREG(st.st_mode) || st.st_size > 0) {
+            return FALSE;
+        }
+        if(!format_path(gobj, path, sizeof(path), "%s/keys", directory)) {
+            return FALSE;   // Error already logged
+        }
+        if(rmdir(path) < 0 && errno != ENOENT) {
+            return FALSE;   // it has keys: its open says what is wrong
+        }
+        if(rmrdir(directory) < 0) {
+            return FALSE;   // Error already logged
+        }
+    } else if(errno != ENOENT || rmdir(directory) < 0) {
+        return FALSE;       // its open says what is wrong
+    }
+    tr2_note_replaced(directory);
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "A topic with no record, that a create left half made, was removed",
+        "topic",        "%s", topic_name,
+        "path",         "%s", directory,
+        NULL
+    );
+    return TRUE;
+}
+
+/***************************************************************************
    Create topic if not exist. Alias create table.
    HACK IDEMPOTENT function
  ***************************************************************************/
@@ -4170,22 +4220,8 @@ PUBLIC json_t *tranger2_create_topic( // WARNING returned json IS NOT YOURS
     );
 
     BOOL exists = is_directory(directory);
-    if(exists && master && !file_exists(directory, "topic_desc.json") && rmdir(directory) == 0) {
-        /*
-         *  A create that a stop cut after its first mkdir(). Up to 7.44.5
-         *  the name could not be created nor deleted again. Another
-         *  directory that is not a topic (saved_schemas/) is not empty.
-         */
+    if(exists && master && remove_half_topic(gobj, tranger, directory, topic_name)) {
         exists = FALSE;
-        tr2_note_replaced(directory);
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The empty directory of a topic, left by a create, was removed",
-            "topic",        "%s", topic_name,
-            "path",         "%s", directory,
-            NULL
-        );
     }
 
     if(!exists) {
@@ -5249,6 +5285,9 @@ PUBLIC int tranger2_delete_topic(
          *  This is not an error: the caller may be doing a pre-creation
          *  cleanup and the topic was never created.
          */
+        return 0;
+    }
+    if(remove_half_topic(gobj, tranger, directory, topic_name)) {
         return 0;
     }
 

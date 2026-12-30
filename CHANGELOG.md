@@ -417,7 +417,8 @@
   Now `treedb_shoot_snap()` writes the row last, and answers `-1` with no row when a tag fails.
 - **timeranger2: the delete of a topic is one step.** `tranger2_delete_topic()` removed the directory file by file. A stop in the middle left a directory
   that did not open, and a create or a delete with its name was refused. Now the directory is moved aside with a `rename()`, then removed. The next start of
-  the master removes what is left. The empty directory of a create that was cut does not block its name either.
+  the master removes what is left. What a cut create left (an empty directory, or a `topic_desc.json` of 0 bytes
+  with no record) does not block its name either.
 - **The type of an attached file is always checked against its bytes** (treedb, a `file` column). A row of `__assets__` can come before its bytes,
   from an `import-db` for example. When the bytes arrived, the `content_type` of that row won with no check, so they were served as what the row
   said. Now it stays only if it agrees with the bytes and the column accepts it. If not, it is corrected, and a WARNING says it.

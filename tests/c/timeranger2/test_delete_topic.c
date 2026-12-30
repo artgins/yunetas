@@ -43,6 +43,7 @@
 #define RECORDS         5
 
 #define LEFT_REMOVED_MSG    "A directory of a deleted topic, left by a delete, was removed"
+#define HALF_TOPIC_MSG      "A topic with no record, that a create left half made, was removed"
 
 /***************************************************************
  *              Data
@@ -89,6 +90,19 @@ PRIVATE BOOL create_topic(json_t *tranger, const char *topic_name)
         tranger, topic_name, "id", "tm", NULL, sf_string_key,
         json_pack("{s:s, s:I}", "id", "", "tm", (json_int_t)0), 0
     )? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int lose_topic_desc(json_t *tranger, const char *directory)
+{
+    const char *name = strrchr(directory, '/') + 1;
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), directory, "topic_desc.json", NULL);
+    tranger2_close_topic(tranger, name);
+    chmod(path, 0660);
+    return expect_int("topic_desc.json of 0 bytes", truncate(path, 0), 0);
 }
 
 /***************************************************************************
@@ -281,7 +295,7 @@ PRIVATE int do_test(void)
     set_expected_results(
         "the empty directory of a create cut does not block its name",
         json_pack("[{s:s},{s:s}]",
-            "msg", "The empty directory of a topic, left by a create, was removed",
+            "msg", HALF_TOPIC_MSG,
             "msg", "Creating topic"
         ),
         NULL, NULL, 1
@@ -290,6 +304,48 @@ PRIVATE int do_test(void)
     result += expect_int("it is created", create_topic(tranger, EMPTY_TOPIC), TRUE);
     result += append_records(tranger, EMPTY_TOPIC);
     result += expect_int("it works", (json_int_t)tranger2_topic_size(tranger, EMPTY_TOPIC), RECORDS);
+    result += test_json(NULL);
+
+    /*
+     *  A power cut takes the bytes of the topic_desc.json of a new topic
+     */
+    set_expected_results(
+        "a topic_desc.json of 0 bytes does not block the name of a topic with no record",
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "Deleting topic",
+            "msg", "Creating topic",
+            "msg", HALF_TOPIC_MSG,
+            "msg", "Creating topic",
+            "msg", HALF_TOPIC_MSG
+        ),
+        NULL, NULL, 1
+    );
+    result += expect_int("the delete of the one of before", tranger2_delete_topic(tranger, EMPTY_TOPIC), 0);
+    result += expect_int("it is created", create_topic(tranger, EMPTY_TOPIC), TRUE);
+    result += lose_topic_desc(tranger, path_empty);
+    result += expect_int("it is created again", create_topic(tranger, EMPTY_TOPIC), TRUE);
+    result += lose_topic_desc(tranger, path_empty);
+    result += expect_int("or deleted", tranger2_delete_topic(tranger, EMPTY_TOPIC), 0);
+    result += expect_int("and it is gone", access(path_empty, F_OK) != 0, TRUE);
+    result += test_json(NULL);
+
+    set_expected_results(
+        "with a record in it, the topic stays",
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "Creating topic",
+            "msg", "Cannot load json file, bad json",
+            "msg", "Cannot open topic: topic_desc.json does not load",
+            "msg", "Cannot open topic",
+            "msg", "Topic not found"
+        ),
+        NULL, NULL, 1
+    );
+    result += expect_int("it is created", create_topic(tranger, EMPTY_TOPIC), TRUE);
+    result += append_records(tranger, EMPTY_TOPIC);
+    result += lose_topic_desc(tranger, path_empty);
+    result += expect_int("its delete is refused", tranger2_delete_topic(tranger, EMPTY_TOPIC), -1);
+    build_path(path_key, sizeof(path_key), path_empty, "keys", "A", NULL);
+    result += expect_int("its records are there", access(path_key, F_OK), 0);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
