@@ -1577,13 +1577,34 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                     "",
                     kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED)
                 );
-                json_int_t schema_old_version = kw_get_int(
+                if(!old_jn_schema && !imposing) {
+                    /*
+                     *  Its version is unknown, and it can be a schema newer
+                     *  than the literal (apply-schema): it is not written over
+                     */
+                    if(!master) {
+                        JSON_DECREF(jn_schema)
+                    }
+                    if(jn_schema) {
+                        gobj_log_error(gobj, 0,
+                            "function",         "%s", __FUNCTION__,
+                            "msgset",           "%s", MSGSET_TREEDB,
+                            "msg",              "%s", "The schema file cannot be read: the treedb opens with the schema of the code, and the file is left as it is",
+                            "treedb_name",      "%s", treedb_name,
+                            "schema_version",   "%lld", (long long)schema_new_version,
+                            "schema_file",      "%s", schema_full_path,
+                            NULL
+                        );
+                    }
+                    break;
+                }
+                json_int_t schema_old_version = old_jn_schema? kw_get_int(
                     gobj,
                     old_jn_schema,
                     "schema_version",
                     0,
                     KW_WILD_NUMBER
-                );
+                ): -1;      // imposing, over a file that cannot be read
                 if(!master || schema_new_version == schema_old_version ||
                     (schema_new_version < schema_old_version && !imposing)
                 ) {
@@ -3438,11 +3459,10 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
     /*------------------------------*
      *  Check if already exists
      *------------------------------*/
-    json_t *topic = kw_get_dict(gobj, treedb, topic_name, 0, 0);
-    if(topic) {
+    if(kw_get_dict(gobj, treedb, topic_name, 0, 0)) {
         JSON_DECREF(pkey2s)
         JSON_DECREF(cols)
-        return topic;
+        return tranger2_topic(tranger, topic_name);     // the dict of the treedb is its indexes
     }
 
     /*------------------------------*
@@ -3498,7 +3518,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
 
     JSON_INCREF(cols)
     JSON_INCREF(jn_topic_var)
-    topic = tranger2_create_topic( // User topic
+    json_t *topic = tranger2_create_topic( // User topic
         tranger,    // If topic exists then only needs (tranger,name) parameters
         topic_name,
         "id",       // HACK pkey fixed

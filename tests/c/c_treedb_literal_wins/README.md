@@ -152,6 +152,7 @@ places of the schema agree: what the store RUNS (the open topics, their
 | SW | `tw_sw` | `save-schema` writes the saved schema whole: a new inode, no `.new` left. A save that cannot write (the directory read-only) answers `-1` and leaves the pending save. Red before: the file was rewritten in place (same inode). |
 | GB | `tw_gb1`, `tw_gb2` | `saved-schema` with no `treedb_name` over two treedbs, its kw carrying a `gbuffer`: the caller keeps its reference, no error. Red before: *"BAD gbuf_decref()"* and the gbuffer freed. |
 | EV | (none) | `EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB`, public and not implemented, answer `-1` with ONE WARNING each. Red before: nothing was said. |
+| UF | `tw_uf` | A schema file in use that cannot be read. The treedb runs the literal, the file stays as it is, `__system__` is not reconciled (one WARNING) and the saved draft of the operator stays saved. With the good file back, a newer literal wins. Red before: the literal went over the file and the saved draft was withdrawn. |
 
 An unfinished projection is RECORDED in
 `saved_schemas/<treedb>.unfinished.json` under the `__system__` tranger. The

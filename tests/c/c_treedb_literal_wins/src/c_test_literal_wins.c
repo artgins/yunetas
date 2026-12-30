@@ -7879,6 +7879,78 @@ PRIVATE int scenario_saved_schema_written_whole(hgobj gobj)
 }
 
 /***************************************************************************
+ *  UF: a schema file IN USE that cannot be read. A literal newer than it
+ *  cannot be told, so nothing is installed: the treedb runs the literal, the
+ *  file stays as it is, and the saved draft of the operator stays saved.
+ *  With the file back, a newer literal wins as ever.
+ *
+ *  Red before: no file and a file that cannot be read were the same, so the
+ *  literal went over the file and the saved draft was withdrawn.
+ ***************************************************************************/
+PRIVATE int scenario_file_in_use_unreadable(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int result = 0;
+    const char *db = "tw_uf";
+
+    char fn[NAME_MAX], path[PATH_MAX], path_ok[PATH_MAX];
+    snprintf(fn, sizeof(fn), "%s.treedb_schema.json", db);
+    build_path(path, sizeof(path), priv->path_database, db, fn, NULL);
+    snprintf(fn, sizeof(fn), "%s.good", db);
+    build_path(path_ok, sizeof(path_ok), priv->path_database, fn, NULL);
+
+    if(open_db(gobj, db, users_departments_v1(db), FALSE) < 0) {
+        return -1;
+    }
+    result += edit_header(gobj, db, "users", "username", "Saved login");
+    result += save_schema(gobj, db);
+    close_db(gobj, db);
+
+    int fd = -1;
+    if(rename(path, path_ok) < 0 || (fd = open(path, O_CREAT|O_EXCL|O_WRONLY, 0660)) < 0 ||
+            write(fd, "{", 1) != 1) {
+        result += test_fail(gobj, db, "TEST FAIL: UF, cannot damage the file in use", json_string(path));
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+
+    if(open_db(gobj, db, schema_of(db, 2, json_pack("[o]",
+            topic_of("users", 1, json_pack("{s:o, s:o}", "id", col_id(), "username", col_str("User")))
+        )), FALSE) < 0) {
+        return result - 1;
+    }
+    struct stat st;
+    if(stat(path, &st) < 0 || st.st_size != 1) {
+        result += test_fail(gobj, db, "TEST FAIL: UF, a file that cannot be read was written over", NULL);
+    }
+    result += check_withdrawn(gobj, db, "TEST FAIL: UF, an open that installs nothing withdrew something",
+        0, json_object());
+    char dir[PATH_MAX];
+    build_path(dir, sizeof(dir), priv->path_database, "__system__", "saved_schemas", NULL);
+    snprintf(fn, sizeof(fn), "%s.treedb_schema.json", db);
+    if(!file_exists(dir, fn)) {
+        result += test_fail(gobj, db, "TEST FAIL: UF, the saved draft of the operator is gone", NULL);
+    }
+    close_db(gobj, db);
+
+    if(rename(path_ok, path) < 0) {
+        result += test_fail(gobj, db, "TEST FAIL: UF, cannot put back the file in use", json_string(path));
+    }
+    if(open_db(gobj, db, schema_of(db, 2, json_pack("[o]",
+            topic_of("users", 1, json_pack("{s:o, s:o}", "id", col_id(), "username", col_str("User")))
+        )), FALSE) < 0) {
+        return result - 1;
+    }
+    result += check_agree(gobj, db, "TEST FAIL: UF, with the file back, the newer literal");
+    result += check_withdrawn(gobj, db, "TEST FAIL: UF, with the file back, the withdrawn draft is not said",
+        2, json_pack("{s:s}", "users", "saved"));
+    close_db(gobj, db);
+    drop_treedb(gobj, db);
+    return result;
+}
+
+/***************************************************************************
  *  GB: a schema command with no `treedb_name`, over two treedbs, whose kw
  *  carries a binary field (`gbuffer`): each treedb gets a kw copy with a
  *  reference of its own. The caller keeps its reference, and nothing is
@@ -8116,6 +8188,7 @@ PRIVATE const struct {
     {"late2",   scenario_shifted_sibling_saved},
     {"late2",   scenario_file_behind_what_runs},
     {"late2",   scenario_saved_schema_written_whole},
+    {"late2",   scenario_file_in_use_unreadable},
     {"late2",   scenario_kw_gbuffer_every_treedb},
     {"late2",   scenario_public_events_not_implemented},
     {0, 0}

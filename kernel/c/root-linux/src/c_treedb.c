@@ -441,7 +441,7 @@ PRIVATE BOOL col_of_treedb(
     const char *topic_id,
     json_t *col
 );
-PRIVATE json_t *load_schema_file_in_use(hgobj gobj, const char *treedb_name);
+PRIVATE json_t *load_schema_file_in_use(hgobj gobj, const char *treedb_name, BOOL *p_unreadable);
 PRIVATE json_t *system_node_at(hgobj gobj, const char *id, BOOL *p_is_topic);
 PRIVATE json_t *node_parents(json_t *node, BOOL is_topic);
 PRIVATE size_t node_parents_count(json_t *node, BOOL is_topic);
@@ -7327,10 +7327,18 @@ PRIVATE int upsert_treedb_schema(
 /***************************************************************************
  *  The schema file IN USE by a treedb, read from where its tranger keeps it
  *  -- also before the treedb is open, which is when reconcile asks. NULL
- *  when there is none yet (a first open). Return is YOURS.
+ *  when there is none yet (a first open), or with `unreadable` when there is
+ *  one that cannot be read. Return is YOURS.
  ***************************************************************************/
-PRIVATE json_t *load_schema_file_in_use(hgobj gobj, const char *treedb_name)
+PRIVATE json_t *load_schema_file_in_use(
+    hgobj gobj,
+    const char *treedb_name,
+    BOOL *p_unreadable  // NULL, not interested
+)
 {
+    if(p_unreadable) {
+        *p_unreadable = FALSE;
+    }
     char directory[PATH_MAX];
     if(!build_path(directory, sizeof(directory), gobj_read_str_attr(gobj, "path"), treedb_name, NULL)) {
         return NULL;    // Error already logged
@@ -7340,7 +7348,11 @@ PRIVATE json_t *load_schema_file_in_use(hgobj gobj, const char *treedb_name)
     if(!file_exists(directory, filename)) {
         return NULL;
     }
-    return load_json_from_file(gobj, directory, filename, 0);
+    json_t *file_in_use = load_json_from_file(gobj, directory, filename, 0);   // Error already logged
+    if(!file_in_use && p_unreadable) {
+        *p_unreadable = TRUE;
+    }
+    return file_in_use;
 }
 
 /***************************************************************************
@@ -9003,7 +9015,7 @@ PRIVATE const char *settle_owner(
                 says = schema_declares(gobj,
                     json_object_get(priv->jn_c_schemas, name), topic_name, value);
                 if(!says) {
-                    json_t *file = load_schema_file_in_use(gobj, name);
+                    json_t *file = load_schema_file_in_use(gobj, name, NULL);
                     says = schema_declares(gobj, file, topic_name, value);
                     JSON_DECREF(file)
                 }
@@ -11436,6 +11448,10 @@ PRIVATE void settle_upgrade_record(
  *  reconciled, as on a replica: __system__ said the literal while the file
  *  ran, when this was decided with the lock of __system__.
  *
+ *  Nor with a file that cannot be READ (impose off): treedb_open_db() runs
+ *  the literal and leaves the file as it is, so nothing is installed and
+ *  nothing of the operator is withdrawn.
+ *
  *  ONLY THE MASTER writes __system__ and saved_schemas/.
  ***************************************************************************/
 PRIVATE int reconcile_treedb_schema(
@@ -11443,6 +11459,7 @@ PRIVATE int reconcile_treedb_schema(
     const char *treedb_name,
     json_t *jn_schema,      // not owned
     json_t *file_in_use,    // not owned, the schema file in use (load_schema_file_in_use), or NULL
+    BOOL file_unreadable,   // there is a file, and it cannot be read
     BOOL imposing,          // the treedb is being opened with the schema from C
     json_t *tranger_client  // not owned, the tranger the treedb opens on
 )
@@ -11465,6 +11482,16 @@ PRIVATE int reconcile_treedb_schema(
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_INFO,
             "msg",              "%s", "The store of the treedb is not written here: it opens as a replica and runs its schema file, __system__ is not reconciled",
+            "treedb_name",      "%s", treedb_name,
+            NULL
+        );
+        return 0;
+    }
+    if(file_unreadable && !imposing) {
+        gobj_log_warning(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_TREEDB,
+            "msg",              "%s", "The schema file of the treedb cannot be read: __system__ is not reconciled",
             "treedb_name",      "%s", treedb_name,
             NULL
         );
@@ -13540,7 +13567,8 @@ PRIVATE json_t *get_client_treedb_schema(
          *  collision check, the reconcile); treedb_open_db() reads it again
          *  to run it
          */
-        json_t *file_in_use = load_schema_file_in_use(gobj, treedb_name);
+        BOOL file_unreadable;
+        json_t *file_in_use = load_schema_file_in_use(gobj, treedb_name, &file_unreadable);
         if(schema_to_run_collides(gobj, treedb_name, jn_client_treedb_schema, file_in_use, FALSE)) {
             JSON_DECREF(file_in_use)
             return 0;   // Error already logged
@@ -13553,7 +13581,7 @@ PRIVATE json_t *get_client_treedb_schema(
         json_object_set(priv->jn_c_schemas, treedb_name, jn_client_treedb_schema);
 
         reconcile_treedb_schema(
-            gobj, treedb_name, jn_client_treedb_schema, file_in_use, FALSE, tranger_client
+            gobj, treedb_name, jn_client_treedb_schema, file_in_use, file_unreadable, FALSE, tranger_client
         );
         JSON_DECREF(file_in_use)
     }
@@ -13634,7 +13662,8 @@ PRIVATE json_t *get_c_schema_to_impose(
         return NULL;
     }
 
-    json_t *file_in_use = load_schema_file_in_use(gobj, treedb_name);
+    BOOL file_unreadable;
+    json_t *file_in_use = load_schema_file_in_use(gobj, treedb_name, &file_unreadable);
     if(schema_to_run_collides(gobj, treedb_name, jn_c_schema, file_in_use, TRUE)) {
         JSON_DECREF(file_in_use)
         return NULL;    // Error already logged
@@ -13651,7 +13680,9 @@ PRIVATE json_t *get_c_schema_to_impose(
         NULL
     );
 
-    reconcile_treedb_schema(gobj, treedb_name, jn_c_schema, file_in_use, TRUE, tranger_client);
+    reconcile_treedb_schema(
+        gobj, treedb_name, jn_c_schema, file_in_use, file_unreadable, TRUE, tranger_client
+    );
     JSON_DECREF(file_in_use)
 
     return json_incref(jn_c_schema);

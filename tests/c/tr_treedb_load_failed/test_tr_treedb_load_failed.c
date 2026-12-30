@@ -63,6 +63,14 @@
  *      14. a snap named `__clear__` (what activate-snap takes for "no
  *          snap"), or with no name, is refused.
  *
+ *  And the schema file, and a topic of a schema:
+ *      15. a schema file that cannot be read is not written over: the treedb
+ *          opens with the schema of the code. Up to 7.44.5 its version was
+ *          taken as 0, and a master put the literal in its place. With
+ *          `impose` the literal goes in its place.
+ *      16. a create of a topic that is there answers the topic, and not its
+ *          indexes.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -1141,6 +1149,111 @@ PRIVATE int test_shots(const char *path_root)
 }
 
 /***************************************************************************
+ *  15 and 16
+ ***************************************************************************/
+PRIVATE int check_schema_file(const char *path, const char *test, const char *content)
+{
+    char bf[64] = "";
+    int fd = open(path, O_RDONLY);
+    ssize_t len = (fd < 0)? -1: read(fd, bf, sizeof(bf) - 1);
+    if(fd >= 0) {
+        close(fd);
+    }
+    if(len < 0 || strcmp(bf, content) != 0) {
+        printf("%sERROR%s --> %s: the file is not the one that was there, it begins with '%s'\n",
+            On_Red BWhite, Color_Off, test, bf);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int test_schema_file_unreadable(const char *path_root)
+{
+    int result = 0;
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, DATABASE, NULL);
+    rmrdir(path_database);
+    char schema_file[PATH_MAX];
+    build_path(schema_file, sizeof(schema_file), path_database, TREEDB_NAME ".treedb_schema.json", NULL);
+
+    set_expected_results("schema file: setup", NULL, NULL, NULL, 0);
+    json_t *tranger = open_tranger(path_root, DATABASE);
+    treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), "persistent");
+    create_item(tranger, "k1", "a");
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    const char *cut = "{\"id\": \"treed";
+    int fd = open(schema_file, O_WRONLY|O_TRUNC);
+    if(fd < 0 || write(fd, cut, strlen(cut)) != (ssize_t)strlen(cut)) {
+        printf("%sERROR%s --> schema file: cannot cut %s\n", On_Red BWhite, Color_Off, schema_file);
+        result += -1;
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    tranger = open_tranger(path_root, DATABASE);
+    discard_expected_results();
+
+    const char *test = "15. a schema file that cannot be read is left as it is";
+    set_expected_results(test,
+        json_pack("[{s:s}, {s:s}]",
+            "msg", "Cannot load json file, bad json",
+            "msg", "The schema file cannot be read: the treedb opens with the schema of the code, and the file is left as it is"
+        ),
+        NULL, NULL, 1
+    );
+    if(!treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), "persistent")) {
+        printf("%sERROR%s --> %s: the treedb does not open\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    result += expect_payload(tranger, test, "k1", "a");
+    result += check_schema_file(schema_file, test, cut);
+    result += test_json(NULL);
+
+    test = "16. a create of a topic that is there answers the topic";
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    json_t *topic = treedb_create_topic(
+        tranger, TREEDB_NAME, TOPIC_NAME, 1, "", 0, json_object(), 0, FALSE, FALSE
+    );
+    if(!topic || topic != tranger2_topic(tranger, TOPIC_NAME)) {
+        printf("%sERROR%s --> %s: it is not the topic\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    set_expected_results("schema file: close", NULL, NULL, NULL, 0);
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    tranger = open_tranger(path_root, DATABASE);
+    discard_expected_results();
+
+    test = "15. with impose the schema of the code goes in the place of one that cannot be read";
+    set_expected_results(test,
+        json_pack("[{s:s}, {s:s}]",
+            "msg", "Cannot load json file, bad json",
+            "msg", "Re-Creating TreeDB schema file"
+        ),
+        NULL, NULL, 1
+    );
+    treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), "persistent impose");
+    result += expect_payload(tranger, test, "k1", "a");
+    json_t *jn_schema = load_json_from_file(0, schema_file, "", 0);
+    if(!json_object_get(jn_schema, "topics")) {
+        printf("%sERROR%s --> %s: the schema is not in the file\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    JSON_DECREF(jn_schema)
+    result += test_json(NULL);
+
+    set_expected_results("schema file: end", NULL, NULL, NULL, 1);
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    rmrdir(path_database);
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -1163,6 +1276,7 @@ PRIVATE int do_test(void)
     result += test_snaps_that_do_not_open(path_root);
     result += test_child_topic_that_does_not_open(path_root);
     result += test_shots(path_root);
+    result += test_schema_file_unreadable(path_root);
 
     return result;
 }

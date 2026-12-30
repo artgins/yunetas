@@ -22,6 +22,8 @@ names, and its guards refuse what they cannot answer correctly.
 | 12 | A child topic that does not open: its parent is not deleted, a create in it is refused, and so is a `shoot-snap`. |
 | 13 | The case 10 again, and then a `shoot-snap`: it is made, because the node is in memory. |
 | 14 | `shoot-snap` with the name `__clear__`, or with no name, is refused. |
+| 15 | A schema file that cannot be read: a master opens with the schema of the code, says an ERROR and leaves the file as it is. With `impose`, the schema of the code takes its place. |
+| 16 | A create of a topic that the treedb has returns the topic, not its indexes. |
 
 Cases 5 and 7 are skipped as root, because root can read a file of mode 000.
 A md2 whose last row is torn is not a case here: it is not damage, and a

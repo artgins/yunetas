@@ -1224,6 +1224,9 @@ The primary key (`pkey`) of all topics must be `id`.
 This function does not load hook links.
 The returned JSON object must not be modified or freed by the caller.
 
+A topic that the treedb has already is not created again. The function returns the topic, as it does for a new one. Up to 7.44.5 it
+returned the indexes of the topic in the treedb, which is a different object.
+
 The `__system__` structural topics and the per-treedb `__snaps__` / `__graphs__`
 topics are created with `system_topic = TRUE`. See
 [`treedb_set_node_immutable()`](<#treedb_set_node_immutable>) for marking
@@ -2990,6 +2993,20 @@ does not build, for them, the `__md_tranger__` of its content.
 ```C
 json_t *treedb = treedb_open_db(tranger, "treedb_items", jn_schema, "persistent");
 // every topic loaded: one record per key read, the links hooked
+```
+
+**A schema file that is there and cannot be read** (cut, not json, or with no permission). This is the behavior after 7.44.5. Its version is unknown, and it can be newer than
+`jn_schema`, for example after an `apply-schema`. So a master opens the treedb with `jn_schema` and leaves the file as it is. It logs the ERROR *"The schema file
+cannot be read: the treedb opens with the schema of the code, and the file is left as it is"* (`schema_file`). Up to 7.44.5 it wrote `jn_schema` over the
+file. With `"persistent,impose"` the file does not decide anything, so `jn_schema` takes its place. A replica, or an open with no
+`jn_schema`, returns NULL with *"Cannot load TreeDB schema from file"*.
+
+The ERROR comes at each open until the file is good again. To correct it, stop the yuno, then put a good copy of the file in its place. If you do not have a copy, remove the file:
+the next open writes `jn_schema` in it.
+
+```bash
+jq -e .schema_version <tranger_dir>/treedb_items.treedb_schema.json   # an error: the file is not good
+rm <tranger_dir>/treedb_items.treedb_schema.json                      # with the yuno stopped, and no good copy
 ```
 
 **A name too long for the ids of its system lists is refused.** The lists of
