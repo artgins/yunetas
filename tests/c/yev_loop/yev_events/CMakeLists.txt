@@ -75,6 +75,7 @@ set(SRCS
 
     test_yevent_timer_once1
     test_yevent_timer_once2
+    test_yevent_timer_rearm
     test_yevent_timer_periodic1
 
     test_yevent_sq_full
@@ -123,6 +124,7 @@ target_link_options(test_yevent_stop_nomem PRIVATE "-Wl,--wrap=io_uring_submit")
 set_tests_properties(
     "${current_directory_name}/test_yevent_timer_once1"
     "${current_directory_name}/test_yevent_timer_once2"
+    "${current_directory_name}/test_yevent_timer_rearm"
     "${current_directory_name}/test_yevent_timer_periodic1"
     "${current_directory_name}/test_yevent_kept_after_post"
     PROPERTIES RUN_SERIAL TRUE

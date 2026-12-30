@@ -1186,7 +1186,7 @@ int yev_start_timer_event(
 | Key | Type | Description |
 |---|---|---|
 | `yev_event` | `yev_event_h` | Handle to the event that will be started as a timer. |
-| `timeout_ms` | `time_t` | Timeout in milliseconds. A value of `timeout_ms <= 0` is equivalent to calling [`yev_stop_event()`](<#yev_stop_event>). |
+| `timeout_ms` | `time_t` | Timeout in milliseconds, 1 or more. A value of `timeout_ms <= 0` is refused with an ERROR and `-1`. To stop a timer, call [`yev_stop_event()`](<#yev_stop_event>). |
 | `periodic` | `BOOL` | If `TRUE`, the timer will be periodic. Otherwise, it will be a one-shot timer. |
 
 **Returns**
@@ -1196,7 +1196,15 @@ Returns `0` on success, or `-1` on failure.
 **Notes**
 
 To start a timer event, use [`yev_start_timer_event()`](<#yev_start_timer_event>) instead of [`yev_start_event()`](<#yev_start_event>).
-If the timer is in the `IDLE` state, it can be reused. If it is `STOPPED`, a new timer event must be created.
+You can start again a timer that is `IDLE` or `STOPPED`. You can also start again a timer that is `RUNNING`: the new time replaces the old one, and it counts from this call.
+
+```C
+yev_start_timer_event(timer, 5*1000, FALSE);    // no answer in 5 s
+...
+yev_start_timer_event(timer, 5*1000, FALSE);    // something came: 5 s more, from now
+```
+
+The callback comes at the new time also when the old time is over at the moment of the call and the loop did not say it yet. Up to 7.44.5, the callback of the old time came then as if it was of the new one. A one-shot timer fired too early, and a periodic one had one tick more.
 
 ---
 

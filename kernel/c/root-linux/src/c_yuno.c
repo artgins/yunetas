@@ -1736,6 +1736,19 @@ PRIVATE void mask_shown_attrs(hgobj g, json_t *jn_data, const char *attribute)
 }
 
 /***************************************************************************
+ *  The value of ONE own attr of `g`, as gobj_read_attrs() gives it with the
+ *  others: asked to its mt_reading() first. gobj_read_attr() answers the
+ *  stored value, that a counter kept in priv never writes. Return is yours
+ ***************************************************************************/
+PRIVATE json_t *read_live_attr(hgobj g, const char *attribute, hgobj src)
+{
+    json_t *jn_attrs = gobj_read_attrs(g, (sdata_flag_t)-1, src);
+    json_t *jn_value = json_incref(json_object_get(jn_attrs, attribute));
+    JSON_DECREF(jn_attrs)
+    return jn_value;
+}
+
+/***************************************************************************
  *  Show a gobj's attrs
  ***************************************************************************/
 PRIVATE json_t *cmd_view_attrs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -1790,14 +1803,10 @@ PRIVATE json_t *cmd_view_attrs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         );
     } else {
         if(gobj_has_attr(gobj2read, attribute)) {
-            json_object_set(
+            json_object_set_new(
                 jn_data,
                 gobj_short_name(gobj2read),
-                gobj_read_attr( // Return is NOT yours!
-                    gobj2read,
-                    attribute,
-                    gobj
-                )
+                read_live_attr(gobj2read, attribute, gobj)
             );
         }
     }
@@ -1812,14 +1821,10 @@ PRIVATE json_t *cmd_view_attrs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             );
         } else {
             if(gobj_has_attr(gobj_bottom, attribute)) {
-                json_object_set(
+                json_object_set_new(
                     jn_data,
                     gobj_short_name(gobj_bottom),
-                    gobj_read_attr( // Return is NOT yours!
-                        gobj_bottom,
-                        attribute,
-                        gobj
-                    )
+                    read_live_attr(gobj_bottom, attribute, gobj)
                 );
             }
         }

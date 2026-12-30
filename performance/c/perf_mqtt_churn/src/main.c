@@ -28,9 +28,10 @@
 #define APP_DATETIME    __DATE__ " " __TIME__
 
 #define MEM_MAX_BLOCK           0
-#define MEM_MAX_SYSTEM_MEMORY   0
+#define MEM_MAX_SYSTEM_MEMORY   (1LL*1024*1024*1024)    // the broker keeps each stored session in memory
 
 #define MQTT_TEST_PORT  "24340"
+#define STORE_OF_BROKER "/tmp/store/"APP_NAME   // work_dir, and the role of the yuno
 
 /***************************************************************************
  *                      Default config
@@ -222,9 +223,16 @@ static int register_yuno_and_more(void)
     gobj_set_global_no_trace("timer_periodic", TRUE);
 
     /*------------------------------------------------*
+     *  The sessions of the previous run are not of this one
+     *------------------------------------------------*/
+    if(is_directory(STORE_OF_BROKER)) {
+        rmrdir(STORE_OF_BROKER);
+    }
+
+    /*------------------------------------------------*
      *  Safety: a hang must not hang the suite
      *------------------------------------------------*/
-    set_auto_kill_time(120);
+    set_auto_kill_time(600);
 
     /*------------------------------*
      *  Capture only errors

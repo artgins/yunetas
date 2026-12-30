@@ -260,6 +260,15 @@ json_t *gobj_read_attr(
 
 A JSON object containing the attribute value. If the attribute is not found, a warning is logged and NULL is returned.
 
+The value is the stored one, and it does not belong to the caller. The
+function does not ask the `mt_reading()` of the gclass. Read an attribute that
+the gclass keeps in its private data, as a counter, with a typed reader or with
+[`gobj_read_attrs()`](#gobj_read_attrs):
+
+```C
+json_int_t tx_msgs = gobj_read_integer_attr(gobj_tcp, "txMsgs");    // asks mt_reading()
+```
+
 **Notes**
 
 If the attribute exists, the function returns a reference to the JSON object stored in the `hgobj`. The caller must not modify or free the returned JSON object.

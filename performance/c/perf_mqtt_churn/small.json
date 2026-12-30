@@ -1,5 +1,6 @@
 {
     "global": {
-        "perf_mqtt_churn.connections": 300
+        "perf_mqtt_churn.connections": 300,
+        "perf_mqtt_churn.stored_sessions": 20
     }
 }

@@ -18,6 +18,11 @@
  *          its session, its subscription and its queues at each CONNECT,
  *          and the next CONNECT deletes them. An error fails it.
  *
+ *          With `stored_sessions` N, N clients more, each one with its own
+ *          client id, connect, subscribe and disconnect ONCE before the
+ *          timed ones: their sessions stay in the broker, so the figure is
+ *          the cost of a connection to a broker that holds N sessions.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -33,6 +38,7 @@
  *              Constants
  ***************************************************************************/
 #define TOPIC "perf/topic"
+#define TIMED_CLIENT_ID "perf_client_1"
 
 /***************************************************************************
  *              Structures
@@ -54,6 +60,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_INTEGER, "connections",      SDF_RD,             "2000",     "Connections timed: CONNECT, SUBSCRIBE of one topic, DISCONNECT"),
+SDATA (DTP_INTEGER, "stored_sessions",  SDF_RD,             "0",        "Sessions the broker holds before the timed connections: as many clients, each with its own client id, connect, subscribe and disconnect once, not timed"),
 SDATA_END()
 };
 
@@ -82,9 +89,13 @@ SDATA_END()
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj gobj_output_side;
+    hgobj gobj_prot;        // the MQTT protocol of the client: it holds the client id
     hgobj gobj_tcp;         // the transport of the client: it connects on demand
     json_int_t connections_max;
     json_int_t connections;
+    json_int_t stored_sessions_max;
+    json_int_t stored_sessions;
+    struct timespec cpu_start;  // CPU time of the process at the first timed CONNACK
     BOOL subscribed;        // this connection got its SUBACK
 } PRIVATE_DATA;
 
@@ -166,12 +177,15 @@ PRIVATE int mt_play(hgobj gobj)
     hgobj bottom = priv->gobj_output_side;
     while(gobj_bottom_gobj(bottom)) {
         bottom = gobj_bottom_gobj(bottom);
+        if(gobj_typeof_gclass(bottom, C_PROT_MQTT2)) {
+            priv->gobj_prot = bottom;
+        }
     }
-    if(!gobj_typeof_gclass(bottom, C_TCP)) {
+    if(!priv->gobj_prot || !gobj_typeof_gclass(bottom, C_TCP)) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "perf_mqtt_churn FAILED: the bottom of the client is not a C_TCP",
+            "msg",          "%s", "perf_mqtt_churn FAILED: the client is not a C_PROT_MQTT2 over a C_TCP",
             "bottom",       "%s", gobj_full_name(bottom),
             NULL
         );
@@ -180,6 +194,7 @@ PRIVATE int mt_play(hgobj gobj)
     }
     priv->gobj_tcp = bottom;
     priv->connections_max = gobj_read_integer_attr(gobj, "connections");
+    priv->stored_sessions_max = gobj_read_integer_attr(gobj, "stored_sessions");
 
     set_timeout(priv->timer, 500);
 
@@ -214,6 +229,48 @@ PRIVATE int mt_pause(hgobj gobj)
 
 
 
+/***************************************************************************
+ *  The client id of the next connection: a new one for each session to
+ *  store, and always the same one for the timed connections
+ ***************************************************************************/
+PRIVATE void set_client_id(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char client_id[NAME_MAX];
+    if(priv->stored_sessions < priv->stored_sessions_max) {
+        snprintf(client_id, sizeof(client_id), "perf_stored_%ld", (long)priv->stored_sessions);
+    } else {
+        snprintf(client_id, sizeof(client_id), "%s", TIMED_CLIENT_ID);
+    }
+    gobj_write_str_attr(priv->gobj_prot, "mqtt_client_id", client_id);
+}
+
+/***************************************************************************
+ *  The times of the timed connections, broker and client: the growth
+ *  with the stored sessions shows in the CPU, the wall clock is mostly disk
+ ***************************************************************************/
+PRIVATE void print_times(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    struct timespec now;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now);
+    double cpu = (double)(now.tv_sec - priv->cpu_start.tv_sec) +
+        (double)(now.tv_nsec - priv->cpu_start.tv_nsec)/1e9;
+    double seconds = (double)mt_get_time_ns(&time_measure)/1e9;
+
+    printf("{\"bench\": \"perf_mqtt_churn\", \"case\": \"connect_subscribe_disconnect\", "
+        "\"stored_sessions\": %ld, \"seconds\": %.6f, \"cpu_seconds\": %.6f, "
+        "\"ops\": %ld, \"us_per_op\": %.3f, \"cpu_us_per_op\": %.3f}\n",
+        (long)priv->stored_sessions,
+        seconds, cpu, (long)priv->connections,
+        priv->connections > 0? seconds*1e6/(double)priv->connections : 0.0,
+        priv->connections > 0? cpu*1e6/(double)priv->connections : 0.0
+    );
+    fflush(stdout);
+}
+
                     /***************************
                      *      Actions
                      ***************************/
@@ -228,6 +285,7 @@ PRIVATE int ac_connect(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    set_client_id(gobj);
     gobj_start_tree(priv->gobj_output_side);
 
     JSON_DECREF(kw)
@@ -241,7 +299,8 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->connections == 0) {
+    if(priv->connections == 0 && priv->stored_sessions == priv->stored_sessions_max) {
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &priv->cpu_start);
         MT_START_TIME(time_measure)
     }
     priv->subscribed = FALSE;
@@ -290,6 +349,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             "msgset",       "%s", MSGSET_APP,
             "msg",          "%s", "perf_mqtt_churn FAILED: connection closed before its SUBACK",
             "connections",  "%ld", (long)priv->connections,
+            "stored_sessions", "%ld", (long)priv->stored_sessions,
             NULL
         );
         set_yuno_must_die();
@@ -298,7 +358,11 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     priv->subscribed = FALSE;
 
-    priv->connections++;
+    if(priv->stored_sessions < priv->stored_sessions_max) {
+        priv->stored_sessions++;
+    } else {
+        priv->connections++;
+    }
     if(priv->connections < priv->connections_max) {
         /*
          *  The close is published by the tree that must connect again:
@@ -308,6 +372,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     } else {
         MT_INCREMENT_COUNT(time_measure, priv->connections_max)
         MT_PRINT_TIME(time_measure, "mqtt connect, subscribe, disconnect")
+        print_times(gobj);
         set_yuno_must_die();
     }
 
@@ -323,6 +388,7 @@ PRIVATE int ac_next_connection(hgobj gobj, gobj_event_t event, json_t *kw, hgobj
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    set_client_id(gobj);
     gobj_send_event(priv->gobj_tcp, EV_CONNECT, 0, gobj);
 
     JSON_DECREF(kw)

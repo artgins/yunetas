@@ -131,7 +131,7 @@ struct yev_event_s {
     uint8_t flag;           // yev_flag_t
     uint8_t state;          // yev_state_t
     int fd;
-    uint64_t timer_bf;
+    uint64_t timer_bf;      // expirations read from the timerfd, 0 while the read waits
     gbuffer_t *gbuf;
     hgobj gobj;             // If yev_loop→yuno is null, it can be used as a generic user data pointer
     yev_callback_t callback; // if return -1 the loop in yev_loop_run will break;
@@ -149,6 +149,8 @@ struct yev_event_s {
     uint8_t in_dispatch;       // set while callback_cqe is dispatching this event's callback / re-arm
     uint8_t gbuf_release_pending; // stopped with its operation in the kernel: the gbuffer is
                                   // released at the last completion of the event, not at the stop
+    uint8_t timer_expired_before_rearm; // a timer started again while it ran had expired: its
+                               // completion is still to come, and it is not of the new time
     uint8_t zc_notif_pending;  // a zero-copy send had its result (IORING_CQE_F_MORE) and not yet
                                // its notification: the kernel may still read the gbuffer
     yev_event_t *dying_prev;   // destroyed with completions still to come: in the list of
@@ -329,12 +331,14 @@ PUBLIC int yev_start_event(
 );
 PUBLIC int yev_start_timer_event( // Create the handler fd for timer if not exist
     yev_event_h yev_event,
-    time_t timeout_ms,  // timeout_ms <= 0 is equivalent to use yev_stop_event()
+    time_t timeout_ms,  // 1 or more: 0 or less is refused, stop a timer with yev_stop_event()
     BOOL periodic
 );
 
 /*
- *  The timer (once) if it's in idle can be reused, if it's stopped, you must create one new.
+ *  A timer can be started again in idle, stopped or running. Running, the new
+ *  time replaces the old one, counted from the call: the callback never comes
+ *  for the old time, not even when that time was already over.
  */
 PUBLIC int yev_stop_event(yev_event_h yev_event); // IDEMPOTENT close fd (timer, connect)
 

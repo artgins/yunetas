@@ -1226,6 +1226,44 @@ PRIVATE void forget_kept(yev_loop_t *yev_loop, yev_event_t *yev_event)
     }
 }
 
+/***************************************************************************
+ *  Wait for the next expiry of a timer that is armed
+ ***************************************************************************/
+PRIVATE int submit_timer_read(yev_loop_t *yev_loop, yev_event_t *yev_event)
+{
+    struct io_uring_sqe *sqe = get_sqe(yev_loop);
+    if(!sqe) {
+        hgobj gobj = yev_loop->yuno?yev_event->gobj:0;
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_LIBURING,
+            "msg",          "%s", "No memory to keep a submission: timer NOT re-armed",
+            "type",         "%s", yev_event_type_name(yev_event),
+            "yev_state",    "%s", yev_get_state_name(yev_event),
+            "fd",           "%d", yev_get_fd(yev_event),
+            "periodic",     "%d", (yev_event->flag & YEV_FLAG_TIMER_PERIODIC)?1:0,
+            "p",            "%p", yev_event,
+            NULL
+        );
+        return -1;
+    }
+    yev_event->timer_bf = 0;
+    track_submit(yev_event, sqe);
+    io_uring_prep_read(sqe, yev_event->fd, &yev_event->timer_bf, sizeof(yev_event->timer_bf), 0);
+    io_uring_submit(&yev_loop->ring);
+    return 0;
+}
+
+/***************************************************************************
+ *  Now, in the clock of the timers
+ ***************************************************************************/
+PRIVATE uint64_t timers_clock_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (uint64_t)ts.tv_sec*1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
 PRIVATE int callback_cqe(yev_loop_t *yev_loop, struct io_uring_cqe *cqe)
 {
     if(!cqe) {
@@ -1347,6 +1385,19 @@ PRIVATE int callback_cqe(yev_loop_t *yev_loop, struct io_uring_cqe *cqe)
     yev_state_t cur_state = yev_get_state(yev_event);
     switch(cur_state) {
         case YEV_ST_RUNNING:  // cqe ready
+            if(yev_event->timer_expired_before_rearm) {
+                /*
+                 *  The expiry of the time the timer had before it was
+                 *  started again: nobody waits for it, the new time does
+                 */
+                yev_event->timer_expired_before_rearm = FALSE;
+                if(cqe_res > 0 && yev_loop->running) {
+                    if(submit_timer_read(yev_loop, yev_event) == 0) {
+                        return 0;
+                    }
+                    // Error already logged. The timer ends here, with its callback
+                }
+            }
             if(cqe_res > 0) {
                 yev_set_state(yev_event, YEV_ST_IDLE);
             } else if(cqe_res < 0) {
@@ -1676,29 +1727,10 @@ PRIVATE int callback_cqe(yev_loop_t *yev_loop, struct io_uring_cqe *cqe)
                         /*
                          *  Rearm periodic timer event
                          */
-                        struct io_uring_sqe *sqe = get_sqe(yev_loop);
-                        if(!sqe) {
-                            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-                                "function",     "%s", __FUNCTION__,
-                                "msgset",       "%s", MSGSET_LIBURING,
-                                "msg",          "%s", "No memory to keep a submission: periodic timer NOT re-armed",
-                                "type",         "%s", yev_event_type_name(yev_event),
-                                "yev_state",    "%s", yev_get_state_name(yev_event),
-                                "fd",           "%d", yev_get_fd(yev_event),
-                                "p",            "%p", yev_event,
-                                NULL
-                            );
+                        if(submit_timer_read(yev_loop, yev_event) < 0) {
+                            // Error already logged
                             break;
                         }
-                        track_submit(yev_event, sqe);
-                        io_uring_prep_read(
-                            sqe,
-                            yev_event->fd,
-                            &yev_event->timer_bf,
-                            sizeof(yev_event->timer_bf),
-                            0
-                        );
-                        io_uring_submit(&yev_loop->ring);
                         yev_set_state(yev_event, YEV_ST_RUNNING); // re-arming
 
                         if(trace_level & TRACE_URING_TIME) {
@@ -3045,7 +3077,20 @@ PUBLIC int yev_start_timer_event(
             break;
 
         case YEV_ST_RUNNING:
-            timerfd_settime(yev_event->fd, 0, &delta, NULL);
+            {
+                uint64_t due = timers_clock_ns() + (uint64_t)timeout_ms*1000000ULL;
+                timerfd_settime(yev_event->fd, 0, &delta, NULL);
+                /*
+                 *  The read of the timer had already ended: its completion
+                 *  is in the ring, it is of the old time, and up to 7.44.5
+                 *  it was given as the expiry of the new one, that then
+                 *  came early. Not so when the new time is over too (this
+                 *  process was stopped here): then it can be of the new one
+                 */
+                if(yev_event->timer_bf != 0 && timers_clock_ns() < due) {
+                    yev_event->timer_expired_before_rearm = TRUE;
+                }
+            }
             return 0;
 
         case YEV_ST_CANCELING:
@@ -3087,6 +3132,8 @@ PUBLIC int yev_start_timer_event(
         return -1;
     }
     timerfd_settime(yev_event->fd, 0, &delta, NULL);
+    yev_event->timer_bf = 0;
+    yev_event->timer_expired_before_rearm = FALSE;
     track_submit(yev_event, sqe);
     io_uring_prep_read(sqe, yev_event->fd, &yev_event->timer_bf, sizeof(yev_event->timer_bf), 0);
     io_uring_submit(&yev_loop->ring);

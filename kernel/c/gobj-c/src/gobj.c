@@ -4007,7 +4007,10 @@ PUBLIC json_t *gobj_read_attr( // Return is NOT yours!
     json_t *jn_value = NULL;
     json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_value);
     if(hs) {
-        // TODO must be a item2json, to call mt_reading
+        /*
+         *  The stored value, not what mt_reading() says: the return is
+         *  borrowed, and a value of mt_reading() is a new json
+         */
         return jn_value;
     }
 

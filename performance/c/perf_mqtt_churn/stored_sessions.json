@@ -1,0 +1,7 @@
+{
+    "global": {
+        "tranger_queues.watch_rt_disks": false,
+        "perf_mqtt_churn.connections": 1000,
+        "perf_mqtt_churn.stored_sessions": 2000
+    }
+}

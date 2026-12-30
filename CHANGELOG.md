@@ -170,6 +170,13 @@
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the
   agent ended by itself. Now they do nothing in that case. The unit comes with the package.
+- **`view-attrs` with `attribute=` answers the real value of a counter.** It answered the stored value, and not what the gclass says. So a
+  counter that the gclass keeps by itself was always 0 (`txMsgs` of a `C_TCP`), and `master` of a `C_TRANGER` that lost its lock was still
+  true. Without `attribute=` the command was right. Each yuno takes the fix with its next build.
+- **A timer that starts again fires at its new time, always.** If its old time was already over and the loop had not said it yet, the callback
+  came at once, as if it was of the new time. So a time limit of some seconds ended at once, and a periodic timer had one tick more. It
+  needs a yuno that was busy when the old time ended. It is so for `C_TIMER0` and `yev_start_timer_event()`. `C_TIMER` was right, because it looks
+  at the clock. In the control center, a false maximum of messages per second was possible. Each yuno takes the fix with its next build.
 
 ### JavaScript
 

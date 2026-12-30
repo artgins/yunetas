@@ -42,7 +42,10 @@
  *          one its bottom has under the same name, one only the bottom
  *          declares is read and written there, a name nobody declares is 0
  *          with a WARNING, and mt_reading() answers before the stored
- *          value, also when it writes the attribute it is asked for.
+ *          value, also when it writes the attribute it is asked for. The
+ *          command view-attrs answers what mt_reading() says, for one
+ *          attribute as for all of them: up to 7.44.5, with `attribute` it
+ *          answered the stored value (a counter kept in priv was always 0).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -293,6 +296,26 @@ PRIVATE void check_bad_defaults(hgobj gobj)
 }
 
 /*
+ *  An integer attribute of `g`, read with the command view-attrs of the
+ *  yuno: `one` asks for it alone, else for all the attributes
+ */
+PRIVATE json_int_t viewed_integer(hgobj gobj, hgobj g, const char *attr, BOOL one)
+{
+    json_t *kw = json_pack("{s:s}", "gobj_name", gobj_full_name(g));
+    if(one) {
+        json_object_set_new(kw, "attribute", json_string(attr));
+    }
+    json_t *resp = gobj_command(gobj_yuno(), "view-attrs", kw, gobj);
+    json_t *jn_shown = json_object_get(
+        kw_get_dict(gobj, resp, "data", 0, KW_REQUIRED),
+        gobj_short_name(g)
+    );
+    json_int_t value = json_integer_value(one? jn_shown : json_object_get(jn_shown, attr));
+    JSON_DECREF(resp)
+    return value;
+}
+
+/*
  *  Who holds an attribute: the first gobj of the chain of bottoms whose
  *  gclass declares it
  */
@@ -331,6 +354,12 @@ PRIVATE void check_owner_of_attr(hgobj gobj)
         "mt_reading() writes the attribute it is asked for: the new value is read");
     check(strcmp(gobj_read_str_attr(top, "renewed"), "new text") == 0,
         "and so a string, the old one freed");
+    check(viewed_integer(gobj, top, "live", TRUE) == 99,
+        "view-attrs of one attribute answers what mt_reading() says");
+    check(viewed_integer(gobj, top, "live", FALSE) == 99,
+        "and view-attrs of all of them too");
+    check(viewed_integer(gobj, bottom, "count", TRUE) == 9,
+        "view-attrs of one attribute with no mt_reading() answers the stored value");
 
     /*
      *  One WARNING (the FIFO of set_expected_results())

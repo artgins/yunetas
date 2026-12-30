@@ -1075,6 +1075,12 @@ PUBLIC BOOL gobj_is_writable_attr(hgobj gobj, const char *name);
 PUBLIC int gobj_reset_volatil_attrs(hgobj gobj);
 PUBLIC int gobj_reset_rstats_attrs(hgobj gobj);
 
+/*
+ *  The STORED value of an attribute: mt_reading() is not asked, because the
+ *  answer is not yours. An attribute that the gclass keeps in its priv (a
+ *  counter) is read with the typed readers (gobj_read_integer_attr(), ...)
+ *  or with gobj_read_attrs(), that ask it.
+ */
 PUBLIC json_t *gobj_read_attr( // Return is NOT yours!
     hgobj gobj,
     const char *path, // If it has ` then segments are gobj and leaf is the attribute (+bottom) TODO

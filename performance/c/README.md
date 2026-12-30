@@ -115,7 +115,7 @@ Source: `src/main.c`, `src/c_perf_mqtt.c`
 
 **Binary:** `perf_mqtt_churn`
 
-The embedded broker (`C_MQTT_BROKER`) on `mqtt://127.0.0.1:24340` and a client in one yuno: the client connects, subscribes a topic and disconnects, 2 000 times, with a clean session and the same client id. What a device that comes and goes costs: the session, its subscription and its queues opened and closed. See [`perf_mqtt_churn/README.md`](perf_mqtt_churn/README.md).
+The embedded broker (`C_MQTT_BROKER`) on `mqtt://127.0.0.1:24340` and a client in one yuno: the client connects, subscribes a topic and disconnects, 2 000 times, with a clean session and the same client id. What a device that comes and goes costs: the session, its subscription and its queues opened and closed. With `stored_sessions`, the broker holds that many sessions of other clients before the timed connections. See [`perf_mqtt_churn/README.md`](perf_mqtt_churn/README.md).
 
 Source: `src/main.c`, `src/c_perf_mqtt_churn.c`
 
