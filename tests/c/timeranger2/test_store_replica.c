@@ -2249,7 +2249,12 @@ PRIVATE int test_bad_lists(void)
     result += expect_answer("4. a round that no disk has", say(world.keeper, json_pack("{s:s, s:i, s:I, s:I, s:I, s:I, s:i, s:i, s:I}",
         "cmd", "replica-round", "try", 1, "from_epoch", world.picture_epoch, "from_round", world.picture_round,
         "epoch", world.picture_epoch, "round", world.picture_round + 1, "t", 1, "files", 1, "bytes", (json_int_t)1 << 60)),
-        "a round has more bytes than the disk");
+        "a round has more bytes, or more files, than the disk");
+    say(world.keeper, begin_frame(path_store, epoch));
+    result += expect_answer("4. a round with more files than any disk", say(world.keeper, json_pack("{s:s, s:i, s:I, s:I, s:I, s:I, s:i, s:I, s:i}",
+        "cmd", "replica-round", "try", 1, "from_epoch", world.picture_epoch, "from_round", world.picture_round,
+        "epoch", world.picture_epoch, "round", world.picture_round + 1, "t", 1, "files", (json_int_t)1 << 60, "bytes", 1)),
+        "a round has more bytes, or more files, than the disk");
 
     /*
      *  A file whose size no disk has: its bytes are a hole, so the round is small

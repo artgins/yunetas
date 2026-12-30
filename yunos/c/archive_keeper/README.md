@@ -511,6 +511,8 @@ of them are the same one, also by another path, the keeper does not start its wo
 - **Do not open the tree of a replica as a master.** The SDK refuses it.
 - While a new base arrives, the replica of before stays. The two share the files that are the same.
 - A node can have `max_sources_per_node` replicas here, and each base must leave `min_free_percent` of the disk free.
+  There is no limit of bytes for each node: one node can fill the shared disk down to that limit, and then the
+  others have no room.
 - If two channels bring the same replica, the keeper refuses the second one, unless the first one sent nothing
   for `stale_session_timeout`. A second machine that says the name of a node that is connected is always refused.
 

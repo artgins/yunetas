@@ -1866,13 +1866,18 @@ PRIVATE tr2_ship_t base_unit(tr2_replica_keeper_t *keeper, int max_ms)
 }
 
 /***************************************************************************
- *  More than the whole disk: the words of the node are not good, and the disk is
+ *  More than the whole disk: the words of the node are not good, and the disk
+ *  is. Some filesystems have no number of inodes, and say 0: they are files
+ *  of a byte at least
  ***************************************************************************/
-PRIVATE BOOL is_too_much(tr2_replica_keeper_t *keeper, json_int_t bytes)
+PRIVATE BOOL is_too_much(tr2_replica_keeper_t *keeper, json_int_t bytes, json_int_t files)
 {
     struct statvfs vfs;
-    return (statvfs(keeper->base, &vfs) == 0 &&
-        (double)bytes > (double)vfs.f_blocks*(double)vfs.f_frsize)? TRUE: FALSE;
+    if(statvfs(keeper->base, &vfs) < 0) {
+        return FALSE;   // need_room() says it
+    }
+    double size = (double)vfs.f_blocks*(double)vfs.f_frsize;
+    return ((double)bytes > size || (double)files > (vfs.f_files > 0? (double)vfs.f_files: size))? TRUE: FALSE;
 }
 
 PRIVATE int take_round(tr2_replica_keeper_t *keeper, json_t *kw)
@@ -1892,8 +1897,8 @@ PRIVATE int take_round(tr2_replica_keeper_t *keeper, json_t *kw)
             compare(&round->to, from) < (round->base? 0: 1) || bytes < 0 || bytes > INT64_MAX/4 || files < 0) {
         return refuse(keeper, "a round is not the next one", "");
     }
-    if(is_too_much(keeper, bytes)) {
-        return refuse(keeper, "a round has more bytes than the disk of its keeper", "");
+    if(is_too_much(keeper, bytes, files)) {
+        return refuse(keeper, "a round has more bytes, or more files, than the disk of its keeper", "");
     }
     if(need_room(keeper, 2*bytes, files) <= 0) {     // in the log, and in the tree
         return -1;
@@ -1997,7 +2002,7 @@ PRIVATE tr2_ship_t check_unit(tr2_replica_keeper_t *keeper)
         return TR2_SHIP_BUSY;
     }
     close_list(&keeper->check);
-    if(is_too_much(keeper, keeper->largest)) {
+    if(is_too_much(keeper, keeper->largest, 0)) {
         /*
          *  Its bytes did not come, they are a hole: the disk takes it, and
          *  a check of the replica would read it for years

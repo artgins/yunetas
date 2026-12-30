@@ -52,9 +52,12 @@
  *          The alerts: `copy_late` and `copy_damaged` come from the list of the
  *          copies, each time that something changes and at the first time that
  *          a source is late. `restore_failed` comes from the last test of a
- *          source, and is over with one that is good. `copies_disk_low` comes from a copy refused for
- *          the room of the disk, and is over when a copy of its source is
- *          whole, or when none was refused for that in DISK_LOW_S.
+ *          source, and is over with one that is good. `restore_late` comes
+ *          from a source with no good test for days, when the last one could
+ *          not be done, and is over with a good one too. `copies_disk_low`
+ *          comes from a copy refused for the room of the disk, and is over
+ *          when a copy of its source is whole, or when none was refused for
+ *          that in DISK_LOW_S.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -1237,7 +1240,7 @@ PRIVATE json_int_t look_at_copies(hgobj gobj, const char *of_node, const char *o
             json_object_set_new(jn_on, id, json_true());
             say_alert(gobj, TRUE, "restore_failed", source, detail);
         }
-        if(!seen && whole && json_is_true(json_object_get(jn_row, "restore_late")) &&
+        if(!seen && json_is_true(json_object_get(jn_row, "restore_late")) &&
                 strcmp(text_of(json_object_get(jn_source, "restore"), "state"), "not_done") == 0) {
             json_t *jn_restore = json_object_get(jn_source, "restore");
             snprintf(id, sizeof(id), "restore_late %s", source);
@@ -1335,15 +1338,25 @@ PRIVATE BOOL is_inside(const char *directory, const char *of)
  ***************************************************************************/
 PRIVATE BOOL is_removed_by_tests(const char *tests, const char *directory)
 {
-    char removed[PATH_MAX];
+    const char *names[] = {".restore-test", ".restore-test.new", NULL};
     char real[PATH_MAX];
-    if(empty_string(directory) || !realpath(directory, real)) {
+    if(empty_string(directory)) {
         return FALSE;
     }
-    if(!build_path(removed, sizeof(removed), tests, ".restore-test", NULL)) {
-        return TRUE;    // Error already logged
+    if(!realpath(directory, real)) {
+        snprintf(real, sizeof(real), "%s", directory);  // it is not made yet
     }
-    return strncmp(real, removed, strlen(removed)) == 0? TRUE: FALSE;
+    for(int i = 0; names[i]; i++) {
+        char removed[PATH_MAX];
+        if(!build_path(removed, sizeof(removed), tests, names[i], NULL)) {
+            return TRUE;    // Error already logged
+        }
+        size_t len = strlen(removed);
+        if(strncmp(real, removed, len) == 0 && (real[len] == 0 || real[len] == '/')) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /***************************************************************************

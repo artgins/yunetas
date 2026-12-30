@@ -33,9 +33,11 @@
  *             tests inside the one of the copies: it tests nothing. A test
  *             that does not end is killed, and the copy is not failed. A
  *             source with no test that could be done for days has the alert
- *             restore_late, until a good test, and the one with no known
- *             time begins to count. A keeper with its copies where a test
- *             restores one, and removes it, tests nothing.
+ *             restore_late, until a good test, also while a newer copy is
+ *             arriving, and the one with no known time begins to count. A
+ *             keeper with its copies, or its batches, where a test restores
+ *             one, and removes it, tests nothing. The name has to be the one
+ *             of the tests, and not only begin as it.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
@@ -1199,10 +1201,30 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 gobj_start(keeper);
                 gobj_stop(keeper);
                 gobj_destroy(keeper);
+                // not made yet: the tests would remove it too
                 in_base(gobj, "rm -rf tests/.restore-test");
+                keeper = create_keeper(gobj, "archive_keeper_new", "other_node", "__input_full__", "copies_of_other", 10);
+                json_t *jn_batches = json_pack("[o]", json_sprintf("%s/tests/.restore-test.new/batches", priv->base));
+                gobj_write_new_json_attr(gobj_find_child(keeper, json_pack("{s:s}", "__gclass_name__", "C_COPY_KEEPER")),
+                    "other_directories", jn_batches);   // owned
+                gobj_start(keeper);
+                gobj_stop(keeper);
+                gobj_destroy(keeper);
+                // a name that only begins as theirs is of another
+                keeper = create_keeper(gobj, "archive_keeper_old", "other_node", "__input_full__", "tests/.restore-test-old", 10);
+                gobj_start(keeper);
+                gobj_stop(keeper);
+                gobj_destroy(keeper);
+                in_base(gobj, "rm -rf tests/.restore-test-old copies_of_other");
             }
             make_tests_old(gobj);
+            // a copy cut in the middle, the first row of its source
+            check(in_base(gobj, "cp -r kept/test_node/db/$(ls kept/test_node/db | grep '^[0-9]*$' | tail -1) "
+                "kept/test_node/db/.part-1999999999"), "8. a copy that did not end");
             gobj_start(priv->keeper);
+            jn_row = row_of(command(priv->keeper, "list-copies", json_object(), NULL), "name", "db", "state", "arriving");
+            check(jn_row? TRUE: FALSE, "8. the row of the copy that did not end");
+            JSON_DECREF(jn_row)
             jn_row = newest_row(gobj, "db");
             check(kw_get_bool(0, jn_row, "restore_late", 0, KW_REQUIRED), "8. a source with no good test for days is not late");
             JSON_DECREF(jn_row)
@@ -1225,6 +1247,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             }
             check(!has_alert("restore_late", "test_node/db"), "8. the alert of a source that was restored now");
+            in_base(gobj, "rm -rf kept/test_node/db/.part-1999999999");
             gobj_pause(priv->keeper);
             next_step(gobj);
             break;

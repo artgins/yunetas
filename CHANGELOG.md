@@ -696,6 +696,8 @@
   snapshots. Now the purge is refused until the treedb, or the msg2db, opens again.
 - **`delete-topic` and `delete-key` of `C_TRANGER` forget the compression that waits for them.** The work began later and logged an ERROR,
   because its topic or its key was not there.
+- **A live replica: a round with more files than the whole disk can have is refused as a wrong round.** The keeper said that its disk had no
+  room, with an ERROR in each try of the node.
 - **`EV_OPEN_TREEDB` and `EV_CLOSE_TREEDB` of `C_TREEDB` log a WARNING, and not an ERROR.** The two events do nothing, and any peer can send them.
 
 ### JavaScript
