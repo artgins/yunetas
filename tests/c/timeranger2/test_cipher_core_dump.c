@@ -737,6 +737,10 @@ PRIVATE int test_processors(const char *program)
  ***************************************************************************/
 int main(int argc, char *argv[])
 {
+#if defined(__SANITIZE_ADDRESS__)
+    printf("SKIPPED: with ASan the search leaves copies of what it looks for in the stack\n");
+    return 77;
+#endif
     if(argc == 1) {
         return test_exit_code(test_processors(argv[0]));
     }

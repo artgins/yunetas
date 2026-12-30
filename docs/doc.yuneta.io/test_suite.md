@@ -986,40 +986,72 @@ smallbin corrupted"* is reporting heap corruption that happened **earlier**: the
 abort lands at the next `malloc`/`free`, not at the write that caused it. The
 backtrace at that point names the detector, not the culprit.
 
-**AddressSanitizer finds it, but not by building with it.** The test
+**AddressSanitizer finds it, but not when you build only the test with it.** The test
 tree links the **installed** libraries from `outputs/lib`, not the ones in the
 build tree, so configuring a build with `-fsanitize=address` instruments the
 test's own `.c` files and nothing else, and ASan reports nothing while the
 plain build keeps aborting, which reads as "it is not a real bug" and is only
 "you did not look at it".
 
-What works, and what it costs:
+What works is a second checkout with all of it built by the sanitizers: the
+libraries, the yunos, the tests and `jansson`. The first checkout does not
+change. The compiler takes the flags from the environment:
 
 ```bash
-# 1. a non-static build, because -static and -fsanitize=address are exclusive
-cp .config .config.bak && sed -i 's/^CONFIG_FULLY_STATIC=y/CONFIG_FULLY_STATIC=n/' .config
+# 1. a second checkout, with the external libraries of the first one
+cd /yuneta/development/yunetas
+git worktree add --detach ../yunetas-asan
+cd ../yunetas-asan
+cp -a ../yunetas/outputs_ext outputs_ext
+cp ../yunetas/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt kernel/c/linux-ext-libs/
+git submodule update --init --recursive      # for the tests that use JavaScript
 
-# 2. configure a separate tree WITH the sanitiser, and with the SDK in it
-#    (ENABLE_SDK: the root tree builds only the tests by default)
-cmake -S . -B build_asan -DCMAKE_BUILD_TYPE=Debug -DENABLE_SDK=ON \
-    -DCMAKE_C_FLAGS="-fsanitize=address -g -fno-omit-frame-pointer" \
-    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address"
+# 2. its .config: -static and -fsanitize=address are exclusive
+sed 's/^CONFIG_FULLY_STATIC=y/# CONFIG_FULLY_STATIC is not set/' ../yunetas/.config > .config
 
-# 3. build the LIBRARIES too, not only the test
-cmake --build build_asan --target yunetas-gobj timeranger2 yev_loop ytls \
-    yunetas-core-linux <the test> -j8
+# 3. the flags, for all that follows
+source yunetas-env.sh
+export CFLAGS="-fsanitize=address,undefined -g -fno-omit-frame-pointer"
+export LDFLAGS="-fsanitize=address,undefined"
+export ASAN_OPTIONS=detect_leaks=0
 
-# 4. relink the test by hand against those libraries: take its link.txt and
-#    replace every /outputs/lib/lib*.a with the build_asan path
+# 4. jansson, from the sources of the first checkout
+cp -a ../yunetas/kernel/c/linux-ext-libs/build/jansson /tmp/jansson-asan
+rm -rf /tmp/jansson-asan/build
+cmake -S /tmp/jansson-asan -B /tmp/jansson-asan/build -DJANSSON_BUILD_DOCS=OFF \
+    -DJANSSON_EXAMPLES=OFF -DJANSSON_WITHOUT_TESTS=ON -DJANSSON_THREAD_SAFE_REFCOUNT=OFF
+make -C /tmp/jansson-asan/build jansson
+cp /tmp/jansson-asan/build/lib/libjansson.a outputs_ext/lib/
+
+# 5. the SDK, then the tests
+yunetas init --sdk-only && yunetas build --sdk-only
+cmake -S . -B build && cmake --build build -j8
+
+# 6. all the tests, with the reports in files
+mkdir -p /tmp/san
+export ASAN_OPTIONS=detect_leaks=0:log_path=/tmp/san/asan
+export UBSAN_OPTIONS=print_stacktrace=1:log_path=/tmp/san/ubsan
+ctest --test-dir build -j8 -E 'perf|stress' --timeout 1200
+ls /tmp/san
 ```
 
-**And instrument jansson as well** when the corruption is around json: it lives
-in `outputs_ext/lib` and is not part of the build. Compile
-`kernel/c/linux-ext-libs/build/jansson/src/*.c` with the sanitiser **and with
-its own generated headers** (`-DHAVE_CONFIG_H -I<jansson>/build/private_include
--I<jansson>/build/include`), or it builds but parses nothing and every test
-fails with *"Cannot load json file, bad json"*, which looks like a different bug
-entirely.
+**The reports are what counts, more than the tests that fail.** A yuno of a
+sandbox can write a report and its test can pass. Each process writes its own
+file. These are not defects:
+
+- A `SEGV` in a call that waits (`io_uring_wait_cqe()`), at an address smaller
+  than some thousands: it is the pid of the process that sent the signal. A
+  test kills that yuno on purpose.
+- The limits of memory of the `c_agent22_*` tests (*"agent22 grew 127 MB"*):
+  ASan keeps the freed memory for a time. `ASAN_OPTIONS=quarantine_size_mb=8`
+  makes it smaller, and then it sees less.
+
+**`jansson` is part of it.** Every json of Yuneta goes through it. With a
+`jansson` that is not built by the sanitizers, a read of a freed json inside it
+is not seen. A test that you build in the first checkout is not enough either:
+it links the libraries of `outputs/lib`, so only its own `.c` files are watched.
+
+At the end, delete the checkout: `git worktree remove --force ../yunetas-asan`.
 
 With all of it instrumented, ASan names the two lines that matter (where the
 memory was freed and where it was used afterwards), and a hunt that had taken
@@ -1040,7 +1072,6 @@ masks each text at 16, 64 and 256 KB and asks the ratio of the times, which a
 load or a sanitizer leaves alone (it took 1 MB in under 500 ms up to 7.26.9,
 and failed under ASan with the machine loaded).
 
-Restore `.config` afterwards.
 
 ### The mistake it usually is
 

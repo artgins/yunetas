@@ -659,10 +659,10 @@ kernel source does not reach a test until `yunetas build` **installs** it (so
 configuring a build with `-fsanitize=address` instruments the test's own `.c`
 files **and nothing else** — ASan then reports nothing while the plain build
 keeps aborting, which reads as "not a real bug" and is only "you did not look at
-it". To sanitise for real, build the libraries in the ASan tree (configured
-with `-DENABLE_SDK=ON`, see below) and **relink the test by hand** against
-them; and if the corruption is around json, instrument `jansson` too (with
-its own generated config headers, or it parses nothing). The recipe is
+it". To sanitise for real, build everything (the SDK, the
+yunos, the tests and `jansson`) in a second checkout with the flags in
+`CFLAGS`/`LDFLAGS`, and run the whole suite there: the reports are what counts,
+because a yuno of a sandbox can write one and its test can pass. The recipe is
 written down in `docs/doc.yuneta.io/test_suite.md`.
 
 `ctest --test-dir build` only **runs** tests, it never rebuilds them — the

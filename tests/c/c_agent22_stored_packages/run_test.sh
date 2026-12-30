@@ -84,6 +84,17 @@ pkg_name() {    # version
 }
 
 #
+#   An agent built with ASan reserves terabytes of address space for its
+#   shadow memory: under ulimit -v it cannot start, and the test would blame
+#   the agent
+#
+export VMEM_LIMIT="ulimit -v 4000000"
+if grep -aq "__asan_init" "$AGENT"; then
+    VMEM_LIMIT=":"
+    echo "an agent built with ASan: no ulimit -v"
+fi
+
+#
 #   Sandbox
 #
 WORK=$(mktemp -d)
@@ -323,7 +334,7 @@ LINES=(
 )
 
 cat > "$WORK/inner.sh" <<'EOF'
-#   Run inside the namespaces: $WORK and $TOOL_STUBS come in the
+#   Run inside the namespaces: $WORK, $TOOL_STUBS and $VMEM_LIMIT come in the
 #   environment, the lines of the control center as arguments
 ip link set lo up || exit 1
 mount -t tmpfs none /yuneta || exit 1
@@ -352,7 +363,7 @@ ulimit -c 0
 python3 -I "$WORK/control_center.py" "$WORK/cc.crt" "$WORK/cc.key" 19899 "$@" > "$WORK/cc.out" 2>&1 &
 CC=$!
 sleep 0.5
-(ulimit -v 4000000; exec ./yuneta_agent22 --config-file=/yuneta/agent/yuneta_agent22.json) > "$WORK/agent.log" 2>&1 &
+($VMEM_LIMIT; exec ./yuneta_agent22 --config-file=/yuneta/agent/yuneta_agent22.json) > "$WORK/agent.log" 2>&1 &
 APID=$!
 wait $CC
 echo "control center exit code $?" >> "$WORK/cc.out"

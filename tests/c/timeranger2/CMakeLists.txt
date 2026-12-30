@@ -350,6 +350,10 @@ set_tests_properties(
     PROPERTIES RESOURCE_LOCK inotify_flood
 )
 
+#   Built with ASan it says so and is skipped (see its main())
+set_tests_properties("${current_directory_name}/test_cipher_core_dump"
+    PROPERTIES SKIP_RETURN_CODE 77)
+
 #   Alone under ctest -j: it asserts the watcher's cost per directory on a
 #   big tree against a small one (at most 6 times), and other tests loading
 #   the machine at the same time inflate the big pass only. On a staging node at

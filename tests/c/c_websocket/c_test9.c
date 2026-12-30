@@ -10,8 +10,8 @@
  *
  *          1. It sends BURST_FRAMES text frames of one byte in ONE write.
  *             The server delivers them all, and every one at the same
- *             depth of the stack: the test compares the address of a
- *             local variable of its action, over all the deliveries.
+ *             depth of the stack: the test compares the address of the
+ *             frame of its action, over all the deliveries.
  *             Up to 7.33.0 each frame with payload cost two nested
  *             gobj_send_event(): the frames of one read (4 KB) were some
  *             hundreds of KB deep (red: "The depth of the stack grows
@@ -414,8 +414,11 @@ PRIVATE void client_rx(hgobj gobj, gbuffer_t *gbuf)
 PRIVATE void server_rx(hgobj gobj, gbuffer_t *gbuf)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    volatile char here = 0;     // its address: where the stack is now
-    uintptr_t stack = (uintptr_t)&here;
+    /*
+     *  Where the stack is now. Not the address of a local: with ASan a
+     *  local can be in the heap
+     */
+    uintptr_t stack = (uintptr_t)__builtin_frame_address(0);
 
     size_t len = gbuffer_leftbytes(gbuf);
     char *p = gbuffer_cur_rd_pointer(gbuf);

@@ -15,8 +15,8 @@
  *            sent in three parts: it must arrive whole;
  *          - then BURST_FRAMES frames of one byte in ONE write: the
  *            client delivers them all, and every one at the same depth of
- *            the stack (the test compares the address of a local variable
- *            over all the deliveries). Up to 7.33.0 each frame cost two
+ *            the stack (the test compares the address of the frame of its
+ *            action over all the deliveries). Up to 7.33.0 each frame cost two
  *            nested gobj_send_event(), so the frames of one read were some
  *            hundreds of KB deep;
  *          - then the header of a frame of HUGE_LEN bytes, with no
@@ -298,8 +298,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 PRIVATE void client_burst_message(hgobj gobj, char *p, size_t len)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    volatile char here = 0;     // its address: where the stack is now
-    uintptr_t stack = (uintptr_t)&here;
+    /*
+     *  Where the stack is now. Not the address of a local: with ASan a
+     *  local can be in the heap
+     */
+    uintptr_t stack = (uintptr_t)__builtin_frame_address(0);
 
     if(len != 1 || !p || p[0] != 'b') {
         gobj_log_error(0, 0,

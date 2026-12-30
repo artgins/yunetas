@@ -124,7 +124,7 @@ the bytes of the first one"*).
 client, which sends on the same connection:
 
 1. 3000 text frames of one byte, masked, in ONE write. The server delivers
-   them all, and the test compares the address of a local variable of its
+   them all, and the test compares the address of the frame of its
    action over all the deliveries: they are no farther apart than 64 KB.
    Up to 7.33.0 each frame with payload cost two nested `gobj_send_event()`,
    and the frames of one read of 4 KB were 180 KB deep (red: *"The depth of

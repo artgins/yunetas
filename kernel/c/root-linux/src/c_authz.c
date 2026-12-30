@@ -5862,18 +5862,33 @@ PRIVATE int ac_reject_user(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
             NULL
         );
     }
-    json_t *session;
-    void *n; const char *k;
+    /*
+     *  A channel can close inside its EV_DROP, and its logout deletes its
+     *  entry: the keys are a copy
+     */
+    json_t *keys = json_array();
+    const char *k; json_t *session;
+    json_object_foreach(sessions, k, session) {
+        json_array_append_new(keys, json_string(k));
+    }
+
     int dropped = 0;
-    json_object_foreach_safe(sessions, n, k, session) {
+    size_t idx; json_t *jn_key;
+    json_array_foreach(keys, idx, jn_key) {
+        const char *session_id = json_string_value(jn_key);
+        session = json_object_get(sessions, session_id);
+        if(!session) {
+            continue;   // it closed with another one
+        }
         /*-------------------------------*
          *  Drop sessions
          *-------------------------------*/
         hgobj prev_channel_gobj = (hgobj)(uintptr_t)kw_get_int(gobj, session, "channel_gobj", 0, KW_REQUIRED);
         gobj_send_event(prev_channel_gobj, EV_DROP, 0, gobj);
-        json_object_del(sessions, k);
+        json_object_del(sessions, session_id);
         dropped++;
     }
+    JSON_DECREF(keys)
 
     /*
      *  `volatil` writes memory only (the sessions are not persistent), so it

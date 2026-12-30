@@ -190,6 +190,10 @@
   came at once, as if it was of the new time. So a time limit of some seconds ended at once, and a periodic timer had one tick more. It
   needs a yuno that was busy when the old time ended. It is so for `C_TIMER0` and `yev_start_timer_event()`. `C_TIMER` was right, because it looks
   at the clock. In the control center, a false maximum of messages per second was possible. Each yuno takes the fix with its next build.
+- **A user whose sessions are dropped (`disable-user`, `delete-user`, `logout-user`) no longer makes C_AUTHZ read memory that it freed.** A
+  connection can close at the moment of its drop, for example the one that sent the command. Its logout deletes the entry of the session, and the
+  drop went on with the key of that entry. In practice nothing failed, because the key was no longer in the list. AddressSanitizer found it with
+  `test_authz_replica`. Each yuno with a C_AUTHZ takes the fix with its next build.
 
 ### JavaScript
 

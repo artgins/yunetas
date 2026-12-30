@@ -79,6 +79,17 @@ URL="https://github.com/artgins/yunetas/releases/download/7.31.29/$PKG"
 SHA="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 #
+#   An agent built with ASan reserves terabytes of address space for its
+#   shadow memory: under ulimit -v it cannot start, and the test would blame
+#   the agent
+#
+VMEM_LIMIT="ulimit -v 4000000"
+if grep -aq "__asan_init" "$AGENT"; then
+    VMEM_LIMIT=":"
+    echo "an agent built with ASan: no ulimit -v"
+fi
+
+#
 #   Sandbox
 #
 WORK=$(mktemp -d)
@@ -190,7 +201,7 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash -c "
         'help' > '$WORK/cc.out' 2>&1 &
     CC=\$!
     sleep 0.5
-    (ulimit -v 4000000; exec ./yuneta_agent22 --config-file=/yuneta/agent/yuneta_agent22.json) > '$WORK/agent.log' 2>&1 &
+    ($VMEM_LIMIT; exec ./yuneta_agent22 --config-file=/yuneta/agent/yuneta_agent22.json) > '$WORK/agent.log' 2>&1 &
     APID=\$!
     wait \$CC
     echo \"control center exit code \$?\" >> '$WORK/cc.out'
