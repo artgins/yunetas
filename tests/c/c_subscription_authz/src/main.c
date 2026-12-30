@@ -359,6 +359,25 @@ static int authzs_trace_write(void *v, int priority, const char *bf, size_t len)
 }
 
 /***************************************************************************
+ *  The client says, with a WARNING, the first subscription that the server
+ *  refused, and keeps back the other ones. It arrives after one, two or the
+ *  three refusals of the server, so it is counted here and it is not in the
+ *  list of expected logs, that has an order.
+ ***************************************************************************/
+static int refusals_said_by_client = 0;
+
+static int capture_warnings(void *v, int priority, const char *bf, size_t len)
+{
+    const char *msg = "\"The server refused a subscription, its events will not come\"";
+    const char *cause = "\"cause\": \"authz\"";
+    if(memmem(bf, len, msg, strlen(msg)) && memmem(bf, len, cause, strlen(cause))) {
+        refusals_said_by_client++;
+        return 0;
+    }
+    return capture_log_write(v, priority, bf, len);
+}
+
+/***************************************************************************
  *  HACK This function is executed on yunetas environment (mem, log, paths)
  *  BEFORE creating the yuno
  ***************************************************************************/
@@ -426,6 +445,16 @@ static void cleaning(void)
         );
         result += -1;
     }
+
+    if(refusals_said_by_client != 1) {
+        printf("%sERROR --> %s: %d, expected 1%s\n",
+            On_Red BWhite,
+            "the warnings of `nobody` for its refused subscriptions",
+            refusals_said_by_client,
+            Color_Off
+        );
+        result += -1;
+    }
 }
 
 /***************************************************************************
@@ -449,7 +478,7 @@ int main(int argc, char *argv[])
     gobj_log_register_handler(
         "testing",
         0,
-        capture_log_write,
+        capture_warnings,
         0
     );
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);

@@ -67,6 +67,12 @@ refused and its channel closed. The client connects again and sends the next:
     `EV_ON_OPEN` was published again. `C_CHANNEL` does not pass it up, so
     the services above never checked the new identity.
 
+    Before that card, the client sends a subscription that the gate refuses
+    (`tester` does not publish the event). The good card does not say
+    `takes_subscription_refusals`, so the gate does not tell the client. The
+    number of the answers proves it. An older client closes the channel when it gets
+    an event that it does not know.
+
 Each refusal is caused by the peer, so it is ONE warning (the authentication
 of card 12 says nothing here: a `C_AUTHZ` writes its own warning) (`MSGSET_PROTOCOL`,
 `peername`, the kw capped, no stack, and the dump of a frame that is not json is a

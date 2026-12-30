@@ -141,6 +141,14 @@ PRIVATE json_int_t count_refused_subscription(
     gobj_event_t event,
     int add
 );
+PRIVATE void tell_refused_subscription(
+    hgobj gobj,
+    json_t *iev_kw,         // not owned
+    json_t *jn_ievent_id,   // not owned, the routing of the frame
+    gobj_event_t event,
+    const char *cause,
+    hgobj src
+);
 PRIVATE json_t *peer_subscription_kw(
     hgobj gobj,
     json_t *iev_kw,     // not owned
@@ -309,6 +317,7 @@ typedef struct _PRIVATE_DATA {
     json_t *refused_subscriptions;  // "service`event" -> subscriptions refused (authz, size, cap) (not a kw path)
     json_t *askers;                 // services of this yuno that asked the peer something in this session
     BOOL subscriptions_capped;      // max_subscriptions was logged, until the peer is under it again
+    BOOL takes_subscription_refusals;   // its identity card says it: EV_SUBSCRIPTION_REFUSED
     peer_log_t peer_log[PEER_LOG_KINDS];
     BOOL closing_logged;            // "Transport closing" was logged in this session
     BOOL card_refused;              // the card of this connection was refused: it takes no other
@@ -1003,6 +1012,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     json_object_clear(priv->refused_subscriptions);
     json_object_clear(priv->askers);
     priv->subscriptions_capped = FALSE;
+    priv->takes_subscription_refusals = FALSE;
     memset(priv->peer_log, 0, sizeof(priv->peer_log));
     priv->closing_logged = FALSE;
     priv->card_refused = FALSE;
@@ -1411,6 +1421,9 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     json_t *identity_card = json_copy(kw);
     json_object_del(identity_card, "gbuffer");
     gobj_write_json_attr(gobj, "identity_card", identity_card);
+    priv->takes_subscription_refusals = json_is_true(
+        json_object_get(identity_card, "takes_subscription_refusals")
+    );
 
     /*----------------------------------------------*
      *  Change to state SESSION,
@@ -2167,6 +2180,57 @@ PRIVATE json_int_t count_refused_subscription(
         json_object_del(priv->refused_subscriptions, key);
     }
     return refused;
+}
+
+/***************************************************************************
+ *  Tell the peer that its subscription is refused, and why (see
+ *  EV_SUBSCRIPTION_REFUSED in msg_ievent.h): a subscription has no other
+ *  answer, and up to 7.44.5 the peer never knew that its events would not
+ *  come. An older client closes the channel of an event it does not know,
+ *  so only one that says it takes it is told.
+ ***************************************************************************/
+PRIVATE void tell_refused_subscription(
+    hgobj gobj,
+    json_t *iev_kw,         // not owned
+    json_t *jn_ievent_id,   // not owned, the routing of the frame
+    gobj_event_t event,
+    const char *cause,
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->takes_subscription_refusals) {
+        return;
+    }
+
+    json_t *jn_filter = NULL;
+    if(strcmp(cause, "max_subscription_size")!=0) {
+        jn_filter = json_object_get(iev_kw, "__filter__");
+    }
+    const char *service = kw_get_str(gobj, jn_ievent_id, "dst_service", "", 0);
+    json_t *kw_refused = json_pack("{s:s, s:s, s:s, s:O?}",
+        "event", event,
+        "service", empty_string(service)? gobj_name(priv->gobj_service): service,
+        "cause", cause,
+        "filter", jn_filter
+    );
+
+    json_t *kw_request = json_object();
+    msg_iev_push_stack(
+        gobj,
+        kw_request,     // not owned
+        IEVENT_STACK_ID,
+        json_deep_copy(jn_ievent_id)    // owned
+    );
+    kw_refused = msg_iev_set_back_metadata(
+        gobj,
+        kw_request,     // owned
+        kw_refused,     // like owned, is returned
+        TRUE            // reverse_dst
+    );
+    msg_iev_set_msg_type(gobj, kw_refused, "__message__");
+    send_static_iev(gobj, EV_SUBSCRIPTION_REFUSED, kw_refused, src);
 }
 
 /***************************************************************************
@@ -3228,6 +3292,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     NULL
                 );
             }
+            tell_refused_subscription(gobj, iev_kw, jn_ievent_id, iev_event, "not_public", src);
             KW_DECREF(iev_kw)
             KW_DECREF(kw)
             return 0;   // the channel stays open: only this subscription is refused
@@ -3240,6 +3305,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(!kw_subs) {
             // Error already logged
             count_refused_subscription(gobj, gobj_service, iev_event, +1);
+            tell_refused_subscription(
+                gobj, iev_kw, jn_ievent_id, iev_event, "max_subscription_size", src
+            );
             KW_DECREF(iev_kw)
             KW_DECREF(kw)
             return 0;   // the channel stays open: only this subscription is refused
@@ -3256,6 +3324,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(!is_subscription_authorized(gobj, gobj_service, iev_event, kw_subs, first_refusal)) {
             // Error already logged (the first refusal of this event)
             count_refused_subscription(gobj, gobj_service, iev_event, +1);
+            tell_refused_subscription(gobj, iev_kw, jn_ievent_id, iev_event, "authz", src);
             KW_DECREF(kw_subs)
             KW_DECREF(iev_kw)
             KW_DECREF(kw)
@@ -3277,6 +3346,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(!kw_back) {
             // Error already logged (rate-limited)
             count_refused_subscription(gobj, gobj_service, iev_event, +1);
+            tell_refused_subscription(
+                gobj, iev_kw, jn_ievent_id, iev_event, "max_subscription_size", src
+            );
             KW_DECREF(kw_subs)
             KW_DECREF(iev_kw)
             KW_DECREF(kw)
@@ -3338,6 +3410,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(!peer_has_subscription_room(gobj, iev_event)) {
             // Error already logged (on the transition)
             count_refused_subscription(gobj, gobj_service, iev_event, +1);
+            tell_refused_subscription(
+                gobj, iev_kw, jn_ievent_id, iev_event, "max_subscriptions", src
+            );
             KW_DECREF(kw_subs)
             KW_DECREF(iev_kw)
             KW_DECREF(kw)

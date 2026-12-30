@@ -111,6 +111,13 @@ test writes by hand, as a hostile peer does, and `bob`, a plain client.
    withdraws its own, and the other one stays and gets the next event. Up to
    7.34.57 both went, and the second view got no more events.
 
+13. Each subscription of `alice` that the gate refused is told to her client with
+   `EV_SUBSCRIPTION_REFUSED`: 3 for the size, 3 for `max_subscriptions`, 4 for
+   the permission, and 1 for an event that `publisher` does not publish. Her
+   frames name `tester`, so `tester` gets the event, the service, the cause and
+   the filter of each one. There is no filter when the cause is the size. The
+   client writes ONE warning. Up to 7.44.5 the client knew nothing.
+
 `main.c` counts the lines of each of these logs and measures them.
 
 ## Run

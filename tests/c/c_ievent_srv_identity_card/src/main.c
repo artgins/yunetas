@@ -282,7 +282,7 @@ static int register_yuno_and_more(void)
         APP_NAME,
         /*  Strict FIFO of the warnings and errors: one warning per refused
          *  card, and no error  */
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Identity card without its routing (__md_iev__ ievent stack), refused",
             "msg", "Identity card refused, dst_role NOT MATCH",
             "msg", "Identity card refused, dst_yuno NOT MATCH",
@@ -299,6 +299,7 @@ static int register_yuno_and_more(void)
             "msg", "Serialized gbuffer of a peer whose 'data' is not base64, refused",
             "msg", "Identity card refused, its username is not a string",
             "msg", "Identity card refused, its password is not a string",
+            "msg", "SUBSCRIBING event ignored, not PUBLIC or PUBLIC event",
             "msg", "Identity card in a session, refused: the session keeps its identity"
         ),
         NULL,   // expected

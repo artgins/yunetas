@@ -33,7 +33,7 @@
  ***************************************************************/
 #define PEER_NAME_SHOWN     129     // a name the server wrote, as a log shows it: masked, capped
 #define ROLE_OF_THE_AGENT   "yuneta_agent"  // the role of the agent that launches and plays the yunos
-#define REFUSED_LOG_INTERVAL_MS (10*1000)   // see refuse_server_event()
+#define REFUSED_LOG_INTERVAL_MS (10*1000)   // see refuse_server_event(), ac_subscription_refused()
 
 /***************************************************************
  *              Prototypes
@@ -151,6 +151,8 @@ typedef struct _PRIVATE_DATA {
     BOOL server_request_refusal_logged; // a command or a stats of the server was refused in this session
     uint64_t t_event_refused;       // msectimer, the brake of refuse_server_event()
     unsigned long events_refused;   // refused and not said since the last warning
+    uint64_t t_subscription_refused;        // msectimer, the brake of ac_subscription_refused()
+    unsigned long subscriptions_refused;    // refused and not said since the last warning
     char *id_refusal;       // why the remote refused the identity card, said at the close
     hgobj gobj_timer_lost;  // of timeout_link_lost, made when it is set
     time_t link_down_since; // no session since then, 0: in session, or stopped
@@ -686,7 +688,7 @@ PRIVATE int send_identity_card(hgobj gobj)
     const char *yuno_tag = gobj_read_str_attr(gobj_yuno(), "yuno_tag");
     json_int_t launch_id = gobj_read_integer_attr(gobj_yuno(), "launch_id");
     json_t *kw_identity_card = json_pack(
-        "{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:i, s:i, s:s, s:s, s:I, s:s, s:s, s:b, s:b}",
+        "{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:i, s:i, s:s, s:s, s:I, s:s, s:s, s:b, s:b, s:b}",
         "yuno_role", gobj_yuno_role(),
         "yuno_id", gobj_yuno_id(),
         "yuno_name", gobj_yuno_name(),
@@ -703,7 +705,8 @@ PRIVATE int send_identity_card(hgobj gobj)
         "yuno_startdate", gobj_read_str_attr(gobj_yuno(), "start_date"),
         "id", node_uuid(),
         "knows_operator_identity", 1,   // takes __operator_jwt__ out of each request (7.30.6+)
-        "knows_operator_assertion", 1   // and __operator_assertion__, verified for this node (7.30.9+)
+        "knows_operator_assertion", 1,  // and __operator_assertion__, verified for this node (7.30.9+)
+        "takes_subscription_refusals", 1    // EV_SUBSCRIPTION_REFUSED (7.45.0+)
     );
 
     json_t *jn_required_services = gobj_read_json_attr(gobj_yuno(), "required_services");
@@ -1284,7 +1287,8 @@ PRIVATE void refuse_server_event(
 
 /***************************************************************************
  *  The session ended, or the link stops: the refusals that were not said
- *  are said, once, and the next session starts again
+ *  are said, once, and the next session starts again. The same for the
+ *  subscriptions the server refused
  ***************************************************************************/
 PRIVATE void end_refused_server_events(hgobj gobj)
 {
@@ -1301,6 +1305,18 @@ PRIVATE void end_refused_server_events(hgobj gobj)
     }
     priv->t_event_refused = 0;
     priv->events_refused = 0;
+
+    if(priv->subscriptions_refused > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "Subscriptions refused by the server, not said",
+            "not_said",     "%lu", priv->subscriptions_refused,
+            NULL
+        );
+    }
+    priv->t_subscription_refused = 0;
+    priv->subscriptions_refused = 0;
 }
 
 /***************************************************************************
@@ -2301,6 +2317,64 @@ PRIVATE int ac_pause_yuno(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  The server refused a subscription of this link, and says why
+ *  (EV_SUBSCRIPTION_REFUSED in msg_ievent.h): its events will not come.
+ *  Said at most once per REFUSED_LOG_INTERVAL_MS (a yuno can hold
+ *  thousands), and handed to the service that subscribed, if it has the
+ *  event: a view can say which data will not update. The subscription is
+ *  kept, and asked again in the next session.
+ ***************************************************************************/
+PRIVATE int ac_subscription_refused(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_ievent_id = msg_iev_get_stack(gobj, kw, IEVENT_STACK_ID, FALSE);
+    const char *subscriber = get_text_of_server(gobj, jn_ievent_id, "dst_service");
+
+    if(priv->t_subscription_refused && !test_msectimer(priv->t_subscription_refused)) {
+        priv->subscriptions_refused++;
+    } else {
+        const char *keys[] = {"event", "service", "cause"};
+        char shown[ARRAY_SIZE(keys)][PEER_NAME_SHOWN];
+        for(size_t i=0; i<ARRAY_SIZE(keys); i++) {
+            const char *text = get_text_of_server(gobj, kw, keys[i]);
+            mask_secrets_inline_capped(shown[i], sizeof(shown[i]), text, strlen(text));
+        }
+        char shown_subscriber[PEER_NAME_SHOWN];
+        mask_secrets_inline_capped(
+            shown_subscriber, sizeof(shown_subscriber), subscriber, strlen(subscriber)
+        );
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "The server refused a subscription, its events will not come",
+            "event",        "%s", shown[0],
+            "service",      "%s", shown[1],
+            "cause",        "%s", shown[2],
+            "subscriber",   "%s", shown_subscriber,
+            "url",          "%s", gobj_read_str_attr(gobj, "url"),
+            "suppressed",   "%lu", priv->subscriptions_refused,
+            NULL
+        );
+        priv->t_subscription_refused = start_msectimer(REFUSED_LOG_INTERVAL_MS);
+        priv->subscriptions_refused = 0;
+    }
+
+    /*
+     *  Never to a transport: the event is public in all of them
+     */
+    hgobj gobj_subscriber = empty_string(subscriber)? NULL: gobj_find_service(subscriber, FALSE);
+    if(gobj_subscriber &&
+            gobj_gclass_name(gobj_subscriber) != C_IEVENT_CLI &&
+            gobj_has_event(gobj_subscriber, event, EVF_PUBLIC_EVENT)) {
+        return gobj_send_event(gobj_subscriber, event, kw, gobj);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The status of this yuno (busy, health) changed: told to its agent
  ***************************************************************************/
 PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -2440,6 +2514,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_PLAY_YUNO,          ac_play_yuno,           0},
         {EV_PAUSE_YUNO,         ac_pause_yuno,          0},
         {EV_YUNO_STATUS,        ac_yuno_status,         0},
+        {EV_SUBSCRIPTION_REFUSED, ac_subscription_refused, 0},
         {EV_ON_CLOSE,           ac_on_close,            ST_DISCONNECTED},
         {EV_DROP,               ac_drop,                0},
         {0,0,0}
@@ -2462,6 +2537,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_PLAY_YUNO,              EVF_PUBLIC_EVENT},  // Extra events to let agent
         {EV_PAUSE_YUNO,             EVF_PUBLIC_EVENT},  // request clients
         {EV_YUNO_STATUS,            0},     // of my yuno, for the agent: never from the wire
+        {EV_SUBSCRIPTION_REFUSED,   EVF_PUBLIC_EVENT},  // the answer to a subscription refused
 
         {EV_ON_OPEN,                EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_ON_CLOSE,               EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},

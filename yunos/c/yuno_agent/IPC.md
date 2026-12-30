@@ -589,7 +589,9 @@ gobj_subscribe_event(gobj_remote, EV_REALTIME_TRACK, json_pack("{s:{s:b}, s:{s:s
 A channel holds at most `max_subscriptions` of its peer (default 5000), and
 a `__config__`, a `__filter__`, a `__global__` or a routing back bigger than
 `max_subscription_size` (default 16 KB) is refused: each subscription costs a
-scan of the publisher's list on every publish. The routing back that the gate
+scan of the publisher's list on every publish. The client is told, with
+`EV_SUBSCRIPTION_REFUSED` (the event, the service, the cause and the filter). The
+routing back that the gate
 stores is only the reversed top hop of the frame's stack, nothing else of the
 peer's `__md_iev__`. A subscription that repeats one the channel holds is
 left as it is: no second `mt_subscription_added()`, no second first shot.

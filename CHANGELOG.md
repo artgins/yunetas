@@ -502,6 +502,12 @@
   is asked after the others for 5 minutes, and then in its place again. The
   loop of the yuno waited for it in each lookup of a name out of the cache
   ([`getaddrinfo() BLOCKED the event loop`](https://doc.yuneta.io/debugging)).
+- **C_IEVENT_SRV tells the client when it refuses a subscription.** A subscription has no answer, so the events of the refused one did not come and the
+  client did not know why. The server now sends `EV_SUBSCRIPTION_REFUSED` with the event, the service, the cause (`max_subscriptions`,
+  `max_subscription_size`, `authz` or `not_public`) and the filter. The client (C and gobj-js) writes a WARNING, at most one each 10 seconds, and gives
+  the event to the service that subscribed, if it declares the event as public. The server tells only a client whose identity card says
+  `takes_subscription_refusals`: an older one closes the channel when it gets an event that it does not know. See
+  [`C_IEVENT_CLI`](https://doc.yuneta.io/ievent)
 
 ### JavaScript
 

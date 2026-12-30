@@ -116,6 +116,24 @@ GOBJ_DECLARE_EVENT(EV_MT_COMMAND);
 GOBJ_DECLARE_EVENT(EV_MT_COMMAND_ANSWER);
 GOBJ_DECLARE_EVENT(EV_SEND_COMMAND_ANSWER);
 /*
+ *  What a server (C_IEVENT_SRV) answers to a subscription it refuses, and
+ *  the client (C_IEVENT_CLI) hands to the service that subscribed, if it
+ *  has the event:
+ *      EV_SUBSCRIPTION_REFUSED {
+ *          "event": "EV_TREEDB_NODE_UPDATED",
+ *          "service": "treedb_devices",
+ *          "cause": "max_subscriptions",
+ *          "filter": {"topic_name": "devices", "id": "d1"}
+ *      }
+ *      cause:  "max_subscriptions", "max_subscription_size", "authz" or
+ *              "not_public" (the service publishes no such public event)
+ *      filter: the `__filter__` of the subscription, null if it has none
+ *              or if the cause is its size
+ *  Only a client whose identity card says `takes_subscription_refusals`
+ *  gets it: one that does not know the event closes the channel.
+ */
+GOBJ_DECLARE_EVENT(EV_SUBSCRIPTION_REFUSED);
+/*
  *  What a gobj tells its yuno (C_YUNO), local events, never from a peer:
  *      EV_YUNO_BUSY    {"busy": true, "why": "job", "detail": "building the package"}
  *                      {"busy": false}

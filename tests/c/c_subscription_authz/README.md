@@ -23,7 +23,8 @@ authentication parser. It checks:
   the whole yuno). `view-gclass` says which events are `EVF_AUTHZ_SUBSCRIBE`.
 - Gate on: `nobody` is refused all three, the tranger's realtime feed
   `EV_TRANGER_RECORD_ADDED` too (open to any user up to 7.25.4). The refusal is
-  logged and the channel stays open. An
+  logged and the channel stays open. The client says the first one with a
+  WARNING, with the cause `authz` (`EV_SUBSCRIPTION_REFUSED`). An
   event without the flag is still subscribed, `reader` is accepted, and the
   checker is asked `read`. The global `authzs` trace is on meanwhile, and
   each of its lines carries the kw it checked (up to 7.25.4 it printed that

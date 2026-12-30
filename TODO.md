@@ -721,15 +721,6 @@ out of this file with the release that has it.
 
 ### Inter-yuno subscriptions (decided 2026-09-25)
 
-- **A negative ack for a refused subscription.** `__subscribing__` is one-way
-  (C and gobj-js `send_static_iev()`); when `C_IEVENT_SRV` refuses one
-  (`max_subscriptions`, `max_subscription_size`, authz) the only trace is a
-  WARNING in the server's log, on the transition. The peer never knows: in a
-  SPA the devices beyond the cap just stop updating, with nothing in the
-  console, and after a reconnect a different set can go silent. Send a
-  negative ack that names the event and the cause, in C and gobj-js alike;
-  the client logs it and publishes it, so a view can say which data will not
-  update. It changes the wire protocol: an older client must ignore it.
 - **Measure what many subscriptions cost.** A client application raises
   `max_subscriptions` to 20000 per channel. Memory (a json per subscription
   per channel) and speed (`peer_has_subscription_room()` runs

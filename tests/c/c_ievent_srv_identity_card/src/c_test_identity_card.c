@@ -58,6 +58,10 @@
  *                 EV_ON_OPEN. Up to 7.30.14 it was authenticated again and
  *                 replaced the user of the session, and EV_ON_OPEN was
  *                 published again
+ *             And before that card, a subscription that the gate refuses: this
+ *                 client's card does not say `takes_subscription_refusals`,
+ *                 so it is told nothing (an event it does not know would make
+ *                 an older client close the channel)
  *
  *          Each refusal is caused by the peer: ONE warning, with the kw
  *          capped and no stack (main.c counts the lines, their priority and
@@ -638,6 +642,14 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         check(gobj, "the gate keeps the identity card", json_is_object(card));
         check(gobj, "the identity card kept has no gbuffer of the frame",
             !json_object_get(card, "gbuffer"));
+
+        json_t *kw_subs = json_object();
+        const char *role = gobj_yuno_role();
+        msg_iev_push_stack(gobj, kw_subs, IEVENT_STACK_ID,
+            card_routing("", role, "tester", role, "cli")
+        );
+        msg_iev_set_msg_type(gobj, kw_subs, "__subscribing__");
+        send_frame(gobj, EV_MT_COMMAND, kw_subs);   // `tester` does not publish it: refused
 
         priv->card = SESSION_CARD;
         send_card(gobj, priv->card);

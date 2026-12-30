@@ -244,6 +244,32 @@ If you see it, declare the event in that state of the subscriber, or subscribe t
 the events by name and not to all of them. Before, each message gave an ERROR,
 *"Event NOT DEFINED in state"*.
 
+The server can refuse a subscription. The link has too many of them, it is too
+big, the user has no permission, or the service does not publish that event. After
+7.36.0, the server says it with `EV_SUBSCRIPTION_REFUSED`, and the transport writes
+a WARNING, at most one each 10 seconds. It also sends the event to the service that
+subscribed, if that service declares it as public, so a view can say which data
+does not update:
+
+```javascript
+// in the event_types of the view
+["EV_SUBSCRIPTION_REFUSED", event_flag_t.EVF_PUBLIC_EVENT],
+
+// in each of its states
+["EV_SUBSCRIPTION_REFUSED", ac_subscription_refused, null],
+
+function ac_subscription_refused(gobj, event, kw, src)
+{
+    // kw: {event: "EV_REALTIME_TRACK", service: "db_tracks",
+    //      cause: "max_subscriptions", filter: {id: "d1"}}
+    mark_device_without_live_data(gobj, kw.filter ? kw.filter.id : "", kw.cause);   // yours
+    return 0;
+}
+```
+
+The causes are in [`C_IEVENT_CLI` of C](../gclass/ievent.md). A service that does not
+declare the event gets nothing.
+
 An error of the server is a WARNING, not an ERROR, and these errors
 also close the channel, as in the C transport:
 

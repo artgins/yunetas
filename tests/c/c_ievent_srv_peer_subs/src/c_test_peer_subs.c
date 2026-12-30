@@ -122,6 +122,14 @@
  *                 the next event. Up to 7.34.57 both went, and the second
  *                 view got no more events.
  *
+ *             11. Each subscription refused above is told to the client
+ *                 (EV_SUBSCRIPTION_REFUSED): `tester`, the service that
+ *                 alice's frames name, gets the event, the service, the
+ *                 cause and the filter of each one, with no filter when the
+ *                 cause is the size. An event that `publisher` does not
+ *                 publish is refused, and told, too. The client says it in
+ *                 ONE warning. Up to 7.44.5 the client knew nothing.
+ *
  *          A wrong result is logged as an error, which the expected-logs
  *          check of main.c does not expect.
  *
@@ -167,6 +175,7 @@ PRIVATE void record_feed(const char *name, json_t *kw);
 PRIVATE void check_stamped(hgobj gobj, const char *what);
 PRIVATE void record_bin(hgobj gobj, const char *name, json_t *kw);
 PRIVATE hgobj find_gate_of(hgobj gobj, const char *username);
+PRIVATE void check_refusals(hgobj gobj, const char *cause, int count, gobj_event_t event, BOOL filter);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -182,6 +191,7 @@ PRIVATE int asked_answers = 0;          // 9. answers of the peers to `tester`, 
 PRIVATE int unasked_answers = 0;
 PRIVATE int negative_answers = 0;       // command answers with a negative result
 PRIVATE BOOL alice_closed = FALSE;
+PRIVATE json_t *refusals = 0;   // 11. cause -> [kw, ...] of EV_SUBSCRIPTION_REFUSED
 
 GOBJ_DEFINE_EVENT(EV_TEST_FEED);
 GOBJ_DEFINE_EVENT(EV_TEST_OPEN);
@@ -261,6 +271,7 @@ PRIVATE void mt_create(hgobj gobj)
     received = json_object();
     stamped = json_object();
     bins = json_object();
+    refusals = json_object();
 }
 
 /***************************************************************************
@@ -271,6 +282,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(received)
     JSON_DECREF(stamped)
     JSON_DECREF(bins)
+    JSON_DECREF(refusals)
 }
 
 /***************************************************************************
@@ -370,6 +382,40 @@ PRIVATE int mt_pause(hgobj gobj)
 
 
 
+
+/***************************************************************************
+ *  11. The refusals of `cause` that `tester` got: all of `event` of
+ *  `publisher`, each with the filter its frame had, or with none
+ ***************************************************************************/
+PRIVATE void check_refusals(hgobj gobj, const char *cause, int count, gobj_event_t event, BOOL filter)
+{
+    json_t *jn_list = json_object_get(refusals, cause);
+    char what[NAME_MAX];
+    snprintf(what, sizeof(what), "%d refusals told by '%s' (got %d)",
+        count, cause, (int)json_array_size(jn_list)
+    );
+    check(gobj, what, (int)json_array_size(jn_list) == count);
+
+    json_int_t last_n = -1;
+    int idx; json_t *kw;
+    json_array_foreach(jn_list, idx, kw) {
+        snprintf(what, sizeof(what), "'%s' names its event and its service", cause);
+        check(gobj, what,
+            strcmp(kw_get_str(gobj, kw, "event", "", KW_REQUIRED), event)==0 &&
+            strcmp(kw_get_str(gobj, kw, "service", "", KW_REQUIRED), "publisher")==0
+        );
+        json_t *jn_filter = json_object_get(kw, "filter");
+        if(!filter) {
+            snprintf(what, sizeof(what), "'%s' gives no filter", cause);
+            check(gobj, what, json_is_null(jn_filter));
+            continue;
+        }
+        json_int_t n = kw_get_int(gobj, jn_filter, "n", -1, 0);
+        snprintf(what, sizeof(what), "'%s' gives the filter of each one", cause);
+        check(gobj, what, n > last_n);
+        last_n = n;
+    }
+}
 
 /***************************************************************************
  *  A frame of a peer, written by hand: what a hostile client can send, and
@@ -748,6 +794,26 @@ PRIVATE int ac_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A subscription of alice that the gate refused
+ ***************************************************************************/
+PRIVATE int ac_subscription_refused(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    check(gobj, "the refusal comes by alice's client", src == priv->cli_alice);
+    const char *cause = kw_get_str(gobj, kw, "cause", "", KW_REQUIRED);
+    json_t *jn_list = json_object_get(refusals, cause);
+    if(!jn_list) {
+        jn_list = json_array();
+        json_object_set_new(refusals, cause, jn_list);
+    }
+    json_array_append(jn_list, kw);
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The publisher's command and stats: keep the kw they got
  ***************************************************************************/
 PRIVATE json_t *pub_mt_command_parser(hgobj gobj, const char *command, json_t *kw, hgobj src)
@@ -939,6 +1005,13 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             );
 
             /*
+             *  11. An event that `publisher` does not publish
+             */
+            send_raw_iev(gobj, priv->cli_alice, "__subscribing__", EV_MT_COMMAND_ANSWER,
+                json_pack("{s:{s:i}}", "__filter__", "n", 11)
+            );
+
+            /*
              *  3. bob withdraws his subscription, as C_IEVENT_CLI does it
              */
             gobj_unsubscribe_event(
@@ -966,6 +1039,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(gobj, "6 negative answers: a service not authorized (by routing, by `service`), no command",
                 negative_answers == 6);
             check_alice_routing(gobj);
+            check_refusals(gobj, "max_subscription_size", 3, EV_TEST_OPEN, FALSE);
+            check_refusals(gobj, "max_subscriptions", 3, EV_TEST_OPEN, TRUE);
+            check_refusals(gobj, "authz", 4, EV_TEST_SECRET, TRUE);
+            check_refusals(gobj, "not_public", 1, EV_MT_COMMAND_ANSWER, TRUE);
+            check(gobj, "no other cause", json_object_size(refusals) == 4);
 
             /*
              *  6. alice repeats a subscription she holds
@@ -1283,6 +1361,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_BIN,               ac_test_bin,                0},
         {EV_MT_COMMAND_ANSWER,      ac_answer,                  0},
         {EV_MT_STATS_ANSWER,        ac_answer,                  0},
+        {EV_SUBSCRIPTION_REFUSED,   ac_subscription_refused,    0},
         {0,0,0}
     };
 
@@ -1301,6 +1380,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_BIN,               EVF_PUBLIC_EVENT},
         {EV_MT_COMMAND_ANSWER,      EVF_PUBLIC_EVENT},
         {EV_MT_STATS_ANSWER,        EVF_PUBLIC_EVENT},
+        {EV_SUBSCRIPTION_REFUSED,   EVF_PUBLIC_EVENT},
         {0, 0}
     };
 

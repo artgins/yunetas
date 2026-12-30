@@ -137,6 +137,68 @@ Up to 7.44.5 a subscription to all the events was refused when the session was
 open: `gobj_subscribe_event()` gave `NULL`, with no log. And a subscription to
 `EV_ON_OPEN` went to the remote yuno too.
 
+### A subscription that the server refuses
+
+A subscription has no answer. After 7.44.5, the server tells the client when it
+refuses one, with `EV_SUBSCRIPTION_REFUSED`. The kw says which events do not
+come, and why:
+
+```json
+{
+    "event": "EV_TREEDB_NODE_UPDATED",
+    "service": "treedb_devices",
+    "cause": "max_subscriptions",
+    "filter": {"id": "d1"}
+}
+```
+
+| `cause` | The server refuses it because |
+|---------|-------------------------------|
+| `max_subscriptions` | The channel holds the maximum number of subscriptions. |
+| `max_subscription_size` | Its `__config__`, `__filter__`, `__global__` or routing is too big. The `filter` is `null`. |
+| `authz` | The user has no permission to subscribe to the event. |
+| `not_public` | The service does not publish that event as public. |
+
+The client says it with a WARNING (*"The server refused a subscription, its
+events will not come"*), at most one each 10 seconds. The number of the refusals
+that it did not say goes in the next WARNING, or in one INFO when the session
+ends. The client keeps the subscription, and asks for it again in the next
+session.
+
+The client also sends the event to the service that subscribed, if that service
+declares it as public. Example, a gclass that marks the devices with no live data:
+
+```c
+/*  In its event_types  */
+{EV_SUBSCRIPTION_REFUSED,   EVF_PUBLIC_EVENT},
+
+/*  In each of its states  */
+{EV_SUBSCRIPTION_REFUSED,   ac_subscription_refused,    0},
+
+PRIVATE int ac_subscription_refused(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    const char *cause = kw_get_str(gobj, kw, "cause", "", 0);
+    json_t *jn_filter = kw_get_dict_value(gobj, kw, "filter", 0, 0);
+    const char *id = json_is_object(jn_filter)? kw_get_str(gobj, jn_filter, "id", "", 0) : "";
+    mark_device_without_live_data(gobj, id, cause);     // yours
+
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+A service that does not declare the event gets nothing, so an older gclass needs
+no change. The event is not published to the subscribers of the link.
+
+The identity card of the client says `takes_subscription_refusals: true`, and
+the server tells only a client that says so. An older client closes the channel
+when it gets an event that it does not know. The gobj-js client does the same as the
+C client.
+
+A subscription to a service that does not exist, or that the channel is not
+allowed to reach, is not told. The server closes the channel, as before (see *A
+frame the gate cannot route*).
+
 ### Stopping with remote subscriptions open
 
 `gobj_stop()` closes the transport, but the FSM stays in `ST_SESSION` until
@@ -290,7 +352,7 @@ feed of a treedb and for the `EV_TRANGER_RECORD_ADDED` feed of a
 a WARNING (*"No permission to subscribe event"*, `MSGSET_AUTH`, with the
 `service`, the `event`, the `permission` and the `username`, and up to 7.30.15 an
 ERROR, though the peer causes it) and is not made. The channel stays
-open. The refusal is logged once per service and event on a channel: a peer
+open, and the client is told (see *A subscription that the server refuses*). The refusal is logged once per service and event on a channel: a peer
 that repeats it does not write a log line per frame. When the peer withdraws a
 refused subscription later, that is logged at info level (*"its subscription
 was refused"*). A withdrawal that matches no subscription of the channel, and
@@ -495,7 +557,8 @@ without end: 20000 subscriptions of one peer blocked the event
 loop for 80 s, and every later publish took 13 ms. So a channel holds at most
 `max_subscriptions` of its peer. Beyond it a subscription is refused, logged
 once (*"SUBSCRIBING refused, the peer holds max_subscriptions"*), and not
-again until the peer is under the cap.
+again until the peer is under the cap. The client is told of each one (see *A
+subscription that the server refuses*).
 
 A subscription that repeats one the peer holds takes no room:
 
@@ -645,7 +708,7 @@ and how:
 | For another yuno (`dst_role`, `dst_yuno`) | Closes the channel. | *"It's not my role, channel closed"* / *"It's not my name, channel closed"*, WARNING, the routing capped. |
 | For a service the channel is not allowed to reach | A command or a stats request gets a negative answer and the channel stays. A subscription, a withdrawal or an event closes it. | *"event ignored, dst_service not authorized for this channel"*, WARNING, `MSGSET_AUTH`, the kw capped, at most once per 10 s. |
 | For a service that does not exist | The same. | *"event ignored, service not found"*, WARNING, same pace. |
-| A subscription or a withdrawal of an event that is not public | Refused. The channel stays. | *"SUBSCRIBING event ignored, not PUBLIC..."*, WARNING, same pace. |
+| A subscription or a withdrawal of an event that is not public | Refused. The channel stays, and the client is told of the subscription (`not_public`). | *"SUBSCRIBING event ignored, not PUBLIC..."*, WARNING, same pace. |
 | A command or a stats request that names no command (neither `__command__` in the kw nor in its stack), or whose `service` is not a string | Answered with an error. The channel stays. | *"Request without the command or stats it asks, refused"*, WARNING, the kw capped, same pace. |
 | A command or a stats request whose `service` does not exist, or is one the channel is not allowed to reach | Answered with an error. The channel stays. | *"Service not found"* / *"Not authorized to request commands of a different service"* / *"Not authorized to request stats of a different service"*, WARNING, `MSGSET_AUTH`, same pace (one kind with the *"dst_service not authorized"* above). |
 | An event no gclass has as public (any state) | Closes the channel. | *"Frame of an event that is not public, refused"*, WARNING, `MSGSET_PROTOCOL`, the name masked and THEN capped to 64 bytes ([`mask_secrets_inline_capped()`](#mask_secrets_inline_capped): capped first, a token the cap cut showed its first bytes), the kw masked and capped to 256 bytes -- said by [`iev_create_from_gbuffer()`](#iev_create_from_gbuffer), once per connection. Up to 7.26.9 it was silent there, and the gate traced the whole kw raw (*"iev_event NULL"*), credentials before the session among it. `C_IEVENT_CLI` the same. |
