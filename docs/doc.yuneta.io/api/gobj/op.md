@@ -300,7 +300,7 @@ hgobj gobj_find_gobj(
 
 | Key | Type | Description |
 |---|---|---|
-| `path` | `const char *` | The hierarchical path of the `gobj` to find, using '`' as a separator. |
+| `path` | `const char *` | The hierarchical path of the `gobj` to find, using '`' as a separator. The search begins at the yuno, see [`gobj_search_path()`](#gobj_search_path). |
 
 **Returns**
 
@@ -310,7 +310,8 @@ Returns a handle to the `gobj` if found, otherwise returns `NULL`.
 
 If `path` is `__default_service__`, it returns the default service `gobj`. If `path` is `__yuno__` or `__root__`, it returns the root `gobj`.
 
-After 7.44.5 it finds the yuno by its full name too, for example ``C_YUNO^myapp``. Before, only `__yuno__` found it.
+After 7.44.5 it finds the yuno by its name too, `myapp` or `C_YUNO^myapp`. Before, only `__yuno__` found it. So the commands of a yuno with a
+parameter `gobj_name`, for example `write-attr`, take that name too.
 
 ---
 

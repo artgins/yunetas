@@ -2004,8 +2004,10 @@ yunetas init && yunetas clean && yunetas build
 
 A `.config` that does not name the symbol builds with the mitigations. What is
 **not** done: a yuno is not a position independent executable (a fully static
-binary loads at fixed addresses), and the external libraries and `nginx`
-get the flags of `configure-libs.sh`, not these.
+binary loads at fixed addresses).
+
+The symbol does not change the external libraries nor `nginx`: `configure-libs.sh` builds them with the stack protector and with the
+fortified calls, always. To build them without that, for a compiler that does not have it, remove the flags from that script.
 
 ### 7. Build and test
 

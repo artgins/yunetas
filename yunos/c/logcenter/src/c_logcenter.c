@@ -216,14 +216,21 @@ PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
+
+/*-CMD2---type----------name----------------flag----------------alias---------------items-----------json_fn---------description---------- */
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nSummary\n-------"),
 SDATACM (DTP_SCHEMA,    "display-summary",  0,                  pm_display_summary, cmd_display_summary, "Display the summary report."),
 SDATACM (DTP_SCHEMA,    "display-summary-examples", 0,          pm_display_summary_examples, cmd_display_summary_examples, "The details of the summary, each with the first record of it, whole: as search and tail, for who can read the logs."),
 SDATACM (DTP_SCHEMA,    "send-summary",     0,                  0,              cmd_send_summary, "Send by email the summary report. The answer is -1 if the emailsender does not take it."),
 SDATACM (DTP_SCHEMA,    "enable-send-summary", 0,               0,          cmd_enable_send_summary, "Enable send by email the summary report."),
 SDATACM (DTP_SCHEMA,    "disable-send-summary", 0,              0,          cmd_disable_send_summary, "Disable send by email the summary report."),
 SDATACM (DTP_SCHEMA,    "reset-counters",   0,                  pm_reset_counters, cmd_reset_counters, "Reset counters, and empty the log file (see keep_file)."),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nLogs\n----"),
 SDATACM (DTP_SCHEMA,    "search",           0,                  pm_search,      cmd_search,     "Search in log messages."),
 SDATACM (DTP_SCHEMA,    "tail",             0,                  pm_tail,        cmd_tail,       "output the last part of log messages."),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nNode\n----"),
 SDATACM (DTP_SCHEMA,    "restart-yuneta-on-queue-alarm",        0,              pm_restart_yuneta, cmd_restart_yuneta,       "Enable or disable restart-yuneta on queue alarm"),
 SDATA_END()
 };

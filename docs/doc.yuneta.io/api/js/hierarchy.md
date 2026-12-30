@@ -170,12 +170,23 @@ Tells if one gobj matches a filter. The three functions above use it.
 (js_gobj_find_gobj)=
 ### [`gobj_find_gobj(gobj, path)`](https://github.com/artgins/gobj-js/blob/7.36.0/src/gobj.js#L3829)
 
-Finds a gobj from a path.
+Finds a gobj from its path. The search begins at the yuno, whatever `gobj` is. `__yuno__` and `__default_service__` are the yuno and its
+default service.
 
 (js_gobj_search_path)=
 ### [`gobj_search_path(gobj, path)`](https://github.com/artgins/gobj-js/blob/7.36.0/src/gobj.js#L3983)
 
-Finds a gobj from a path, and begins the search at `gobj`.
+Finds a gobj from a path, and begins the search at `gobj`. A segment is `name` or `gclass^name`, and the separator is '`'. The first
+segment can be the name of `gobj` itself. The other segments are always children. It returns `null` if there is no such gobj.
+
+```javascript
+const yuno = gobj_yuno();                                   // C_YUNO^myapp
+gobj_search_path(yuno, "C_YUNO^myapp");                     // the yuno
+gobj_search_path(yuno, "C_YUNO^myapp`C_YUI_SHELL^shell");   // its child
+gobj_search_path(yuno, "shell");                            // the same child
+```
+
+Up to `gobj-js` 7.36.0, the first segment had to be `gobj`, and the other segments needed their gclass.
 
 ---
 

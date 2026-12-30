@@ -81,6 +81,8 @@ config BUILD_WITHOUT_HARDENING
         Say y to build without them (to measure their cost, or for a
         toolchain that does not have them). A .config that does not name
         this symbol builds WITH the mitigations.
+        It does not change the external libraries: configure-libs.sh
+        builds them with the mitigations, always.
 
 endmenu
 
