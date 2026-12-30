@@ -249,6 +249,7 @@ PRIVATE const char *child_topic_not_loaded_whole(
     const char *treedb_name,
     const char *topic_name
 );
+PRIVATE BOOL topic_is_on_disk(hgobj gobj, json_t *tranger, const char *topic_name);
 PRIVATE BOOL dict_hook_takes_child(
     json_t *tranger,
     const char *treedb_name,
@@ -578,14 +579,25 @@ PUBLIC int current_snap_tag(json_t *tranger, const char *treedb_name)
  *      - treedb_create_node(): refuses an id that is one of them.
  *      - treedb_shoot_snap(), treedb_activate_snap(): refuse when __snaps__
  *        has any (which snap is active, or exists, is unknown).
+ *      - treedb_shoot_snap(): refuses when one of any topic has no node in
+ *        memory, the snap would not have it.
  *      - assets_held_by_snaps(), treedb_gc_files(): fail closed.
  *
- *  tranger["treedbs_load_failed"][treedb_name][topic_name] = {key: true}
+ *  A topic that did not open AT ALL (its description on disk refused, its
+ *  list not opened) has no keys to name: nothing of it is known, so every
+ *  question above is answered as if each of its keys had failed. It is
+ *  remembered as `true` in the place of its keys (note_topic_not_loaded()).
+ *  Up to 7.44.5 it was not remembered, and read as a topic with no records.
+ *
+ *  tranger["treedbs_load_failed"][treedb_name][topic_name] = {key: true} | true
  ***************************************************************************/
 PRIVATE json_t *keys_not_loaded(json_t *tranger, const char *treedb_name, const char *topic_name)
 {
     json_t *registry = json_object_get(tranger, "treedbs_load_failed");
     json_t *per_topic = json_object_get(json_object_get(registry, treedb_name), topic_name);
+    if(json_is_true(per_topic)) {
+        return per_topic;   // the topic did not open: every key of it
+    }
 
     /*
      *  A key deleted since (tranger2_delete_key(), the documented recovery)
@@ -617,7 +629,23 @@ PRIVATE json_t *keys_not_loaded(json_t *tranger, const char *treedb_name, const 
 
 PRIVATE BOOL topic_loaded_whole(json_t *tranger, const char *treedb_name, const char *topic_name)
 {
-    return json_object_size(keys_not_loaded(tranger, treedb_name, topic_name)) == 0? TRUE: FALSE;
+    json_t *not_loaded = keys_not_loaded(tranger, treedb_name, topic_name);
+    return (json_is_true(not_loaded) || json_object_size(not_loaded) > 0)? FALSE: TRUE;
+}
+
+/***************************************************************************
+ *  A topic of the treedb that did not open at all, or NULL. Not yours.
+ ***************************************************************************/
+PRIVATE const char *topic_not_opened(json_t *tranger, const char *treedb_name)
+{
+    json_t *per_treedb = json_object_get(json_object_get(tranger, "treedbs_load_failed"), treedb_name);
+    const char *topic_name; json_t *not_loaded;
+    json_object_foreach(per_treedb, topic_name, not_loaded) {
+        if(json_is_true(not_loaded)) {
+            return topic_name;
+        }
+    }
+    return NULL;
 }
 
 PRIVATE void forget_keys_not_loaded(json_t *tranger, const char *treedb_name, const char *topic_name)
@@ -628,6 +656,45 @@ PRIVATE void forget_keys_not_loaded(json_t *tranger, const char *treedb_name, co
         return;
     }
     json_object_del(json_object_get(registry, treedb_name), topic_name);
+}
+
+PRIVATE json_t *load_failed_of_treedb(json_t *tranger, const char *treedb_name)
+{
+    json_t *registry = json_object_get(tranger, "treedbs_load_failed");
+    if(!registry) {
+        registry = json_object();
+        json_object_set_new(tranger, "treedbs_load_failed", registry);
+    }
+    json_t *per_treedb = json_object_get(registry, treedb_name);
+    if(!per_treedb) {
+        per_treedb = json_object();
+        json_object_set_new(registry, treedb_name, per_treedb);
+    }
+    return per_treedb;
+}
+
+/***************************************************************************
+ *  A topic that did not open at all. The caller logs it.
+ ***************************************************************************/
+PRIVATE void note_topic_not_loaded(json_t *tranger, const char *treedb_name, const char *topic_name)
+{
+    json_object_set_new(load_failed_of_treedb(tranger, treedb_name), topic_name, json_true());
+}
+
+/***************************************************************************
+ *  A topic of the schema that the open leaves out. One that is on disk has
+ *  records that nobody read; one that never was has none, and is not noted.
+ ***************************************************************************/
+PRIVATE void note_topic_left_out(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name
+)
+{
+    if(topic_is_on_disk(gobj, tranger, topic_name)) {
+        note_topic_not_loaded(tranger, treedb_name, topic_name);
+    }
 }
 
 PRIVATE void note_keys_not_loaded(
@@ -641,16 +708,7 @@ PRIVATE void note_keys_not_loaded(
     if(!json_is_true(json_object_get(list, "load_failed"))) {
         return;
     }
-    json_t *registry = json_object_get(tranger, "treedbs_load_failed");
-    if(!registry) {
-        registry = json_object();
-        json_object_set_new(tranger, "treedbs_load_failed", registry);
-    }
-    json_t *per_treedb = json_object_get(registry, treedb_name);
-    if(!per_treedb) {
-        per_treedb = json_object();
-        json_object_set_new(registry, treedb_name, per_treedb);
-    }
+    json_t *per_treedb = load_failed_of_treedb(tranger, treedb_name);
     json_t *per_topic = json_object_get(per_treedb, topic_name);
     if(!per_topic) {
         per_topic = json_object();
@@ -660,7 +718,7 @@ PRIVATE void note_keys_not_loaded(
     int idx; json_t *jn_key;
     json_array_foreach(keys, idx, jn_key) {
         const char *key = json_string_value(jn_key);
-        if(key) {
+        if(key && json_is_object(per_topic)) {  // `true`: another list of the topic did not open
             json_object_set_new(per_topic, key, json_true());
         }
     }
@@ -1859,12 +1917,13 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
             treedb_name     // creator
         );
         if(!snaps_list) {
+            note_topic_not_loaded(tranger, treedb_name, snaps_topic_name);
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TREEDB,
-                "msg",          "%s", "tranger2_open_list() failed",
+                "msg",          "%s", "__snaps__ did not open: the active snap is unknown, "
+                                      "shoot-snap, activate-snap, gc-files and the delete of a node refuse",
                 "treedb_name",  "%s", treedb_name,
-                "topic_name",   "%s", "__snaps__",
                 NULL
             );
         } else if(json_is_true(json_object_get(snaps_list, "load_failed"))) {
@@ -1958,6 +2017,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
             treedb_name     // creator
         );
         if(!graphs_list) {
+            note_topic_not_loaded(tranger, treedb_name, graphs_topic_name);
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TREEDB,
@@ -2008,6 +2068,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                 "schema_topic", "%j", schema_topic,
                 NULL
             );
+            note_topic_left_out(gobj, tranger, treedb_name, topic_name);
             continue;
         }
         const char *system_flag = kw_get_str(gobj, schema_topic, "system_flag", "", 0);
@@ -2020,6 +2081,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                 "schema_topic", "%j", schema_topic,
                 NULL
             );
+            note_topic_left_out(gobj, tranger, treedb_name, topic_name);
             continue;
         }
         json_int_t topic_version = kw_get_int(gobj, schema_topic, "topic_version", 0, KW_WILD_NUMBER);
@@ -2060,6 +2122,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                 "column",       "%s", bad_col? bad_col : "",
                 NULL
             );
+            note_topic_left_out(gobj, tranger, treedb_name, topic_name);
             JSON_DECREF(schema_cols)
             continue;
         }
@@ -2151,6 +2214,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                 "topic_name",   "%s", topic_name,
                 NULL
             );
+            note_topic_left_out(gobj, tranger, treedb_name, topic_name);
         }
     }
     json_object_del(tranger, "__schema_imposing__");
@@ -3285,6 +3349,22 @@ PUBLIC int treedb_check_file_hooks(
 }
 
 /***************************************************************************
+ *  Is the topic in the store? A name that breaks the rule is never a path.
+ ***************************************************************************/
+PRIVATE BOOL topic_is_on_disk(hgobj gobj, json_t *tranger, const char *topic_name)
+{
+    if(!tranger2_name_is_identifier(topic_name) || strlen(topic_name) > NAME_MAX) {
+        return FALSE;
+    }
+    char topic_dir[PATH_MAX];
+    if(!build_path(topic_dir, sizeof(topic_dir),
+            kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED), topic_name, NULL)) {
+        return FALSE;   // Error already logged
+    }
+    return file_exists(topic_dir, "topic_desc.json")? TRUE : FALSE;
+}
+
+/***************************************************************************
     Return is NOT YOURS, pkey MUST be "id"
     WARNING This function don't load hook links.
     HACK IDEMPOTENT function
@@ -3374,14 +3454,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
      *  pkey2s and list ids as they were, each fault said
      *  (say_faults_of_topic_on_disk()): refused, it was lost.
      *------------------------------*/
-    BOOL on_disk = FALSE;
-    if(!__peer_data__ && strlen(topic_name) <= NAME_MAX) {
-        char topic_dir[PATH_MAX];
-        if(build_path(topic_dir, sizeof(topic_dir),
-                kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED), topic_name, NULL)) {
-            on_disk = file_exists(topic_dir, "topic_desc.json")? TRUE : FALSE;
-        }
-    }
+    BOOL on_disk = (!__peer_data__ && topic_is_on_disk(gobj, tranger, topic_name))? TRUE : FALSE;
     if(check_new_topic(gobj, treedb_name, topic_name, topic_tkey, on_disk? NULL : pkey2s, cols, NULL)<0 ||
             (!on_disk &&
                 check_list_ids_of_new_topic(gobj, treedb_name, topic_name, topic_tkey, pkey2s)<0) ||
@@ -3527,6 +3600,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
         treedb_name    // creator
     );
     if(!rt) {
+        note_topic_not_loaded(tranger, treedb_name, topic_name);
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
@@ -3589,6 +3663,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
             treedb_name     // creator
         );
         if(!rt2) {
+            note_topic_not_loaded(tranger, treedb_name, topic_name);
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TREEDB,
@@ -9374,7 +9449,25 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
      *  as for a new node and its record would become
      *  the newest of the key, over records nobody read.
      *-----------------------------------------------*/
-    if(json_object_get(keys_not_loaded(tranger, treedb_name, topic_name), id)) {
+    json_t *not_loaded = keys_not_loaded(tranger, treedb_name, topic_name);
+    if(json_is_true(not_loaded)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Cannot create node: its topic did not open, its id can have records on disk that nobody read",
+            "treedb_name",  "%s", treedb_name,
+            "topic_name",   "%s", topic_name,
+            "id",           "%s", id,
+            NULL
+        );
+        gobj_log_set_last_message(
+            "Cannot create node in '%s': the topic did not open, id '%s' can have records on disk",
+            topic_name, id
+        );
+        JSON_DECREF(kw)
+        return 0;
+    }
+    if(json_object_get(not_loaded, id)) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
@@ -10549,6 +10642,8 @@ PRIVATE BOOL topic_has_hooks(hgobj gobj, json_t *tranger, const char *topic_name
  *  The first topic a hook of `topic_name` holds that did not load whole
  *  (keys_not_loaded()), or NULL. A child of it that did not load may hang
  *  from a node of `topic_name`, and memory does not know.
+ *  The hooks of `__assets__` are derived from the topics that opened, so any
+ *  topic that did not may link a file of it.
  ***************************************************************************/
 PRIVATE const char *child_topic_not_loaded_whole(
     hgobj gobj,
@@ -10557,9 +10652,15 @@ PRIVATE const char *child_topic_not_loaded_whole(
     const char *topic_name
 )
 {
-    if(json_object_size(
-            json_object_get(json_object_get(tranger, "treedbs_load_failed"), treedb_name)) == 0) {
+    json_t *per_treedb = json_object_get(json_object_get(tranger, "treedbs_load_failed"), treedb_name);
+    if(json_object_size(per_treedb) == 0) {
         return NULL;    // every topic of the treedb loaded whole: the common case, and no cols read
+    }
+    if(strcmp(topic_name, TREEDB_ASSETS_TOPIC)==0) {
+        const char *not_opened = topic_not_opened(tranger, treedb_name);
+        if(not_opened) {
+            return not_opened;
+        }
     }
     const char *partial = NULL;
     json_t *cols = topic_cols_dict(tranger, topic_name);
@@ -10571,11 +10672,11 @@ PRIVATE const char *child_topic_not_loaded_whole(
         const char *child_topic; json_t *v;
         json_object_foreach(json_object_get(col, "hook"), child_topic, v) {
             if(!topic_loaded_whole(tranger, treedb_name, child_topic)) {
-                json_t *jn_name = json_object_get(
-                    json_object_get(json_object_get(tranger, "topics"), child_topic),
-                    "topic_name"
-                );
-                partial = json_is_string(jn_name)? json_string_value(jn_name) : "?";
+                /*
+                 *  The name of the registry: `child_topic` goes with the
+                 *  cols, and a topic that did not open is in no other place
+                 */
+                partial = json_object_iter_key(json_object_iter_at(per_treedb, child_topic));
                 break;
             }
         }
@@ -21742,8 +21843,9 @@ PRIVATE BOOL blob_sweep_cb(
  *  Did every topic that links an asset load whole, in every treedb of the
  *  tranger? A node that did not load links its asset all the same: the
  *  asset would read as linked by nobody. `__assets__` itself counts too
- *  (its rows are what asset_linked_by_other_treedb() reads). Logged when
- *  not.
+ *  (its rows are what asset_linked_by_other_treedb() reads), and so does
+ *  any topic that did not open: the hooks of `__assets__` do not name it.
+ *  Logged when not.
  ***************************************************************************/
 PRIVATE BOOL file_topics_loaded_whole(hgobj gobj, json_t *tranger)
 {
@@ -21767,6 +21869,19 @@ PRIVATE BOOL file_topics_loaded_whole(hgobj gobj, json_t *tranger)
     BOOL whole = TRUE;
     const char *any_name; json_t *any_treedb;
     json_object_foreach(json_object_get(tranger, "treedbs"), any_name, any_treedb) {
+        const char *not_opened = topic_not_opened(tranger, any_name);
+        if(not_opened) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TREEDB,
+                "msg",          "%s", "a topic did not open: the assets that its records link are unknown",
+                "treedb_name",  "%s", any_name,
+                "topic_name",   "%s", not_opened,
+                NULL
+            );
+            whole = FALSE;
+            continue;
+        }
         int idx; json_t *jn_topic;
         json_array_foreach(topics, idx, jn_topic) {
             const char *topic_name = json_string_value(jn_topic);
@@ -22626,6 +22741,86 @@ PRIVATE json_t * treedb_get_activated_snap_tag(
 }
 
 /***************************************************************************
+ *  The meta-tables are not part of the photo -- with ONE exception.
+ *  `__graphs__` holds how the treedb was ARRANGED, and that is as much what
+ *  the store looked like as the records are, so a snap freezes it and an
+ *  activation reads it back (treedb_open_db() opens it filtered by the
+ *  tag). `__snaps__` cannot tag itself, and `__assets__` is held by a snap
+ *  another way -- assets_held_by_snaps() walks the links of the records the
+ *  snap froze -- because its blobs are shared by every treedb of the
+ *  tranger.
+ ***************************************************************************/
+PRIVATE BOOL topic_is_in_the_snaps(const char *topic_name)
+{
+    return (strncmp(topic_name, "__", 2)!=0 || strcmp(topic_name, "__graphs__")==0)? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Is every node that a shot tags in memory? A key that failed in an OLDER
+ *  record has its node, with its newest one: it counts as whole.
+ *  Logged when not.
+ ***************************************************************************/
+PRIVATE BOOL snap_would_be_whole(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *snap_name
+)
+{
+    const char *topic_name = NULL;
+    const char *missing = NULL;
+    json_t *per_treedb = json_object_get(json_object_get(tranger, "treedbs_load_failed"), treedb_name);
+    const char *any_topic; json_t *jn_any;
+    json_object_foreach(per_treedb, any_topic, jn_any) {
+        if(!topic_is_in_the_snaps(any_topic)) {
+            continue;
+        }
+        if(json_is_true(jn_any)) {
+            topic_name = any_topic;
+            break;
+        }
+        json_t *indexx = treedb_get_id_index(tranger, treedb_name, any_topic);
+        json_t *not_loaded = keys_not_loaded(tranger, treedb_name, any_topic);
+        const char *key; json_t *jn_value;
+        json_object_foreach(not_loaded, key, jn_value) {
+            if(!json_object_get(indexx, key)) {
+                missing = key;
+                break;
+            }
+        }
+        if(missing) {
+            topic_name = any_topic;
+            break;
+        }
+    }
+    if(!topic_name) {
+        return TRUE;
+    }
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TREEDB,
+        "msg",          "%s", missing?
+            "Cannot shoot a snap: a node did not load, the snap would not have it" :
+            "Cannot shoot a snap: a topic did not open, the snap would not have its records",
+        "treedb_name",  "%s", treedb_name,
+        "topic_name",   "%s", topic_name,
+        "id",           "%s", missing? missing : "",
+        "snap",         "%s", snap_name,
+        NULL
+    );
+    if(missing) {
+        gobj_log_set_last_message(
+            "Cannot shoot a snap: node '%s' of '%s' did not load, the snap would not have it", missing, topic_name
+        );
+    } else {
+        gobj_log_set_last_message(
+            "Cannot shoot a snap: topic '%s' did not open, the snap would not have its records", topic_name
+        );
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC int treedb_shoot_snap( // tag the current tree db
@@ -22668,6 +22863,31 @@ PUBLIC int treedb_shoot_snap( // tag the current tree db
         );
         gobj_log_set_last_message("Cannot shoot a snap: __snaps__ did not load whole, the active snap is unknown");
         return -1;
+    }
+
+    /*
+     *  `__clear__` is what activate-snap takes for "no snap": a snap of
+     *  that name can never be activated
+     */
+    if(empty_string(snap_name) || strcmp(snap_name, "__clear__")==0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Cannot shoot a snap with this name",
+            "treedb_name",  "%s", treedb_name,
+            "snap",         "%s", snap_name? snap_name : "",
+            NULL
+        );
+        gobj_log_set_last_message("Cannot shoot a snap with the name '%s'", snap_name? snap_name : "");
+        return -1;
+    }
+
+    /*
+     *  Records that are not in memory do not get the tag: the snap would be
+     *  a treedb without them, and only its activation would say it
+     */
+    if(!snap_would_be_whole(gobj, tranger, treedb_name, snap_name)) {
+        return -1;  // Error already logged
     }
 
     /*-----------------------------------*
@@ -22790,18 +23010,7 @@ PUBLIC int treedb_shoot_snap( // tag the current tree db
     int idx; json_t *jn_topic;
     json_array_foreach(topics, idx, jn_topic) {
         const char *topic_name = json_string_value(jn_topic);
-        /*
-         *  The meta-tables are not part of the photo -- with ONE
-         *  exception. `__graphs__` holds how the treedb was ARRANGED,
-         *  and that is as much what the store looked like as the records
-         *  are, so a snap freezes it and an activation reads it back
-         *  (treedb_open_db() opens it filtered by the tag). `__snaps__`
-         *  cannot tag itself, and `__assets__` is held by a snap another
-         *  way -- assets_held_by_snaps() walks the links of the records
-         *  the snap froze -- because its blobs are shared by every treedb
-         *  of the tranger.
-         */
-        if(strncmp(topic_name, "__", 2)==0 && strcmp(topic_name, "__graphs__")!=0) {
+        if(!topic_is_in_the_snaps(topic_name)) {
             continue;
         }
 
@@ -23043,6 +23252,32 @@ PUBLIC int treedb_activate_snap( // Activate tag, return the snap tag
             }
         }
         return 0;
+    }
+
+    /*
+     *  __snaps__ is the tranger's, and a row of it does not say of which
+     *  treedb the photo is: every treedb of the tranger loads under the
+     *  active snap, and one that the shot did not tag loads empty.
+     */
+    const char *other_name; json_t *other_treedb;
+    json_object_foreach(json_object_get(tranger, "treedbs"), other_name, other_treedb) {
+        if(strcmp(other_name, treedb_name)==0) {
+            continue;
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Cannot activate a snap: another treedb is open on the tranger, it would load empty",
+            "treedb_name",  "%s", treedb_name,
+            "other_treedb", "%s", other_name,
+            "snap",         "%s", snap_name,
+            NULL
+        );
+        gobj_log_set_last_message(
+            "Cannot activate a snap: the treedb '%s' is open on the same tranger, it would load empty",
+            other_name
+        );
+        return -1;
     }
 
     /*--------------------------------*

@@ -1145,6 +1145,26 @@ json_t *treedb_list_snaps   (json_t *tranger, const char *treedb_name,
 of the agent are `shoot-snap`, `activate-snap name=<name>`, `deactivate-snap`
 (which is `activate-snap name=__clear__`) and `snaps`.
 
+#### One treedb for each tranger
+
+`__snaps__` is a topic of the tranger, and its rows do not say which treedb a
+snap is of. `shoot-snap` tags the records of ONE treedb, but every treedb of
+the tranger loads under the active snap. So a treedb that the shot did not tag
+loads empty: its records stay on disk, and nobody sees them. `C_TREEDB` makes
+one tranger for each treedb, and there the case does not exist. If your C code
+opens two treedbs on one tranger, do not use snaps. `treedb_activate_snap()`
+refuses while another treedb is open on the tranger (after 7.44.5):
+
+```C
+treedb_open_db(tranger, "treedb_a", jn_schema_a, "persistent");
+treedb_open_db(tranger, "treedb_b", jn_schema_b, "persistent");
+treedb_shoot_snap(tranger, "treedb_a", "s1", "");           // 0
+treedb_activate_snap(tranger, "treedb_a", "s1");            // -1: treedb_b would load empty
+treedb_activate_snap(tranger, "treedb_a", "__clear__");     // 0: a deactivation always goes
+```
+
+It cannot see a treedb that is closed.
+
 #### What a snap writes
 
 A snap is a row of the `__snaps__` topic. Its `id` is the tag, a number
@@ -2974,7 +2994,8 @@ too (*"\<role^name>: what treedb_name?"*, *"\<role^name>: No permission to
 'read' in service 'treedbs'"*). `create-topic` answers *"\<role^name>: topic
 '\<topic>' created in treedb '\<treedb>'"* (7.25.4: *"Topic created!"*),
 `delete-topic` *"\<role^name>: topic '\<topic>' deleted from treedb
-'\<treedb>'"* (7.25.4: *"Topic deleted!"*), and both answer *"\<role^name>:
+'\<treedb>'"* (7.25.4: *"Topic deleted!"*). A topic with records is deleted only
+with `force=1` (after 7.44.5). Both answer *"\<role^name>:
 treedb '\<treedb>' not found"* for a name that is not open (7.25.4:
 *"Treedb_name not found: '\<treedb>'"*).
 

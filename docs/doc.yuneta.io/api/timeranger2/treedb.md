@@ -691,6 +691,8 @@ if(treedb_activate_snap(tranger, "treedb_agent", "__clear__") < 0) {
 }
 ```
 
+A snap is not activated while another treedb is open on the same tranger (after 7.44.5). `__snaps__` is a topic of the tranger, and the other treedb, whose records have not the tag, loads empty under that snap. The call answers `-1` with the ERROR *"Cannot activate a snap: another treedb is open on the tranger, it would load empty"* (`other_treedb`). A deactivation always goes. See [one treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
+
 Only one snap can be active. When the treedb finds two or more snaps marked
 active (at open, and when a snap is shot or activated), it logs *"Too much
 actives tags"*, keeps the last one active, and deactivates and saves the
@@ -3431,6 +3433,21 @@ a key that did not load any more"*), with no reopen.
 
 Until 7.25.4 such a topic loaded without the key and nothing said so.
 
+**A topic that did not open at all** is the same case for all its keys (after
+7.44.5). Its directory is there, but the treedb has no index of it: its
+`topic_desc.json` cannot be read, or its schema is refused. Nobody knows which
+nodes it holds, so these requests are refused until the topic opens:
+
+| What | With a topic that did not open |
+|---|---|
+| [`treedb_create_node()`](<#treedb_create_node>) of any id of it | refused: *"Cannot create node: its topic did not open, its id can have records on disk that nobody read"*. |
+| `__snaps__` | the same refusals as when it did not load whole. The open logs the ERROR *"__snaps__ did not open: the active snap is unknown, shoot-snap, activate-snap, gc-files and the delete of a node refuse"*. Up to 7.44.5 there was only the error of the topic, and those four went on as if no snap existed. |
+| any topic that a snap holds | [`treedb_shoot_snap()`](<#treedb_shoot_snap>) refuses: *"Cannot shoot a snap: a topic did not open, the snap would not have its records"*. |
+| the CHILD topic of a hook | [`treedb_delete_node()`](<#treedb_delete_node>) of a node of the PARENT topic refuses, as when the child topic did not load whole. |
+| a topic with a `file` column, or `__assets__` | [`treedb_gc_files()`](<#treedb_gc_files>) refuses, with *"a topic did not open: the assets that its records link are unknown"* in the log. The delete of an `__assets__` node refuses too. |
+
+A topic that is new, with no directory in the store, is not this case.
+
 **What the operator does** when a guard fails closed (this refusal, or the
 snapshot guard of [`treedb_gc_files()`](<#treedb_gc_files>) that cannot read
 a tagged record):
@@ -4103,7 +4120,7 @@ int treedb_shoot_snap(
 |---|---|---|
 | `tranger` | `json_t *` | Pointer to the `tranger` instance managing the TreeDB. |
 | `treedb_name` | `const char *` | Name of the TreeDB instance to snapshot. |
-| `snap_name` | `const char *` | Name assigned to the snapshot. Must be unique within the treedb — the call fails if one already exists. The literal `"__clear__"` is reserved and cannot be used. |
+| `snap_name` | `const char *` | Name assigned to the snapshot. Must be unique within the treedb — the call fails if one already exists. The literal `"__clear__"` is reserved. It is refused, and so is an empty name: *"Cannot shoot a snap with this name"* (after 7.44.5). |
 | `description` | `const char *` | Optional description providing details about the snapshot. |
 
 **Returns**
@@ -4126,6 +4143,8 @@ treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // -1: `snaps` does not 
 /*  with space again  */
 treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // 0: s4 with all the records
 ```
+
+A snap must have a record of every node, or it is not made (after 7.44.5). When a topic of the treedb did not open, the call answers `-1` with *"Cannot shoot a snap: a topic did not open, the snap would not have its records"*. When a node did not load, it answers `-1` with *"Cannot shoot a snap: a node did not load, the snap would not have it"* (`key`). Up to 7.44.5 the snap was made without them, and an activation of it showed a treedb with fewer nodes. See [a topic that did not load whole](<#treedb-topic-not-loaded-whole>).
 
 **Behavior**
 

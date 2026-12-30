@@ -848,6 +848,80 @@ PRIVATE int phase_yuno_too_long_for_the_list_ids(const char *path_root)
     return result;
 }
 
+/***************************************************************************
+ *  Phase: with another treedb open on the tranger no snap is activated
+ *
+ *  __snaps__ is the tranger's and a shot tags the records of ONE treedb:
+ *  with the snap active the other one loaded empty at its next open. The
+ *  deactivation goes: it takes the filter away from both.
+ ***************************************************************************/
+PRIVATE int phase_two_treedbs_in_a_tranger(json_t *tranger, const char *treedb_name)
+{
+    int result = 0;
+    const char *OTHER = "treedb_other";
+    const char *test = "14. a snap is not activated with another treedb open on the tranger";
+
+    set_expected_results(
+        test,
+        json_pack("[{s:s}, {s:s, s:s}]",
+            "msg", "Creating topic",
+            "msg", "Cannot activate a snap: another treedb is open on the tranger, it would load empty",
+            "other_treedb", OTHER
+        ),
+        NULL, NULL, 1
+    );
+    json_t *jn_schema = json_pack("{s:s, s:i, s:[{s:s, s:s, s:s, s:{s:{s:s, s:s, s:[s,s]}}}]}",
+        "id", OTHER,
+        "schema_version", 1,
+        "topics",
+            "topic_name", "notes",
+            "pkey", "id",
+            "system_flag", "sf_string_key",
+            "cols",
+                "id",
+                    "header", "Id",
+                    "type", "string",
+                    "flag", "persistent", "required"
+    );
+    if(!treedb_open_db(tranger, OTHER, jn_schema, 0) ||
+            !treedb_create_node(tranger, OTHER, "notes", json_pack("{s:s}", "id", "n1"))) {
+        printf("%s  FAIL [%s]: the other treedb%s\n", On_Red BWhite, test, Color_Off);
+        result += -1;
+    }
+    if(treedb_activate_snap(tranger, treedb_name, "snap_v1") >= 0) {
+        printf("%s  FAIL [%s]: activated, the other treedb would load empty%s\n",
+            On_Red BWhite, test, Color_Off);
+        result += -1;
+    }
+    if(treedb_activate_snap(tranger, treedb_name, "__clear__") < 0) {
+        printf("%s  FAIL [%s]: the deactivation was refused%s\n",
+            On_Red BWhite, test, Color_Off);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    /*
+     *  The other one is closed: the snap goes
+     */
+    set_expected_results(
+        test,
+        json_pack("[{s:s}]", "msg", "loading snap_tag 1"),
+        NULL, NULL, 1
+    );
+    treedb_close_db(tranger, OTHER);
+    if(treedb_activate_snap(tranger, treedb_name, "snap_v1") < 0) {
+        printf("%s  FAIL [%s]: refused with one treedb open%s\n",
+            On_Red BWhite, test, Color_Off);
+        result += -1;
+    }
+    result += reload_treedb(tranger, treedb_name);
+    result += assert_all_primaries(tranger, treedb_name, "v1", test);
+    treedb_activate_snap(tranger, treedb_name, "__clear__");
+    result += reload_treedb(tranger, treedb_name);
+    result += test_json(NULL);
+    return result;
+}
+
 PRIVATE int do_test(void)
 {
     int result = 0;
@@ -926,6 +1000,7 @@ PRIVATE int do_test(void)
     result += phase_jump_to_snap_v3(tranger, TREEDB_NAME);
     result += phase_deactivate_stays_at_latest(tranger, TREEDB_NAME);
     result += phase_snap_freezes_the_layout(tranger, TREEDB_NAME);
+    result += phase_two_treedbs_in_a_tranger(tranger, TREEDB_NAME);
 
     /*------------------------------------*
      *  Shutdown

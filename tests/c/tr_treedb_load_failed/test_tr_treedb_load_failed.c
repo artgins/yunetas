@@ -47,6 +47,22 @@
  *  key damaged is not read at the open (only the newest record of a key
  *  is), so the key loads.
  *
+ *  A topic that does not open AT ALL (its topic_desc.json is damaged, and
+ *  timeranger2 refuses it) is as one of which no key loaded. Up to 7.44.5 it
+ *  was not remembered, and read as a topic with no records. It needs an
+ *  `on_critical_error` that does not end the process, as the agent's:
+ *      11. __snaps__ does not open: shoot, activate, the delete of a node
+ *          and the gc of the files refuse.
+ *      12. a child topic does not open: the delete of a parent, a shot and
+ *          the gc of the files refuse.
+ *  And a shot refuses what would not be in its snap:
+ *      2.  the key that did not load has no node (in 8, once it is deleted,
+ *          the shot is made).
+ *      13. a key with an OLDER record that cannot be read has its node: the
+ *          shot is made.
+ *      14. a snap named `__clear__` (what activate-snap takes for "no
+ *          snap"), or with no name, is refused.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -199,16 +215,21 @@ PRIVATE int test_topic_with_an_unreadable_key(const char *path_root)
      *  2. A create of k2 is refused, one
      *  of k7 is not and the feed has it
      *-------------------------------------*/
-    test = "2. a create of an id that did not load is refused";
+    test = "2. a create of an id that did not load is refused, and a shot without it";
     set_expected_results(test,
-        json_pack("[{s:s}]",
-            "msg", "Cannot create node, its id has records on disk that could not be loaded"
+        json_pack("[{s:s},{s:s}]",
+            "msg", "Cannot create node, its id has records on disk that could not be loaded",
+            "msg", "Cannot shoot a snap: a node did not load, the snap would not have it"
         ),
         NULL, NULL, 1
     );
     if(create_item(tranger, "k2", "OVERWRITTEN")) {
         printf("%sERROR%s --> create of k2 ACCEPTED: its records on disk did not load\n",
             On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(treedb_shoot_snap(tranger, TREEDB_NAME, "without_k2", "k2 did not load") == 0) {
+        printf("%sERROR%s --> shoot-snap ACCEPTED: the snap has no k2\n", On_Red BWhite, Color_Off);
         result += -1;
     }
     if(!create_item(tranger, "k7", "a") ||
@@ -434,6 +455,11 @@ PRIVATE int test_damaged_at_restart(const char *path_root, const char *case_name
         }
         if(!create_item(tranger, "k2", "NEW")) {
             printf("%sERROR%s --> create of k2 refused after its key was deleted\n",
+                On_Red BWhite, Color_Off);
+            result += -1;
+        }
+        if(treedb_shoot_snap(tranger, TREEDB_NAME, "whole", "k2 is a new node") < 0) {
+            printf("%sERROR%s --> shoot-snap refused after the key was deleted\n",
                 On_Red BWhite, Color_Off);
             result += -1;
         }
@@ -880,6 +906,240 @@ PRIVATE int test_older_record_damaged(const char *path_root)
     return result;
 }
 
+/*
+ *  The description of a topic with its `pkey` of another type: timeranger2
+ *  refuses the topic
+ */
+PRIVATE int damage_topic_desc(const char *path_database, const char *topic_name)
+{
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_database, topic_name, "topic_desc.json", NULL);
+    json_t *desc = json_load_file(path, 0, 0);
+    json_object_set_new(desc, "pkey", json_integer(1));
+    int ret = chmod(path, 0660);
+    ret += json_dump_file(desc, path, 0);
+    JSON_DECREF(desc)
+    if(ret < 0) {
+        printf("%sERROR%s --> cannot damage %s\n", On_Red BWhite, Color_Off, path);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int check_gc_refused(json_t *tranger, const char *treedb_name, const char *test)
+{
+    int ret = 0;
+    json_t *report = treedb_gc_files2(tranger, treedb_name, FALSE);
+    if(empty_string(kw_get_str(0, report, "refused", "", 0))) {
+        printf("%sERROR%s --> %s: the gc of the files was NOT refused\n", On_Red BWhite, Color_Off, test);
+        ret = -1;
+    }
+    JSON_DECREF(report)
+    return ret;
+}
+
+/***************************************************************************
+ *  11: a __snaps__ that does not open
+ ***************************************************************************/
+PRIVATE int test_snaps_that_do_not_open(const char *path_root)
+{
+    int result = 0;
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, DATABASE2, NULL);
+    rmrdir(path_database);
+
+    set_expected_results("snaps that do not open: setup", NULL, NULL, NULL, 0);
+    json_t *tranger = open_tranger(path_root, DATABASE2);
+    open_treedb(tranger);
+    create_item(tranger, "k1", "a");
+    int ret = treedb_shoot_snap(tranger, TREEDB_NAME, "s1", "first");
+    ret += treedb_activate_snap(tranger, TREEDB_NAME, "s1") > 0? 0: -1;
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    if(ret < 0) {
+        printf("%sERROR%s --> cannot shoot and activate s1\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += damage_topic_desc(path_database, "__snaps__");
+    tranger = open_tranger(path_root, DATABASE2);
+    open_treedb(tranger);
+    discard_expected_results();    // what the open logs is timeranger2's
+
+    const char *test = "11. a __snaps__ that does not open: shoot, activate, delete and gc refuse";
+    set_expected_results(test,
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+            "msg", "Cannot shoot a snap: __snaps__ did not load whole, the active snap is unknown",
+            "msg", "Cannot activate a snap: __snaps__ did not load whole, the active snap is unknown",
+            "msg", "cannot tell which snaps exist: __snaps__ did not load whole",
+            "msg", "cannot delete node, cannot tell whether a snapshot holds it (see the log)",
+            "msg", "cannot tell which snaps exist: __snaps__ did not load whole",
+            "msg", "gc refused: cannot tell which assets a snapshot links (see the log)"
+        ),
+        NULL, NULL, 1
+    );
+    if(treedb_shoot_snap(tranger, TREEDB_NAME, "s2", "second") == 0) {
+        printf("%sERROR%s --> %s: shoot-snap ACCEPTED\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    if(treedb_activate_snap(tranger, TREEDB_NAME, "__clear__") >= 0) {
+        printf("%sERROR%s --> %s: deactivate-snap ACCEPTED\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    json_t *k1 = treedb_get_node(tranger, TREEDB_NAME, TOPIC_NAME, "k1");
+    if(!k1 || treedb_delete_node(tranger, k1, 0) == 0) {
+        printf("%sERROR%s --> %s: delete of k1 %s\n",
+            On_Red BWhite, Color_Off, test, k1? "ACCEPTED": "not tried (k1 not in memory)");
+        result += -1;
+    }
+    result += check_gc_refused(tranger, TREEDB_NAME, test);
+    result += test_json(NULL);
+
+    set_expected_results("snaps that do not open: close", NULL, NULL, NULL, 0);
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    discard_expected_results();
+    rmrdir(path_database);
+    return result;
+}
+
+/***************************************************************************
+ *  12: a child topic that does not open
+ ***************************************************************************/
+PRIVATE int test_child_topic_that_does_not_open(const char *path_root)
+{
+    int result = 0;
+    const char *database = "tr_treedb_load_failed_child";
+    const char *treedb_name = "treedb_load_failed_boxes";
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, database, NULL);
+    rmrdir(path_database);
+
+    set_expected_results("child that does not open: setup", NULL, NULL, NULL, 0);
+    json_t *tranger = open_tranger(path_root, database);
+    treedb_open_db(tranger, treedb_name, legalstring2json(schema_boxes, TRUE), 0);
+    json_t *b1 = treedb_create_node(tranger, treedb_name, "boxes", json_pack("{s:s}", "id", "b1"));
+    json_t *t1 = treedb_create_node(tranger, treedb_name, "things", json_pack("{s:s}", "id", "t1"));
+    if(!b1 || !t1 || treedb_link_nodes(tranger, "things", b1, t1) < 0) {
+        printf("%sERROR%s --> setup of boxes failed\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    treedb_close_db(tranger, treedb_name);
+    tranger2_shutdown(tranger);
+    result += damage_topic_desc(path_database, "things");
+    tranger = open_tranger(path_root, database);
+    treedb_open_db(tranger, treedb_name, legalstring2json(schema_boxes, TRUE), 0);
+    discard_expected_results();    // what the open logs is timeranger2's
+
+    const char *test = "12. a child topic that does not open: the delete of a parent, a shot and the gc refuse";
+    set_expected_results(test,
+        json_pack("[{s:s, s:s},{s:s, s:s},{s:s, s:s},{s:s}]",
+            "msg", "Cannot delete node: a topic its hooks hold did not load whole, a child that did not load may hang from it",
+            "child_topic", "things",
+            "msg", "Cannot shoot a snap: a topic did not open, the snap would not have its records",
+            "topic_name", "things",
+            "msg", "a topic did not open: the assets that its records link are unknown",
+            "topic_name", "things",
+            "msg", "gc refused: a topic that links assets did not load whole, the live links are unknown (see the log)"
+        ),
+        NULL, NULL, 1
+    );
+    b1 = treedb_get_node(tranger, treedb_name, "boxes", "b1");
+    if(!b1 || treedb_delete_node(tranger, b1, json_pack("{s:b}", "force", 1)) >= 0) {
+        printf("%sERROR%s --> %s: delete of b1 %s\n",
+            On_Red BWhite, Color_Off, test, b1? "ACCEPTED": "not tried (b1 not in memory)");
+        result += -1;
+    }
+    if(treedb_shoot_snap(tranger, treedb_name, "s1", "without things") == 0) {
+        printf("%sERROR%s --> %s: shoot-snap ACCEPTED\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    result += check_gc_refused(tranger, treedb_name, test);
+    result += test_json(NULL);
+
+    set_expected_results("child that does not open: close", NULL, NULL, NULL, 0);
+    treedb_close_db(tranger, treedb_name);
+    tranger2_shutdown(tranger);
+    discard_expected_results();
+    rmrdir(path_database);
+    return result;
+}
+
+/***************************************************************************
+ *  13 and 14: a shot with an older record that cannot be read, and the
+ *  names that a snap cannot have
+ ***************************************************************************/
+PRIVATE int test_shots(const char *path_root)
+{
+    int result = 0;
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, DATABASE, NULL);
+    rmrdir(path_database);
+
+    set_expected_results("shots: setup", NULL, NULL, NULL, 0);
+    json_t *tranger = open_tranger(path_root, DATABASE);
+    open_treedb(tranger);
+    create_item(tranger, "k1", "a");
+    create_item(tranger, "k2", "a");
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    result += move_key_to_day(path_database, TOPIC_NAME, "k2", "2000-01-01");
+    tranger = open_tranger(path_root, DATABASE);
+    open_treedb(tranger);
+    json_t *k2 = treedb_get_node(tranger, TREEDB_NAME, TOPIC_NAME, "k2");
+    if(!k2 || !treedb_update_node(tranger, k2, json_pack("{s:s}", "payload", "c"), TRUE)) {
+        printf("%sERROR%s --> shots: cannot update k2\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    char older[PATH_MAX];
+    build_path(older, sizeof(older), path_database, TOPIC_NAME, "keys", "k2", "2000-01-01.json", NULL);
+    if(truncate(older, 0) < 0 || touch_later(older) < 0) {
+        printf("%sERROR%s --> shots: cannot cut %s\n", On_Red BWhite, Color_Off, older);
+        result += -1;
+    }
+    tranger = open_tranger(path_root, DATABASE);
+    open_treedb(tranger);
+    discard_expected_results();    // the load of a damaged key is case 6's
+
+    const char *test = "13. a key with an older record that cannot be read: a shot is made";
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    if(!json_object_get(
+            json_object_get(json_object_get(json_object_get(tranger, "treedbs_load_failed"),
+                TREEDB_NAME), TOPIC_NAME), "k2")) {
+        printf("%sERROR%s --> %s: k2 is not in the registry of the keys that did not load\n",
+            On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    result += expect_payload(tranger, test, "k2", "c");
+    if(treedb_shoot_snap(tranger, TREEDB_NAME, "s1", "k2 has its node") < 0) {
+        printf("%sERROR%s --> %s: refused\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    test = "14. a snap named __clear__, or with no name, is refused";
+    set_expected_results(test,
+        json_pack("[{s:s},{s:s}]",
+            "msg", "Cannot shoot a snap with this name",
+            "msg", "Cannot shoot a snap with this name"
+        ),
+        NULL, NULL, 1
+    );
+    if(treedb_shoot_snap(tranger, TREEDB_NAME, "__clear__", "") == 0 ||
+            treedb_shoot_snap(tranger, TREEDB_NAME, "", "") == 0) {
+        printf("%sERROR%s --> %s: ACCEPTED\n", On_Red BWhite, Color_Off, test);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    set_expected_results("shots: close", NULL, NULL, NULL, 1);
+    treedb_close_db(tranger, TREEDB_NAME);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
 /***************************************************************************
  *  do_test
  ***************************************************************************/
@@ -900,6 +1160,9 @@ PRIVATE int do_test(void)
     result += test_snaps_damaged_at_restart(path_root);
     result += test_delete_with_a_child_that_did_not_load(path_root);
     result += test_older_record_damaged(path_root);
+    result += test_snaps_that_do_not_open(path_root);
+    result += test_child_topic_that_does_not_open(path_root);
+    result += test_shots(path_root);
 
     return result;
 }

@@ -711,6 +711,16 @@
 - **A `deny` of a role that is not a boolean denies.** In a role written by hand, `"deny": 1` or `"deny": "true"` was read as a grant. Now the
   entry denies, with an ERROR that names the role and the permission. Write `"deny": true`. See
   [Scoped permissions](https://doc.yuneta.io/yuno-auth#authz-scoped-permissions).
+- **treedb: a topic that did not open is not an empty topic.** When the files of a topic cannot be read, the treedb goes on without it. But it
+  took the topic as one with no records. With `__snaps__` in that state, a delete of a node that a snap holds was done. Now the treedb refuses
+  what it cannot know, as it does with a topic that did not load whole: a new node in that topic, the delete of a node that one of its records
+  can name, a snap, and the gc of the files. See
+  [A topic that did not load whole](https://doc.yuneta.io/treedb#treedb-topic-not-loaded-whole).
+- **treedb: a snap is not made without a node that did not load.** The snap had fewer nodes than the store, and an activation showed the treedb
+  without them. Now `shoot-snap` answers `-1` and says which one. It also refuses the name `__clear__`, which is reserved, and an empty name.
+- **treedb: a snap is not activated while another treedb is open on the same tranger.** The other treedb loaded empty at its next open, with its
+  records on disk. No yuno of the SDK has two treedbs on one tranger. See
+  [One treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
 
 ### JavaScript
 

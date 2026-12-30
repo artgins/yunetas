@@ -525,6 +525,10 @@ out of this file with the release that has it.
   names rows that go one after the other, and one read and one write can clear
   them all. About 8 % of a message through a gate, only for a gate whose peer
   acks in batches.
+- **Snaps of two treedbs on ONE tranger.** A row of `__snaps__` does not say which treedb it is of. So a snap is not activated while
+  another treedb is open on the tranger, and a treedb that is closed is not seen
+  ([One treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger)). The solution is a column with the name of
+  the treedb, and an open that looks only at its own rows. No yuno has that shape today.
 - **`remove-snap` asks if the snap is active in this treedb's copy of `__snaps__`.**
   Two treedbs open on ONE tranger share the topic and not the copy: one can remove a
   snap the other activated. `C_TREEDB` makes a `C_TRANGER` per treedb, so no yuno has
