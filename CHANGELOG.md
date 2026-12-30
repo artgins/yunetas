@@ -255,6 +255,12 @@
   key set a mark and nothing said it. Now a WARNING gives the two keys and the two addresses, and `list-nodes` gives the last other key in
   `other_spki`, `other_peername` and `other_seen`. A node of the store that is not accepted, and that presents another key, is said too. Test:
   `c_controlcenter`.
+- **`set-trace-filter` takes only an attribute of type string.** The filter compares strings. With an attribute of another type it never matched,
+  and with a counter, for example `gclass=C_TCP attr=rxBytes`, the yuno stopped with a SIGSEGV, and again at each start, because the filter is
+  persistent. Now the command refuses it and says why. When a yuno starts, it removes from its saved filter what cannot filter, with an ERROR,
+  so a yuno that was in that state starts again. `gobj_read_str_attr()` and `gobj_read_json_attr()` of an attribute of another type do not
+  answer an address any more. Each yuno takes the fix with its next build. See
+  [`gobj_add_trace_filter()`](https://doc.yuneta.io/trace#gobj_add_trace_filter).
 
 ### JavaScript
 

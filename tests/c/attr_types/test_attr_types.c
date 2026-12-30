@@ -46,6 +46,12 @@
  *          command view-attrs answers what mt_reading() says, for one
  *          attribute as for all of them: up to 7.44.5, with `attribute` it
  *          answered the stored value (a counter kept in priv was always 0).
+ *          What mt_reading() answers is read as the type of the attribute:
+ *          an integer read with gobj_read_str_attr() is NULL (up to 7.44.5
+ *          the number, as an address). And a filter of the traces of a
+ *          gclass takes only an attribute of type string, added or loaded
+ *          (check_trace_filter()): a counter of mt_reading() in a filter was
+ *          a SIGSEGV of the yuno, at each start.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -71,6 +77,7 @@
 #define REFUSED "Attribute value of the wrong type, not written"
 #define BAD_DEFAULT "default_value of the attribute does not read as its type, its zero used"
 #define NOT_FOUND "GClass Attribute NOT FOUND"
+#define NOT_A_FILTER "only an attribute of type string can filter the traces"
 
 #define SKIP_RETURN_CODE        77      // the same in CMakeLists.txt
 
@@ -319,6 +326,38 @@ PRIVATE json_int_t viewed_integer(hgobj gobj, hgobj g, const char *attr, BOOL on
  *  Who holds an attribute: the first gobj of the chain of bottoms whose
  *  gclass declares it
  */
+/*
+ *  A filter of the traces of a gclass compares an attribute as a string:
+ *  one of another type is refused when it is added (an ERROR) and dropped
+ *  when it is loaded (an ERROR each; a filter saved by an earlier version)
+ */
+PRIVATE void check_trace_filter(hgobj top)
+{
+    hgclass gclass = gclass_find_by_name(C_TEST_ATTR_TOP);
+
+    check(gobj_add_trace_filter(gclass, "live", "99") < 0 &&
+        gobj_get_trace_filter(gclass) == NULL,
+        "trace filter: an attribute that is not a string is refused");
+    check(gobj_load_trace_filter(gclass, json_pack("{s:[s], s:[s], s:s}",
+            "live", "99", "nobody", "x", "renewed", "no list")) < 0 &&
+        gobj_get_trace_filter(gclass) == NULL,
+        "trace filter: a saved one with nothing good in it is no filter");
+    check(gobj_load_trace_filter(gclass, json_pack("{s:[s], s:[s]}",
+            "live", "99", "renewed", "new text")) < 0 &&
+        json_object_size(gobj_get_trace_filter(gclass)) == 1,
+        "trace filter: a saved one keeps what can filter");
+
+    gobj_set_gclass_trace(gclass, "machine", TRUE);
+    check((gobj_trace_level(top) & TRACE_MACHINE) != 0,
+        "trace filter: a gobj whose attribute has the value is traced");
+    gobj_remove_trace_filter(gclass, "renewed", NULL);
+    gobj_add_trace_filter(gclass, "renewed", "another text");
+    check((gobj_trace_level(top) & TRACE_MACHINE) == 0,
+        "trace filter: one whose attribute has another value is not");
+    gobj_remove_trace_filter(gclass, NULL, NULL);
+    gobj_set_gclass_trace(gclass, "machine", FALSE);
+}
+
 PRIVATE void check_owner_of_attr(hgobj gobj)
 {
     hgobj top = gobj_create_pure_child("top", C_TEST_ATTR_TOP, 0, gobj);
@@ -360,6 +399,17 @@ PRIVATE void check_owner_of_attr(hgobj gobj)
         "and view-attrs of all of them too");
     check(viewed_integer(gobj, bottom, "count", TRUE) == 9,
         "view-attrs of one attribute with no mt_reading() answers the stored value");
+
+    /*
+     *  What mt_reading() answers is read as the type of the attribute: a
+     *  counter read as a string was an address
+     */
+    check(gobj_read_str_attr(top, "live") == NULL,
+        "an integer answered by mt_reading() read as a string is NULL");
+    check(json_is_integer(gobj_read_attr(top, "live", 0)) &&
+        gobj_read_json_attr(top, "live") == gobj_read_attr(top, "live", 0),
+        "and read as a json it is the stored value, as with no mt_reading()");
+    check_trace_filter(top);
 
     /*
      *  One WARNING (the FIFO of set_expected_results())
@@ -703,6 +753,7 @@ PRIVATE int register_yuno_and_more(void)
             "{s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s, s:s, s:s}, "
             "{s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, "
             "{s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, "
+            "{s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}, "
             "{s:s, s:s, s:s}, "
             "{s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Starting yuno",
@@ -725,6 +776,11 @@ PRIVATE int register_yuno_and_more(void)
             "msg", BAD_DEFAULT, "attr", "trailing", "value", "5 ", "__priority__", "ERROR",
             "msg", BAD_DEFAULT, "attr", "octal", "value", "0660", "__priority__", "ERROR",
             "msg", BAD_DEFAULT, "attr", "spaced_one", "value", " 1", "__priority__", "ERROR",
+            "msg", NOT_A_FILTER, "attr", "live", "__priority__", "ERROR",       // added
+            "msg", NOT_A_FILTER, "attr", "live", "__priority__", "ERROR",       // loaded
+            "msg", "gclass has not this attribute", "attr", "nobody", "__priority__", "ERROR",
+            "msg", "the values of a trace filter must be a list", "attr", "renewed", "__priority__", "ERROR",
+            "msg", NOT_A_FILTER, "attr", "live", "__priority__", "ERROR",       // loaded with a good one
             "msg", NOT_FOUND, "attr", "nobody", "__priority__", "WARNING",
             "msg", "attr types: checks ok",
             "msg", "Exit to die",

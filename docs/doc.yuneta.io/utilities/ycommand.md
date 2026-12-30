@@ -103,6 +103,29 @@ remove it. The `yunetas` CLI uses `--jwt-env` from its 1.1.2.
 
 The same flags work for [`ybatch`](ybatch.md) and [`ystats`](ystats.md).
 
+(ycommand-secret)=
+## A command that carries a secret
+
+A command that sets a password or a client secret must not go in `-c`, because
+every local user can read the command line of a process. Give it on stdin:
+
+```bash
+# "$PASSW" is a variable of the shell, for example from the keyring of the system
+PASSW="$(secret-tool lookup service smtp user alice)"
+
+printf 'command-yuno id=7 service=emailsender command=set-email-user username=alice password="%s"\n' "$PASSW" | ycommand
+echo $?     # 0: the command was done. 255: it was refused
+```
+
+`printf` is a builtin of the shell (bash, dash), so it is no process and no
+other user can see its arguments. `ycommand` starts the **stdin-pipe** mode and
+reads the command there. It does not show the command, and it does not write
+the command in its history. The commands of `ycommand -i` do go to the history
+(`~/.yuneta/history2.txt`), so do not type a secret there.
+
+The quotes let the secret have spaces. If the secret has a double quote, use
+single quotes around `%s`.
+
 ## Command-line syntax
 
 | Form | Meaning |

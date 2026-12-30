@@ -25,16 +25,23 @@ int gobj_add_trace_filter(
 | Key | Type | Description |
 |---|---|---|
 | `gclass` | `hgclass` | The gclass to which the trace filter will be applied. |
-| `attr` | `const char *` | The attribute name to filter traces on. |
+| `attr` | `const char *` | The attribute name to filter traces on. It must be an attribute of type string (`DTP_STRING`). |
 | `value` | `const char *` | The attribute value that must match for tracing to be enabled. |
 
 **Returns**
 
-Returns 0 on success, or -1 if the attribute is invalid or the gclass does not support the specified attribute.
+Returns 0 on success. Returns -1, with an ERROR in the log, if the gclass does not have the attribute or if the attribute is not of type string.
 
 **Notes**
 
-This function allows filtering trace messages based on specific attribute values. If the attribute does not exist in `hgclass`, an error is logged.
+The traces of the gclass come only from the gobjs whose attribute has one of the values of the filter:
+
+```C
+// Only the traces of the gobjs of C_TCP connected to this url
+gobj_add_trace_filter(gclass_find_by_name(C_TCP), "url", "tcp://127.0.0.1:1991");
+```
+
+After 7.44.5, an attribute of another type is refused: *"only an attribute of type string can filter the traces"*. Before, the function took it. A filter of a number never matched, and a filter of a counter (`rxBytes` of `C_TCP`) stopped the yuno with a SIGSEGV.
 
 ---
 
@@ -419,11 +426,17 @@ int gobj_load_trace_filter(
 
 **Returns**
 
-Returns `0` on success.
+Returns `0` on success. Returns `-1` if it removed an attribute from the filter.
 
 **Notes**
 
-This function replaces any existing trace filter in the specified `hgclass`.
+This function replaces any existing trace filter in the specified `hgclass`. The filter is a list of values for each attribute:
+
+```json
+{"url": ["tcp://127.0.0.1:1991", "tcp://127.0.0.1:1992"]}
+```
+
+After 7.44.5, the function removes from the filter each attribute that cannot filter, with one ERROR for each: an attribute that the gclass does not have, one that is not of type string, or one whose values are not a list. If nothing is left, the gclass has no filter. A yuno calls this function when it starts, with the filter that `set-trace-filter` saved.
 
 ---
 

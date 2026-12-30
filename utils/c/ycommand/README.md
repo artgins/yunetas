@@ -112,6 +112,15 @@ environment, and stops with an error if the variable is not set. With `--jwt`
 and `--user_passw`, ycommand writes `x` over the value on its command line
 when it has read it. The value was readable until then.
 
+## A command that carries a secret
+
+Do not put a secret in `-c`: every local user reads it in `ps`. Give the command
+on stdin. ycommand does not show it, and does not write it in the history:
+
+```bash
+printf 'command-yuno id=7 service=emailsender command=set-email-user username=alice password="%s"\n' "$PASSW" | ycommand
+```
+
 ## Command line syntax
 
 | Form                          | Meaning                                                         |

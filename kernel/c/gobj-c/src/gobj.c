@@ -4656,7 +4656,12 @@ PUBLIC const char *gobj_read_str_attr(hgobj gobj_, const char *name)
             if(!(gobj->obflag & obflag_destroyed)) {
                 SData_Value_t v = gobj->gclass->gmt->mt_reading(gobj, name);
                 if(v.found) {
-                    return v.v.s;
+                    /*
+                     *  A counter answers `v.v.i`: read as a string, it is an
+                     *  address. Not a string: NULL, as a stored value is
+                     */
+                    const sdata_desc_t *it = gclass_attr_desc(gobj->gclass, name, FALSE);
+                    return (it && DTP_IS_STRING(it->type))? v.v.s : NULL;
                 }
             }
             jn_attr = json_object_get(hs, name);    // the method may have written it
@@ -4808,7 +4813,11 @@ PUBLIC json_t *gobj_read_json_attr(hgobj gobj_, const char *name) // WARNING ret
             if(!(gobj->obflag & obflag_destroyed)) {
                 SData_Value_t v = gobj->gclass->gmt->mt_reading(gobj, name);
                 if(v.found) {
-                    return v.v.j;
+                    const sdata_desc_t *it = gclass_attr_desc(gobj->gclass, name, FALSE);
+                    if(it && (it->type == DTP_JSON || it->type == DTP_DICT || it->type == DTP_LIST)) {
+                        return v.v.j;
+                    }
+                    return json_object_get(hs, name);   // not a json: the stored value, as without the method
                 }
             }
             jn_attr = json_object_get(hs, name);    // the method may have written it
@@ -13447,7 +13456,7 @@ PUBLIC uint32_t gobj_trace_level(hgobj gobj_)
                 size_t idx; json_t *jn_value;
                 json_array_foreach(jn_list_values, idx, jn_value) {
                     const char *value = json_string_value(jn_value);
-                    // TODO consider other types than str like int
+                    // only attributes of type string: see check_trace_filter_attr()
                     const char *value_ = gobj_read_str_attr(gobj, attr);
                     if(value && value_ && strcmp(value, value_)==0) {
                         bitmask |= gobj->trace_level;
@@ -13830,15 +13839,62 @@ PUBLIC int gobj_set_global_no_trace2(uint32_t bitmask, BOOL set)
 }
 
 /****************************************************************************
- *
+ *  Why `attr` cannot filter the traces of the gclass, NULL if it can. Its
+ *  value is compared as a string in gobj_trace_level(), so it must be an
+ *  attribute of type string. Up to 7.44.5 any attribute was taken: one of
+ *  another type never matched, and a counter served by mt_reading() was
+ *  read as an address (SIGSEGV at the next trace check of the gclass, and
+ *  again at each start, since the filter is persistent).
+ ****************************************************************************/
+PRIVATE const char *check_trace_filter_attr(gclass_t *gclass, const char *attr)
+{
+    const sdata_desc_t *it = gclass_attr_desc(gclass, attr, FALSE);
+    if(!it) {
+        return "gclass has not this attribute";
+    }
+    if(!DTP_IS_STRING(it->type)) {
+        return "only an attribute of type string can filter the traces";
+    }
+    return NULL;
+}
+
+/****************************************************************************
+ *  Replace the filter of the gclass with the one given, without the
+ *  attributes that cannot filter (each one logged): it comes from the
+ *  persistent attributes, and it could be written by an earlier version.
+ *  With nothing left, there is no filter.
  ****************************************************************************/
 PUBLIC int gobj_load_trace_filter(hgclass gclass_, json_t *jn_trace_filter) // owned
 {
     gclass_t *gclass = gclass_;
+    int ret = 0;
 
     JSON_DECREF(gclass->jn_trace_filter)
+
+    const char *attr; json_t *jn_values; void *tmp;
+    json_object_foreach_safe(jn_trace_filter, tmp, attr, jn_values) {
+        const char *refusal = check_trace_filter_attr(gclass, attr);
+        if(!refusal && !json_is_array(jn_values)) {
+            refusal = "the values of a trace filter must be a list";
+        }
+        if(refusal) {
+            gobj_log_error(0, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", refusal,
+                "gclass",       "%s", gclass->gclass_name,
+                "attr",         "%s", attr,
+                NULL
+            );
+            json_object_del(jn_trace_filter, attr);
+            ret = -1;
+        }
+    }
+    if(json_object_size(jn_trace_filter)==0) {
+        JSON_DECREF(jn_trace_filter)
+    }
     gclass->jn_trace_filter = jn_trace_filter;
-    return 0;
+    return ret;
 }
 
 /****************************************************************************
@@ -13857,11 +13913,13 @@ PUBLIC int gobj_add_trace_filter(hgclass gclass_, const char *attr, const char *
         );
         return -1;
     }
-    if(!gclass_has_attr(gclass, attr)) {
+    const char *refusal = check_trace_filter_attr(gclass, attr);
+    if(refusal) {
         gobj_log_error(0, LOG_OPT_TRACE_STACK,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "gclass has not this attribute",
+            "msg",          "%s", refusal,
+            "gclass",       "%s", gclass->gclass_name,
             "attr",         "%s", attr,
             NULL
         );

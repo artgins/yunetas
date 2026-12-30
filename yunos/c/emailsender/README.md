@@ -6,17 +6,18 @@ the outgoing emails in a persistent queue and sends them over SMTPS.
 ## Usage
 
 The batch configuration of the yuno leaves the SMTP `username` and `password`
-blank. Set them on the running yuno:
+blank. Set them on the running yuno. Give the command on stdin, because every
+local user can read the arguments of `ycommand -c`:
 
 ```bash
-ycommand -c 'command-yuno id=<id> service=emailsender command=set-email-user username=<user> password=<password>'
+printf 'command-yuno id=<id> service=emailsender command=set-email-user username=<user> password="%s"\n' "$PASSW" | ycommand
 ```
 
 To set the SMTP server in the same command, add `url=` (and, if necessary,
 `from=`):
 
 ```bash
-ycommand -c 'command-yuno id=<id> service=emailsender command=set-email-user username=<user> password=<password> url=smtps://ssl0.ovh.net:465'
+printf 'command-yuno id=<id> service=emailsender command=set-email-user username=<user> password="%s" url=smtps://ssl0.ovh.net:465\n' "$PASSW" | ycommand
 ```
 
 To see the queues at runtime, run `ycommand command-yuno id=<id> command=list-queues`.
