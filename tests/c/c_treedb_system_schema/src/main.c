@@ -740,6 +740,7 @@ PRIVATE const char *expected_log_msgs[] = {
     /*  Test 14: the replica, and its C_TREEDB writes READ-ONLY  */
     "impose_c_schema forced by the code of the yuno, over the attribute",
     "Opening TreeDB with the schema from C, __system__ not read",
+    AS_WARNING "open-treedb of a store that is not that treedb's, or held, refused",    // a peer's, with no store
     /*  end  */
     "All treedb system schema tests PASSED",
     "Exit to die",

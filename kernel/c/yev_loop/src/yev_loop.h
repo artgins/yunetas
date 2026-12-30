@@ -308,6 +308,7 @@ static inline hgobj yev_get_gobj(yev_event_h yev_event)
 }
 
 PUBLIC hgobj yev_get_yuno(yev_loop_h yev_loop);
+PUBLIC unsigned yev_get_loop_entries(yev_loop_h yev_loop); // of the ring that the loop has: less than the asked if there was no memory
 
 static inline int yev_set_user_data(
     yev_event_h yev_event,

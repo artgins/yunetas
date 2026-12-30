@@ -2960,6 +2960,39 @@ PRIVATE int check_replica_writes_nothing(hgobj gobj)
         JSON_DECREF(jn_resp)
     }
 
+    /*
+     *  A peer asks a replica for a treedb that has no store: a WARNING and
+     *  -1, where the open logged an ERROR with a stack and a CRITICAL
+     */
+    {
+        json_t *jn_resp = gobj_command(priv->gobj_treedbs, "open-treedb",
+            json_pack("{s:s, s:s, s:s, s:{s:s, s:i, s:[{s:s, s:s, s:s, s:i, s:{s:{s:s, s:s}}}]}}",
+                "__username__", "peer@test",
+                "treedb_name", "treedb_no_store",
+                "filename_mask", "%Y",
+                "treedb_schema",
+                    "id", "treedb_no_store",
+                    "schema_version", 1,
+                    "topics",
+                        "id", "items", "pkey", "id", "system_flag", "sf_string_key", "topic_version", 1,
+                        "cols", "id", "header", "Id", "type", "string"
+            ),
+            gobj
+        );
+        const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+        if(kw_get_int(gobj, jn_resp, "result", 0, 0) != -1 || !strstr(comment, "a replica makes none")) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: a replica did not refuse the open of a treedb with no store",
+                "comment",      "%s", comment,
+                NULL
+            );
+            result += -1;
+        }
+        JSON_DECREF(jn_resp)
+    }
+
     close_treedb_to_delete(gobj);
 
     return result;

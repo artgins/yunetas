@@ -1329,6 +1329,7 @@ What is refused, in the order it is asked:
 | A treedb that the yuno's code opened in this `C_TREEDB`, while it is closed (a `C_TREEDB` that lives on after its code closed the treedb), its name in any case. Opened by a peer, its schema replaced the code's file in use, and the code's next open answered *"already open"* and went on without its treedb. In another case it is another directory but the same services, and the code's next open answered *"already open"* for the peer's `C_NODE`. Logged as *"open-treedb from outside of a treedb the code of the yuno opens, refused"* | (its own answer, in the table above) |
 | A name whose services are those of a treedb the yuno's code opened, while it is closed, in any case. An open registers two services, `<name>` (its `C_NODE`) and `tranger_<name>` (its `C_TRANGER`): a peer's `tranger_<code treedb>` takes the name of the code's tranger, and for a code treedb named `tranger_<x>` a peer's `<x>` takes it with its own tranger. The code's next open answered *"a service named ... exists already"* (new after 7.26.9). Logged as *"open-treedb from outside with the service names of a treedb the code of the yuno opens, refused"*, with `code_treedb` | (its own answer, in the table above) |
 | Then, as for any caller, a treedb already open here | (the answer of `open-treedb` above) |
+| A treedb with no store, in a `C_TREEDB` that is not the master: a replica makes no store. Up to 7.44.5 it logged an ERROR and a CRITICAL | *"cannot open treedb '...': there is no store of that treedb, and a replica makes none, nothing was changed"* |
 | Then the store `<path>/<treedb_name>`, when it exists, must be THAT treedb's and free: not a file, a directory without `<treedb_name>.treedb_schema.json` (the directory of `C_TREEDB` holds other stores: `C_AUTHZ`'s `authzs`, stores of a `C_TRANGER`), a store that a `C_TRANGER` of this process has open (compared by real path: a replica holds no lock), and, when this service opens masters, a store whose lock is held (an exclusive `flock()` of its `__timeranger2__.json`, taken and given back at once). Up to 7.26.9 such a name opened that store as a treedb with the peer's schema, or met its lock: a CRITICAL | *"a directory there is not the store of that treedb (no schema file of it)"*, *"its store is held by a master already, in this process or another"* |
 
 ```bash
@@ -2105,7 +2106,10 @@ on disk. Design note:
   private entry, not through anything the wire can spell. On a tranger that
   hosts more than one treedb, `__assets__` and its bytes are shared: both
   `gc-assets` and `delete-node` read every treedb's links, and an asset
-  another treedb of the tranger links is refused, `force` or not.
+  another treedb of the tranger links is refused, `force` or not. While one of
+  them that has `file` columns is closed, its links are not known, and both
+  commands refuse (7.44.6+). Open it first. If that treedb is gone for good, take away
+  its `<treedb_name>.treedb_schema.json`.
 - **A `file` column must be `['fkey','file']` on a `string`**, and that is
   checked in three places: at open (fatal), by `create-topic` with the yuno
   running (the topic is refused, the answer says why), and by the write path

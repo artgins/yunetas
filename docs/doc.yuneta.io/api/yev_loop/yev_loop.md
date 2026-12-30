@@ -859,6 +859,35 @@ if(w1 >= 0 && w1 == w2 && res1 == res2) {
 
 ---
 
+(yev_get_loop_entries)=
+## `yev_get_loop_entries()`
+
+`yev_get_loop_entries()` returns the entries of the ring that the loop has.
+They are less than the ones asked when the machine had no memory for the full
+ring (see [`yev_loop_create()`](#yev_loop_create)). *(7.44.6+)*
+
+```C
+unsigned yev_get_loop_entries(
+    yev_loop_h yev_loop
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `yev_loop` | `yev_loop_h` | Handle to the event loop. |
+
+**Returns**
+
+The entries of the ring. A yuno has them in its attribute `io_uring_entries_done`:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=view-attrs'
+```
+
+---
+
 (yev_get_yuno)=
 ## [`yev_get_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/yev_loop/src/yev_loop.c#L2336)
 
@@ -941,7 +970,9 @@ yuno starts with a smaller one"*:
 | `cq_entries` | The completion queue that the kernel gave. It is as large as the memory allows, up to the one of the ring asked. |
 
 A yuno with a smaller ring does all its work. When more operations start in one
-cycle than the ring holds, the loop keeps the rest for the next cycle. The next
+cycle than the ring holds, the loop keeps the rest for the next cycle. The
+attribute `io_uring_entries_done` of the yuno says the entries that it has
+(`yev_get_loop_entries()`). The next
 start of the yuno asks for the full ring again. If the kernel does not give the
 smallest ring either, the loop logs a CRITICAL and aborts, as before: *"Linux
 io_uring_queue_init_params() FAILED, cannot run yunetas"*, with a `hint`.

@@ -1605,7 +1605,7 @@ it by hand, run the script.
 
 ## yev_loop (Event Loop)
 
-### `yev_loop.h` — 29 functions
+### `yev_loop.h` — 30 functions
 
 **Source:** `kernel/c/yev_loop/src/yev_loop.h`
 
@@ -1631,43 +1631,45 @@ it by hand, run the script.
 
 11. [**`yev_get_yuno`**](yev_loop/yev_loop.md#yev_get_yuno) — `PUBLIC hgobj yev_get_yuno(yev_loop_h yev_loop)`
 
-12. [**`yev_start_event`**](yev_loop/yev_loop.md#yev_start_event) — `PUBLIC int yev_start_event( yev_event_h yev_event )`
+12. [**`yev_get_loop_entries`**](yev_loop/yev_loop.md#yev_get_loop_entries) — `PUBLIC unsigned yev_get_loop_entries(yev_loop_h yev_loop)`
 
-13. [**`yev_start_timer_event`**](yev_loop/yev_loop.md#yev_start_timer_event) — `PUBLIC int yev_start_timer_event( yev_event_h yev_event, time_t timeout_ms, BOOL periodic )`
+13. [**`yev_start_event`**](yev_loop/yev_loop.md#yev_start_event) — `PUBLIC int yev_start_event( yev_event_h yev_event )`
 
-14. [**`yev_stop_event`**](yev_loop/yev_loop.md#yev_stop_event) — `PUBLIC int yev_stop_event(yev_event_h yev_event)`
+14. [**`yev_start_timer_event`**](yev_loop/yev_loop.md#yev_start_timer_event) — `PUBLIC int yev_start_timer_event( yev_event_h yev_event, time_t timeout_ms, BOOL periodic )`
 
-15. [**`yev_destroy_event`**](yev_loop/yev_loop.md#yev_destroy_event) — `PUBLIC void yev_destroy_event(yev_event_h yev_event)`
+15. [**`yev_stop_event`**](yev_loop/yev_loop.md#yev_stop_event) — `PUBLIC int yev_stop_event(yev_event_h yev_event)`
 
-16. [**`yev_create_timer_event`**](yev_loop/yev_loop.md#yev_create_timer_event) — `PUBLIC yev_event_h yev_create_timer_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj )`
+16. [**`yev_destroy_event`**](yev_loop/yev_loop.md#yev_destroy_event) — `PUBLIC void yev_destroy_event(yev_event_h yev_event)`
 
-17. [**`yev_create_connect_event`**](yev_loop/yev_loop.md#yev_create_connect_event) — `PUBLIC yev_event_h yev_create_connect_event( yev_loop_h yev_loop, yev_callback_t callback, const char *dst_url, const char *src_url, int ai_family, int ai_flags, hgobj gobj )`
+17. [**`yev_create_timer_event`**](yev_loop/yev_loop.md#yev_create_timer_event) — `PUBLIC yev_event_h yev_create_timer_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj )`
 
-18. [**`yev_rearm_connect_event`**](yev_loop/yev_loop.md#yev_rearm_connect_event) — `PUBLIC int yev_rearm_connect_event( yev_event_h yev_event, const char *dst_url, const char *src_url, int ai_family, int ai_flags )`
+18. [**`yev_create_connect_event`**](yev_loop/yev_loop.md#yev_create_connect_event) — `PUBLIC yev_event_h yev_create_connect_event( yev_loop_h yev_loop, yev_callback_t callback, const char *dst_url, const char *src_url, int ai_family, int ai_flags, hgobj gobj )`
 
-19. [**`yev_create_accept_event`**](yev_loop/yev_loop.md#yev_create_accept_event) — `PUBLIC yev_event_h yev_create_accept_event( yev_loop_h yev_loop, yev_callback_t callback, const char *listen_url, int backlog, BOOL shared, int ai_family, int ai_flags, hgobj gobj )`
+19. [**`yev_rearm_connect_event`**](yev_loop/yev_loop.md#yev_rearm_connect_event) — `PUBLIC int yev_rearm_connect_event( yev_event_h yev_event, const char *dst_url, const char *src_url, int ai_family, int ai_flags )`
 
-20. [**`yev_dup_accept_event`**](yev_loop/yev_loop.md#yev_dup_accept_event) — `PUBLIC yev_event_h yev_dup_accept_event( yev_event_h yev_server_accept, int dup_idx, hgobj gobj )`
+20. [**`yev_create_accept_event`**](yev_loop/yev_loop.md#yev_create_accept_event) — `PUBLIC yev_event_h yev_create_accept_event( yev_loop_h yev_loop, yev_callback_t callback, const char *listen_url, int backlog, BOOL shared, int ai_family, int ai_flags, hgobj gobj )`
 
-21. [**`yev_dup2_accept_event`**](yev_loop/yev_loop.md#yev_dup2_accept_event) — `PUBLIC yev_event_h yev_dup2_accept_event( yev_loop_h yev_loop, yev_callback_t callback, int fd_listen, hgobj gobj )`
+21. [**`yev_dup_accept_event`**](yev_loop/yev_loop.md#yev_dup_accept_event) — `PUBLIC yev_event_h yev_dup_accept_event( yev_event_h yev_server_accept, int dup_idx, hgobj gobj )`
 
-22. [**`yev_create_poll_event`**](yev_loop/yev_loop.md#yev_create_poll_event) — `PUBLIC yev_event_h yev_create_poll_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, unsigned poll_mask )`
+22. [**`yev_dup2_accept_event`**](yev_loop/yev_loop.md#yev_dup2_accept_event) — `PUBLIC yev_event_h yev_dup2_accept_event( yev_loop_h yev_loop, yev_callback_t callback, int fd_listen, hgobj gobj )`
 
-23. [**`yev_create_fsync_event`**](yev_loop/yev_loop.md#yev_create_fsync_event) — `PUBLIC yev_event_h yev_create_fsync_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd )`
+23. [**`yev_create_poll_event`**](yev_loop/yev_loop.md#yev_create_poll_event) — `PUBLIC yev_event_h yev_create_poll_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, unsigned poll_mask )`
 
-24. [**`yev_create_read_event`**](yev_loop/yev_loop.md#yev_create_read_event) — `PUBLIC yev_event_h yev_create_read_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf )`
+24. [**`yev_create_fsync_event`**](yev_loop/yev_loop.md#yev_create_fsync_event) — `PUBLIC yev_event_h yev_create_fsync_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd )`
 
-25. [**`yev_create_write_event`**](yev_loop/yev_loop.md#yev_create_write_event) — `PUBLIC yev_event_h yev_create_write_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf )`
+25. [**`yev_create_read_event`**](yev_loop/yev_loop.md#yev_create_read_event) — `PUBLIC yev_event_h yev_create_read_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf )`
 
-26. [**`yev_create_recvmsg_event`**](yev_loop/yev_loop.md#yev_create_recvmsg_event) — `PUBLIC yev_event_h yev_create_recvmsg_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf )`
+26. [**`yev_create_write_event`**](yev_loop/yev_loop.md#yev_create_write_event) — `PUBLIC yev_event_h yev_create_write_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf )`
 
-27. [**`yev_create_sendmsg_event`**](yev_loop/yev_loop.md#yev_create_sendmsg_event) — `PUBLIC yev_event_h yev_create_sendmsg_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf, const struct sockaddr *dst_addr, socklen_t dst_addrlen )`
+27. [**`yev_create_recvmsg_event`**](yev_loop/yev_loop.md#yev_create_recvmsg_event) — `PUBLIC yev_event_h yev_create_recvmsg_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf )`
 
-28. [**`yev_event_type_name`**](yev_loop/yev_loop.md#yev_event_type_name) — `PUBLIC const char *yev_event_type_name(yev_event_h yev_event)`
+28. [**`yev_create_sendmsg_event`**](yev_loop/yev_loop.md#yev_create_sendmsg_event) — `PUBLIC yev_event_h yev_create_sendmsg_event( yev_loop_h yev_loop, yev_callback_t callback, hgobj gobj, int fd, gbuffer_t *gbuf, const struct sockaddr *dst_addr, socklen_t dst_addrlen )`
 
-29. [**`yev_flag_strings`**](yev_loop/yev_loop.md#yev_flag_strings) — `PUBLIC const char **yev_flag_strings(void)`
+29. [**`yev_event_type_name`**](yev_loop/yev_loop.md#yev_event_type_name) — `PUBLIC const char *yev_event_type_name(yev_event_h yev_event)`
 
-**Total: 29 functions**
+30. [**`yev_flag_strings`**](yev_loop/yev_loop.md#yev_flag_strings) — `PUBLIC const char **yev_flag_strings(void)`
+
+**Total: 30 functions**
 
 ## timeranger2 (Time-Series DB)
 
@@ -2958,7 +2960,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1299 functions** sorted alphabetically with their source header.
+All **1300 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -4200,6 +4202,7 @@ All **1299 functions** sorted alphabetically with their source header.
 | [**`yev_dup_accept_event`**](yev_loop/yev_loop.md#yev_dup_accept_event) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_event_type_name`**](yev_loop/yev_loop.md#yev_event_type_name) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_flag_strings`**](yev_loop/yev_loop.md#yev_flag_strings) | `yev_loop.h` | yev_loop (Event Loop) |
+| [**`yev_get_loop_entries`**](yev_loop/yev_loop.md#yev_get_loop_entries) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_get_state_name`**](yev_loop/yev_loop.md#yev_get_state_name) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_get_waiting_completion`**](yev_loop/yev_loop.md#yev_get_waiting_completion) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_get_yuno`**](yev_loop/yev_loop.md#yev_get_yuno) | `yev_loop.h` | yev_loop (Event Loop) |

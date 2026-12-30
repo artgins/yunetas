@@ -13276,13 +13276,13 @@ PRIVATE const char *main_topic_fault(hgobj gobj, json_t *jn_topics, const char *
 }
 
 /***************************************************************************
- *  The store an EXTERNAL open-treedb would open, `<path>/<name>`, when it
- *  exists: it must be the store of THAT treedb, and not one held already.
+ *  The store an EXTERNAL open-treedb would open, `<path>/<name>`. When it
+ *  exists, it must be the store of THAT treedb, and not one held already.
  *  The directory of C_TREEDB is the parent of other stores too (C_AUTHZ's
  *  `authzs`, C_TRANGER stores: `tracks`, `automations`...), and a name that
  *  matched one opened it as a treedb, with the peer's schema -- or met the
  *  lock of its tranger, a CRITICAL with the peer's exit_on_error.
- *  So:
+ *  When it does not exist a master makes it, and a replica cannot. So:
  *  - a directory (not a file);
  *  - with the schema file of that treedb, `<name>.treedb_schema.json`:
  *    every store open-treedb made has it (C_AUTHZ's `authzs` holds
@@ -13306,14 +13306,17 @@ PRIVATE const char *refuse_peer_store(
 )
 {
     struct stat st;
-    if(lstat(treedb_directory, &st) < 0) {
-        return NULL;    // a new store
+    BOOL is_new = (lstat(treedb_directory, &st) < 0)? TRUE : FALSE;
+    if(is_new && gobj_read_bool_attr(gobj, "master")) {
+        return NULL;
     }
 
     const char *why = NULL;
     char schema_file[NAME_MAX];
     snprintf(schema_file, sizeof(schema_file), "%s.treedb_schema.json", treedb_name);    // fits: refuse_peer_treedb_name()
-    if(!is_directory(treedb_directory)) {
+    if(is_new) {
+        why = "there is no store of that treedb, and a replica makes none";
+    } else if(!is_directory(treedb_directory)) {
         why = "a file of the store directory has that name";
     } else if(!file_exists(treedb_directory, schema_file)) {
         why = "a directory there is not the store of that treedb (no schema file of it)";

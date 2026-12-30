@@ -132,6 +132,11 @@ PUBLIC GHTTP_PARSER *ghttp_parser_create(
 
     llhttp_init(&parser->llhttp, type, &settings);
     parser->llhttp.data = parser;
+    /*
+     *  Old devices send values with control bytes or folded lines. What says
+     *  where a message ends stays strict: Content-Length together with
+     *  Transfer-Encoding is refused.
+     */
     llhttp_set_lenient_headers(&parser->llhttp, 1);
     llhttp_set_lenient_data_after_close(&parser->llhttp, 1);
 

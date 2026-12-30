@@ -649,6 +649,17 @@ PRIVATE int do_test(void)
     check_int("list-keys page pages", kw_get_int(0, page, "pages", -1, 0), 2);
     data = kw_get_list(0, page, "data", 0, 0);
     check_int("list-keys page size", json_array_size(data), 2);
+    json_t *r_largest = gobj_command(yuno, "list-keys",
+        json_pack("{s:s, s:I, s:I}",
+            "topic_name", TOPIC_NAME,
+            "from", (json_int_t)2,
+            "limit", (json_int_t)INT64_MAX
+        ), yuno);
+    json_t *page_largest = kw_get_dict(0, r_largest, "data", 0, 0);
+    check_int("list-keys the largest limit: size",
+        json_array_size(kw_get_list(0, page_largest, "data", 0, 0)), 2);
+    check_int("list-keys the largest limit: pages", kw_get_int(0, page_largest, "pages", -1, 0), 1);
+    JSON_DECREF(r_largest)
     /*  order=records ascending: B(3), C(4), A(5) -> the page is B, C  */
     check_str("list-keys page[0] by records",
         kw_get_str(0, json_array_get(data, 0), "key", "", 0), KEY_B);
@@ -838,6 +849,20 @@ PRIVATE int do_test(void)
         check_int("backward page 2 rowid[1]", record_rowid(json_array_get(page, 1)), 1);
     }
     JSON_DECREF(r)
+    /*  A page as large as an integer: `first + limit` went over it  */
+    r = gobj_command(yuno, "get-page",
+        json_pack("{s:s, s:i, s:I, s:b}",
+            "iterator_id", "itC_back",
+            "from_rowid", 2,
+            "limit", (json_int_t)INT64_MAX,
+            "backward", 1
+        ), yuno);
+    {
+        json_t *page = kw_get_list(0, kw_get_dict(0, r, "data", 0, 0), "data", 0, 0);
+        check_int("the largest limit, backward: len", json_array_size(page), KEY_C_ROWS - 1);
+        check_int("the largest limit, backward: rowid[0]", record_rowid(json_array_get(page, 0)), KEY_C_ROWS - 1);
+    }
+    JSON_DECREF(r)
     r = gobj_command(yuno, "close-iterator",
         json_pack("{s:s}", "iterator_id", "itC_back"), yuno);
     JSON_DECREF(r)
@@ -895,6 +920,18 @@ PRIVATE int do_test(void)
             check_int("get-page rkey rowid", record_rowid(rec), rowids[i]);
         }
     }
+    JSON_DECREF(r)
+
+    r = gobj_command(yuno, "get-page",
+        json_pack("{s:s, s:i, s:I}",
+            "iterator_id", "itABC",
+            "from_rowid", 2,
+            "limit", (json_int_t)INT64_MAX
+        ), yuno);
+    data = kw_get_dict(0, r, "data", 0, 0);
+    check_int("get-page rkey, the largest limit: len",
+        json_array_size(kw_get_list(0, data, "data", 0, 0)), KEY_A_ROWS + KEY_B_ROWS + KEY_C_ROWS - 1);
+    check_int("get-page rkey, the largest limit: pages", kw_get_int(0, data, "pages", -1, 0), 1);
     JSON_DECREF(r)
 
     /*  Backward counts from the END of the concatenation: key C, newest

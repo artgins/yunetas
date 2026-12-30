@@ -352,7 +352,7 @@
   tries (*"Linux io_uring_queue_init_params() FAILED, cannot run yunetas"*). Its watcher started it again, so it was seen as a yuno that aborts
   some times. Now, after the five tries, the loop takes a ring of half of the entries, and half again, down to 256, with one WARNING (*"No
   memory for the io_uring ring asked: the yuno starts with a smaller one"*). The queue of the completions stays as large as the memory allows.
-  Test: `test_yevent_small_ring`.
+  The attribute `io_uring_entries_done` of the yuno says the entries that it has (`yev_get_loop_entries()`). Test: `test_yevent_small_ring`.
 - **What the TLS engine answers by itself goes to the peer at once.** A peer can ask for a change of keys or for a renegotiation after the
   handshake. The engine answered in its memory, and the answer waited for the next write of the yuno, so that memory grew with each request.
   Now `ytls` sends it while it reads, with OpenSSL and with mbedTLS. And a record that does not decrypt is a WARNING with the name of
@@ -411,6 +411,15 @@
 - **The type of an attached file is always checked against its bytes** (treedb, a `file` column). A row of `__assets__` can come before its bytes,
   from an `import-db` for example. When the bytes arrived, the `content_type` of that row won with no check, so they were served as what the row
   said. Now it stays only if it agrees with the bytes and the column accepts it. If not, it is corrected, and a WARNING says it.
+- **`C_PROT_HTTP_CL` does not send a request with a line break in its method, its resource or a header.** They went to the server as they came, so
+  a value from outside with a CR and a LF added headers, or a second request. Now the request is not sent, with an ERROR, and the action answers `-1`.
+- **The gc of the attached files refuses while a treedb of the same store is closed.** A `C_TRANGER` can hold several treedbs, and they share
+  `__assets__` and its files. `gc-assets` reads what is in memory, so it took the files of a treedb that was closed. Now `gc-assets`, and the
+  `delete-node` of an asset, refuse while a treedb of that store with `file` columns is closed, and say its name.
+- **`C_TRANGER`, `C_NODE`, `C_TREEDB`: the largest values of a peer.** A page with a very large `limit` answered no rows (`get-page`, `list-keys`). A
+  `before` that is a real or a boolean was read as "no `before`", so `compress-key-files` compressed every old file: now it is refused. A peer that asks a
+  replica to open a treedb with no store gets a refusal and a WARNING, not an ERROR and a CRITICAL. And *"Cannot delete node: has down links"* and
+  *"has up links"* are WARNINGs with no stack.
 
 ### JavaScript
 

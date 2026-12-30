@@ -1369,6 +1369,9 @@ bytes of an asset a shot record names.
   of every node the secondary indexes hold. Up to 7.25.4 it took the asset of
   an instance that is not the primary, and the reload said *"Node not found"*
   once that instance was the newest record of its key.
+- The gc also refuses while another treedb of the tranger with `file` columns is
+  closed (7.44.6+): what its nodes link is not in memory. Open it first, or take away
+  its `<treedb_name>.treedb_schema.json` if it is gone.
 - The gc also refuses while a snap is ACTIVE in any treedb of the tranger:
   the nodes in memory are the snap's photo, and the asset of a node written
   after the snap read as linked by nobody (*"gc refused: a snap is active,

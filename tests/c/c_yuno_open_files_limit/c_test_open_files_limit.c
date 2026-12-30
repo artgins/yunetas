@@ -193,6 +193,15 @@ PRIVATE void check_open_files_limit(hgobj gobj)
     if(done != nr_open) {
         check_failed(gobj, "limit_open_files_done is not fs.nr_open", done, nr_open);
     }
+    /*
+     *  The other "_done" of the yuno: with memory for the ring, the default
+     */
+    unsigned long long entries = (unsigned long long)gobj_read_integer_attr(
+        gobj_yuno(), "io_uring_entries_done"
+    );
+    if(entries != 2400) {
+        check_failed(gobj, "io_uring_entries_done is not the default", entries, 2400);
+    }
     if(nofile_model_refused() != 0) {
         check_failed(gobj, "the yuno asked for a limit the kernel refuses",
             (unsigned long long)nofile_model_refused(), 0);

@@ -314,8 +314,12 @@ PRIVATE int create_smaller_ring(
 )
 {
     int err = 0;
-    for(unsigned sq = entries/2; sq >= YEV_MIN_SMALLER_ENTRIES; sq /= 2) {
-        for(unsigned cq = entries*2; cq >= sq*2; cq /= 2) {
+    unsigned sq = entries;
+    while(sq > YEV_MIN_SMALLER_ENTRIES) {
+        sq = sq/2 > YEV_MIN_SMALLER_ENTRIES? sq/2 : YEV_MIN_SMALLER_ENTRIES;
+        unsigned cq_min = sq*2;
+        unsigned cq = entries*2;
+        while(1) {
             memset(params, 0, sizeof(*params));
             params->flags = flags | IORING_SETUP_CQSIZE;
             params->cq_entries = cq;
@@ -326,6 +330,10 @@ PRIVATE int create_smaller_ring(
             if(err != -ENOMEM && err != -EAGAIN) {
                 return err;
             }
+            if(cq <= cq_min) {
+                break;
+            }
+            cq = cq/2 > cq_min? cq/2 : cq_min;
         }
     }
     return err;
@@ -2445,6 +2453,14 @@ PUBLIC int yev_set_gbuffer( // only for yev_create_read_event() and yev_create_w
 PUBLIC hgobj yev_get_yuno(yev_loop_h yev_loop)
 {
     return ((yev_loop_t *)yev_loop)->yuno;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC unsigned yev_get_loop_entries(yev_loop_h yev_loop)
+{
+    return ((yev_loop_t *)yev_loop)->entries;
 }
 
 /***************************************************************************

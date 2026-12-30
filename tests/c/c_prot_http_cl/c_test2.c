@@ -557,6 +557,27 @@ PRIVATE void send_forms(hgobj gobj)
             NULL
         );
     }
+
+    /*
+     *  A line break in what goes before the body
+     */
+    json_t *broken[] = {
+        json_pack("{s:s, s:s}", "method", "GET / HTTP/1.1\r\nX: y\r\n\r\nGET", "resource", "/broken"),
+        json_pack("{s:s, s:s}", "method", "GET", "resource", "/broken HTTP/1.1\r\nX: y"),
+        json_pack("{s:s, s:{s:s}}", "resource", "/broken", "headers", "X-Name", "a\nX-Other: b"),
+        json_pack("{s:s, s:{s:s}}", "resource", "/broken", "headers", "X-Name: a\r\nX-Other", "b")
+    };
+    for(size_t i=0; i<ARRAY_SIZE(broken); i++) {
+        if(gobj_send_event(priv->gobj_client, EV_SEND_MESSAGE, broken[i], gobj) != -1) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "A request with a line break was not refused",
+                "case",         "%d", (int)i,
+                NULL
+            );
+        }
+    }
 }
 
 /***************************************************************************

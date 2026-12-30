@@ -395,6 +395,7 @@ PRIVATE int instance_held_by_a_snap(
 );
 PRIVATE json_t *assets_held_by_snaps(hgobj gobj, json_t *tranger, const char *treedb_name);
 PRIVATE const char *asset_linked_by_other_treedb(hgobj gobj, json_t *tranger, const char *treedb_name, const char *id);
+PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size_t bfsize);
 PRIVATE json_t *create_assets_topic(hgobj gobj, json_t *tranger, const char *treedb_name);
 PRIVATE int create_icons_topic(hgobj gobj, json_t *tranger, const char *treedb_name);
 PRIVATE int derive_file_hooks(hgobj gobj, json_t *tranger, const char *treedb_name);
@@ -12737,6 +12738,21 @@ PRIVATE int delete_node(
      *  "unlink the children", never "ignore what a snapshot needs".
      *-------------------------------------------------*/
     if(strcmp(topic_name, TREEDB_ASSETS_TOPIC)==0 && !snaps_walked) {
+        char closed[NAME_MAX + 1];
+        if(closed_treedb_with_files(gobj, tranger, closed, sizeof(closed)) != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TREEDB,
+                "msg",          "%s", "cannot delete asset, a treedb of this tranger with files is closed: its links are unknown",
+                "treedb_name",  "%s", treedb_name,
+                "closed_treedb","%s", closed,
+                "topic_name",   "%s", topic_name,
+                "id",           "%s", id,
+                NULL
+            );
+            JSON_DECREF(jn_options)
+            return -1;
+        }
         json_t *held = assets_held_by_snaps(gobj, tranger, treedb_name);
         BOOL in_a_snap = (!held || json_object_get(held, id))? TRUE: FALSE;
         BOOL unknown = held? FALSE: TRUE;
@@ -13041,7 +13057,7 @@ PRIVATE int delete_node(
 
         } else if(!force) {
             to_delete = FALSE;
-            gobj_log_warning(gobj, LOG_OPT_TRACE_STACK,
+            gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TREEDB,
                 "msg",          "%s", "Cannot delete node: has down links",
@@ -13087,7 +13103,7 @@ PRIVATE int delete_node(
             }
         } else {
             to_delete = FALSE;
-            gobj_log_warning(gobj, LOG_OPT_TRACE_STACK,
+            gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TREEDB,
                 "msg",          "%s", "Cannot delete node: has up links",
@@ -21389,6 +21405,75 @@ PRIVATE const char *asset_linked_by_other_treedb(
     return found;
 }
 
+/***************************************************************************
+ *  Has a schema a column flagged 'file'?
+ ***************************************************************************/
+PRIVATE BOOL schema_has_file_columns(hgobj gobj, json_t *jn_schema)
+{
+    int idx; json_t *topic;
+    json_array_foreach(json_object_get(jn_schema, "topics"), idx, topic) {
+        json_t *cols = json_object_get(topic, "cols");
+        if(json_is_object(cols)) {
+            const char *col_name; json_t *col;
+            json_object_foreach(cols, col_name, col) {
+                if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
+                    return TRUE;
+                }
+            }
+        } else {
+            int idx2; json_t *col;
+            json_array_foreach(cols, idx2, col) {
+                if(kw_has_word(gobj, json_object_get(col, "flag"), "file", 0)) {
+                    return TRUE;
+                }
+            }
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  A treedb of this tranger that is CLOSED, and has `file` columns: what its
+ *  nodes link is not in memory, so nothing here can say that an asset is
+ *  free. It is known by its schema file, that a treedb opened "persistent"
+ *  leaves in the directory of the tranger; one whose file was taken away is
+ *  gone for good. In `bf` its name.
+ *  Return 1 if there is one, 0 if none, -1 if it cannot be told (logged).
+ ***************************************************************************/
+PRIVATE int closed_treedb_with_files(hgobj gobj, json_t *tranger, char *bf, size_t bfsize)
+{
+    const char *suffix = ".treedb_schema.json";
+    const char *directory = kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED);
+    json_t *treedbs = json_object_get(tranger, "treedbs");
+    *bf = 0;
+
+    dir_array_t da;
+    if(find_files_with_suffix_array(gobj, directory, suffix, &da) < 0) {
+        return -1;  // Error already logged
+    }
+    int ret = 0;
+    for(json_int_t i = 0; i < da.count && ret == 0; i++) {
+        const char *filename = da.items[i];
+        char name[NAME_MAX + 1];
+        snprintf(name, sizeof(name), "%.*s", (int)(strlen(filename) - strlen(suffix)), filename);
+        if(json_object_get(treedbs, name)) {
+            continue;
+        }
+        json_t *jn_schema = load_json_from_file(gobj, directory, filename, 0);
+        if(!jn_schema) {
+            ret = -1;   // Error already logged
+        } else if(schema_has_file_columns(gobj, jn_schema)) {
+            ret = 1;
+        }
+        if(ret != 0) {
+            snprintf(bf, bfsize, "%s", name);
+        }
+        JSON_DECREF(jn_schema)
+    }
+    dir_array_free(&da);
+    return ret;
+}
+
 typedef struct {
     hgobj gobj;
     json_t *known;      /* {id: true}: every id any treedb of the tranger has */
@@ -21743,6 +21828,11 @@ PRIVATE json_t *gc_asset_rows(
         refused = "gc refused: a snap is active, the nodes in memory are its photo and not the live links "
                   "(deactivate it first)";
     }
+    char closed_treedb[NAME_MAX + 1] = {0};
+    if(!refused && closed_treedb_with_files(gobj, tranger, closed_treedb, sizeof(closed_treedb)) != 0) {
+        refused = "gc refused: a treedb of this tranger with files is closed, its links are unknown "
+                  "(open it first, or take away its schema file if it is gone)";
+    }
 
     /*--------------------------------------------*
      *  What the snapshots still point at, and
@@ -21763,6 +21853,7 @@ PRIVATE json_t *gc_asset_rows(
             "msg",          "%s", refused,
             "treedb_name",  "%s", treedb_name,
             "snap_active_in", "%s", snap_treedb? snap_treedb: "",
+            "closed_treedb","%s", closed_treedb,
             NULL
         );
         JSON_DECREF(held)

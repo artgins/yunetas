@@ -635,6 +635,29 @@ PRIVATE size_t kw_content_size(json_t *kw)
     return ln;
 }
 
+/***************************************************************************
+ *  A CR or a LF in what goes before the body ends its line: the rest of
+ *  the value is another header, or another request, for the server.
+ *  Return what has one, NULL if none
+ ***************************************************************************/
+PRIVATE const char *find_line_break(const char *method, const char *resource, json_t *jn_headers)
+{
+    if(strpbrk(method, "\r\n")) {
+        return "method";
+    }
+    if(strpbrk(resource, "\r\n")) {
+        return "resource";
+    }
+    const char *key; json_t *jn_value;
+    json_object_foreach(jn_headers, key, jn_value) {
+        const char *value = json_string_value(jn_value);
+        if(strpbrk(key, "\r\n") || (value && strpbrk(value, "\r\n"))) {
+            return key;
+        }
+    }
+    return NULL;
+}
+
 
 
 
@@ -856,6 +879,23 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
             }
             content_length = strlen(content);
         }
+    }
+
+    const char *broken = find_line_break(method, resource, jn_headers);
+    if(broken) {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "A request with a line break in its method, its resource or a header, not sent",
+            "url",          "%s", priv->url,
+            "where",        "%s", broken,
+            NULL
+        );
+        GBMEM_FREE(resource)
+        JSON_DECREF(jn_headers)
+        GBMEM_FREE(content)
+        KW_DECREF(kw)
+        return -1;
     }
 
     size_t len = strlen(method) + strlen(resource) + kw_content_size(jn_headers) + content_length + 256;

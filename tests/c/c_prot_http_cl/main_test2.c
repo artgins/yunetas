@@ -167,10 +167,14 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "A value of a form must be a string, a number or a boolean",    // step 1, ONE
+        "msg", "A request with a line break in its method, its resource or a header, not sent",  // step 1, the method
+        "msg", "A request with a line break in its method, its resource or a header, not sent",  // step 1, the resource
+        "msg", "A request with a line break in its method, its resource or a header, not sent",  // step 1, a value
+        "msg", "A request with a line break in its method, its resource or a header, not sent",  // step 1, a name
         "msg", "HTTP headers larger than their limit, message refused",        // step 2, ONE
         "msg", "Protocol violation: non-HTTP data received",                   // step 3, ONE
         "msg", "HTTP server does not read the requests, request refused and connection dropped", // step 4, ONE

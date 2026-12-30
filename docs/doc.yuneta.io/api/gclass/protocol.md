@@ -74,7 +74,7 @@ Sent to the client once it is connected (after its `EV_ON_OPEN`). The kw:
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `method` | `"GET"` | The HTTP method. |
+| `method` | `"GET"` | The HTTP method. Not `HEAD`: nothing pairs an answer with its request, so the client waits for the body that the `Content-Length` of the answer says. |
 | `resource` | `"/"` | The path of the request. |
 | `headers` | — | A dict of headers, written over the defaults (`User-Agent`, `Connection`, `Accept`, `Host`, and `Content-Type: application/json` when there is `data`). |
 | `data` | — | The body. Any json value (7.27.0+ also a bare string or number), sent compact. |
@@ -101,6 +101,13 @@ max block of 16 MB). A form with no fields (`"data": {}`) goes with
 written as they are, so a value with `&` added fields to the form. A `query`
 text is the caller's, and goes as it is. Up to 7.26.9 a GET lost the last
 character of its query.
+
+The method, the resource and the headers go as they are, so none can have a CR
+or a LF: the rest of the value is another header, or another request, for the
+server. Such a request is not sent (7.44.6+), with ONE error (*"A request with a
+line break in its method, its resource or a header, not sent"*, `where` says
+which), and the action answers `-1`. Encode the parts of a path that are data before
+you put it in `resource`.
 
 ```C
 /*  GET /users?first=0&max=50  */

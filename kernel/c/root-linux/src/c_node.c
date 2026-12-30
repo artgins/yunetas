@@ -5206,7 +5206,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     json_t *jn_result = nodes;
 
     if(limit > 0) {
-        json_int_t pages = (total_rows + limit - 1) / limit;
+        json_int_t pages = total_rows / limit + (total_rows % limit? 1:0);
         if(pages < 1) {
             pages = 1;
         }

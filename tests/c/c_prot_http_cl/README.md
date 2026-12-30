@@ -52,6 +52,7 @@ steps, a client each:
 | 1 | POSTs `data` `{"empty": "", "n": 5, "r": 1.5, "t": true, "nul": "a\0b", "big": <6 MB>}` | the body `empty=&n=5&r=1.5&t=true&nul=a%00b&big=xx...`, its `Content-Length` exact |
 | 1 | POSTs `data` `{}` | `Content-Length: 0`, no error |
 | 1 | POSTs `data` `{"bad": null}` | not sent, the action answers `-1`, ONE error |
+| 1 | sends four requests with a line break: in the method, in the resource, in the value and in the name of a header | not sent, the action answers `-1`, ONE error each |
 | 2 | gets a response whose head is 70 KB | `EV_ON_MESSAGE` with `headers_too_large` 65536, no body and its repeated headers joined, ONE warning, the connection dropped |
 | 3 | gets a response with a CR alone in a header | `EV_ON_MESSAGE` with `protocol_error`, its repeated headers joined, ONE warning, the connection dropped, the request sent once |
 | 4 | sends to a socket that listens and never accepts, `max_tx_queue` 3, `timeout_tx_stall` 500: a POST of 8 MB that never leaves, two short ones, and one more each second | the 6th refused (`-1`): the 4th found 2 waiting, the 5th found 3 and started the wait, the 6th found it over. ONE warning, the connection dropped. Two requests after the drop are refused (`-1`), with ONE warning of their own |

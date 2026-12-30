@@ -602,6 +602,7 @@ SDATA (DTP_INTEGER, "cert_critical_days",SDF_WR|SDF_PERSIST,"2",        "Log CRI
 SDATA (DTP_BOOLEAN, "autoplay",         SDF_RD,         "0",            "Auto play the yuno, don't use in yunos citizen, only in standalone or tests"),
 
 SDATA (DTP_INTEGER, "io_uring_entries", SDF_RD,         "0",            "Entries for the SQ ring, multiply by 3 the maximum number of wanted connections. Default if 0 = 2400"),
+SDATA (DTP_INTEGER, "io_uring_entries_done", SDF_RD,    "0",            "Entries of the ring the yuno has: less than asked if the machine had no memory for it"),
 SDATA (DTP_INTEGER, "limit_open_files", SDF_PERSIST,    "0",            "Limit open files. 0: the soft limit raised to the hard one"),
 SDATA (DTP_INTEGER, "limit_open_files_done", SDF_RD,    "",             "Limit open files done"),
 
@@ -925,13 +926,15 @@ PRIVATE void mt_create(hgobj gobj)
     /*--------------------------*
      *  Create the event loop
      *--------------------------*/
-    yev_loop_create(
+    if(yev_loop_create(
         gobj,
         (unsigned)gobj_read_integer_attr(gobj, "io_uring_entries"),
         (int) gobj_read_integer_attr(gobj, "keep_alive"),
         yev_loop_callback,
         &yev_loop
-    );
+    )==0) {
+        gobj_write_integer_attr(gobj, "io_uring_entries_done", (json_int_t)yev_get_loop_entries(yev_loop));
+    }
 
     if (!atexit_registered) {
         atexit(remove_pid_file);

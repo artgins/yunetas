@@ -327,6 +327,10 @@ PRIVATE void do_test(hgobj yuno)
         command(store, "compress-key-files", json_pack("{s:s, s:s}", "topic_name", TOPIC_NAME, "key", "Z")), -1);
     check_int("5. a time in the future",
         command(store, "compress-key-files", json_pack("{s:s, s:s}", "topic_name", TOPIC_NAME, "before", "2099-01-01")), -1);
+    check_int("5. a time that is a real",
+        command(store, "compress-key-files", json_pack("{s:s, s:f}", "topic_name", TOPIC_NAME, "before", 1.5)), -1);
+    check_int("5. a time that is a boolean",
+        command(store, "compress-key-files", json_pack("{s:s, s:b}", "topic_name", TOPIC_NAME, "before", 0)), -1);
     check_int("5. a queue", command(store, "compress-key-files", json_pack("{s:s}", "topic_name", "queue")), -1);
     hgobj replica = create_store("replica", FALSE, json_pack("{s:i}", TOPIC_NAME, 0), yuno);
     gobj_start(replica);
@@ -389,10 +393,12 @@ PRIVATE int run(void)
     }
 
     set_expected_results(APP,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "compress_after_days: the days of a topic are a number, 0 or more: it is not compressed",
             "msg", "compress_after_days names a topic that is not open: its old files are not compressed",
             "msg", "compress_after_days: the days of a topic are a number, 0 or more: it is not compressed",
+            "msg", "before that is no time in the past, refused",
+            "msg", "before that is no time in the past, refused",
             "msg", "before that is no time in the past, refused",
             "msg", "topic whose files do not sort as time, refused",
             "msg", "compress_after_days: the days of a topic are a number, 0 or more: it is not compressed",

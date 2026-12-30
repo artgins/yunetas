@@ -25,9 +25,12 @@
  *          4. Only the submission queue finds no block: the queue of the
  *             completions keeps its size.
  *          5. The memory comes back in the third try: the ring asked.
- *          6. A ring of 400 entries is not made smaller: it aborts (in a
+ *          6. Blocks up to 16 KB: 256 entries, the smallest ring. Also when
+ *             the ring asked has 400, less than two times the smallest.
+ *          7. A ring of 256 entries is not made smaller: it aborts (in a
  *             child process).
- *          In 1 to 5 a timer runs in the loop.
+ *          In 1 to 6 a timer runs in the loop, and yev_get_loop_entries()
+ *          answers the entries of the ring that it has.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -219,6 +222,7 @@ PRIVATE void check(const char *step, const char *what, int got, int expected)
  ***************************************************************************/
 PRIVATE void run_step(
     const char *step,
+    unsigned entries,
     unsigned sq_expected,
     unsigned cq_expected,
     int retries_expected,
@@ -226,7 +230,7 @@ PRIVATE void run_step(
 )
 {
     yev_loop_h yev_loop = NULL;
-    int ret = yev_loop_create(0, 2400, 10, loop_timeout_callback, &yev_loop);
+    int ret = yev_loop_create(0, entries, 10, loop_timeout_callback, &yev_loop);
     check(step, "yev_loop_create()", ret, 0);
     if(!yev_loop) {
         printf("%sERROR%s <-- %s: no loop\n", On_Red BWhite, Color_Off, step);
@@ -239,6 +243,9 @@ PRIVATE void run_step(
     check(step, "waits", naps, retries_expected);
     check(step, "WARNINGs of a smaller ring", warnings_smaller, entries_got_expected? 1:0);
     check(step, "entries_got of the WARNING", said_entries_got, entries_got_expected);
+    check(step, "yev_get_loop_entries()", (int)yev_get_loop_entries(yev_loop),
+        entries_got_expected? entries_got_expected : (int)entries
+    );
 
     yev_event_h timer = yev_create_timer_event(yev_loop, timer_callback, NULL);
     yev_start_timer_event(timer, 10, FALSE);
@@ -257,22 +264,28 @@ PRIVATE void run_step(
 PRIVATE int do_test(void)
 {
     set_machine(NO_LIMIT, NO_LIMIT, 0);
-    run_step("1. memory for all", 4096, 8192, 0, 0);
+    run_step("1. memory for all", 2400, 4096, 8192, 0, 0);
 
     set_machine(128*KB, 128*KB, 0);
-    run_step("2. blocks of 128 KB", 2048, 4096, 5, 1200);
+    run_step("2. blocks of 128 KB", 2400, 2048, 4096, 5, 1200);
 
     set_machine(32*KB, 32*KB, 0);
-    run_step("3. blocks of 32 KB", 512, 1024, 5, 300);
+    run_step("3. blocks of 32 KB", 2400, 512, 1024, 5, 300);
 
     set_machine(32*KB, NO_LIMIT, 0);
-    run_step("4. only the submission queue finds no block", 512, 8192, 5, 300);
+    run_step("4. only the submission queue finds no block", 2400, 512, 8192, 5, 300);
 
     set_machine(32*KB, 32*KB, 3);
-    run_step("5. the memory comes back in the third try", 4096, 8192, 2, 0);
+    run_step("5. the memory comes back in the third try", 2400, 4096, 8192, 2, 0);
+
+    set_machine(16*KB, 16*KB, 0);
+    run_step("6. blocks of 16 KB", 2400, 256, 512, 5, 256);
+
+    set_machine(16*KB, 16*KB, 0);
+    run_step("6. blocks of 16 KB, 400 entries asked", 400, 256, 512, 5, 256);
 
     /*------------------------------------------*
-     *  6. Nothing smaller to try: it aborts
+     *  7. Nothing smaller to try: it aborts
      *------------------------------------------*/
     set_machine(1*KB, 1*KB, 0);
     fflush(stdout);
@@ -281,12 +294,12 @@ PRIVATE int do_test(void)
         struct rlimit no_core = {0, 0};
         setrlimit(RLIMIT_CORE, &no_core);
         yev_loop_h yev_loop = NULL;
-        yev_loop_create(0, 400, 10, loop_timeout_callback, &yev_loop);
+        yev_loop_create(0, 256, 10, loop_timeout_callback, &yev_loop);
         _exit(0);
     }
     int status = 0;
     waitpid(pid, &status, 0);
-    check("6. nothing smaller", "signal of the end",
+    check("7. nothing smaller", "signal of the end",
         WIFSIGNALED(status)? WTERMSIG(status):0, SIGABRT
     );
 

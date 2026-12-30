@@ -2563,7 +2563,7 @@ PRIVATE json_t *get_multi_key_page(
         json_array_append_new(live_rows, json_integer(rows));
         total_rows += rows;
     }
-    json_int_t pages = (limit > 0)? (total_rows + limit - 1) / limit : 0;
+    json_int_t pages = (limit > 0)? total_rows / limit + (total_rows % limit? 1:0) : 0;
 
     json_t *data = json_array();
     if(from_rowid < 1 || from_rowid > total_rows || limit <= 0) {
@@ -2579,10 +2579,7 @@ PRIVATE json_t *get_multi_key_page(
      *  [first, last) in 0-based positions of the concatenation.
      */
     json_int_t first = from_rowid - 1;
-    json_int_t last = first + limit;
-    if(last > total_rows) {
-        last = total_rows;
-    }
+    json_int_t last = (limit < total_rows - first)? first + limit : total_rows;
     if(backward) {
         json_int_t r_first = total_rows - last;
         last = total_rows - first;
@@ -2733,10 +2730,7 @@ PRIVATE json_t *get_single_key_page(
     }
 
     json_int_t first = from_rowid - 1;
-    json_int_t last = first + limit;
-    if(last > total_rows) {
-        last = total_rows;
-    }
+    json_int_t last = (limit < total_rows - first)? first + limit : total_rows;
     json_int_t r_first = total_rows - last;
     json_int_t r_last = total_rows - first;
 
@@ -4912,7 +4906,8 @@ PRIVATE json_t *compress_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL expa
         if(empty_string(filename_mask)) {
             filename_mask = json_string_value(json_object_get(priv->tranger, "filename_mask"));
         }
-        if(empty_json(jn_before) && !json_is_integer(jn_before)) {
+        if(json_absent(jn_before) ||
+                (json_is_string(jn_before) && empty_string(json_string_value(jn_before)))) {
             before = (system_flag & sf_t_ms)?
                 (json_int_t)time_in_milliseconds(): (json_int_t)time_in_seconds();
         } else {
@@ -7297,7 +7292,7 @@ PRIVATE json_t *cmd_list_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src
 
     json_int_t total_rows = (json_int_t)json_array_size(jn_matched);
     json_int_t first = limit > 0 ? from : 1;
-    json_int_t last = limit > 0 ? (from + limit - 1) : total_rows;
+    json_int_t last = (limit > 0 && limit <= total_rows - from)? (from + limit - 1) : total_rows;
 
     json_t *jn_data = json_array();
     for(json_int_t i = first; i <= last && i <= total_rows; i++) {
@@ -7325,7 +7320,7 @@ PRIVATE json_t *cmd_list_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src
      */
     json_t *jn_result = jn_data;
     if(limit > 0) {
-        json_int_t pages = (total_rows + limit - 1) / limit;
+        json_int_t pages = total_rows / limit + (total_rows % limit? 1:0);
         if(pages < 1) {
             pages = 1;
         }
