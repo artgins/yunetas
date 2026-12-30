@@ -55,6 +55,7 @@ set(SRCS
     test_verifying_server_resume
     test_tls_payloads
     test_crypto_config_notices
+    test_control_answers
 )
 
 ##############################################

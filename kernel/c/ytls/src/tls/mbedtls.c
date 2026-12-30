@@ -2081,13 +2081,20 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
                         gobj_trace_msg(gobj, "------- flush_clear_data: The peer notified connection is going to be closed, userp %p", sskt->user_data);
                     }
                 } else {
+                    /*
+                     *  The bytes are the peer's (a record that does not
+                     *  decrypt): a WARNING, one for the session, that ends
+                     *  with it
+                     */
                     snprintf(sskt->last_error, sizeof(sskt->last_error), "%s", error_buf);
-                    gobj_log_error(gobj, 0,
+                    gobj_log_warning(gobj, 0,
                         "function",         "%s", __FUNCTION__,
                         "msgset",           "%s", MSGSET_MBEDTLS,
                         "msg",              "%s", "mbedtls_ssl_read() FAILED",
                         "error_code",       "%d", nread,
                         "error_message",    "%s", error_buf,
+                        "peername",         "%s", sskt->peername,
+                        "sockname",         "%s", sskt->sockname,
                         "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
                         NULL
                     );
@@ -2196,6 +2203,16 @@ PRIVATE int decrypt_data(
                  *  rest of the bytes are its stream too
                  */
                 result = ret;
+            }
+            /*
+             *  What mbedTLS answered by itself while it read: the alert to a
+             *  renegotiation (TLS 1.2). Up to 7.44.5 it waited for the next
+             *  write of the yuno, and a peer that repeats it made
+             *  output_buffer grow up to the largest block.
+             */
+            if(flush_encrypted_data(sskt) == -2222) {
+                GBUFFER_DECREF(gbuf);
+                return -2222;   // the session was freed inside the callback
             }
         }
     } while(gbuffer_chunk(gbuf) > 0);

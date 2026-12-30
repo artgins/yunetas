@@ -198,8 +198,8 @@ int ytls_decrypt_data(
 **Returns**
 
 Returns `0` on success, and `-2222` when the secure socket was freed inside a
-callback (its owner dropped the connection there: `on_clear_data_cb`, or
-`on_handshake_done_cb` / `on_encrypted_data_cb` while the handshake runs):
+callback (its owner dropped the connection there: `on_clear_data_cb`,
+`on_encrypted_data_cb`, or `on_handshake_done_cb` while the handshake runs):
 touch neither the `sskt` nor its owner, which is possibly gone too. Returns
 `< -1000` on a TLS error.
 
@@ -216,6 +216,16 @@ if(ret < -1000) {
 **Notes**
 
 The decrypted data is provided through the `on_clear_data_cb` callback.
+
+`on_encrypted_data_cb` can be called too, also after the handshake. The TLS
+engine answers some messages of the peer by itself: a change of keys, or a
+renegotiation that it refuses. Send those bytes to the peer, as the ones of a
+write. Up to 7.44.5 the engine kept them until the next write of the yuno, and
+a peer that repeated the message made that memory grow.
+
+A record that does not decrypt is a fault of the peer: a WARNING with the
+`peername` and the `sockname`, and a return `< -1000`. Up to 7.44.5 it was an
+ERROR.
 
 `gbuf` can be of any size: all of it is taken, on both backends. The mbedTLS
 backend passes it to its engine in pieces of 32 KB at most, so the memory of a

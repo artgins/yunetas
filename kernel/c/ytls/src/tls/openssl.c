@@ -1959,9 +1959,13 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
                 GBUFFER_DECREF(gbuf)
                 break;
             }
+            /*
+             *  The bytes are the peer's (a record that does not decrypt):
+             *  a WARNING, one for the session, that ends with it
+             */
             sskt->error = ERR_get_error();
             ERR_error_string_n(sskt->error, sskt->last_error, sizeof(sskt->last_error));
-            gobj_log_error(gobj, 0,
+            gobj_log_warning(gobj, 0,
                 "function",         "%s", __FUNCTION__,
                 "msgset",           "%s", MSGSET_OPENSSL,
                 "msg",              "%s", "SSL_read() FAILED",
@@ -1969,6 +1973,8 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
                 "ssl_err",          "%d", ssl_err,
                 "error",            "%lu", (unsigned long)sskt->error,
                 "serror",           "%s", sskt->last_error,
+                "peername",         "%s", sskt->peername,
+                "sockname",         "%s", sskt->sockname,
                 "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
                 NULL
             );
@@ -2023,6 +2029,7 @@ PRIVATE int decrypt_data(
 {
     sskt_t *sskt = sskt_;
     hgobj gobj = sskt->ytls->gobj;
+    int result = 0;
 
     size_t len;
     while((len = gbuffer_chunk(gbuf))>0) {
@@ -2060,15 +2067,28 @@ PRIVATE int decrypt_data(
             }
         } else {
             int ret = flush_clear_data(sskt);
-            if(ret < 0) {
-                // Error already logged
+            if(ret < -1000) {
+                // Error already logged (-2222: the session is gone)
                 GBUFFER_DECREF(gbuf)
                 return ret;
+            }
+            if(ret < 0) {
+                result = ret;   // a subscriber's own error: the session is whole
+            }
+            /*
+             *  What OpenSSL answered by itself while it read: the alert to a
+             *  renegotiation (TLS 1.2), its KeyUpdate to a KeyUpdate (TLS
+             *  1.3). Up to 7.44.5 it waited for the next write of the yuno,
+             *  and a peer that repeats them made wbio grow with no limit.
+             */
+            if(flush_encrypted_data(sskt) == -2222) {
+                GBUFFER_DECREF(gbuf)
+                return -2222;   // the session was freed inside the callback
             }
         }
     }
     GBUFFER_DECREF(gbuf)
-    return 0;
+    return result;
 }
 
 /***************************************************************************
