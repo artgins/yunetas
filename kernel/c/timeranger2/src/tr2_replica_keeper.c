@@ -1760,6 +1760,8 @@ PRIVATE int take_base_frame(tr2_replica_keeper_t *keeper, json_t *kw)
     keeper->base_at.t = keeper->base_at.epoch*1000;
     keeper->jn_base = json_incref(kw);
     keeper->base_left = TRUE;
+    keeper->received = 0;
+    keeper->acked = 0;
     keeper->recv = RECV_FREEZE;
     return 0;
 }
@@ -1887,6 +1889,19 @@ PRIVATE int take_round(tr2_replica_keeper_t *keeper, json_t *kw)
     return 0;
 }
 
+/***************************************************************************
+ *  Say how many bytes came, of a round or of a base: the sender does not have more than
+ *  its window on their way
+ ***************************************************************************/
+PRIVATE void ack_bytes(tr2_replica_keeper_t *keeper)
+{
+    if(keeper->received - keeper->acked >= REPLICA_ACK_BYTES) {
+        keeper->acked = keeper->received;
+        queue_frame(keeper, json_pack("{s:s, s:I, s:I}",
+            "cmd", "replica-ack", "bytes", keeper->received, "try", keeper->try_number));
+    }
+}
+
 PRIVATE int take_bytes(tr2_replica_keeper_t *keeper, json_t *kw, const char *data, size_t size)
 {
     round_t *round = &keeper->round;
@@ -1908,11 +1923,7 @@ PRIVATE int take_bytes(tr2_replica_keeper_t *keeper, json_t *kw, const char *dat
         keeper->received += (json_int_t)size;
     }
     if(!jn_end) {
-        if(keeper->received - keeper->acked >= REPLICA_ACK_BYTES) {
-            keeper->acked = keeper->received;
-            queue_frame(keeper, json_pack("{s:s, s:I, s:I}",
-                "cmd", "replica-ack", "bytes", keeper->received, "try", keeper->try_number));
-        }
+        ack_bytes(keeper);
         return 0;
     }
 
@@ -2009,12 +2020,13 @@ PRIVATE tr2_ship_t recv_unit(tr2_replica_keeper_t *keeper, int max_ms)
             if(keeper->state == TREE_RECOVER || keeper->naming_base) {
                 return TR2_SHIP_IDLE;
             }
-            queue_frame(keeper, json_pack("{s:s, s:I, s:I, s:[I, I], s:[I, I, I], s:I}",
+            queue_frame(keeper, json_pack("{s:s, s:I, s:I, s:[I, I], s:[I, I, I], s:b, s:I}",
                 "cmd", "replica-at",
                 "epoch", keeper->end.epoch,
                 "round", keeper->end.round,
                 "until", keeper->until.epoch, keeper->until.round,
                 "stored", keeper->good.epoch, keeper->good.round, keeper->good.t,
+                "acks_base", 1,
                 "try", keeper->try_number
             ));
             keeper->recv = RECV_READY;
@@ -2228,6 +2240,8 @@ PUBLIC int tr2_replica_keeper_take(tr2_replica_keeper_t *keeper, json_t *kw, con
             arriving_ended(keeper);
             return -1;
         }
+        keeper->received += (json_int_t)size;
+        ack_bytes(keeper);
         return 0;
     }
     return refuse(keeper, "its frame is not for this moment", cmd && strlen(cmd) < 64? cmd: "");

@@ -23,6 +23,10 @@
   that an earlier power cut left. It costs nothing in the open of a store. The exception is a file with no new record since the machine
   started: two reads more. Each yuno takes the fix with its next build. See
   [Rows whose content never reached the disk](https://doc.yuneta.io/timeranger2#tranger2-open-iterator).
+- **The first copy of a live replica does not put a large file whole in the memory of `archive_sender`.** The keeper asks for a whole file. On a
+  link slower than the disk, the file waited in the memory of the sender. With a file of some GB the yuno died, and the next try died in the same
+  file. Now the keeper says what it took, and the sender has no more than its `window` on its way (2 MB). It needs the new `archive_keeper` too:
+  with an old one the sender works as before. An old sender works with a new keeper.
 - **`delete-realm` left the ERROR *"Secondary key not found in topic"* in the log.** The realm was deleted correctly. The same ERROR came
   from the delete of a node of each topic with an empty `pkey2s`.
 - **`yshutdown` left the usage text of `kill` in the journal.** The two `ExecStop` lines of the units of the agents ran with no pid when the

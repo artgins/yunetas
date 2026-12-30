@@ -224,15 +224,15 @@ They are as the ones of a copy: a compact json, and with bytes a NUL and the byt
 | Frame | From | Fields | Answer |
 |---|---|---|---|
 | `replica-begin` | sender | `manifest`: `database`, `directory`, `encrypted`, `min_read_version`, `sdk` | `replica-at` or `replica-refused` |
-| `replica-at` | keeper | `epoch`, `round`: what it has in the disk, `epoch` 0 for nothing. `until`: `[epoch, round]`. `stored`: `[epoch, round, t]`, its last instant | `replica-round` or `replica-base` |
-| `replica-base` | sender | `copy`, `list_size`, `list_sha256`, `window` as `copy-begin`. `epoch`, `round`: the round of the base | `replica-want` |
+| `replica-at` | keeper | `epoch`, `round`: what it has in the disk, `epoch` 0 for nothing. `until`: `[epoch, round]`. `stored`: `[epoch, round, t]`, its last instant. `acks_base`: it says what it takes of a base (SDK later than 7.44.5) | `replica-round` or `replica-base` |
+| `replica-base` | sender | `copy`, `list_size`, `list_sha256` as `copy-begin`. `epoch`, `round`: the round of the base | `replica-want` |
 | `replica-want` | keeper | As `copy-want` | `replica-data` |
-| `replica-data` | sender | As `copy-data`. `gone`: the file is not there any more | |
+| `replica-data` | sender | As `copy-data`. `gone`: the file is not there any more | `replica-ack` with `bytes` |
 | `replica-whole` | keeper | It has all the files of the base | `replica-round` with `base` |
 | `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base` | |
 | `replica-bytes` | sender | `offset`, then NUL and the bytes. The last one has `end`: `size`, `list` (where the list begins), `sha256`, `until`, `even` | `replica-ack` |
 | `replica-even` | sender | The journal has nothing more | |
-| `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, for the window | |
+| `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, or of this base, for the window. One each 256 KB | |
 | `replica-refused` | keeper | `msg`, `promoted` | tried again after `retry_period` |
 
 The files of a round have no frame of their own. A round of 10,000 files with 200 bytes more each is 2 MB in 40

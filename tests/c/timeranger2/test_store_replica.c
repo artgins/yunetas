@@ -31,6 +31,9 @@
  *         the replica.
  *         And a replica that takes no more rounds, at any moment: it gets to its last
  *         instant with no sender (tr2_replica_keeper_finish()).
+ *         And a keeper that reads slowly: of a base with a file larger than the window, no
+ *         more than the window is on its way. Up to 7.44.5 the whole file was. A keeper of
+ *         that SDK, that says nothing of what it took, gets its base too.
  *      4. What is refused, and frames with random changes: the keeper refuses them, or
  *         takes them, and writes nothing out of its directory. After them, a good node
  *         has its replica again.
@@ -54,6 +57,7 @@
  *  test_store_replica undone           only what a power cut took
  *  test_store_replica journal          only the journal that cannot be read, or has other epochs
  *  test_store_replica check <seed>...  only the one with writes, with those seeds
+ *  test_store_replica window           only the keeper that reads slowly
  *  test_store_replica frames           only the frames of a check that are not good
  *
  *          Copyright (c) 2026, ArtGins.
@@ -119,6 +123,9 @@ typedef struct {
     BOOL is_slow;               // they wait
     BOOL small_rounds;          // the sender does not join them
     json_int_t base_bytes;      // of files that the keeper asked for
+    BOOL is_old_keeper;         // of 7.44.5: it does not say what it takes of a base
+    int big_files;              // the store has them before its journal, so they are in the base
+    BOOL in_base;               // the frames of the sender are the ones of a base
     BOOL is_end;                // the rounds do not wait to go to the tree
     BOOL with_pictures;
     json_int_t last_try;            // of the next sender         // every write is one that a picture has as the replica does
@@ -963,6 +970,7 @@ PRIVATE void one_turn(world_t *world, int what)
                 cmd = json_string_value(json_object_get(jn_frame, "cmd"));
                 world->bases += strcmp(cmd, "replica-base") == 0? 1: 0;
                 world->rounds += strcmp(cmd, "replica-round") == 0? 1: 0;
+                world->in_base = strcmp(cmd, "replica-base") == 0 || (world->in_base && strcmp(cmd, "replica-data") == 0);
                 if(json_integer_value(json_object_get(jn_frame, "line")) > 0) {     // 0: the list
                     world->base_bytes += (json_int_t)size;
                 }
@@ -1004,6 +1012,14 @@ PRIVATE void one_turn(world_t *world, int what)
             break;
         case 5:
             if(world->to_sender.n < MAX_FRAMES && (jn_frame = tr2_replica_keeper_frame(world->keeper))) {
+                if(world->is_old_keeper) {
+                    json_object_del(jn_frame, "acks_base");
+                    if(world->in_base && json_object_get(jn_frame, "bytes") &&
+                            strcmp(kw_get_str(0, jn_frame, "cmd", "", 0), "replica-ack") == 0) {
+                        JSON_DECREF(jn_frame)
+                        break;
+                    }
+                }
                 send_frame(&world->to_sender, jn_frame, NULL, 0);
             }
             break;
@@ -1138,6 +1154,8 @@ PRIVATE void to_the_end(world_t *world, BOOL with_kill)
     JSON_DECREF(jn_report)
 }
 
+PRIVATE void add_big_file(world_t *world);
+
 PRIVATE void open_world(world_t *world, BOOL compressed, BOOL with_loop)
 {
     in_root("rm -rf journals node pictures disk; mkdir journals node pictures");
@@ -1152,6 +1170,9 @@ PRIVATE void open_world(world_t *world, BOOL compressed, BOOL with_loop)
     world->tranger = fill_random_store(world->encrypted, compressed);
     for(int i = 0; i < IN_PLACE_ROWS; i++) {
         append(world->tranger, "tracks", "IN_PLACE", DAY1);
+    }
+    for(int i = 0; i < world->big_files; i++) {
+        add_big_file(world);
     }
     open_store_and_journal(world);
     open_sender(world);
@@ -2840,6 +2861,73 @@ PRIVATE int test_long_name(void)
 }
 
 /***************************************************************************
+ *  A keeper that takes a frame only when the sender has no more to send. The window of the
+ *  sender is 512 KB, and its largest frame has 40 KB
+ ***************************************************************************/
+PRIVATE json_int_t bytes_on_their_way(const way_t *way)
+{
+    json_int_t bytes = 0;
+    for(int i = 0; i < way->n; i++) {
+        bytes += (json_int_t)way->frames[i].size;
+    }
+    return bytes;
+}
+
+PRIVATE int test_slow_keeper(void)
+{
+    #define WINDOW (512*1024)
+    int result = 0;
+    for(int is_old = 0; is_old < 2; is_old++) {
+        set_expected_results(is_old? "3. a slow keeper of 7.44.5": "3. a slow keeper", NULL, NULL, NULL, 1);
+        world_t world = {.what = "a slow keeper", .max_bytes = BIG, .is_old_keeper = is_old? TRUE: FALSE, .big_files = 12};
+        json_int_t most = 0;            // the big file has 2.8 MB
+        seed = 23;
+        open_world(&world, FALSE, FALSE);
+        for(int turn = 0; turn < 100000 && world.rounds == 0 && !world.broken; turn++) {
+            one_turn(&world, 0);
+            int before = world.to_keeper.n;
+            for(int times = 0; times < 4; times++) {
+                one_turn(&world, 2);
+            }
+            most = MAX(most, bytes_on_their_way(&world.to_keeper));
+            if(world.to_keeper.n == before) {
+                one_turn(&world, 3);
+            }
+            one_turn(&world, 4);
+            one_turn(&world, 5);
+            one_turn(&world, 6);
+        }
+        result += expect_int("3. the base went", world.rounds > 0, TRUE);
+        result += expect_int("3. it does not wait for each frame", most > WINDOW/2, TRUE);
+        if(!is_old) {
+            result += expect_int("3. no more than the window on its way", most < WINDOW + 40*1024, TRUE);
+        }
+        to_the_end(&world, FALSE);
+        result += expect_int("3. the replica is the store", world.broken, FALSE);
+
+        /*
+         *  A round has the window too, and the sender says for whom it waits
+         */
+        for(int i = 0; i < 12; i++) {
+            add_big_file(&world);
+        }
+        tranger2_journal_round(world.journal);
+        take_picture(&world);
+        for(int turn = 0; turn < 200; turn++) {
+            one_turn(&world, 2);
+        }
+        result += expect_int("3. no more than the window of a round",
+            bytes_on_their_way(&world.to_keeper) < WINDOW + 40*1024, TRUE);
+        result += expect_waits(&world, "3. for the room of the window", "keeper");
+        to_the_end(&world, FALSE);
+        result += expect_int("3. the replica is the store, with the round", world.broken, FALSE);
+        close_world(&world);
+        result += test_json(NULL);
+    }
+    return result;
+}
+
+/***************************************************************************
  *  A stop of the keeper when a base took the place of the replica: before it counts what a
  *  power cut took, or after it
  ***************************************************************************/
@@ -3594,6 +3682,8 @@ int main(int argc, char *argv[])
             result += test_check_with_writes((uint32_t)atoi(argv[i]));
         }
         result += argc == 2? test_check(): 0;
+    } else if(argc > 1 && strcmp(argv[1], "window") == 0) {
+        result += test_slow_keeper();
     } else if(argc > 1 && strcmp(argv[1], "frames") == 0) {
         result += test_check_frames();
     } else if(only_directed) {
@@ -3605,6 +3695,7 @@ int main(int argc, char *argv[])
         result += test_undone_with_stop();
         result += test_base_left();
         result += test_long_name();
+        result += test_slow_keeper();
         result += test_finish();
         result += test_master_in_replica();
         result += test_refused();

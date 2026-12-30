@@ -151,6 +151,7 @@ struct tr2_replica_sender_s {
      *  The base
      */
     tr2_outgoing_t *out;
+    BOOL acks_base;         // the keeper says what it took of a base. Up to 7.44.5 it did not
     BOOL base_whole;        // the keeper has all its files
     BOOL base_first;        // the round that goes is the first one after a base
     uint64_t t_catch_up;
@@ -1129,7 +1130,8 @@ PRIVATE tr2_ship_t open_base(tr2_replica_sender_t *sender)
 }
 
 /***************************************************************************
- *  The files that the keeper asks for. The journal is read meanwhile: it does not
+ *  The files that the keeper asks for. It asks for a whole file, of any size: what is on
+ *  its way does not pass the window. The journal is read meanwhile: it does not
  *  keep more than two epochs
  ***************************************************************************/
 PRIVATE tr2_ship_t send_base(
@@ -1156,7 +1158,10 @@ PRIVATE tr2_ship_t send_base(
         sender->t_catch_up = ret == ROUND_READ? 0: start_msectimer(CATCH_UP_MS);
     }
     tr2_chunk_t chunk;
-    tr2_ship_t ret = tr2_outgoing_read(sender->out, bf, bfsize, max_ms, &chunk);
+    tr2_ship_t ret = TR2_SHIP_IDLE;
+    if(!sender->acks_base || sender->sent - sender->taken < sender->window) {
+        ret = tr2_outgoing_read(sender->out, bf, bfsize, max_ms, &chunk);
+    }
     if(sender->lost) {
         return begin_again(sender);
     }
@@ -1172,6 +1177,7 @@ PRIVATE tr2_ship_t send_base(
             json_object_set_new(*pjn_frame, "sha256", json_string(chunk.sha256));
         }
         *size = chunk.size;
+        sender->sent += (json_int_t)chunk.size;
         return TR2_SHIP_BUSY;
     }
     if(ret == TR2_SHIP_FAILED && sender->state != SEND_FAILED) {
@@ -1481,6 +1487,8 @@ PRIVATE tr2_ship_t sender_unit(
                 json_object_set_new(*pjn_frame, "cmd", json_string("replica-base"));
                 json_object_set_new(*pjn_frame, "epoch", json_integer(sender->epoch));
                 json_object_set_new(*pjn_frame, "round", json_integer(sender->round));
+                sender->sent = 0;
+                sender->taken = 0;
                 sender->state = SEND_BASE;
                 return TR2_SHIP_BUSY;
             }
@@ -1674,6 +1682,7 @@ PUBLIC int tr2_replica_sender_take(tr2_replica_sender_t *sender, json_t *kw)
         sender->stored_t = json_integer_value(json_array_get(jn_stored, 2));
         sender->until_epoch = json_integer_value(json_array_get(jn_until, 0));
         sender->until_round = json_integer_value(json_array_get(jn_until, 1));
+        sender->acks_base = json_is_true(json_object_get(kw, "acks_base"))? TRUE: FALSE;
         sender->state = SEND_LOCATE;
         return 0;
     }
@@ -1746,8 +1755,9 @@ PUBLIC json_t *tr2_replica_sender_report(tr2_replica_sender_t *sender)
     if(sender->state == SEND_BEGIN || sender->state == SEND_BASE_WAIT || sender->t_missing ||
             (sender->state == SEND_NEXT && !sender->even)) {
         waits = "journal";
-    } else if(sender->state == SEND_WAIT_AT || sender->state == SEND_WAIT_ACK || sender->state == SEND_BASE) {
-        waits = "keeper";
+    } else if(sender->state == SEND_WAIT_AT || sender->state == SEND_BASE || sender->state == SEND_DATA ||
+            sender->state == SEND_LIST || sender->state == SEND_WAIT_ACK) {
+        waits = "keeper";       // with bytes to send, for the room of its window
     }
     json_int_t bytes_left = sender->next? sender->next->bytes: 0;
     json_int_t files_left = sender->files_left + (sender->next? (json_int_t)json_object_size(sender->next->files): 0);

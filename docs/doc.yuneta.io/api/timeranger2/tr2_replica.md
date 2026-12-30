@@ -374,6 +374,11 @@ The sender, or `NULL` (logged) when `journal` is not an absolute path or `name` 
 When you close a sender and open another one with the same link, give in `last_try` a number that the first one
 did not reach, for example `time_in_milliseconds_monotonic()`.
 
+The sender never has more than `window` bytes on their way, plus one frame. With the window full,
+`tr2_replica_sender_frame()` gives no frame until the keeper says that it took some bytes, and the report has
+`"waits": "keeper"`. A keeper of an SDK up to 7.44.5 does not say what it took of a base. With such a keeper, the
+window has effect on the rounds only, and a large file of the base waits whole in the memory of the link.
+
 A journal that is not there yet is not an error. The sender is `IDLE` until the yuno of the store makes it.
 
 **Example**
