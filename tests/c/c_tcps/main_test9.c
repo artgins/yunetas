@@ -19,19 +19,30 @@
 /***************************************************************************
  *                      Names
  ***************************************************************************/
-#define APP_NAME        "test_tcps_" "test9"
+#ifndef TEST9_TLS_LIBRARY
+    #define TEST9_TLS_LIBRARY   TLS_LIBRARY_NAME
+#endif
+#ifndef TEST9_PORT
+    #define TEST9_PORT          "7726"
+#endif
+#ifndef TEST9_APP_NAME
+    #define TEST9_APP_NAME      "test_tcps_test9"   // must be the executable's name
+#endif
+
+#define APP_NAME        TEST9_APP_NAME
 
 /*
- *  What the backend says of a trusted certificate it cannot load: this test
- *  runs on the backend TLS_LIBRARY_NAME prefers (OpenSSL when both are
- *  compiled in), and each one names its own call. Up to 7.33.0 only the
- *  message of OpenSSL was expected, and a build with mbedTLS alone failed
- *  the test on a log it did not expect, with the backend doing its job.
+ *  What the backend says of a trusted certificate it cannot load: each one
+ *  names its own call. The test runs on the backend TLS_LIBRARY_NAME prefers
+ *  (OpenSSL when both are compiled in), and its twin test9_mbedtls on the
+ *  other one.
  */
+#ifndef TEST9_TRUST_ERROR
 #ifdef CONFIG_HAVE_OPENSSL
     #define TEST9_TRUST_ERROR   "SSL_CTX_load_verify_locations() FAILED"
 #else
     #define TEST9_TRUST_ERROR   "mbedtls_x509_crt_parse_file() FAILED for trusted cert"
+#endif
 #endif
 #define APP_DOC         "Test C_TCPS"
 
@@ -107,9 +118,9 @@ PRIVATE char variable_config[]= "\
                                     'name': 'output',               \n\
                                     'gclass': 'C_TCP',              \n\
                                     'kw': {                         \n\
-                                        'url':'tcps://127.0.0.1:7726', \n\
+                                        'url':'tcps://127.0.0.1:" TEST9_PORT "', \n\
                                         'crypto': {                 \n\
-                                            'library': '" TLS_LIBRARY_NAME "',   \n\
+                                            'library': '" TEST9_TLS_LIBRARY "',  \n\
                                             'ssl_verify_mode': 'required',       \n\
 'ssl_trusted_certificate': '/nonexistent/test_tcps_test9/trusted.crt', \n\
                                             'ssl_server_name': 'localhost',      \n\

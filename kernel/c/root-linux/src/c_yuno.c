@@ -911,8 +911,8 @@ PRIVATE void mt_create(hgobj gobj)
             gobj_yuno_role(),
             gobj_yuno_name()
         );
-        gobj_write_str_attr(gobj, "yuno_role_plus_name", role_plus_name);
     }
+    gobj_write_str_attr(gobj, "yuno_role_plus_name", role_plus_name);
 
     /*-----------------------------------------------------*
      *  The ip lists, loaded from the persistent attrs, in
