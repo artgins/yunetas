@@ -108,7 +108,9 @@ PUBLIC int note_yuno_not_launched(
             "relaunch", 0,
             "relaunch_times", 0,
             "errors",
-                "msg", "It ended before its start: a configuration that it refuses, or a binary that does not run (its text is in syslog)"
+                "msg", exit_code < 0?
+                    "It did not start: it was not run, a signal ended it, or its start did not end in timeout_run_yuno (the log of the agent says which)" :
+                    "It ended before its start: a configuration that it refuses, or a binary that does not run (its text is in syslog)"
         ),
         path
     );

@@ -187,21 +187,6 @@ application's gate (one application).
 
 ### From the audit of 7.33.0 (2026-12)
 
-- **`run-yuno` waits for the launcher of a yuno with no timeout.**
-  `run_yuno()` (`c_agent.c`) calls `run_process2()`: `posix_spawn` and a
-  `waitpid()` with no bound, inside the agent's loop. For a real yuno the
-  launcher forks its watcher and exits in milliseconds. A binary that hangs
-  before `yuneta_entry_point()` daemonizes, or a filesystem that hangs under
-  its `work_dir`, stops the agent for as long (no control channel, no
-  timers). Only a binary an administrator installed gets there
-  (`--print-role` of an uploaded binary is bounded, `timeout_print_role`).
-  Proposed: `run_process2_timeout()` beside `run_command_timeout()` (its own
-  process group, a `WNOHANG` loop, `SIGKILL` of the group and an ERROR at the
-  deadline) with an attribute `timeout_run_yuno`. To decide first: what the
-  agent records for a launch killed at its deadline, since the watcher can
-  have forked and called `setsid()` already, and the yuno then comes up. The
-  same wait is in `exec_startup_command()` and in the cert-sync tick (the
-  first entry of section 6). Needs a test with a slow launcher on a node.
 - **Whether `watch_rt_disks` is off for the queues of `mqtt_broker` by
   default.** Decided 2026-12-05: opt-in. With it on (the default) a broker
   holds two inotify instances per session with queues, and about 2,000
@@ -1029,9 +1014,10 @@ be weighed again, not as settled. The first one was measured and settled on
 ## 6. Operations and deployment
 
 - **The cert-sync tick of the agent is synchronous.** `cert_sync_tick` runs
-  `cert_sync_copy_cmd` with `run_process2()`, which waits, so the event loop
-  of the agent stops for the whole run of `copy-certs.sh`: tens of ms per
-  tick on ARM, more if `sudo` or the disk is slow. Run the command
+  `cert_sync_copy_cmd` with `run_process2_timeout()`, which waits, so the event
+  loop of the agent stops for the whole run of `copy-certs.sh`: tens of ms per
+  tick on ARM, more if `sudo` or the disk is slow, and `cert_sync_copy_timeout`
+  (60 seconds) at most. Run the command
   asynchronously (a `C_TASK`, or a child-process gobj that sends
   `EV_STOPPED` with the exit code), take the snapshot after it ends, and keep
   the results `reloaded` / `no-change` / `copy-script-failed`. Capture its

@@ -509,6 +509,14 @@ process left in the background with the pipe) answers NULL in about that
 time, nothing of its process group is left alive, and there is no zombie
 (four ERRORs *"Command killed: it did not end in its time"* in the output
 are expected).
+`run_process2_timeout()`: a program that ends in its time answers its status,
+and 0 is no limit. A program that does not end in 300 ms answers -1 in about
+that time, nothing of its process group is left alive, and there is no zombie.
+A program that the `SIGKILL` does not end (this binary with `--leave-group`,
+which goes to another process group and ends 3 s later) is not waited for: the
+function returns in about 1.3 s and says it, and the next run reaps it (three
+ERRORs in the output are expected: *"Program killed: it did not end in its
+time"* twice, and *"The program killed does not end: left alone"*).
 The umask: in three children with the umask 0022, 0027 and 0, `newdir()` with
 0777 makes a directory 0777. The programs of `run_command()`, `run_process2()`,
 `launch_daemon()` and `pty_sync_spawn()` get 0022, 0027 and 0002 (up to 7.34.57:

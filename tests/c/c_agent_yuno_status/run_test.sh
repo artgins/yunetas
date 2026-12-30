@@ -104,10 +104,12 @@ n=$(grep -ac "a gobj ended without saying that its work is over: not busy any mo
 [ "$n" = "1" ] || fail "$n WARNINGs of a gobj that ended busy, expected 1"
 grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "memory not free at the end of the agent or of the yuno"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -av 'agent_secure_port' |
-    grep -avcE '"msg": "(Cannot run the yuno|run_yuno\(\) FAILED)"')
+    grep -avcE '"msg": "(Cannot run the yuno|run_yuno\(\) FAILED|Program killed: it did not end in its time)"')
 [ "$n" = "0" ] || fail "$n ERRORs in the log of the agent"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac '"msg": "Cannot run the yuno"')
-[ "$n" = "1" ] || fail "$n launches that failed, expected 1 (case 12)"
+[ "$n" = "2" ] || fail "$n launches that failed, expected 2 (case 12)"
+n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac '"msg": "Program killed: it did not end in its time"')
+[ "$n" = "1" ] || fail "$n starts killed at their time, expected 1 (case 12)"
 grep -aq "ack not from a yuno: dropped" "$WORK/agent.log" && fail "a ycommand said a status to the agent"
 expect() {      # <times> <message in the log of the yuno>
     n=$(grep -a "^ERROR" "$WORK/yuno.log" | grep -ac "\"msg\": \"$2\"")

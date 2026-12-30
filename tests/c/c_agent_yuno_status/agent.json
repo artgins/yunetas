@@ -24,6 +24,7 @@
             ]
         },
         "agent.timerStBoot": 100,
+        "agent.timeout_run_yuno": 4000,
         "agent.cert_sync_copy_cmd": "true"
     },
     "environment": {

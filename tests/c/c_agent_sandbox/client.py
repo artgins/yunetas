@@ -84,7 +84,10 @@
 #      third busy tick since the copy last ran past the lock: ONE WARNING;
 #      a copy that fails (1) after it is `copy-script-failed`, keeps the
 #      streak and says no "free again"; a free tick then: ONE INFO
-#      (run_test.sh counts them). write-attr cert_sync_enabled=0 stops the
+#      (run_test.sh counts them). A copy that does not end (with
+#      /yuneta/store/fake-copy-hang) is killed in cert_sync_copy_timeout, 4 s
+#      here, and it is `copy-script-failed`: before, the agent waited for it
+#      for ever. write-attr cert_sync_enabled=0 stops the
 #      sync (cert-sync-now runs no copy and says so), =1 arms it again, and
 #      write-attr cert_sync_interval_sec arms it with the new interval; a
 #      change of the store before either write-attr is reloaded at the
@@ -861,9 +864,9 @@ async def main():
         except OSError:
             return 0
 
-    async def sync_now(rc, expected, what):
+    async def sync_now(rc, expected, what, secs=10):
         copy_rc(rc)
-        r = await ask(ws, "cert-sync-now", {})
+        r = await ask(ws, "cert-sync-now", {}, secs)
         result = (r.get("data") or {}).get("result")
         check("cert-sync-now, %s: %s, said in the comment: %s" % (what, expected, r.get("comment")),
             r.get("result") == 0 and result == expected
@@ -901,6 +904,15 @@ async def main():
     os.remove("/yuneta/store/fake-copy-touch")
     await sync_now(1, "copy-script-failed", "a copy that fails")
     check("cert-sync-status: two failures", (await status()).get("failures") == 2)
+
+    open("/yuneta/store/fake-copy-hang", "w").close()
+    start = time.monotonic()
+    await sync_now(0, "copy-script-failed", "a copy that does not end", secs=30)
+    elapsed = time.monotonic() - start
+    os.remove("/yuneta/store/fake-copy-hang")
+    check("a copy that does not end: killed in cert_sync_copy_timeout (%.1f s)" % elapsed, 4 <= elapsed < 20)
+    check("a copy that does not end: nothing of it lives", not processes_named("sleep"))
+    check("cert-sync-status: three failures", (await status()).get("failures") == 3)
 
     await write_attr("cert_sync_enabled", "0")
     runs = copy_runs()

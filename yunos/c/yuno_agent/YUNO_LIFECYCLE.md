@@ -430,8 +430,13 @@ Driven by [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/
    ```
    <binary> --config-file='["bin/1-role_name.json", "bin/2-role_name.json", …]' "$@"
    ```
-5. `run_process2(bfbinary, argv)` — `posix_spawn()` of the binary, and a
-   `waitpid()` for the `--start` that daemonises it.
+5. [`run_process2_timeout()`](#run_process2_timeout) — `posix_spawn()` of the
+   binary, and a wait for the `--start` that daemonises it. That start ends in
+   milliseconds, and it has `timeout_run_yuno` to end (default 30000, `0` is no
+   limit). Over it the agent kills it, and the yuno is not launched:
+   `run-yuno` answers `-1`, and `check-yunos` says `not launched` with
+   `end_exit_code` `-1`. Up to 7.44.5 a start that did not end (a binary that
+   hangs, a disk that does not answer) held the agent for as long as it ran.
 6. The yuno opens a channel back to the agent and emits **`EV_ON_OPEN`**
    carrying its `pid` and `watcher_pid` (handler
    [`ac_on_open()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L25429)).

@@ -1596,6 +1596,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag----------------default---------description---------- */
 SDATA (DTP_STRING,      "__username__",     SDF_RD,             "",             "Username 'yuneta', permission for all"),
 SDATA (DTP_STRING,      "startup_command",  SDF_RD,             0,              "Command to execute at startup"),
+SDATA (DTP_INTEGER,     "timeout_startup_command",SDF_RD,       "0",            "Milliseconds that startup_command has to end: over it the command is killed, with an ERROR, and the agent goes on with its start. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_JSON,        "agent_environment",SDF_RD,             0,              "Agent environment. Override the yuno environment"),
 SDATA (DTP_JSON,        "node_variables",   SDF_RD,             0,              "Global to Node json config variables"),
 SDATA (DTP_INTEGER,     "timerStBoot",      SDF_RD,             "4000",         "Timer to run yunos on boot"),
@@ -1624,7 +1625,8 @@ SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
-SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_run_yuno", SDF_RD,             "30000",        "Milliseconds that the start of a yuno has to end: the binary goes to the background and exits, in milliseconds. Over it it is killed, with an ERROR, and the yuno is not launched (check-yunos says it). The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs, or by restart-agent22, has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
 
 SDATA (DTP_BOOLEAN,     "use_audit_command_file",SDF_WR,        "1",            "Use audit file commands"),
@@ -1646,6 +1648,7 @@ SDATA (DTP_STRING,      "webserver_dir",         SDF_RD,             "/yuneta/bi
 SDATA (DTP_STRING,      "store_keys_dir",        SDF_RD,             "/yuneta/agent/keys", "Directory of the keys of the encrypted stores of the node, a file <name>.keys each (create-store-key), made with mode 0700. Outside /yuneta/store on purpose: a backup of the stores does not carry their keys. Config only"),
 SDATA (DTP_STRING,      "agent_certs_dir",       SDF_RD,             "/yuneta/agent/certs", "Directory of the agents' own certificates (their pair, the control center's), read by info-certs. Config only"),
 SDATA (DTP_STRING,      "cert_sync_copy_cmd",    SDF_RD,             "/usr/bin/sudo -n /yuneta/store/certs/copy-certs.sh", "Command to copy fresh letsencrypt certs into cert_sync_store_dir (runs root, with sh -c). Config only: up to 7.25.21 write-attr could set it, and persist it. Its exit 75 is reserved: busy (another run of copy-certs.sh holds its lock), not a failure"),
+SDATA (DTP_INTEGER,     "cert_sync_copy_timeout",SDF_RD,            "60000",       "Milliseconds that cert_sync_copy_cmd has to end: over it it is killed (what runs as root is left alone, it is not the agent's to kill) and the copy counts as failed. The agent waits for it and does nothing else meanwhile. 0: no limit. Config only"),
 SDATA (DTP_INTEGER,     "cert_sync_last_check",  SDF_RSTATS,         "0",           "Unix ts of last cert-sync check"),
 SDATA (DTP_INTEGER,     "cert_sync_last_action", SDF_RSTATS,         "0",           "Unix ts of last time a cert change was applied"),
 SDATA (DTP_STRING,      "cert_sync_last_result", SDF_RSTATS,         "",            "Last cert-sync outcome: reloaded, reloaded (copy script reported error), no-change, busy (another copy holds the lock of the copy script, nothing copied) or copy-script-failed"),
@@ -7897,6 +7900,7 @@ PRIVATE json_t *cmd_run_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     json_t *filterlist = json_array();
     int total_run = 0;
     int total_living = 0;
+    int total_failed = 0;
 
     /*
      *  Update database, with the same node modified.
@@ -7982,6 +7986,7 @@ PRIVATE json_t *cmd_run_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
                 total_run++;
 
             } else {
+                total_failed++;
                 gobj_log_error(gobj, 0,
                     "function",         "%s", __FUNCTION__,
                     "msgset",           "%s", MSGSET_INTERNAL,
@@ -8002,6 +8007,18 @@ PRIVATE json_t *cmd_run_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
                 json_sprintf(
                     "%s: %d yuno(s) alive but not connected to the agent: not launched again",
                     gobj_yuno_role_plus_name(), total_living
+                ),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+        if(total_failed) {
+            return msg_iev_build_response(gobj,
+                -1,
+                json_sprintf(
+                    "%s: %d yuno(s) not launched: their start FAILED (check-yunos says why)",
+                    gobj_yuno_role_plus_name(), total_failed
                 ),
                 0,
                 0,
@@ -16584,7 +16601,11 @@ PRIVATE int restart_agent22_unit(hgobj gobj)
     char *const argv[] = {
         "sudo", "-n", "systemctl", "restart", "--no-block", AGENT22_UNIT, NULL
     };
-    int status = run_process2("/usr/bin/sudo", argv);
+    int status = run_process2_timeout(
+        "/usr/bin/sudo",
+        argv,
+        (int)gobj_read_integer_attr(gobj, "timeout_shell_command")
+    );
     if(status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -18335,7 +18356,11 @@ PRIVATE int exec_startup_command(hgobj gobj)
          *  while it runs (that throws away a stop that is pending)
          */
         char *const argv[] = {"sh", "-c", (char *)startup_command, NULL};
-        int status = run_process2("/bin/sh", argv);
+        int status = run_process2_timeout(
+            "/bin/sh",
+            argv,
+            (int)gobj_read_integer_attr(gobj, "timeout_startup_command")
+        );
         if(status != 0) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -21479,7 +21504,16 @@ PRIVATE int run_yuno(
 
     forget_yuno_end(gobj, yuno_bin_path, role_plus_name);   // Error already logged
 
-    int ret = run_process2(bfbinary, argv);
+    /*
+     *  A start that does not end in its time is a yuno not launched. If its
+     *  watcher was already out of the process group that is killed, the yuno
+     *  comes up and connects as one that lived unregistered.
+     */
+    int ret = run_process2_timeout(
+        bfbinary,
+        argv,
+        (int)gobj_read_integer_attr(gobj, "timeout_run_yuno")
+    );
     if(ret != 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -23635,7 +23669,11 @@ PRIVATE int cert_sync_tick(hgobj gobj)
     BOOL busy = FALSE;
     if(!empty_string(copy_cmd)) {
         char *const argv[] = {"sh", "-c", (char *)copy_cmd, NULL};
-        int rc = run_process2("/bin/sh", argv);    // not system(): see exec_startup_command()
+        int rc = run_process2_timeout(      // not system(): see exec_startup_command()
+            "/bin/sh",
+            argv,
+            (int)gobj_read_integer_attr(gobj, "cert_sync_copy_timeout")
+        );
         if(rc > 0 && WIFEXITED(rc) && WEXITSTATUS(rc) == CERT_SYNC_EXIT_BUSY) {
             busy = TRUE;
         } else if(rc != 0) {

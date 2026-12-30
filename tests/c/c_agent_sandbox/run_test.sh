@@ -13,8 +13,8 @@
 #   two "yuno ALREADY living" (the second cards of the running yuno: none
 #   for its relaunch by the watcher), and of the certificate sync one
 #   WARNING of a lock taken at several ticks in a row, one INFO of the
-#   lock free again, two "cert-sync copy command FAILED" (busy is not a
-#   failure), three "cert-sync timer armed" and one "timer stopped" (the
+#   lock free again, three "cert-sync copy command FAILED" (busy is not a
+#   failure), one of them killed at its time, three "cert-sync timer armed" and one "timer stopped" (the
 #   start and the write-attr of case 13).
 #   Then the agent starts again on the same store and client.py runs with
 #   --after-restart (case 19): one INFO of the grant of agent-read written
@@ -156,8 +156,13 @@ if [ "$n" != "1" ]; then
     failed=1
 fi
 n=$(grep -ac "cert-sync copy command FAILED" "$WORK/agent.log")
-if [ "$n" != "2" ]; then
-    echo "TEST FAILED: $n warnings of a copy command that failed, expected 2 (busy is not a failure)"
+if [ "$n" != "3" ]; then
+    echo "TEST FAILED: $n warnings of a copy command that failed, expected 3 (busy is not a failure)"
+    failed=1
+fi
+n=$(grep -ac "Program killed: it did not end in its time" "$WORK/agent.log")
+if [ "$n" != "1" ]; then
+    echo "TEST FAILED: $n programs killed at their time, expected 1 (the copy that does not end)"
     failed=1
 fi
 n=$(grep -ac "cert-sync timer armed" "$WORK/agent.log")

@@ -843,7 +843,8 @@ Three consequences:
 blocked in the yuno for as long as it lives (the signalfd needs them so),
 and a blocked or an ignored signal stays so across `exec`. So every way the
 framework runs a program gives it an empty mask and every signal at its
-default: [`run_process2()`](#run_process2) (how the agent launches a yuno),
+default: [`run_process2()`](#run_process2) and
+[`run_process2_timeout()`](#run_process2_timeout) (how the agent launches a yuno),
 [`run_command()`](#run_command), [`pty_sync_spawn()`](#pty_sync_spawn),
 `C_PTY`'s command and [`launch_daemon()`](#launch_daemon), and none of
 them gives it an fd of the yuno but stdin, stdout and stderr (an fd without
@@ -851,7 +852,8 @@ them gives it an fd of the yuno but stdin, stdout and stderr (an fd without
 one of them). The agent's
 `startup_command` and `cert_sync_copy_cmd`, logcenter's
 `restart_yuneta_command` and watchfs's `command` run through
-`run_process2("/bin/sh", {"sh", "-c", …})`, not `system()`: `system()` gives
+`run_process2("/bin/sh", {"sh", "-c", …})` (the agent's two, with a time to
+end), not `system()`: `system()` gives
 the command the caller's mask, and it sets SIGQUIT to `SIG_IGN` while it
 waits, which throws away a stop that is pending. Up to 7.29.3 every program
 a yuno ran had `SigBlk: 0x7a06` (unless a `dash` cleared it), so a `timeout`

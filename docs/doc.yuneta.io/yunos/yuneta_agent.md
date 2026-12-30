@@ -662,14 +662,18 @@ that 10 s is short, raise it in the agent's config:
 ```
 
 The commands of the certificates, of nginx and of the SPAs run programs
-too: `node-certs`, `nginx`, `systemctl`, `cp`, `rm` and `tar`. The agent waits
-for them in the same way. Two attributes give the milliseconds that they
-have, and 0 is no limit:
+too: `node-certs`, `nginx`, `systemctl`, `cp`, `rm` and `tar`. The agent also
+runs the start of each yuno, the copy of the certificates and its
+`startup_command`. The agent waits for them in the same way. These attributes
+give the milliseconds that they have, and 0 is no limit:
 
 | Attribute | Default | The programs |
 |---|---|---|
 | `timeout_shell_command` | 20000 | One program of a command: `node-certs`, `nginx -t`, `systemctl`, the copy of a configuration, an `rm`. |
 | `timeout_unpack_gui` | 120000 | `upload-gui`, when it measures a bundle and when it unpacks it. |
+| `timeout_run_yuno` | 30000 | The start of a yuno: `run-yuno`, and each yuno that the agent launches by itself. A yuno goes to the background in milliseconds. |
+| `cert_sync_copy_timeout` | 60000 | `cert_sync_copy_cmd`, the copy of the certificates every 15 minutes. |
+| `timeout_startup_command` | 0 | `startup_command`, when the agent starts. |
 
 ```json
 {
@@ -687,6 +691,25 @@ same ERROR, and the command says it:
 list-certbot-certs
 -1 "yuneta_agent^node: node-certs list failed: it did not run, or did not end in its time (see the log)"
 ```
+
+A yuno whose start does not end is not launched. `run-yuno` says it, and the row
+of the yuno in `check-yunos` has the cause:
+
+```text
+run-yuno id=7601
+-1 "yuneta_agent^node: 1 yuno(s) not launched: their start FAILED (check-yunos says why)"
+
+check-yunos id=7601
+"end": "not launched",
+"end_exit_code": -1,
+"end_last_error": "It did not start: it was not run, a signal ended it, or its start did not end in timeout_run_yuno (the log of the agent says which)"
+```
+
+Up to 7.44.5 the start of a yuno, the copy of the certificates and the
+`startup_command` had no limit. If one of them did not end, the agent waited for
+it and did nothing else: no answer to a command, and no link to the control
+center. And a `run-yuno` whose yuno failed to start answered *"Yuno not found to
+run"*.
 
 The agent cannot kill a program of root (what `sudo` runs). It stops waiting
 for it, and the program ends by itself. Up to 7.34.57 these programs had no
@@ -2718,7 +2741,7 @@ did not start because its certificate is not in the node.
 | `launched_at` | When the agent launched the yuno for the last time. `0`: not known. |
 | `end` | How it ended (the next table). Empty: its end is not known. |
 | `end_at` | When it ended. |
-| `end_exit_code` | Its exit code. With `not launched`, `-1` when the system did not run the binary at all. |
+| `end_exit_code` | Its exit code. With `not launched`, `-1` when the system did not run the binary, when a signal ended it, and when the agent killed it because its start did not end in `timeout_run_yuno`. |
 | `end_signal` | The signal that ended it, for example `11` (SIGSEGV), or `0`. |
 | `end_relaunch` | Its watcher launches it again. If the yuno does not run, it is in the wait before the next launch, of 60 seconds at most. |
 | `end_relaunches` | How many times its watcher had launched it again before this end. |
@@ -2732,7 +2755,7 @@ The times are epoch, in whole seconds.
 | `exited` | ended by itself. With exit code 0 nobody launches it again: correct the cause, then use `run-yuno`. |
 | `killed` | was ended by a signal: it crashed, or the system had no memory. Its watcher launches it again. |
 | `stopped` | ended because somebody asked for it, for example with `kill-yuno`. It has no errors. |
-| `not launched` | did not start: it refuses its configuration, or its binary does not run. The cause is in syslog. |
+| `not launched` | did not start: it refuses its configuration, or its binary does not run or hangs. The cause is in syslog, or in the log of the agent when `end_exit_code` is `-1`. |
 
 The last error is what the yuno said, and not always the cause. Look at its
 `timestamp`: an ERROR of hours before the end is probably of another problem.

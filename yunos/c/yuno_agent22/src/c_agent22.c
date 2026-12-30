@@ -491,7 +491,7 @@ SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            
 SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. The same for the git fetch of each project of a check-projects job, which goes on with the next one (fetch-timeout), and for the pull of each project of a build-projects job (pull-timeout). Fit it to the network of the node. 0: no limit"),
 SDATA (DTP_LIST,        "install_package_hosts",SDF_RD,         "[]",           "Hosts that install-package downloads from, [\"github.com\"] for example: the host of the url must be one of them, whatever its port, or the command is refused (host-not-allowed). A redirect of that host is followed. Set it in the json file of agent22. []: any host"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
-SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that systemctl, journalctl, dpkg-query or rpm have to end when a command only reads with them (install-package-status, the unit of the main agent): over it the program is killed and its output is taken for empty. The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that systemctl, journalctl, dpkg-query or rpm have to end when a command only reads with them (install-package-status, the unit of the main agent), and the systemctl that restarts the main agent: over it the program is killed and its output is taken for empty, or the restart for failed. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "User data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "More user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "Subscriber of output-events. Not a child gobj"),
@@ -5130,7 +5130,11 @@ PRIVATE int queue_main_agent_restart(hgobj gobj)
     char *const argv[] = {
         "sudo", "-n", "systemctl", "restart", "--no-block", MAIN_AGENT_UNIT, NULL
     };
-    int status = run_process2("/usr/bin/sudo", argv);
+    int status = run_process2_timeout(
+        "/usr/bin/sudo",
+        argv,
+        (int)gobj_read_integer_attr(gobj, "timeout_shell_command")
+    );
     if(status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

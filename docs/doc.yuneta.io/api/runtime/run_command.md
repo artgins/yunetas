@@ -5,10 +5,11 @@ Functions for running external processes synchronously.
 **Synchronous means that the yuno does nothing else meanwhile**: no event,
 no timer, no answer to anybody. `run_command()`, `run_process2()` and
 `pty_sync_spawn()` wait for as long as the program takes, so they are for
-programs that the operator of the node chose (a startup command, a
-certificate copy). A program that somebody else gave (a binary uploaded to
-the agent) is run with [`run_command_timeout()`](#run_command_timeout),
-which gives it a time and kills it.
+programs that the operator of the node chose and that end. A program that can
+hang is run with [`run_command_timeout()`](#run_command_timeout) (its output)
+or [`run_process2_timeout()`](#run_process2_timeout) (its status), which give
+it a time and kill it. The agent runs with them a binary that somebody
+uploaded, the start of a yuno and the copy of the certificates.
 
 Every program run by them starts with **no signal blocked and every signal
 at its default**, whatever the caller has. A yuno keeps SIGPIPE, SIGTERM,
@@ -147,6 +148,9 @@ command cannot be run or did not end in its time.
   `waitpid()`).
 - A process that left the group (`setsid()`, a daemon) is not killed. It is
   not waited for either: the pipe is closed and the call returns.
+- After the `SIGKILL` it waits one second at most for the end of the program.
+  See [`run_process2_timeout()`](#run_process2_timeout) for a program that the
+  signal does not end. Up to 7.44.5 this wait had no limit.
 - Everything else is as in `run_command()`: `sh -c`, stdout and stderr in
   one, stdin on `/dev/null`, no signal blocked, no fd of the caller.
 - It was added after 7.33.0 for the agents: `install-binary`,
@@ -227,6 +231,66 @@ if(status != 0) {
 
 char *const sh[] = {"sh", "-c", "/yuneta/store/certs/copy-certs.sh", NULL};
 status = run_process2("/bin/sh", sh);   // a shell command, with its status
+```
+
+---
+
+(run_process2_timeout)=
+## `run_process2_timeout()`
+
+[`run_process2()`](#run_process2) for a program that can hang. The program has
+`timeout_ms` to exit. If it does not exit in that time, it is killed.
+
+```C
+int run_process2_timeout(
+    const char *path,
+    char *const argv[],
+    int timeout_ms
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `path` | `const char *` | Full path to the executable. |
+| `argv` | `char *const []` | NULL-terminated argument vector. |
+| `timeout_ms` | `int` | Milliseconds that the program has to exit. `0` or less: no limit, the same as `run_process2()`. |
+
+**Returns**
+
+The status of `waitpid()`, as `run_process2()`. `-1`, logged, when the program
+cannot be run, or when it was killed because it did not exit in its time.
+
+**Notes**
+
+- It is synchronous: the caller waits, up to `timeout_ms`.
+- With a limit, the program is the leader of a process group of its own. At the
+  limit the whole group gets `SIGKILL`: the program and what it started. The
+  ERROR is *"Program killed: it did not end in its time"*, with the `path`, the
+  `pid` and the `timeout_ms`.
+- A process that left the group (`setsid()`, a daemon) is not killed. The
+  watcher of a yuno is one of these after its start.
+- Some programs do not end with a `SIGKILL`: a program that waits for a disk
+  that does not answer, and a program of another user (`sudo`). The function
+  waits one second at most for the end of the program, and then it leaves the
+  program alone. The ERROR is *"The program killed does not end: left alone"*,
+  with the `kill_errno`. The next run of a program of this page reaps it when
+  it ended.
+- It was added after 7.44.5 for the agent. The start of a yuno that did not end
+  held the agent for as long as it ran.
+
+**Example**
+
+```C
+/*
+ *  Start this yuno. It goes to the background in milliseconds, or it hangs.
+ */
+char *const argv[] = {"mqtt_broker", "-f", cfg, "--start", NULL};
+int status = run_process2_timeout("/yuneta/agent/yunos/mqtt_broker", argv, 30*1000);
+if(status != 0) {
+    // -1: not run, or killed at 30 s (logged); else it failed: WEXITSTATUS(status)
+}
 ```
 
 ---

@@ -28,6 +28,12 @@ PUBLIC int run_process2(  // use posix_spawn(), synchronous
     const char *path, char *const argv[]
 );
 
+PUBLIC int run_process2_timeout( // run_process2() that kills a program not ended in timeout_ms
+    const char *path,
+    char *const argv[],
+    int timeout_ms      // <= 0: no limit
+);
+
 PUBLIC int pty_sync_spawn( // user forkpty() execlp(), synchronous
     const char *command
 );

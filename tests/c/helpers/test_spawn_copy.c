@@ -41,6 +41,15 @@
  *          agent ran `<binary> --print-role` of an uploaded binary with
  *          run_command(), and a binary that did not end held it for ever.
  *
+ *          run_process2_timeout(): a program that ends in its time answers
+ *          its status, as run_process2(), and 0 is no limit. One that does
+ *          not is killed with its whole process group, and the answer is -1
+ *          in about that time, with no zombie left. The wait after the
+ *          SIGKILL has a limit too: a program that the signal does not end
+ *          (here, one that left the group) is said and left alone, and a
+ *          later run reaps it. Up to 7.44.5 the agent launched a yuno with
+ *          run_process2(), and a start that hung held it for ever.
+ *
  *          A yuno clears its umask, and gives a mode to each file it makes.
  *          A program that it runs does not: it gets the umask that the yuno
  *          was given, and never one that lets everybody write. Up to 7.34.57
@@ -524,6 +533,26 @@ PRIVATE int alive_in_group(pid_t pgid)
 }
 
 /***************************************************************************
+ *  TRUE when nothing is left, in 5 seconds, of the process group whose
+ *  leader wrote its pid in `file` (removed)
+ ***************************************************************************/
+PRIVATE BOOL group_is_gone(const char *file)
+{
+    char text[64] = "";
+    read_whole(file, text, sizeof(text));
+    unlink(file);
+    pid_t pgid = (pid_t)atoi(text);
+    uint64_t limit = start_msectimer(5*1000);
+    while(pgid > 1 && !test_msectimer(limit)) {
+        if(alive_in_group(pgid) == 0) {
+            return TRUE;
+        }
+        usleep(10*1000);
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  run_command_timeout() of `command`, which writes the pid of its shell
  *  (the leader of its process group) to `file` and does not end: NULL in
  *  about `timeout_ms`, and nothing left of the group
@@ -544,21 +573,8 @@ PRIVATE void check_command_killed(const char *what, const char *command, const c
         what, timeout_ms, (int)elapsed);
     ok_or_fail(elapsed >= (uint64_t)timeout_ms && elapsed < (uint64_t)timeout_ms + 5000, name);
 
-    char text[64] = "";
-    read_whole(file, text, sizeof(text));
-    unlink(file);
-    pid_t pgid = (pid_t)atoi(text);
-    BOOL gone = FALSE;
-    uint64_t limit = start_msectimer(5*1000);
-    while(pgid > 1 && !gone && !test_msectimer(limit)) {
-        if(alive_in_group(pgid) == 0) {
-            gone = TRUE;
-        } else {
-            usleep(10*1000);
-        }
-    }
     snprintf(name, sizeof(name), "run_command_timeout(): %s: its process group is gone", what);
-    ok_or_fail(gone, name);
+    ok_or_fail(group_is_gone(file), name);
 }
 
 /***************************************************************************
@@ -611,6 +627,71 @@ PRIVATE void test_run_command_timeout(void)
     check_command_killed("a process left in the background with the pipe", cmd, file, 300);
 
     ok_or_fail(my_zombies() == 0, "run_command_timeout(): no zombie left");
+}
+
+/***************************************************************************
+ *  This program run again as one that leaves the process group it was given
+ *  (it goes to its parent's), so the SIGKILL to that group does not reach it
+ ***************************************************************************/
+PRIVATE int leave_group_main(int seconds)
+{
+    if(setpgid(0, getpgid(getppid())) < 0) {
+        return 2;
+    }
+    sleep((unsigned)seconds);
+    return 0;
+}
+
+/***************************************************************************
+ *  run_process2_timeout(): see the header
+ ***************************************************************************/
+PRIVATE void test_run_process2_timeout(const char *me)
+{
+    char *const argv_exit[] = {"sh", "-c", "sleep 0.2; exit 7", NULL};
+    int status = run_process2_timeout("/bin/sh", argv_exit, 10*1000);
+    ok_or_fail(WIFEXITED(status) && WEXITSTATUS(status) == 7,
+        "run_process2_timeout(): a program that ends in its time answers its status");
+
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    char *const argv_no_limit[] = {"sleep", "0.3", NULL};
+    status = run_process2_timeout("/bin/sleep", argv_no_limit, 0);
+    ok_or_fail(status == 0 && time_in_milliseconds_monotonic() - t0 >= 300,
+        "run_process2_timeout(): 0 is no limit, as run_process2()");
+
+    printf("     (an ERROR \"Program killed: it did not end in its time\" follows, on purpose)\n");
+    char file[PATH_MAX];
+    snprintf(file, sizeof(file), "/tmp/%s.%d.pgid", APP, (int)getpid());
+    unlink(file);
+    char cmd[2*PATH_MAX];
+    snprintf(cmd, sizeof(cmd), "echo $$ > %s; sleep 300 & sleep 300", file);
+    char *const argv_hang[] = {"sh", "-c", cmd, NULL};
+    t0 = time_in_milliseconds_monotonic();
+    status = run_process2_timeout("/bin/sh", argv_hang, 300);
+    uint64_t elapsed = time_in_milliseconds_monotonic() - t0;
+    ok_or_fail(status == -1, "run_process2_timeout(): a program that does not end: -1");
+    char name[256];
+    snprintf(name, sizeof(name), "run_process2_timeout(): in its time (300 ms, took %d)", (int)elapsed);
+    ok_or_fail(elapsed >= 300 && elapsed < 300 + 5000, name);
+    ok_or_fail(group_is_gone(file), "run_process2_timeout(): its process group is gone");
+    ok_or_fail(my_zombies() == 0, "run_process2_timeout(): no zombie left");
+
+    printf("     (two ERRORs, killed and \"The program killed does not end: left alone\", follow, on purpose)\n");
+    char *const argv_leaves[] = {(char *)me, "--leave-group", "3", NULL};
+    t0 = time_in_milliseconds_monotonic();
+    status = run_process2_timeout(me, argv_leaves, 300);
+    elapsed = time_in_milliseconds_monotonic() - t0;
+    snprintf(name, sizeof(name),
+        "run_process2_timeout(): a program that the SIGKILL does not end is not waited for (took %d)", (int)elapsed);
+    ok_or_fail(status == -1 && elapsed >= 300 && elapsed < 2900, name);
+
+    uint64_t limit = start_msectimer(20*1000);
+    while(my_zombies() == 0 && !test_msectimer(limit)) {
+        usleep(10*1000);
+    }
+    ok_or_fail(my_zombies() == 1, "run_process2_timeout(): it ended later, and is a zombie");
+    char *const argv_true[] = {"true", NULL};
+    ok_or_fail(run_process2("/bin/true", argv_true) == 0 && my_zombies() == 0,
+        "run_process2_timeout(): the next run reaps it");
 }
 
 /***************************************************************************
@@ -1014,6 +1095,10 @@ PRIVATE void test_umask(void)
 
 int main(int argc, char *argv[])
 {
+    if(argc == 3 && strcmp(argv[1], "--leave-group") == 0) {
+        return leave_group_main(atoi(argv[2]));
+    }
+
     gbmem_setup(
         0,          // mem_max_block, the default
         0           // mem_max_system_memory, the default
@@ -1046,6 +1131,7 @@ int main(int argc, char *argv[])
     test_no_inherited_fds();
     test_run_command_stdin();
     test_run_command_timeout();
+    test_run_process2_timeout("/proc/self/exe");
     test_launch_daemon_sigchld_ignored();
     test_launch_daemon_stdio_closed();
     test_pty_sync_spawn();

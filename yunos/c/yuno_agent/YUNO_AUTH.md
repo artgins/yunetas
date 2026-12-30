@@ -1955,15 +1955,20 @@ dropping live connections.
 | `cert_sync_interval_sec`| `900` (15 min)                                   | How often to check (`write-attr`: at once, floor 30) |
 | `cert_sync_store_dir`   | `/yuneta/store/certs`                            | Directory the yunos read certs from      |
 | `cert_sync_copy_cmd`    | `/usr/bin/sudo -n /yuneta/store/certs/copy-certs.sh` | Command run on every tick. Its exit 75 is reserved: `busy` |
+| `cert_sync_copy_timeout`| `60000`                                          | Milliseconds that the command has to end. `0`: no limit |
 | `cert_sync_last_check`  | `0`                                              | Unix ts, updated on tick                 |
 | `cert_sync_last_action` | `0`                                              | Unix ts, updated when a change applies   |
 | `cert_sync_last_result` | `""`                                             | `reloaded`, `reloaded (copy script reported error)`, `no-change`, `busy` or `copy-script-failed` |
 | `cert_sync_failures`    | `0`                                              | Ticks whose copy command failed and changed nothing (`copy-script-failed`) |
 
-`cert_sync_store_dir` and `cert_sync_copy_cmd` are set in the agent's
-configuration only (`SDF_RD`): the agent runs the command with `/bin/sh -c`
-(`run_process2()`, not `system()`), and up to 7.25.21 `write-attr` was able to
-set it and persist it. `cert-sync-now` and
+`cert_sync_store_dir`, `cert_sync_copy_cmd` and `cert_sync_copy_timeout` are set
+in the agent's configuration only (`SDF_RD`): the agent runs the command with
+`/bin/sh -c` ([`run_process2_timeout()`](#run_process2_timeout), not `system()`),
+and up to 7.25.21 `write-attr` was able to set it and persist it. The agent waits
+for the command and does nothing else meanwhile. If the command does not end in
+its time, the copy failed (`copy-script-failed`) and the agent goes on. The agent
+cannot kill a script that `sudo` runs as root. That script goes on alone, and the
+next ticks are `busy` until it ends. Up to 7.44.5 the agent waited with no limit. `cert-sync-now` and
 `cert-sync-status` need the authz of a command (`SDF_AUTHZ_X`).
 
 `cert_sync_enabled` and `cert_sync_interval_sec` take effect at once with

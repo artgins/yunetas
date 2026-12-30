@@ -39,8 +39,10 @@
 #      ended; "killed" by its watcher in case 9, "stopped" by kill-yuno in case
 #      7. Here, a yuno that ends at its start with 0: "exited", with its two
 #      ERRORs. With -1: its watcher launches it again and says it, until it is
-#      stopped. A binary that ends before it has a watcher: "not launched". The
-#      next launch forgets all of it.
+#      stopped. A binary that ends before it has a watcher: "not launched". So
+#      is one whose start does not end: the agent kills it in timeout_run_yuno,
+#      says so to the run-yuno, and answers to everybody again (before, it
+#      waited for ever). The next launch forgets all of it.
 #   Then the agent is started again (--after-restart): the yuno, alive and
 #   busy, says it on its new link. The snap is still refused, and
 #   ignore_min_sdk=1 activates it.
@@ -259,10 +261,28 @@ async def how_it_ended(ws):
     os.chmod(binary, 0o755)
     launched, other = await launched_with(ws, "12. not launched", config(8))
     row, data = await row_when(ws, "12. not launched", lambda r: r["end"] == "not launched")
-    os.rename(binary + ".good", binary)
     check("12. not launched: %s" % end_of(row), row.get("verdict") == "not running"
         and row.get("end_exit_code") == 3 and row.get("end_at", 0) >= launched
         and row.get("end_last_error", "").startswith("It ended before its start"))
+    await other.close()
+
+    #   A start that does not end: killed in timeout_run_yuno, 4 s here
+    with open(binary, "w") as f:
+        f.write("#!/bin/sh\nsleep 300 &\nsleep 300\n")
+    start = time.monotonic()
+    launched, other = await launched_with(ws, "12. a start that hangs", config(8))
+    got = await sandbox.answers(other, 20, lambda g: g[-1].get("event") == "EV_MT_COMMAND_ANSWER")
+    r = got[-1].get("kw") or {} if got else {}
+    check("12. a start that hangs: run-yuno says it: %s" % r.get("comment"), r.get("result") == -1
+        and "1 yuno(s) not launched: their start FAILED" in (r.get("comment") or ""))
+    check("12. a start that hangs: in its time (%.1f s)" % (time.monotonic() - start),
+        4 <= time.monotonic() - start < 15)
+    row, data = await row_when(ws, "12. a start that hangs", lambda r: r["end"] == "not launched")
+    os.rename(binary + ".good", binary)
+    check("12. a start that hangs: %s" % end_of(row), row.get("verdict") == "not running"
+        and row.get("end_exit_code") == -1 and row.get("end_at", 0) >= launched + 4
+        and "timeout_run_yuno" in row.get("end_last_error", ""))
+    check("12. a start that hangs: nothing of it lives", not sandbox.processes_named("sleep"))
     await other.close()
 
     #   And well again

@@ -37,9 +37,18 @@
     #define SYS_pidfd_open 434
 #endif
 
+#define KILLED_WAIT_MS      1000    /* what a killed program has to be gone */
+#define LEFT_BEHIND_MAX     32
+
 /***************************************************************************
  *      Prototypes
  ***************************************************************************/
+PRIVATE int run_process2_until(
+    const char *path,
+    char *const argv[],
+    int timeout_ms,
+    const char *function
+);
 
 /***************************************************************************
  *      Data
@@ -47,6 +56,8 @@
 #ifndef SYS_pidfd_open
 PRIVATE BOOL pidfd_polling_said = FALSE;   /* the WARNING of a build without pidfd_open(), once per process */
 #endif
+PRIVATE pid_t left_behind[LEFT_BEHIND_MAX];     /* children that a SIGKILL did not end: see kill_late_process() */
+PRIVATE int left_behind_count = 0;
 
 #if !(defined(__GLIBC__) && __GLIBC_PREREQ(2, 34))
 /***************************************************************************
@@ -194,6 +205,104 @@ PRIVATE const char *spawn_setup(
 }
 
 /***************************************************************************
+ *  The program will be the leader of a process group of its own, to kill it
+ *  with all it started (kill_late_process()). As spawn_setup(): NULL, or the
+ *  call that failed, its error in *perr, and nothing to destroy.
+ ***************************************************************************/
+PRIVATE const char *spawn_in_own_group(
+    posix_spawn_file_actions_t *actions,
+    posix_spawnattr_t *attr,
+    int *perr
+)
+{
+    short flags = 0;
+    posix_spawnattr_getflags(attr, &flags);
+    int ret = posix_spawnattr_setpgroup(attr, 0);
+    if(ret == 0) {
+        ret = posix_spawnattr_setflags(attr, (short)(flags|POSIX_SPAWN_SETPGROUP));
+    }
+    if(ret != 0) {
+        posix_spawnattr_destroy(attr);
+        posix_spawn_file_actions_destroy(actions);
+        *perr = ret;
+        return "posix_spawnattr_setpgroup()";
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  Wait for the end of `pid` until `deadline` (a msectimer; 0: no limit).
+ *  1 it ended (`status`), 0 the deadline passed, -1 waitpid() failed (errno,
+ *  not logged).
+ ***************************************************************************/
+PRIVATE int wait_end_until(pid_t pid, int *status, uint64_t deadline)
+{
+    while(1) {
+        pid_t reaped = waitpid(pid, status, deadline? WNOHANG : 0);
+        if(reaped == pid) {
+            return 1;
+        }
+        if(reaped < 0 && errno != EINTR) {
+            return -1;
+        }
+        if(deadline) {
+            if(test_msectimer(deadline)) {
+                return 0;
+            }
+            poll(NULL, 0, 1);
+        }
+    }
+}
+
+/***************************************************************************
+ *  Reap the programs that kill_late_process() left behind and ended since
+ ***************************************************************************/
+PRIVATE void reap_left_behind(void)
+{
+    int kept = 0;
+    for(int i = 0; i < left_behind_count; i++) {
+        pid_t pid = left_behind[i];
+        int status;
+        if(waitpid(pid, &status, WNOHANG) == 0) {
+            left_behind[kept++] = pid;  // it lives yet
+        }
+    }
+    left_behind_count = kept;
+}
+
+/***************************************************************************
+ *  SIGKILL to the process group of `pid`, a program that did not end in its
+ *  time, and reap it. The signal can have no effect: a process that waits
+ *  for a disk that does not answer ends when the disk does, and one of
+ *  another user (sudo) is not ours to kill. So this wait has a limit too
+ *  (KILLED_WAIT_MS). Over it the program is left alone, with an ERROR, and a
+ *  later run reaps it (reap_left_behind()).
+ ***************************************************************************/
+PRIVATE void kill_late_process(pid_t pid, const char *program, const char *function)
+{
+    int kill_errno = kill(-pid, SIGKILL) < 0? errno : 0;    // the group: spawn_in_own_group()
+    int status;
+    int ended = wait_end_until(pid, &status, start_msectimer(KILLED_WAIT_MS));
+    if(ended > 0 || (ended < 0 && errno == ECHILD)) {
+        return;     // ECHILD: reaped already (SIGCHLD at SIG_IGN, or a handler that reaps)
+    }
+
+    if(left_behind_count < LEFT_BEHIND_MAX) {
+        left_behind[left_behind_count++] = pid;
+    }
+    gobj_log_error(0, 0,
+        "function",     "%s", function,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "The program killed does not end: left alone",
+        "program",      "%s", program,
+        "pid",          "%d", (int)pid,
+        "kill_errno",   "%d", kill_errno,
+        "strerror",     "%s", kill_errno? strerror(kill_errno) : "",
+        NULL
+    );
+}
+
+/***************************************************************************
  *  Run a command with /bin/sh -c and get its output, stdout and stderr in
  *  one, when it ends. Synchronous. NULL (logged) when it cannot be run.
  *  The command starts as spawn_setup() says: clean signals, no fd of the
@@ -214,6 +323,8 @@ PRIVATE const char *spawn_setup(
  ***************************************************************************/
 PRIVATE gbuffer_t *run_command_until(const char *command, int timeout_ms, const char *function)
 {
+    reap_left_behind();
+
     if(empty_string(command)) {
         gobj_log_error(0, 0,
             "function",     "%s", function,
@@ -257,20 +368,7 @@ PRIVATE gbuffer_t *run_command_until(const char *command, int timeout_ms, const 
     pid_t pid = 0;
     const char *failed = spawn_setup(&actions, &attr, fds[1], &err);
     if(!failed && timeout_ms > 0) {
-        /*
-         *  A group of its own, to kill the command with all it started
-         */
-        short flags = 0;
-        posix_spawnattr_getflags(&attr, &flags);
-        err = posix_spawnattr_setpgroup(&attr, 0);
-        if(err == 0) {
-            err = posix_spawnattr_setflags(&attr, (short)(flags|POSIX_SPAWN_SETPGROUP));
-        }
-        if(err != 0) {
-            failed = "posix_spawnattr_setpgroup()";
-            posix_spawnattr_destroy(&attr);
-            posix_spawn_file_actions_destroy(&actions);
-        }
+        failed = spawn_in_own_group(&actions, &attr, &err);
     }
     if(!failed) {
         char *const argv[] = {"sh", "-c", (char *)command, NULL};
@@ -363,25 +461,17 @@ PRIVATE gbuffer_t *run_command_until(const char *command, int timeout_ms, const 
     close(fds[0]);
 
     int status;
-    while(deadline && !timed_out) {
+    if(deadline && !timed_out) {
         /*
          *  The output ended: the command has what is left of its time to exit
          */
-        pid_t reaped = waitpid(pid, &status, WNOHANG);
-        if(reaped == pid || (reaped < 0 && errno == ECHILD)) {
+        int ended = wait_end_until(pid, &status, deadline);
+        if(ended > 0 || (ended < 0 && errno == ECHILD)) {
             return gbuf;    // ECHILD: reaped already, see below
         }
-        if(reaped < 0 && errno != EINTR) {
-            break;          // said below, by the waitpid() that waits
-        }
-        if(test_msectimer(deadline)) {
-            timed_out = TRUE;
-            break;
-        }
-        poll(NULL, 0, 1);
+        timed_out = (ended == 0)? TRUE : FALSE;     // < 0: said below, by the waitpid() that waits
     }
     if(timed_out) {
-        kill(-pid, SIGKILL);    // the group of the command: POSIX_SPAWN_SETPGROUP
         gobj_log_error(0, 0,
             "function",     "%s", function,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -391,8 +481,9 @@ PRIVATE gbuffer_t *run_command_until(const char *command, int timeout_ms, const 
             "timeout_ms",   "%d", timeout_ms,
             NULL
         );
+        kill_late_process(pid, command, function);  // Error already logged
         gbuffer_decref(gbuf);
-        gbuf = NULL;
+        return NULL;
     }
 
     while(waitpid(pid, &status, 0) < 0) {
@@ -452,9 +543,36 @@ PUBLIC gbuffer_t *run_command_timeout(const char *command, int timeout_ms)
  ***************************************************************************/
 PUBLIC int run_process2(const char *path, char *const argv[])
 {
+    return run_process2_until(path, argv, 0, __FUNCTION__);
+}
+
+/***************************************************************************
+ *  run_process2() for a program that may not end: it has `timeout_ms` to
+ *  exit, or it is killed (SIGKILL to its process group) and the answer is
+ *  -1, with an ERROR. A process of it that made a session or a group of its
+ *  own is not in that group, and lives on. `timeout_ms` <= 0: no limit, as
+ *  run_process2(). Synchronous: the caller waits up to that time.
+ ***************************************************************************/
+PUBLIC int run_process2_timeout(const char *path, char *const argv[], int timeout_ms)
+{
+    return run_process2_until(path, argv, timeout_ms, __FUNCTION__);
+}
+
+/***************************************************************************
+ *  See run_process2() and run_process2_timeout()
+ ***************************************************************************/
+PRIVATE int run_process2_until(
+    const char *path,
+    char *const argv[],
+    int timeout_ms,         // <= 0: no limit
+    const char *function    // of the log
+)
+{
+    reap_left_behind();
+
     if(empty_string(path) || !argv || !argv[0]) {
         gobj_log_error(0, 0,
-            "function",     "%s", __FUNCTION__,
+            "function",     "%s", function,
             "msgset",       "%s", MSGSET_PARAMETER,
             "msg",          "%s", "No program or no argv to run",
             "path",         "%s", path?path:"",
@@ -468,6 +586,9 @@ PUBLIC int run_process2(const char *path, char *const argv[])
     posix_spawnattr_t attr;
     int err = 0;
     const char *failed = spawn_setup(&actions, &attr, -1, &err);
+    if(!failed && timeout_ms > 0) {
+        failed = spawn_in_own_group(&actions, &attr, &err);
+    }
     if(!failed) {
         mode_t own_umask = umask((mode_t)umask_of_children());
         err = posix_spawn(&pid, path, &actions, &attr, argv, environ);
@@ -480,7 +601,7 @@ PUBLIC int run_process2(const char *path, char *const argv[])
     }
     if(failed) {
         gobj_log_error(0, 0,
-            "function",     "%s", __FUNCTION__,
+            "function",     "%s", function,
             "msgset",       "%s", MSGSET_SYSTEM,
             "msg",          "%s", "Program not run: a call to spawn it FAILED",
             "failed",       "%s", failed,
@@ -492,21 +613,37 @@ PUBLIC int run_process2(const char *path, char *const argv[])
         return -1;
     }
 
-    int status;
-    while(waitpid(pid, &status, 0) < 0) {
-        if(errno != EINTR) {
-            gobj_log_error(0, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "waitpid() FAILED",
-                "path",         "%s", path,
-                "pid",          "%d", (int)pid,
-                "errno",        "%d", errno,
-                "strerror",     "%s", strerror(errno),
-                NULL
-            );
-            return -1;
-        }
+    int status = 0;
+    int ended = wait_end_until(
+        pid,
+        &status,
+        (timeout_ms > 0)? start_msectimer((uint64_t)timeout_ms) : 0
+    );
+    if(ended < 0) {
+        gobj_log_error(0, 0,
+            "function",     "%s", function,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "waitpid() FAILED",
+            "path",         "%s", path,
+            "pid",          "%d", (int)pid,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    if(ended == 0) {
+        gobj_log_error(0, 0,
+            "function",     "%s", function,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Program killed: it did not end in its time",
+            "path",         "%s", path,
+            "pid",          "%d", (int)pid,
+            "timeout_ms",   "%d", timeout_ms,
+            NULL
+        );
+        kill_late_process(pid, path, function);  // Error already logged
+        return -1;
     }
 
     return status;

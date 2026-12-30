@@ -361,6 +361,13 @@
   a login, the code or the refresh token. A message sent through `C_PROT_TCP4H` with `"__secret__": true` lost that mark. And the traces of
   the nodes in `C_NODE` showed each column. These levels are off by default. If one was on in a yuno with logins, look at its old
   logs. See [the trace levels of `C_TASK`](https://doc.yuneta.io/task-timer#gclass-c-task).
+- **A program that hangs when it starts does not stop the agent.** The agent waited with no limit for the start of a yuno. If the program hung
+  there, or its disk did, the agent did not hear a command until it ended. Now the new attribute `timeout_run_yuno` of the agent (30 seconds) is
+  the limit. At the limit the agent ends the program and all that it started, with the ERROR *"Program killed: it did not end in its time"*.
+  `run-yuno` then answers that the start failed, and `check-yunos` says why. Before, a start that failed was answered with *"Yuno not found to
+  run"*. The copy of the certificates has a limit too (`cert_sync_copy_timeout`, 60 seconds), and `timeout_startup_command` can give one to the
+  command that runs at the start of the agent (no limit by default). New C function `run_process2_timeout()`. See
+  [run_process2_timeout()](https://doc.yuneta.io/run-command#run_process2_timeout).
 
 ### JavaScript
 

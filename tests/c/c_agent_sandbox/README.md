@@ -136,6 +136,10 @@ has no `websockets`.
       is `copy-script-failed` and keeps `busy_ticks` at 3, with no INFO. One
       more busy tick, then a free one: the INFO, once.
     - A busy tick with a `.crt` that changed is `reloaded`.
+    - With `/yuneta/store/fake-copy-hang` the copy does not end. The agent
+      kills it in `cert_sync_copy_timeout` (4 s in this test) with what it
+      started, and the tick is `copy-script-failed`. Before, the agent waited
+      for it with no limit.
     - Each `cert-sync-now` comment says the result of its tick.
     - `write-attr cert_sync_enabled=0` (a command of `__yuno__`) stops the
       sync: `cert-sync-now` runs no copy and says `nothing done,

@@ -46,8 +46,9 @@ PUBLIC int forget_yuno_end(
 /*
  *  Write the end file of a yuno whose launch failed: it ended before it had
  *  a watcher to say it (a configuration it refuses, a binary that does not
- *  run). `exit_code` is -1 when it was not run at all. Returns 0, or -1
- *  (logged).
+ *  run). `exit_code` is -1 when it was not run at all, when a signal ended
+ *  it, and when it was killed because its start did not end in its time
+ *  (timeout_run_yuno). Returns 0, or -1 (logged).
  */
 PUBLIC int note_yuno_not_launched(
     hgobj gobj,
