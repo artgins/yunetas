@@ -15630,6 +15630,7 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     /*
      *  Who has a copy of them opens those records: they are not gone yet
      */
+    key_copies_deleted(priv->key_copies, name, group);
     look_at_store_keys(gobj);
     char copies[512] = "";
     char where[256];

@@ -339,8 +339,10 @@ PRIVATE void test_answers(void)
     JSON_DECREF(in_capitals)
     check_messages("5. and nothing is wrong", NULL);
 
-    key_copies_close(kc);
     tranger2_keys_file_delete(0, at("keys/one.keys"));
+    key_copies_deleted(kc, "one", "");
+    key_copies_look(kc, holders);
+    key_copies_close(kc);
     JSON_DECREF(holders)
     JSON_DECREF(others)
     JSON_DECREF(nobody)
@@ -364,6 +366,7 @@ PRIVATE void test_deleted(void)
             jn_copy = key_copies_next(kc, holders, ANSWER_MS);
         }
         tranger2_keys_file_delete(0, at(kept? "keys/kept.keys" : "keys/refused.keys"));
+        key_copies_deleted(kc, name, "");
         key_copies_look(kc, holders);
         check(jn_copy && give_answer(kc, holders, jn_copy, json_integer(kept? 0 : -1)) == 0, "6. deleted while their copy goes");
         key_copies_look(kc, holders);
@@ -372,6 +375,30 @@ PRIVATE void test_deleted(void)
         JSON_DECREF(jn_copy)
     }
     check_messages("6. nothing was wrong", NULL);
+
+    /*
+     *  The mark of the delete is in the disk yet, and the keys made again with
+     *  that name are lost: nobody deleted these ones
+     */
+    key_copies_close(kc);
+    kc = key_copies_open(0, s_keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "kept", "deleted") == 1 && count_of(kc, holders, "kept", "lost") == 0,
+        "6. deleted by a command, also after a start");
+    create_keys("kept", "");
+    key_copies_look(kc, holders);
+    json_t *jn_copy;
+    while((jn_copy = key_copies_next(kc, holders, ANSWER_MS))) {
+        give_answer(kc, holders, jn_copy, json_integer(0));
+        JSON_DECREF(jn_copy)
+    }
+    check(is_safe(kc, holders, "kept"), "6. made again, with its copy");
+    check_messages("6. and nothing is wrong", NULL);
+    check(access(at("keys/kept.gone"), F_OK) == 0 && unlink(at("keys/kept.keys")) == 0, "6. the file is lost, with the mark there");
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "kept", "lost") == 1 && count_of(kc, holders, "kept", "deleted") == 0,
+        "6. it is lost, and nobody deleted it");
+    check_messages("6. with its ERROR", "A file of keys is not there", NULL);
     key_copies_close(kc);
     JSON_DECREF(holders)
 }

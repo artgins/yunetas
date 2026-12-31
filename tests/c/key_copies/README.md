@@ -13,6 +13,7 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
 5. After a new session with the control center nothing is on its way, and an answer of the session before is not taken. The fingerprint of
    a holder in capitals is the same fingerprint.
 6. If the keys are deleted while their copy is on its way, their record stays until the answer: the holder can have them.
+   Keys that are made again with the name of deleted ones, and whose file is then lost, are lost and not deleted: nobody must delete their copies.
 7. A copy is safe for three days after its holder confirmed it, and it is asked for after one day. A time that is to come does not count.
 8. A file with a name that no command takes, or that is not UTF-8, is said once in the log, and each time in the status. A directory of
    groups with a bad name is said once, with its count of files.

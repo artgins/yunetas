@@ -151,6 +151,12 @@ PUBLIC int key_copies_by_hand(
 PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *name, const char *group);
 
 /*
+ *  delete-store-key deleted this file of keys: it is not lost, and nobody
+ *  wants its copies. Before the look that does not find it.
+ */
+PUBLIC void key_copies_deleted(key_copies_t *kc, const char *name, const char *group);
+
+/*
  *  The names of the keys: {name: {files, not_safe, not_loaded, not_read,
  *  deleted, lost, not_safe_ids, deleted_ids, lost_ids}}, the store's and its
  *  groups' together.

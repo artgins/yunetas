@@ -180,6 +180,7 @@ PRIVATE void note_file_not_read(key_copies_t *kc, const char *id, const char *pa
     json_t *jn_record = json_object_get(kc->records, id);
     if(int_of(jn_record, "deleted_t") > 0 || (changed && json_object_get(jn_record, "stamp"))) {
         json_object_set_new(jn_record, "deleted_t", json_integer(0));
+        json_object_del(jn_record, "by_command");
         json_object_del(jn_record, "stamp");
         save_record(kc, jn_record, FALSE);  // Error already logged
     }
@@ -1017,6 +1018,7 @@ PRIVATE void look_at_file(key_copies_t *kc, const char *id, json_t *jn_file)
         json_object_set_new(jn_record, "deleted_t", json_integer(0));
         json_object_set_new(jn_record, "created_t", json_integer(int_of(jn_file, "t")));
     }
+    json_object_del(jn_record, "by_command");
 
     json_t *jn_info = has_path? tranger2_keys_file_info(kc->gobj, path) : NULL;     // Error already logged
     const char *fingerprint = text_of(jn_info, "fingerprint");  // "": the file does not load
@@ -1031,13 +1033,24 @@ PRIVATE void look_at_file(key_copies_t *kc, const char *id, json_t *jn_file)
 }
 
 /***************************************************************************
- *  Did delete-store-key delete this file of keys? It leaves a mark. With no
- *  mark the file is lost, or its disk is not mounted.
+ *  See the header. The mark that the delete leaves in the disk does not say
+ *  it: it is there yet when keys are made again with that name.
  ***************************************************************************/
-PRIVATE BOOL is_deleted_by_command(key_copies_t *kc, const char *name, const char *group)
+PUBLIC void key_copies_deleted(key_copies_t *kc, const char *name, const char *group)
 {
-    char mark[PATH_MAX];
-    return keys_path(kc, name, group, ".gone", mark, sizeof(mark)) && access(mark, F_OK) == 0? TRUE : FALSE;
+    char id[ID_SIZE];
+    json_t *jn_record = json_object_get(kc->records, id_of(name, group, id, sizeof(id)));
+    if(jn_record) {
+        json_object_set_new(jn_record, "by_command", json_true());  // the next look saves it
+    }
+}
+
+/***************************************************************************
+ *  The file of a record is not there: is it lost, or did somebody delete it?
+ ***************************************************************************/
+PRIVATE BOOL is_lost(json_t *jn_record)
+{
+    return int_of(jn_record, "deleted_t") > 0 && !json_is_true(json_object_get(jn_record, "by_command"))? TRUE : FALSE;
 }
 
 /***************************************************************************
@@ -1054,7 +1067,7 @@ PRIVATE void file_is_gone(key_copies_t *kc, const char *id)
     if(int_of(jn_record, "deleted_t") == 0) {
         const char *name = text_of(jn_record, "name");
         const char *group = text_of(jn_record, "group");
-        if(!is_deleted_by_command(kc, name, group)) {
+        if(!json_is_true(json_object_get(jn_record, "by_command"))) {
             gobj_log_error(kc->gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_OPERATIONAL,
@@ -1650,12 +1663,10 @@ PRIVATE BOOL copies_of(json_t *jn_record, json_t *holders, json_t *jn_rows)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE json_t *row_of_record(key_copies_t *kc, json_t *jn_record, json_t *holders)
+PRIVATE json_t *row_of_record(json_t *jn_record, json_t *holders)
 {
     json_t *jn_rows = json_array();
     BOOL safe = copies_of(jn_record, holders, jn_rows);
-    BOOL lost = int_of(jn_record, "deleted_t") > 0 &&
-        !is_deleted_by_command(kc, text_of(jn_record, "name"), text_of(jn_record, "group"));
     return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:b, s:o}",
         "name", text_of(jn_record, "name"),
         "group", text_of(jn_record, "group"),
@@ -1664,7 +1675,7 @@ PRIVATE json_t *row_of_record(key_copies_t *kc, json_t *jn_record, json_t *holde
         "created_t", int_of(jn_record, "created_t"),
         "changed_t", int_of(jn_record, "changed_t"),
         "deleted_t", int_of(jn_record, "deleted_t"),
-        "lost", lost,
+        "lost", is_lost(jn_record),
         "safe", safe,
         "copies", jn_rows
     );
@@ -1677,7 +1688,7 @@ PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *nam
 {
     char id[ID_SIZE];
     json_t *jn_record = json_object_get(kc->records, id_of(name, group, id, sizeof(id)));
-    return jn_record? row_of_record(kc, jn_record, holders) : NULL;
+    return jn_record? row_of_record(jn_record, holders) : NULL;
 }
 
 /***************************************************************************
@@ -1693,7 +1704,7 @@ PUBLIC json_t *key_copies_rows(key_copies_t *kc, json_t *holders, const char *na
                 (!empty_string(name) && strcmp(text_of(jn_record, "name"), name) != 0)) {
             continue;
         }
-        json_array_append_new(jn_rows, row_of_record(kc, jn_record, holders));
+        json_array_append_new(jn_rows, row_of_record(jn_record, holders));
     }
     return jn_rows;
 }
@@ -1962,7 +1973,7 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
             if(not_read) {
                 continue;   // its directory cannot be read: nobody knows if it is back
             }
-            BOOL lost = !is_deleted_by_command(kc, name, group);
+            BOOL lost = is_lost(jn_record);
             add_count(jn_name, lost? "lost" : "deleted");
             jn_ids = json_object_get(jn_name, lost? "lost_ids" : "deleted_ids");
         } else {
