@@ -19218,6 +19218,22 @@ PUBLIC treedb_blob_t treedb_find_blob(
 }
 
 /***************************************************************************
+ *  The id of an asset is the sha256 of its bytes, so a file in clear says by
+ *  itself if it is the one that was stored. An encrypted one has its tag.
+ ***************************************************************************/
+PRIVATE void say_not_its_bytes(hgobj gobj, const char *id, const char *path)
+{
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TREEDB,
+        "msg",          "%s", "The bytes of the file are not the ones of its asset",
+        "id",           "%s", id,
+        "path",         "%s", path,
+        NULL
+    );
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC gbuffer_t *treedb_read_blob(
@@ -19245,8 +19261,17 @@ PUBLIC gbuffer_t *treedb_read_blob(
         return NULL;
     }
     gbuffer_t *gbuf = read_whole_file(gobj, path, gbmem_get_maximum_block());
-    if(!gbuf || found == TREEDB_BLOB_PLAIN) {
-        return gbuf;    // Error already logged
+    if(!gbuf) {
+        return NULL;    // Error already logged
+    }
+    if(found == TREEDB_BLOB_PLAIN) {
+        char sha256[SHA256_HEX_LEN + 1];
+        sha256_hex(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), sha256, sizeof(sha256));
+        if(strcmp(sha256, id) != 0) {
+            say_not_its_bytes(gobj, id, path);
+            GBUFFER_DECREF(gbuf)
+        }
+        return gbuf;
     }
 
     size_t frame_len = gbuffer_leftbytes(gbuf);
@@ -19280,28 +19305,35 @@ PUBLIC gbuffer_t *treedb_read_blob(
 }
 
 /***************************************************************************
- *  Has the store the bytes of an asset? Their size is not enough for an
- *  encrypted file: with its key deleted, or changed bytes, it has nothing,
- *  and who brings the bytes again makes it good.
+ *  Has the store the bytes of an asset, `data`? The size of the file is not
+ *  enough: with its key deleted, or with changed bytes, it has nothing, and
+ *  who brings the bytes again makes it good.
  ***************************************************************************/
 PRIVATE BOOL blob_is_there(
     hgobj gobj,
     json_t *tranger,
     const char *id,
     const char *content_type,
+    const char *data,
     size_t size
 )
 {
     char path[PATH_MAX];
     treedb_blob_t found = treedb_find_blob(tranger, id, content_type, path, sizeof(path));
-    if(found == TREEDB_BLOB_PLAIN) {
-        return filesize(path) == (off_t)size? TRUE: FALSE;
-    }
-    if(found != TREEDB_BLOB_ENCRYPTED) {
+    if(found != TREEDB_BLOB_PLAIN && found != TREEDB_BLOB_ENCRYPTED) {
         return FALSE;
     }
-    gbuffer_t *gbuf = treedb_read_blob(tranger, id, content_type);
-    BOOL there = (gbuf && gbuffer_leftbytes(gbuf) == size)? TRUE: FALSE;
+    if(found == TREEDB_BLOB_PLAIN && filesize(path) != (off_t)size) {
+        return FALSE;
+    }
+    gbuffer_t *gbuf = found == TREEDB_BLOB_PLAIN?
+        read_whole_file(gobj, path, gbmem_get_maximum_block()):
+        treedb_read_blob(tranger, id, content_type);
+    BOOL there = gbuf && gbuffer_leftbytes(gbuf) == size &&
+        memcmp(gbuffer_cur_rd_pointer(gbuf), data, size) == 0;
+    if(gbuf && !there) {
+        say_not_its_bytes(gobj, id, path);
+    }
     GBUFFER_DECREF(gbuf)
     return there;
 }
@@ -19756,7 +19788,7 @@ PRIVATE json_t *store_file_bytes(
     json_t *node = treedb_get_node(tranger, treedb_name, TREEDB_ASSETS_TOPIC, id);
     const char *stored_type = node? kw_get_str(gobj, node, "content_type", "", 0): "";
     BOOL row_without_bytes = FALSE;
-    if(node && !blob_is_there(gobj, tranger, id, stored_type, size)) {
+    if(node && !blob_is_there(gobj, tranger, id, stored_type, data, size)) {
         row_without_bytes = TRUE;
     }
     if(row_without_bytes && !empty_string(stored_type) &&
@@ -19796,7 +19828,7 @@ PRIVATE json_t *store_file_bytes(
     BOOL looked_at = node && strcmp(kw_get_str(gobj, node, "content_type", "", 0), declared_type)==0;
     BOOL there = looked_at?
         !row_without_bytes:
-        blob_is_there(gobj, tranger, id, declared_type, size);
+        blob_is_there(gobj, tranger, id, declared_type, data, size);
     if(!there && store_blob(gobj, tranger, id, declared_type, data, size)<0) {
         snprintf(reason, reason_len, "cannot write the blob");
         return NULL;    // Error already logged

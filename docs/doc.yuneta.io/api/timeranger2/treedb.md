@@ -956,6 +956,8 @@ gbuffer_t *treedb_read_blob(
 
 A `gbuffer` with the whole file, which is yours, or `NULL` when there are no bytes or they cannot be read. The log says the cause. An encrypted file that this tranger cannot decrypt logs *"Cannot read the file, it is encrypted and it cannot be decrypted"*, and counts in `not_read` of [`tranger2_keys_info()`](#tranger2_keys_info).
 
+The id of an asset is the sha256 of its bytes, so each read computes it again. A file with other bytes is not given: the log says *"The bytes of the file are not the ones of its asset"*, with the id and the path. To repair it, store the same file again: the good bytes take the place of the damaged ones.
+
 **Example**
 
 ```C

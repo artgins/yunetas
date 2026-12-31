@@ -542,6 +542,8 @@ file is encrypted (7.46.0+), with the keys of its store, and its name ends in `.
   ```
 
 - To encrypt one of them, delete its asset and upload the file again. The same bytes over a good file do not write it again.
+- A file whose bytes changed in the disk is not given, encrypted or in clear (7.46.0+). The log says *"The bytes of the file are not the ones of
+  its asset"*, or that it cannot be decrypted. Upload the same file again to repair it.
 - A web server cannot decrypt a file. So [`get-asset`](#gclass-c-assets) answers the bytes of an encrypted file, also when
   `public_url` and `sign_secret` are set. A large file then takes memory in the yuno, and it is slower than an URL.
 - The name of a file is the sha256 of its bytes. Who has a copy of a document can see that it is in the store.

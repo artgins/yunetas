@@ -950,8 +950,9 @@ PUBLIC treedb_blob_t treedb_find_blob(
 
 /*
  *  The bytes of an asset, in clear, whatever the store has on disk.
- *  Return is YOURS, or NULL (logged): there are no bytes, or they are
- *  encrypted and this tranger has not their key.
+ *  Return is YOURS, or NULL (logged): there are no bytes, they are encrypted
+ *  and this tranger has not their key, or they are not the bytes that were
+ *  stored (the id of an asset is their sha256).
  */
 PUBLIC gbuffer_t *treedb_read_blob(
     json_t *tranger,

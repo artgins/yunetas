@@ -105,7 +105,7 @@ static int register_yuno_and_more(void)
     /*------------------------------------------------*
      *  The logs of the test, in order
      *------------------------------------------------*/
-    json_t *errors_list = json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+    json_t *errors_list = json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         /*  the store of the tools  */
@@ -137,10 +137,15 @@ static int register_yuno_and_more(void)
         "msg", "run started",
         "msg", "the program did not end in stop_grace: its group killed",
         "msg", "run ended",
-        /*  6. the tool removed: a play fails  */
+        /*  6. the archive of the tool changed: a play fails  */
+        "msg", test_with_keys?
+            "Cannot read the file, it is encrypted and it cannot be decrypted" :
+            "The bytes of the file are not the ones of its asset",
+        "msg", "the run cannot start",
+        /*  7. the tool removed: a play fails  */
         "msg", "tool removed",
         "msg", "the run cannot start",
-        /*  7. a run of a previous life  */
+        /*  8. a run of a previous life  */
         "msg", "a run of a previous life was still alive: its group killed",
         "msg", "Exit to die",
         "msg", "Pausing yuno",

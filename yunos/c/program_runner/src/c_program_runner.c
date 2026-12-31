@@ -2232,26 +2232,21 @@ PRIVATE void launch_program(hgobj gobj)
 }
 
 /***************************************************************************
- *  The archive of a tool in clear, for tar, when the store has it encrypted:
- *  a file in memory with no name. On disk a crash would leave it there.
- *  Return its fd, -1 when the archive is not encrypted (tar reads it from
- *  its path), or -2 (logged)
+ *  The archive of a tool in clear, for tar: a file in memory with no name.
+ *  treedb_read_blob() decrypts it when the store has it encrypted, and gives
+ *  nothing when its bytes are not the ones of the sha256 that the
+ *  configuration names. On disk a crash would leave it there in clear.
+ *  Return its fd, or -1 (logged)
  ***************************************************************************/
-PRIVATE int open_encrypted_archive(hgobj gobj, const char *sha256)
+PRIVATE int open_archive(hgobj gobj, const char *sha256)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_t *jn_asset = treedb_get_node(priv->tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, sha256);
     const char *content_type = json_string_value(json_object_get(jn_asset, "content_type"));
-    if(!content_type) {
-        content_type = "";
-    }
-    if(treedb_find_blob(priv->tranger, sha256, content_type, NULL, 0) != TREEDB_BLOB_ENCRYPTED) {
-        return -1;
-    }
-    gbuffer_t *gbuf = treedb_read_blob(priv->tranger, sha256, content_type);
+    gbuffer_t *gbuf = treedb_read_blob(priv->tranger, sha256, content_type? content_type : "");
     if(!gbuf) {
-        return -2;  // Error already logged
+        return -1;  // Error already logged
     }
     int fd = memfd_create("archive", MFD_CLOEXEC);
     const char *failed = fd < 0? "memfd_create": NULL;
@@ -2278,7 +2273,7 @@ PRIVATE int open_encrypted_archive(hgobj gobj, const char *sha256)
         if(fd >= 0) {
             close(fd);
         }
-        fd = -2;
+        fd = -1;
     }
     GBUFFER_DECREF(gbuf)
     return fd;
@@ -2323,23 +2318,20 @@ PRIVATE void unpack_next_tool(hgobj gobj)
         fail_run(gobj, "cannot open the log of tar");
         return;
     }
-    int fd_archive = open_encrypted_archive(gobj, sha256);
-    if(fd_archive == -2) {
+    int fd_archive = open_archive(gobj, sha256);
+    if(fd_archive < 0) {
         close(fd_log);
-        fail_run(gobj, "cannot read the archive of a tool, it is encrypted: see the log");
+        fail_run(gobj, "cannot read the archive of a tool: see the log");
         return;
     }
     const char *tar = gobj_read_str_attr(gobj, "tar_path");
     char *argv[] = {
-        (char *)tar, "-xf", fd_archive >= 0? "/dev/stdin": (char *)archive,
-        "-C", priv->unpack_tmp, "--no-same-owner", NULL
+        (char *)tar, "-xf", "/dev/stdin", "-C", priv->unpack_tmp, "--no-same-owner", NULL
     };
     priv->pid = spawn_child(tar, argv, environ, NULL, fd_archive, fd_log, fd_log, FALSE);
     int spawn_errno = errno;
     close(fd_log);
-    if(fd_archive >= 0) {
-        close(fd_archive);  // tar has its own
-    }
+    close(fd_archive);  // tar has its own
     if(priv->pid < 0) {
         char reason[PATH_MAX + 64];
         snprintf(reason, sizeof(reason), "cannot run '%s': %s", tar, strerror(spawn_errno));

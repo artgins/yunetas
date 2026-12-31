@@ -752,7 +752,8 @@ that every treedb creates at open. Since 7.27.0, a NEW topic refuses a `file`
 column whose id holds a `^`. The index of `__assets__` is in memory, and the
 content is on disk, under `<treedb dir>/.blobs/ab/cd/<sha256>.<ext>`. In a
 store with keys it is encrypted, and `.enc` follows that name (7.46.0+):
-`treedb_read_blob()` gives the bytes. The id of an asset IS the sha256 of its bytes. Thus the same content stored twice is one
+`treedb_read_blob()` gives the bytes, and refuses a file whose bytes changed
+(store the same content again to repair it). The id of an asset IS the sha256 of its bytes. Thus the same content stored twice is one
 asset, and a served url can be cached for ever.
 
 The hooks of `__assets__` are derived from the `file` columns themselves and

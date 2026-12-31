@@ -18,8 +18,9 @@
  *             summary says so.
  *          3. A program that ignores the SIGTERM: killed after stop_grace,
  *             exit 137, a WARNING. Only keep_runs runs are left.
- *          4. The tool removed: a play fails, with the cause in the stats
- *             and an ERROR.
+ *          4. The archive of the tool changed on disk: a play fails and tar
+ *             does not run. The tool removed: a play fails too, with the
+ *             cause in the stats and an ERROR.
  *          5. A run of a previous life still alive (a planted run.json and
  *             a sleep in a group of its own): killed at the next start,
  *             with a WARNING.
@@ -490,6 +491,39 @@ PRIVATE int prepare(hgobj gobj)
 }
 
 /***************************************************************************
+ *  One byte of the archive of the tool changes on disk, and the tool is not
+ *  unpacked any more
+ ***************************************************************************/
+PRIVATE void change_archive(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char path[PATH_MAX];
+    char c = 0;
+    json_t *tranger = gobj_read_pointer_attr(gobj_find_service("tranger_program_runner", TRUE), "tranger");
+    treedb_find_blob(tranger, priv->sha256, "application/gzip", path, sizeof(path));
+    int fd = open(path, O_RDWR|O_CLOEXEC);
+    if(fd < 0 || pread(fd, &c, 1, 60) != 1 || (c ^= 1, pwrite(fd, &c, 1, 60)) != 1) {
+        fail("Cannot change a byte of the archive", path);
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+
+    /*  <base>/runs/<run> and <base>/tools/<sha256>  */
+    char base[PATH_MAX];
+    snprintf(base, sizeof(base), "%s", run_str(gobj, "run_dir"));
+    for(int i = 0; i < 2 && strrchr(base, '/'); i++) {
+        *strrchr(base, '/') = 0;
+    }
+    build_path(path, sizeof(path), base, "tools", priv->sha256, NULL);
+    if(!is_directory(path)) {
+        fail("The directory of the tool is not there", path);
+    }
+    rmrdir(path);
+}
+
+/***************************************************************************
  *  A run of a previous life: a sleep in a group of its own, and a
  *  run.json that names it, newer than any run
  ***************************************************************************/
@@ -765,6 +799,21 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     JSON_DECREF(kw)
                     return 0;
                 }
+                change_archive(gobj);
+                gobj_play(priv->runner);
+                next_step(gobj);
+            }
+            break;
+
+        case 10:
+            /*
+             *  A play with other bytes in the archive of the tool
+             */
+            if(strcmp(run_state(gobj), "failed")==0) {
+                if(!strstr(run_str(gobj, "reason"), "cannot read the archive of a tool")) {
+                    fail("The run with a changed archive does not say why", run_str(gobj, "reason"));
+                }
+                gobj_pause(priv->runner);
                 if(command(gobj, "remove-tool tool=gen", 0, NULL) != 0) {
                     fail("remove-tool was refused", NULL);
                 }
@@ -774,7 +823,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 10:
+        case 11:
             /*
              *  A play with the tool missing
              */
@@ -793,7 +842,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 11:
+        case 12:
             {
                 int status = 0;
                 pid_t pid = waitpid(priv->orphan, &status, WNOHANG);

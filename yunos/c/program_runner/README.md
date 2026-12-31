@@ -247,6 +247,12 @@ configuration decides which bytes run, as the configurations of the agent
 decide which binaries run. A new archive of a tool that is already installed
 replaces it, and the old archive goes with the next gc.
 
+The first run that needs a tool unpacks its archive. The yuno computes the
+sha256 of the archive again before it unpacks it (7.46.0+). If the bytes in the
+disk changed, the run fails with *"cannot read the archive of a tool: see the
+log"*, and the log names the file. To repair it, send `install-tool` again with the
+same archive.
+
 To change a tool:
 
 1. Compute the sha256 of the new archive: `sha256sum generator.tar.gz`.
@@ -289,7 +295,7 @@ With `keys_file` the records of the treedb of the tools and the archives (`tools
 }
 ```
 
-The unpacked tools and the files of the runs stay in clear. An encrypted archive goes to `tar` from the memory of the yuno, never as a file in clear. An archive
+The unpacked tools and the files of the runs stay in clear. An archive goes to `tar` from the memory of the yuno, never as a file in clear. An archive
 that was installed before the keys stays in clear until you install it again: run `remove-tool` first. When the store is encrypted and the file is not
 there, the yuno exits with code 0 when it opens its treedb. After a rotation, send `reload-keys` to the service `tranger_program_runner`.
 
