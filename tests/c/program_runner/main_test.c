@@ -87,6 +87,9 @@ PRIVATE char variable_config[sizeof(variable_config_fmt) + PATH_MAX];
 PRIVATE int result = 0;
 PRIVATE time_measure_t time_measure;
 
+const char *test_store = "test_program_runner";
+BOOL test_with_keys = FALSE;
+
 static int register_yuno_and_more(void)
 {
     /*--------------------*
@@ -144,6 +147,13 @@ static int register_yuno_and_more(void)
         "msg", "Yuno stopped, gobj end"
     );
 
+    if(test_with_keys) {
+        /*  the store is new, and it gets its keys as it starts  */
+        json_array_insert_new(errors_list, 3,
+            json_pack("{s:s}", "msg", "An SDK older than this cannot open the store from now on")
+        );
+    }
+
     set_expected_results(
         APP_NAME,       // test name
         errors_list,    // errors_list,
@@ -177,8 +187,14 @@ int main(int argc, char *argv[])
     /*------------------------------*
      *  The root, under the tests
      *------------------------------*/
+    if(argc > 1 && strcmp(argv[1], "encrypted") == 0) {
+        test_with_keys = TRUE;
+        test_store = "test_program_runner_encrypted";
+        argc = 1;       // it is not an argument of a yuno
+        argv[1] = NULL;
+    }
     char root[PATH_MAX];
-    snprintf(root, sizeof(root), "%s/tests_yuneta/test_program_runner/root", getenv("HOME"));
+    snprintf(root, sizeof(root), "%s/tests_yuneta/%s/root", getenv("HOME"), test_store);
     snprintf(variable_config, sizeof(variable_config), variable_config_fmt, root);
 
     /*------------------------------*

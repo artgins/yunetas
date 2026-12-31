@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-The encryption of the stores does not change, and it stays off by default. What is new is the custody of its keys. The page
+The encryption of the stores stays off by default. What is new is the custody of its keys, more classes with `keys_file`, and the files of a
+treedb. The page
 [Encryption: where everything is set](https://doc.yuneta.io/encryption) has every setting and the steps for an installation.
 
 ### Added
@@ -49,6 +50,13 @@ The encryption of the stores does not change, and it stays off by default. What 
   `C_AUTHZ`, `C_TASK_MANAGER` and the MQTT broker do not work with keys that do not read all of their store. A user, a client or a task whose last record is
   not read is not there, and nobody knows what it was denied. See
   [The classes with a store of their own](https://doc.yuneta.io/encryption#encryption-own-store).
+- **treedb: the files of the `file` columns are encrypted too in a store with keys.** Up to 7.45.0 `keys_file` encrypted the records, and
+  each photo or document stayed in clear beside them, in `.blobs`. Now each new file is encrypted with the same keys, with no setting of its
+  own, and its name ends in `.enc`. The files of before stay in clear and are read. When a file must be encrypted and it cannot be, it is refused
+  and nothing is written. The archives of the tools of `program_runner` are files of this kind. See
+  [The files of a treedb](https://doc.yuneta.io/encryption#encryption-files).
+- **treedb: `treedb_find_blob()` and `treedb_read_blob()`**: which file has the bytes of an asset, and the bytes in clear. An application that opens the
+  path of `treedb_blob_path()` by itself has to use them if its store has keys.
 - **timeranger2: `tranger2_keys_info()` answers `reads_all`**: whether the keys open every record of the store. It is false with a version that is lacking, and
   with no keys in a store that has encrypted records, even if it writes plain again.
 
@@ -60,6 +68,8 @@ The encryption of the stores does not change, and it stays off by default. What 
 - **`archive_sender`: the commands `list-pending` and `rescan` need a permission.** They were the only commands of the yuno that did not ask for
   one. With `enable_command_authz` in the yuno, they need `__execute_command__` too. `rescan` of `copy_sender` and of `replica_sender`
   asked for it already.
+- **`C_ASSETS`: `get-asset` answers the bytes of an encrypted file, also with `public_url` and `sign_secret` set.** A web server cannot decrypt
+  a file. Only in a treedb with keys: with no keys, and for the files stored before them, nothing changes.
 - **The MQTT broker: a client whose group is not there has not all the topics allowed.** Only with `enable_acl`. If the record of a client names a
   group that is not in the treedb, only a pattern of another group of the client allows a topic. Up to 7.45.0 the lost group counted as a group with no patterns, and
   such a client had every topic when its other groups had no patterns. The WARNING *"ACL: client references unknown client_group"* names the client and

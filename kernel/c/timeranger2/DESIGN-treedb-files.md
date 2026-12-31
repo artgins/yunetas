@@ -153,6 +153,9 @@ from, if it matters, is a column of the node that links it.
     items/  sites/  ...
 ```
 
+In a store with keys the content is `<id>.<ext>.enc`, encrypted (7.46.0+). See
+"The files of a treedb" in [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §13.
+
 Two levels of fanout, not one: a flat directory of ten thousand files is a
 directory nobody can look at. And the extension is derived from the CONTENT
 TYPE STORED, never from the name that was given — it is what a web server

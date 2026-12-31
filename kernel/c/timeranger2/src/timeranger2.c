@@ -1295,6 +1295,7 @@ PRIVATE void set_zip_place(
     const char *key,
     const char *file_id
 );
+PRIVATE void count_cipher_failure(json_t *tranger, int opened);
 PRIVATE BOOL zjson_path_of(
     char *bf,
     size_t bfsize,
@@ -26759,6 +26760,112 @@ PUBLIC json_t *tranger2_read_record_content( // return is yours
     json_object_set_new(record, "__md_tranger__", md2json(md_record_ex));
 
     return record;
+}
+
+/***************************************************************************
+ *
+ *      THE BYTES OF A FILE OF A TREEDB (tr2_cipher.h)
+ *
+ *  A treedb keeps the files of its `file` columns beside its topics. In a
+ *  store that encrypts, each one is ONE frame, sealed as a record of its
+ *  asset: with the topic and the key of the asset, so the keys of a group
+ *  are asked in the same way, and in a place that no record has.
+ ***************************************************************************/
+#define FILE_ID_OF_BYTES    ".blobs"    // no file of records has this id
+
+PRIVATE json_t *open_topic_of_bytes(hgobj gobj, json_t *tranger, const char *topic_name)
+{
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    if(!topic) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The topic of a file is not open: nobody knows if the file goes encrypted",
+            "topic",        "%s", topic_name,
+            NULL
+        );
+    }
+    return topic;
+}
+
+int tranger2_topic_encrypts(json_t *tranger, const char *topic_name)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    json_t *topic = open_topic_of_bytes(gobj, tranger, topic_name);
+    if(!topic) {
+        return -1;  // Error already logged
+    }
+    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+    return (system_flag & sf_cipher_record)? 1: 0;
+}
+
+uint8_t *tranger2_seal_bytes(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *bytes,
+    size_t len,
+    size_t *frame_len
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    json_t *topic = open_topic_of_bytes(gobj, tranger, topic_name);
+    if(!topic) {
+        return NULL;    // Error already logged
+    }
+    int sealed = TR2_CIPHER_NO_KEY;
+    uint8_t *frame = NULL;
+    tr2_keyring_t *keyring = keyring_of_append(gobj, tranger, topic, topic_name, key, &sealed);
+    if(keyring) {
+        frame = gbmem_malloc(len + TR2_FRAME_MAX_OVERHEAD);
+        if(!frame) {
+            return NULL;    // Error already logged
+        }
+        sealed = cipher_ops->seal(
+            gobj, keyring, cipher_topic_name(topic), key, FILE_ID_OF_BYTES, 0, 0, 0, bytes, len, frame
+        );
+    }
+    if(sealed < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot store the file, it must be encrypted and it cannot be: nothing written",
+            "cause",        "%s", tr2_cipher_strerror(sealed),
+            "topic",        "%s", topic_name,
+            "key",          "%s", key,
+            NULL
+        );
+        GBMEM_FREE(frame)
+        return NULL;
+    }
+    *frame_len = (size_t)sealed;
+    return frame;
+}
+
+int tranger2_open_bytes(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const uint8_t *frame,
+    size_t frame_len,
+    char *plain
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    json_t *topic = open_topic_of_bytes(gobj, tranger, topic_name);
+    if(!topic) {
+        return TR2_CIPHER_FAILED;   // Error already logged
+    }
+    int opened = cipher_open(
+        gobj, tranger, cipher_topic_name(topic), key, FILE_ID_OF_BYTES, 0, 0, 0, frame, frame_len, plain
+    );
+    if(opened < 0) {
+        count_cipher_failure(tranger, opened);
+    }
+    return opened;
 }
 
 /***************************************************************************

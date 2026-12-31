@@ -27,6 +27,13 @@ GOBJ_DECLARE_GCLASS(C_TEST_PROGRAM_RUNNER);
  ***************************************************************/
 PUBLIC int register_c_test_program_runner(void);
 
+/*
+ *  The directory of the test in ~/tests_yuneta, and if the store of the
+ *  tools has keys: said by main() before the yuno starts
+ */
+extern const char *test_store;
+extern BOOL test_with_keys;
+
 #ifdef __cplusplus
 }
 #endif

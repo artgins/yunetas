@@ -2377,7 +2377,7 @@ it by hand, run the script.
 
 21. [**`trq_check_backup`**](timeranger2/tr_queue.md#trq_check_backup) — `PUBLIC int trq_check_backup(tr_queue_t * trq)`
 
-### `tr_treedb.h` — 72 functions
+### `tr_treedb.h` — 74 functions
 
 **Source:** `kernel/c/timeranger2/src/tr_treedb.h`
 
@@ -2503,29 +2503,33 @@ it by hand, run the script.
 
 61. [**`treedb_blob_path`**](timeranger2/treedb.md#treedb_blob_path) — `PUBLIC int treedb_blob_path( json_t *tranger, const char *id, const char *content_type, char *bf, size_t bflen )`
 
-62. [**`treedb_file_ext`**](timeranger2/treedb.md#treedb_file_ext) — `PUBLIC const char *treedb_file_ext(const char *content_type)`
+62. [**`treedb_find_blob`**](timeranger2/treedb.md#treedb_find_blob) — `PUBLIC treedb_blob_t treedb_find_blob( json_t *tranger, const char *id, const char *content_type, char *bf, size_t bflen )`
 
-63. [**`treedb_content_type_of_name`**](timeranger2/treedb.md#treedb_content_type_of_name) — `PUBLIC const char *treedb_content_type_of_name(const char *name)`
+63. [**`treedb_read_blob`**](timeranger2/treedb.md#treedb_read_blob) — `PUBLIC gbuffer_t *treedb_read_blob( json_t *tranger, const char *id, const char *content_type )`
 
-64. [**`treedb_sniff_content_type`**](timeranger2/treedb.md#treedb_sniff_content_type) — `PUBLIC const char *treedb_sniff_content_type(const char *data, size_t len)`
+64. [**`treedb_file_ext`**](timeranger2/treedb.md#treedb_file_ext) — `PUBLIC const char *treedb_file_ext(const char *content_type)`
 
-65. [**`treedb_import_files`**](timeranger2/treedb.md#treedb_import_files) — `PUBLIC json_t *treedb_import_files( json_t *tranger, const char *treedb_name, const char *import_root, const char *source_dir, BOOL dry_run, const char *uploaded_by )`
+65. [**`treedb_content_type_of_name`**](timeranger2/treedb.md#treedb_content_type_of_name) — `PUBLIC const char *treedb_content_type_of_name(const char *name)`
 
-66. [**`treedb_gc_files`**](timeranger2/treedb.md#treedb_gc_files) — `PUBLIC json_t *treedb_gc_files( json_t *tranger, const char *treedb_name, BOOL dry_run )`
+66. [**`treedb_sniff_content_type`**](timeranger2/treedb.md#treedb_sniff_content_type) — `PUBLIC const char *treedb_sniff_content_type(const char *data, size_t len)`
 
-67. [**`treedb_gc_files2`**](timeranger2/treedb.md#treedb_gc_files2) — `PUBLIC json_t *treedb_gc_files2( json_t *tranger, const char *treedb_name, BOOL dry_run )`
+67. [**`treedb_import_files`**](timeranger2/treedb.md#treedb_import_files) — `PUBLIC json_t *treedb_import_files( json_t *tranger, const char *treedb_name, const char *import_root, const char *source_dir, BOOL dry_run, const char *uploaded_by )`
 
-68. [**`treedb_shoot_snap`**](timeranger2/treedb.md#treedb_shoot_snap) — `PUBLIC int treedb_shoot_snap( json_t *tranger, const char *treedb_name, const char *snap_name, const char *description )`
+68. [**`treedb_gc_files`**](timeranger2/treedb.md#treedb_gc_files) — `PUBLIC json_t *treedb_gc_files( json_t *tranger, const char *treedb_name, BOOL dry_run )`
 
-69. [**`treedb_activate_snap`**](timeranger2/treedb.md#treedb_activate_snap) — `PUBLIC int treedb_activate_snap( json_t *tranger, const char *treedb_name, const char *snap_name )`
+69. [**`treedb_gc_files2`**](timeranger2/treedb.md#treedb_gc_files2) — `PUBLIC json_t *treedb_gc_files2( json_t *tranger, const char *treedb_name, BOOL dry_run )`
 
-70. [**`treedb_list_snaps`**](timeranger2/treedb.md#treedb_list_snaps) — `PUBLIC json_t *treedb_list_snaps( json_t *tranger, const char *treedb_name, json_t *filter )`
+70. [**`treedb_shoot_snap`**](timeranger2/treedb.md#treedb_shoot_snap) — `PUBLIC int treedb_shoot_snap( json_t *tranger, const char *treedb_name, const char *snap_name, const char *description )`
 
-71. [**`treedb_history_cut`**](timeranger2/treedb.md#treedb_history_cut) — `PUBLIC json_int_t treedb_history_cut( json_t *tranger, const char *topic_name, const char *key, json_int_t cut )`
+71. [**`treedb_activate_snap`**](timeranger2/treedb.md#treedb_activate_snap) — `PUBLIC int treedb_activate_snap( json_t *tranger, const char *treedb_name, const char *snap_name )`
 
-72. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
+72. [**`treedb_list_snaps`**](timeranger2/treedb.md#treedb_list_snaps) — `PUBLIC json_t *treedb_list_snaps( json_t *tranger, const char *treedb_name, json_t *filter )`
 
-**Total: 395 functions**
+73. [**`treedb_history_cut`**](timeranger2/treedb.md#treedb_history_cut) — `PUBLIC json_int_t treedb_history_cut( json_t *tranger, const char *topic_name, const char *key, json_int_t cut )`
+
+74. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
+
+**Total: 397 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2972,7 +2976,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1306 functions** sorted alphabetically with their source header.
+All **1308 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -4110,6 +4114,7 @@ All **1306 functions** sorted alphabetically with their source header.
 | [**`treedb_delete_topic`**](timeranger2/treedb.md#treedb_delete_topic) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_file_ext`**](timeranger2/treedb.md#treedb_file_ext) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_filter_hidden_col`**](timeranger2/treedb.md#treedb_filter_hidden_col) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
+| [**`treedb_find_blob`**](timeranger2/treedb.md#treedb_find_blob) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_gc_files`**](timeranger2/treedb.md#treedb_gc_files) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_gc_files2`**](timeranger2/treedb.md#treedb_gc_files2) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_get_id_index`**](timeranger2/treedb.md#treedb_get_id_index) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
@@ -4132,6 +4137,7 @@ All **1306 functions** sorted alphabetically with their source header.
 | [**`treedb_open_db`**](timeranger2/treedb.md#treedb_open_db) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_parent_refs`**](timeranger2/treedb.md#treedb_parent_refs) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_peer_data`**](timeranger2/treedb.md#treedb_peer_data) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
+| [**`treedb_read_blob`**](timeranger2/treedb.md#treedb_read_blob) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_replace_links`**](timeranger2/treedb.md#treedb_replace_links) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_save_node`**](timeranger2/treedb.md#treedb_save_node) | `tr_treedb.h` | timeranger2 (Time-Series DB) |
 | [**`treedb_set_callback`**](timeranger2/treedb.md#treedb_set_callback) | `tr_treedb.h` | timeranger2 (Time-Series DB) |

@@ -21,7 +21,11 @@
  *            N assets, skips what it must not serve, answers path -> id,
  *            and cannot be led out of its root ('..', absolute, symlink);
  *          - `gc-assets` removes exactly the orphans, row and bytes;
- *          - a denied principal is refused.
+ *          - a denied principal is refused;
+ *          - in a store with keys an encrypted file is answered INLINE
+ *            also with a web server configured, a file stored before the
+ *            keys has its url yet, and an encrypted file that is not good
+ *            is an error that says so.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -969,6 +973,79 @@ PRIVATE int run_tests(hgobj gobj)
         result += fail(gobj, "a denied principal was allowed to read an asset");
     }
     JSON_DECREF(resp)
+
+    /*-----------------------------------------------*
+     *  9: the store gets keys: a web server cannot
+     *  decrypt, so an encrypted file goes inline
+     *-----------------------------------------------*/
+    {
+        #define SEALED_FIXTURE      PNG_FIXTURE "stored with the keys"
+        #define SEALED_FIXTURE_LEN  (sizeof(SEALED_FIXTURE)-1)
+        char path_keys[PATH_MAX];
+        char sealed_sha[SHA256_HEX_LEN + 1];
+        char path[PATH_MAX];
+        sha256_hex(SEALED_FIXTURE, SEALED_FIXTURE_LEN, sealed_sha, sizeof(sealed_sha));
+        build_path(path_keys, sizeof(path_keys), priv->path_root, DATABASE "_keys", NULL);
+        rmrdir(path_keys);
+        mkrdir(path_keys, 0700);
+        build_path(path_keys, sizeof(path_keys), priv->path_root, DATABASE "_keys", "assets.keys", NULL);
+        json_t *info = tranger2_keys_file_create(gobj, path_keys);
+        if(!info || tranger2_set_keys_from_file(priv->tranger, path_keys) < 0) {
+            result += fail(gobj, "the store did not take its keys");
+        }
+        JSON_DECREF(info)
+
+        resp = ask_node(gobj, "update-node",
+            json_pack("{s:s, s:{s:s, s:s, s:s, s:{s:{s:o, s:s}}}, s:{s:b, s:b}}",
+                "topic_name", "items",
+                "record",
+                    "id", "item-sealed",
+                    "image", "",
+                    "label_code", "",
+                    "__files__",
+                        "image",
+                            "content64", b64(SEALED_FIXTURE, SEALED_FIXTURE_LEN),
+                            "original_name", "sealed.png",
+                "options",
+                    "create", 1,
+                    "autolink", 1
+            )
+        );
+        if(resp_result(resp) != 0 || treedb_find_blob(
+                priv->tranger, sealed_sha, "image/png", path, sizeof(path)) != TREEDB_BLOB_ENCRYPTED) {
+            gobj_trace_json(gobj, resp, "update-node in a store with keys");
+            result += fail(gobj, "a file of a store with keys is not encrypted");
+        }
+        JSON_DECREF(resp)
+
+        resp = ask_assets(gobj, "get-asset", json_pack("{s:s}", "asset_id", sealed_sha));
+        json_t *expected = b64(SEALED_FIXTURE, SEALED_FIXTURE_LEN);
+        if(resp_result(resp) != 0 ||
+                strcmp(kw_get_str(gobj, resp_data(resp), "mode", "", 0), "inline") != 0 ||
+                kw_get_int(gobj, resp_data(resp), "size", 0, 0) != (json_int_t)SEALED_FIXTURE_LEN ||
+                strcmp(kw_get_str(gobj, resp_data(resp), "content64", "", 0), json_string_value(expected)) != 0) {
+            gobj_trace_json(gobj, resp, "get-asset of an encrypted file");
+            result += fail(gobj, "get-asset of an encrypted file did not answer its bytes");
+        }
+        JSON_DECREF(expected)
+        JSON_DECREF(resp)
+
+        resp = ask_assets(gobj, "get-asset", json_pack("{s:s}", "asset_id", PNG_SHA256));
+        if(strcmp(kw_get_str(gobj, resp_data(resp), "mode", "", 0), "url") != 0) {
+            result += fail(gobj, "a file stored before the keys has no url");
+        }
+        JSON_DECREF(resp)
+
+        if(truncate(path, 40) < 0) {
+            result += fail(gobj, "cannot cut the encrypted file");
+        }
+        resp = ask_assets(gobj, "get-asset", json_pack("{s:s}", "asset_id", sealed_sha));
+        if(resp_result(resp) != -1 || !strstr(kw_get_str(gobj, resp, "comment", "", 0), "is encrypted and cannot be read")) {
+            gobj_trace_json(gobj, resp, "get-asset of an encrypted file that is cut");
+            result += fail(gobj, "get-asset of an encrypted file that is cut did not say so");
+        }
+        JSON_DECREF(resp)
+    }
 
     if(result == 0) {
         gobj_log_info(gobj, 0,

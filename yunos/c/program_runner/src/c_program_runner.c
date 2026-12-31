@@ -76,6 +76,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
@@ -199,7 +200,7 @@ SDATA (DTP_INTEGER, "keep_runs",        SDF_RD,             "10",           "Run
 SDATA (DTP_INTEGER, "output_max_size",  SDF_RD,             "104857600",    "Largest stdout.txt and largest stderr.txt of a run, in bytes (100 MB). What comes after is not kept on disk. 0: no limit"),
 SDATA (DTP_STRING,  "tar_path",         SDF_RD,             "/usr/bin/tar", "The tar that unpacks the tools"),
 SDATA (DTP_INTEGER, "files_max_size",   SDF_RD,             "134217728",    "Largest archive of a tool, in bytes (128 MB). Keep its base64, rounded up to a power of two, below the max_block of every yuno it crosses"),
-SDATA (DTP_STRING,  "keys_file",        SDF_RD,             "",             "Encryption at rest of the treedb of the tools: the keys_file of its C_TRANGER, the path of the file with the keys, never the keys. The archives of the tools and the output of the runs are files, and stay in clear. A store that is encrypted and has no keys exits the yuno with code 0. Empty: a plain store"),
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,             "",             "Encryption at rest of the treedb of the tools: the keys_file of its C_TRANGER, the path of the file with the keys, never the keys. The archives of the tools are encrypted too; the unpacked tools and the output of the runs stay in clear. A store that is encrypted and has no keys exits the yuno with code 0. Empty: a plain store"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,              "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,              "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,              "more user data"),
@@ -1028,7 +1029,8 @@ PRIVATE const char *tool_state(
     if(archive) {
         json_t *jn_asset = treedb_get_node(priv->tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, id);
         const char *content_type = json_string_value(json_object_get(jn_asset, "content_type"));
-        if(treedb_blob_path(priv->tranger, id, content_type? content_type : "", archive, archive_size) < 0) {
+        if(treedb_find_blob(
+                priv->tranger, id, content_type? content_type : "", archive, archive_size) == TREEDB_BLOB_ERROR) {
             return "missing";   // Error already logged
         }
     }
@@ -1339,6 +1341,7 @@ PRIVATE pid_t spawn_child(
     char *const argv[],
     char *const envp[],
     const char *cwd,
+    int fd_in,      // -1: /dev/null
     int fd_out,
     int fd_err,
     BOOL own_group
@@ -1347,7 +1350,11 @@ PRIVATE pid_t spawn_child(
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    if(fd_in >= 0) {
+        posix_spawn_file_actions_adddup2(&actions, fd_in, 0);
+    } else {
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    }
     posix_spawn_file_actions_adddup2(&actions, fd_out, 1);
     posix_spawn_file_actions_adddup2(&actions, fd_err, 2);
     posix_spawn_file_actions_addclosefrom_np(&actions, 3);
@@ -2142,7 +2149,7 @@ PRIVATE void launch_program(hgobj gobj)
                 argv[i] = (char *)json_string_value(json_array_get(jn_argv, i));
             }
             argv[n] = NULL;
-            priv->pid = spawn_child(program, argv, envp, cwd, pipe_out[1], pipe_err[1], TRUE);
+            priv->pid = spawn_child(program, argv, envp, cwd, -1, pipe_out[1], pipe_err[1], TRUE);
             if(priv->pid < 0) {
                 snprintf(reason, sizeof(reason), "cannot run '%s': %s", program, strerror(errno));
                 ok = FALSE;
@@ -2225,6 +2232,59 @@ PRIVATE void launch_program(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The archive of a tool in clear, for tar, when the store has it encrypted:
+ *  a file in memory with no name. On disk a crash would leave it there.
+ *  Return its fd, -1 when the archive is not encrypted (tar reads it from
+ *  its path), or -2 (logged)
+ ***************************************************************************/
+PRIVATE int open_encrypted_archive(hgobj gobj, const char *sha256)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_asset = treedb_get_node(priv->tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, sha256);
+    const char *content_type = json_string_value(json_object_get(jn_asset, "content_type"));
+    if(!content_type) {
+        content_type = "";
+    }
+    if(treedb_find_blob(priv->tranger, sha256, content_type, NULL, 0) != TREEDB_BLOB_ENCRYPTED) {
+        return -1;
+    }
+    gbuffer_t *gbuf = treedb_read_blob(priv->tranger, sha256, content_type);
+    if(!gbuf) {
+        return -2;  // Error already logged
+    }
+    int fd = memfd_create("archive", MFD_CLOEXEC);
+    const char *failed = fd < 0? "memfd_create": NULL;
+    while(!failed && gbuffer_leftbytes(gbuf) > 0) {
+        ssize_t n = write(fd, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf));
+        if(n <= 0) {
+            failed = "write";
+        } else {
+            gbuffer_get(gbuf, (size_t)n);
+        }
+    }
+    if(failed) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot put the archive of a tool in memory",
+            "call",         "%s", failed,
+            "sha256",       "%s", sha256,
+            "size",         "%ld", (long)gbuffer_totalbytes(gbuf),
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+        }
+        fd = -2;
+    }
+    GBUFFER_DECREF(gbuf)
+    return fd;
+}
+
+/***************************************************************************
  *  Unpack the next tool, or launch the program when all are unpacked
  ***************************************************************************/
 PRIVATE void unpack_next_tool(hgobj gobj)
@@ -2263,13 +2323,23 @@ PRIVATE void unpack_next_tool(hgobj gobj)
         fail_run(gobj, "cannot open the log of tar");
         return;
     }
+    int fd_archive = open_encrypted_archive(gobj, sha256);
+    if(fd_archive == -2) {
+        close(fd_log);
+        fail_run(gobj, "cannot read the archive of a tool, it is encrypted: see the log");
+        return;
+    }
     const char *tar = gobj_read_str_attr(gobj, "tar_path");
     char *argv[] = {
-        (char *)tar, "-xf", (char *)archive, "-C", priv->unpack_tmp, "--no-same-owner", NULL
+        (char *)tar, "-xf", fd_archive >= 0? "/dev/stdin": (char *)archive,
+        "-C", priv->unpack_tmp, "--no-same-owner", NULL
     };
-    priv->pid = spawn_child(tar, argv, environ, NULL, fd_log, fd_log, FALSE);
+    priv->pid = spawn_child(tar, argv, environ, NULL, fd_archive, fd_log, fd_log, FALSE);
     int spawn_errno = errno;
     close(fd_log);
+    if(fd_archive >= 0) {
+        close(fd_archive);  // tar has its own
+    }
     if(priv->pid < 0) {
         char reason[PATH_MAX + 64];
         snprintf(reason, sizeof(reason), "cannot run '%s': %s", tar, strerror(spawn_errno));

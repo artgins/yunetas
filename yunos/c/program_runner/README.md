@@ -280,7 +280,7 @@ the agent knows the owner:
 (program-runner-keys-file)=
 ## Encrypted records of the tools
 
-With `keys_file` the records of the treedb of the tools are encrypted in the disk (7.46.0+). Make the keys with the agent
+With `keys_file` the records of the treedb of the tools and the archives (`tools/.blobs/`) are encrypted in the disk (7.46.0+). Make the keys with the agent
 (`create-store-key name=tools`), and put their path in the configuration of the yuno:
 
 ```json
@@ -289,7 +289,8 @@ With `keys_file` the records of the treedb of the tools are encrypted in the dis
 }
 ```
 
-The archives of the tools (`tools/.blobs/`), the unpacked tools and the files of the runs stay in clear. When the store is encrypted and the file is not
+The unpacked tools and the files of the runs stay in clear. An encrypted archive goes to `tar` from the memory of the yuno, never as a file in clear. An archive
+that was installed before the keys stays in clear until you install it again: run `remove-tool` first. When the store is encrypted and the file is not
 there, the yuno exits with code 0 when it opens its treedb. After a rotation, send `reload-keys` to the service `tranger_program_runner`.
 
 ## The trace levels

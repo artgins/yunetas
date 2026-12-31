@@ -842,6 +842,8 @@ if(treedb_autolink(tranger, alice, kw, TRUE) < 0) {
 
 Where the bytes of an asset of a `file` column live: `<treedb dir>/.blobs/ab/cd/<id>.<ext>`. The id is the lowercase sha256 of the bytes. The two fanout levels are its first four hex characters, and the extension is taken from the stored content type ([`treedb_file_ext()`](#treedb_file_ext)), never from the name the file was given. The directory starts with a dot so no scan of the treedb directory takes it for a topic.
 
+It is the name of a file in clear. In a store with keys, a new file has `.enc` after that name: ask for the file that is there with [`treedb_find_blob()`](#treedb_find_blob), and for its bytes with [`treedb_read_blob()`](#treedb_read_blob).
+
 ```C
 int treedb_blob_path(
     json_t      *tranger,
@@ -874,6 +876,96 @@ treedb_blob_path(tranger,
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     "image/png", path, sizeof(path));
 /* <directory>/.blobs/ba/78/ba7816bf...15ad.png */
+```
+
+---
+
+(treedb_find_blob)=
+## [`treedb_find_blob()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1)
+
+Which file has the bytes of an asset, and whether it is encrypted (7.46.0+). A store with no keys has files in clear. A store with keys encrypts each new file, and the ones of before stay in clear.
+
+```C
+typedef enum {
+    TREEDB_BLOB_ERROR       = -1,   // the id is not one of an asset (logged)
+    TREEDB_BLOB_NONE        = 0,    // no bytes on disk
+    TREEDB_BLOB_PLAIN       = 1,    // in clear
+    TREEDB_BLOB_ENCRYPTED   = 2,    // <id>.<ext>.enc
+} treedb_blob_t;
+
+treedb_blob_t treedb_find_blob(
+    json_t      *tranger,
+    const char  *id,
+    const char  *content_type,
+    char        *bf,
+    size_t      bflen
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger of the treedb. |
+| `id` | `const char *` | The asset id: 64 lowercase hex characters. |
+| `content_type` | `const char *` | The stored mime type. It picks the extension. |
+| `bf` | `char *` | Optional. It gets the path of the file. With `TREEDB_BLOB_NONE`, it is the path of a file in clear. |
+| `bflen` | `size_t` | Size of `bf` (`PATH_MAX`). |
+
+**Returns**
+
+One of the values of `treedb_blob_t`.
+
+**Notes**
+
+Only [`treedb_read_blob()`](#treedb_read_blob) reads an encrypted file. Do not give its path to another program, for example a web server or `tar`.
+
+**Example**
+
+```C
+char path[PATH_MAX];
+if(treedb_find_blob(tranger, id, "application/gzip", path, sizeof(path)) == TREEDB_BLOB_PLAIN) {
+    // another program can read the file of `path`
+}
+```
+
+---
+
+(treedb_read_blob)=
+## [`treedb_read_blob()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1)
+
+The bytes of an asset, in clear, whether its file is encrypted or not (7.46.0+).
+
+```C
+gbuffer_t *treedb_read_blob(
+    json_t      *tranger,
+    const char  *id,
+    const char  *content_type
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger of the treedb, with the keys of the store if it has them. |
+| `id` | `const char *` | The asset id: 64 lowercase hex characters. |
+| `content_type` | `const char *` | The stored mime type. It picks the extension. |
+
+**Returns**
+
+A `gbuffer` with the whole file, which is yours, or `NULL` when there are no bytes or they cannot be read. The log says the cause. An encrypted file that this tranger cannot decrypt logs *"Cannot read the file, it is encrypted and it cannot be decrypted"*, and counts in `not_read` of [`tranger2_keys_info()`](#tranger2_keys_info).
+
+**Example**
+
+```C
+gbuffer_t *gbuf = treedb_read_blob(tranger, id, "image/png");
+if(gbuf) {
+    gbuffer_t *gbuf_b64 = gbuffer_binary_to_base64(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf));
+    // ... send it ...
+    GBUFFER_DECREF(gbuf_b64)
+    GBUFFER_DECREF(gbuf)
+}
 ```
 
 ---

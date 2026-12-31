@@ -154,7 +154,7 @@ These classes make their store themselves. Each one has its own `keys_file` (7.4
 | [The MQTT broker](#mqtt-broker-keys-file) | The clients, the sessions, the retained messages and the queues | `"mqtt_broker.keys_file"` | `treedbs` and `tranger_queues` |
 | [`emailsender`](#emailsender-keys-file) | The emails that wait, and the failed ones | `"C_EMAILSENDER.keys_file"` | `gobj_tranger_emailsender` |
 | [`webstats`](#webstats-keys-file) | The daily reports | `"webstats.keys_file"` | `tranger_webstats` |
-| [`program_runner`](#program-runner-keys-file) | The records of the tools | `"program_runner.keys_file"` | `tranger_program_runner` |
+| [`program_runner`](#program-runner-keys-file) | The records and the archives of the tools | `"program_runner.keys_file"` | `tranger_program_runner` |
 
 `<manager>` is the name of the service of the class `C_TASK_MANAGER` in its yuno.
 
@@ -452,7 +452,8 @@ ycommand -c 'list-store-keys name=mydb'         # a row for each group
 ## What is encrypted and what is not
 
 In an encrypted store, the content of each new record is encrypted, in all its topics. You do not choose the
-topics of a treedb: `keys_file` encrypts all of them. For one value that not even the server
+topics of a treedb: `keys_file` encrypts all of them, and the files of its `file` columns too
+([below](#encryption-files)). For one value that not even the server
 reads, there is the `e2e` column.
 
 These stay in clear:
@@ -460,9 +461,9 @@ These stay in clear:
 - The `id` of each node of a treedb, and the key of each record.
 - The date and the size of each record.
 - The names of the topics and of the columns.
-- The content of the `file` columns of a treedb.
-- The records that were written before the store had keys.
-- The archives of the tools of `program_runner`, and the output of its runs. They are files, not records.
+- The size, the type and the sha256 of each file of a `file` column. They are the name and the length of its file on the disk.
+- The records and the files that were written before the store had keys.
+- The unpacked tools of `program_runner`, and the output of its runs.
 - The persistent attributes of a yuno, which are files too: for example, the password of the SMTP account of `emailsender`.
 - The queues of [`mqtt_tui`](utilities/mqtt_tui.md), which takes no keys.
 - The logs and the configurations.
@@ -470,6 +471,24 @@ These stay in clear:
 The keys protect what leaves the node: a disk, a backup, an archive. They do not protect the
 store from who has a shell of the user `yuneta` in that node, because that user reads the files
 of keys. The traffic between nodes has its own protection, [TLS](guide/guide_tls.md).
+
+(encryption-files)=
+### The files of a treedb
+
+A photo or a document of a `file` column is a file in the directory `.blobs` of the store. In a store with keys, each new
+file is encrypted (7.46.0+), with the keys of its store, and its name ends in `.enc`. There is nothing to configure.
+
+- The files of before stay in clear, and the yuno reads the two. This command lists the ones in clear:
+
+  ```bash
+  find /yuneta/store/<store>/.blobs -type f ! -name '*.enc'
+  ```
+
+- To encrypt one of them, delete its asset and upload the file again. The same bytes over a good file do not write it again.
+- A web server cannot decrypt a file. So [`get-asset`](#gclass-c-assets) answers the bytes of an encrypted file, also when
+  `public_url` and `sign_secret` are set. A large file then takes memory in the yuno, and it is slower than an URL.
+- The name of a file is the sha256 of its bytes. Who has a copy of a document can see that it is in the store.
+- An SDK older than 7.46.0 answers that an encrypted file has no bytes on disk.
 
 Two things must stay out of the backups: `/yuneta/agent/keys` of a node, in the backup of its stores, and
 `/yuneta/agent/keys` of a holder, in any place where the backups of the nodes go. Who has the two opens

@@ -16,6 +16,10 @@ What it checks:
   expected token is worked out in the test from the directive's own template
   (`"$secure_link_expires$uri <secret>"`), never from the function under
   test, and the expiry is checked to land inside `url_ttl`.
+- When the store has keys, a file is stored encrypted and `get-asset` answers
+  inline, also with a web server configured. A file stored before the keys
+  still has its signed url. An encrypted file that is damaged is an error, and
+  never an empty answer.
 - An asset is an orphan until a node links it, and "linked" is read from
   the schema's hooks.
 - A linked asset cannot be deleted. An unlinked one can be deleted, and its bytes go

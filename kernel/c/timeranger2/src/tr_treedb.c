@@ -21,6 +21,7 @@
 #include <gobj.h>
 #include "timeranger2.h"
 #include "tr_treedb.h"
+#include "tr2_cipher.h"
 #include "tr2_note.h"
 #include "tr2_sync.h"
 #include "treedb_system_schema.h"
@@ -419,6 +420,7 @@ PRIVATE BOOL e2e_value_ok(const char *value);
 PRIVATE void warn_plain_e2e_values(hgobj gobj, json_t *tranger, const char *treedb_name, const char *topic_name);
 PRIVATE int link_file_columns(hgobj gobj, json_t *tranger, json_t *node, json_t *kw, BOOL is_new, BOOL *moved, node_write_t *write);
 PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node);
+PRIVATE gbuffer_t *read_whole_file(hgobj gobj, const char *path, size_t max_size);
 PRIVATE json_t *filtra_fkeys(const char *topic_name, const char *col_name, const char *type, json_t *value, BOOL skip_wrong);
 PRIVATE const char *files_default_types[];
 PRIVATE json_t *_list_children(
@@ -18866,7 +18868,8 @@ PUBLIC json_t *treedb_get_topic_hooks(
  *  A treedb is a memory database and timeranger2 rewrites the whole record
  *  on every update, so a photo cannot be a field of a node. A column
  *  flagged `file` holds an fkey into `__assets__`, the INDEX of the bytes,
- *  and the bytes live under `<treedb dir>/.blobs/ab/cd/<sha256>.<ext>`.
+ *  and the bytes live under `<treedb dir>/.blobs/ab/cd/<sha256>.<ext>`,
+ *  or `<sha256>.<ext>.enc` when the store encrypts.
  *
  *  `__assets__` is a system topic created at open, and its hooks are
  *  DERIVED: for every column `C` of topic `T` flagged `file`, the hook
@@ -18890,6 +18893,7 @@ PUBLIC json_t *treedb_get_topic_hooks(
 #define TREEDB_ASSETS_TOPIC_VERSION     2
 #define TREEDB_ICONS_TOPIC_VERSION      1
 #define TREEDB_BLOBS_DIR                ".blobs"
+#define TREEDB_ENCRYPTED_EXT            ".enc"      // after the extension of the type
 
 PRIVATE const char *files_default_types[] = {
     "image/jpeg", "image/png", "image/webp", "image/gif",
@@ -19145,6 +19149,164 @@ PUBLIC int treedb_blob_path(
 }
 
 /***************************************************************************
+ *  The two names of the bytes of an asset: the one of a file in clear, and
+ *  the one of an encrypted file.
+ *
+ *  Two names, and not one that is looked at inside: a web server in front
+ *  of the directory answers "not found" for a file that it cannot serve,
+ *  and not bytes that say nothing with the type of an image.
+ ***************************************************************************/
+PRIVATE int blob_paths(
+    hgobj gobj,
+    json_t *tranger,
+    const char *id,
+    const char *content_type,
+    char *plain,        // PATH_MAX
+    char *encrypted     // PATH_MAX
+)
+{
+    if(treedb_blob_path(tranger, id, content_type, plain, PATH_MAX) < 0) {
+        return -1;  // Error already logged
+    }
+    if(snprintf(encrypted, PATH_MAX, "%s" TREEDB_ENCRYPTED_EXT, plain) >= PATH_MAX) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "blob path too long",
+            "path",         "%s", plain,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  See the header. The encrypted file wins: when the two are there, a
+ *  crash came between the write of one and the delete of the other.
+ ***************************************************************************/
+PUBLIC treedb_blob_t treedb_find_blob(
+    json_t *tranger,
+    const char *id,
+    const char *content_type,
+    char *bf,
+    size_t bflen
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    char plain[PATH_MAX];
+    char encrypted[PATH_MAX];
+    if(blob_paths(gobj, tranger, id, content_type, plain, encrypted) < 0) {
+        return TREEDB_BLOB_ERROR;   // Error already logged
+    }
+    treedb_blob_t found =
+        is_regular_file(encrypted)? TREEDB_BLOB_ENCRYPTED:
+        is_regular_file(plain)? TREEDB_BLOB_PLAIN: TREEDB_BLOB_NONE;
+    const char *path = found == TREEDB_BLOB_ENCRYPTED? encrypted: plain;
+    if(bf && snprintf(bf, bflen, "%s", path) >= (int)bflen) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "blob path too long",
+            "path",         "%s", path,
+            NULL
+        );
+        return TREEDB_BLOB_ERROR;
+    }
+    return found;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC gbuffer_t *treedb_read_blob(
+    json_t *tranger,
+    const char *id,
+    const char *content_type
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    char path[PATH_MAX];
+    treedb_blob_t found = treedb_find_blob(tranger, id, content_type, path, sizeof(path));
+    if(found == TREEDB_BLOB_ERROR) {
+        return NULL;    // Error already logged
+    }
+    if(found == TREEDB_BLOB_NONE) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "The asset has no bytes on disk",
+            "id",           "%s", id,
+            "path",         "%s", path,
+            NULL
+        );
+        return NULL;
+    }
+    gbuffer_t *gbuf = read_whole_file(gobj, path, gbmem_get_maximum_block());
+    if(!gbuf || found == TREEDB_BLOB_PLAIN) {
+        return gbuf;    // Error already logged
+    }
+
+    size_t frame_len = gbuffer_leftbytes(gbuf);
+    gbuffer_t *gbuf_plain = gbuffer_create(frame_len, frame_len);
+    if(!gbuf_plain) {
+        GBUFFER_DECREF(gbuf)
+        return NULL;    // Error already logged
+    }
+    int opened = tranger2_open_bytes(
+        tranger, TREEDB_ASSETS_TOPIC, id,
+        gbuffer_cur_rd_pointer(gbuf), frame_len, gbuffer_cur_wr_pointer(gbuf_plain)
+    );
+    if(opened < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Cannot read the file, it is encrypted and it cannot be decrypted",
+            "cause",        "%s", tr2_cipher_strerror(opened),
+            "id",           "%s", id,
+            "path",         "%s", path,
+            "key_version",  "%d", tr2_cipher_frame_key_version(gbuffer_cur_rd_pointer(gbuf), frame_len),
+            NULL
+        );
+        GBUFFER_DECREF(gbuf)
+        GBUFFER_DECREF(gbuf_plain)
+        return NULL;
+    }
+    GBUFFER_DECREF(gbuf)
+    gbuffer_set_wr(gbuf_plain, (size_t)opened);
+    return gbuf_plain;
+}
+
+/***************************************************************************
+ *  Has the store the bytes of an asset? Their size is not enough for an
+ *  encrypted file: with its key deleted, or changed bytes, it has nothing,
+ *  and who brings the bytes again makes it good.
+ ***************************************************************************/
+PRIVATE BOOL blob_is_there(
+    hgobj gobj,
+    json_t *tranger,
+    const char *id,
+    const char *content_type,
+    size_t size
+)
+{
+    char path[PATH_MAX];
+    treedb_blob_t found = treedb_find_blob(tranger, id, content_type, path, sizeof(path));
+    if(found == TREEDB_BLOB_PLAIN) {
+        return filesize(path) == (off_t)size? TRUE: FALSE;
+    }
+    if(found != TREEDB_BLOB_ENCRYPTED) {
+        return FALSE;
+    }
+    gbuffer_t *gbuf = treedb_read_blob(tranger, id, content_type);
+    BOOL there = (gbuf && gbuffer_leftbytes(gbuf) == size)? TRUE: FALSE;
+    GBUFFER_DECREF(gbuf)
+    return there;
+}
+
+/***************************************************************************
  *  The ceiling of the treedb: what ONE write may cost this process, and
  *  the families the store will ever hold. A column may narrow it (see
  *  `properties.max_size` / `properties.content_types`), never raise it.
@@ -19364,22 +19526,15 @@ PRIVATE int write_blob(
 }
 
 /***************************************************************************
- *  Remove the bytes of an asset node. The index row is gone or going;
- *  bytes without a row are unreachable garbage.
+ *  Remove one of the two files that the bytes of an asset can have
  ***************************************************************************/
-PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node)
+PRIVATE int unlink_blob(hgobj gobj, json_t *tranger, const char *path)
 {
-    const char *id = kw_get_str(gobj, node, "id", "", 0);
-    const char *content_type = kw_get_str(gobj, node, "content_type", "", 0);
-    char path[PATH_MAX];
-    if(treedb_blob_path(tranger, id, content_type, path, sizeof(path))<0) {
-        return -1;  // Error already logged
-    }
     if(is_regular_file(path) && unlink(path) < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Asset row deleted but its blob could not be removed",
+            "msg",          "%s", "The blob of an asset could not be removed",
             "path",         "%s", path,
             "errno",        "%s", strerror(errno),
             NULL
@@ -19389,6 +19544,70 @@ PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node)
     tr2_note_replaced(path);
     tr2_touch_parent(tranger, path);
     return 0;
+}
+
+/***************************************************************************
+ *  Write the bytes of an asset, encrypted when the records of the assets
+ *  are. The other file, if there is one, had bytes of no use (see
+ *  blob_is_there()): it goes when the new one is in its place.
+ ***************************************************************************/
+PRIVATE int store_blob(
+    hgobj gobj,
+    json_t *tranger,
+    const char *id,
+    const char *content_type,
+    const char *data,
+    size_t size
+)
+{
+    char plain[PATH_MAX];
+    char encrypted[PATH_MAX];
+    if(blob_paths(gobj, tranger, id, content_type, plain, encrypted) < 0) {
+        return -1;  // Error already logged
+    }
+    int encrypts = tranger2_topic_encrypts(tranger, TREEDB_ASSETS_TOPIC);
+    if(encrypts < 0) {
+        return -1;  // Error already logged
+    }
+
+    const char *other = plain;
+    int ret;
+    if(encrypts) {
+        size_t frame_len = 0;
+        uint8_t *frame = tranger2_seal_bytes(tranger, TREEDB_ASSETS_TOPIC, id, data, size, &frame_len);
+        if(!frame) {
+            return -1;  // Error already logged
+        }
+        ret = write_blob(gobj, tranger, encrypted, (const char *)frame, frame_len);
+        gbmem_free(frame);
+    } else {
+        ret = write_blob(gobj, tranger, plain, data, size);
+        other = encrypted;
+    }
+    if(ret == 0 && is_regular_file(other)) {
+        ret = unlink_blob(gobj, tranger, other);
+    }
+    return ret;     // Error already logged
+}
+
+/***************************************************************************
+ *  Remove the bytes of an asset node. The index row is gone or going;
+ *  bytes without a row are unreachable garbage.
+ ***************************************************************************/
+PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node)
+{
+    const char *id = kw_get_str(gobj, node, "id", "", 0);
+    const char *content_type = kw_get_str(gobj, node, "content_type", "", 0);
+    char plain[PATH_MAX];
+    char encrypted[PATH_MAX];
+    if(blob_paths(gobj, tranger, id, content_type, plain, encrypted) < 0) {
+        return -1;  // Error already logged
+    }
+    int ret = unlink_blob(gobj, tranger, plain);
+    if(is_regular_file(encrypted)) {
+        ret += unlink_blob(gobj, tranger, encrypted);
+    }
+    return ret < 0? -1: 0;  // Error already logged
 }
 
 /***************************************************************************
@@ -19537,15 +19756,8 @@ PRIVATE json_t *store_file_bytes(
     json_t *node = treedb_get_node(tranger, treedb_name, TREEDB_ASSETS_TOPIC, id);
     const char *stored_type = node? kw_get_str(gobj, node, "content_type", "", 0): "";
     BOOL row_without_bytes = FALSE;
-    if(node) {
-        char stored_path[PATH_MAX];
-        if(treedb_blob_path(tranger, id, stored_type, stored_path, sizeof(stored_path))<0) {
-            snprintf(reason, reason_len, "cannot build the blob path");
-            return NULL;    // Error already logged
-        }
-        if(!(is_regular_file(stored_path) && filesize(stored_path) == (off_t)size)) {
-            row_without_bytes = TRUE;
-        }
+    if(node && !blob_is_there(gobj, tranger, id, stored_type, size)) {
+        row_without_bytes = TRUE;
     }
     if(row_without_bytes && !empty_string(stored_type) &&
             (!content_type_compatible(stored_type, sniffed) ||
@@ -19581,16 +19793,13 @@ PRIVATE json_t *store_file_bytes(
      *  pointing at nothing repairs itself never,
      *  an orphan blob is what the gc is for.
      *--------------------------------------------*/
-    char path[PATH_MAX];
-    if(treedb_blob_path(tranger, id, declared_type, path, sizeof(path))<0) {
-        snprintf(reason, reason_len, "cannot build the blob path");
+    BOOL looked_at = node && strcmp(kw_get_str(gobj, node, "content_type", "", 0), declared_type)==0;
+    BOOL there = looked_at?
+        !row_without_bytes:
+        blob_is_there(gobj, tranger, id, declared_type, size);
+    if(!there && store_blob(gobj, tranger, id, declared_type, data, size)<0) {
+        snprintf(reason, reason_len, "cannot write the blob");
         return NULL;    // Error already logged
-    }
-    if(!(is_regular_file(path) && filesize(path) == (off_t)size)) {
-        if(write_blob(gobj, tranger, path, data, size)<0) {
-            snprintf(reason, reason_len, "cannot write the blob");
-            return NULL;    // Error already logged
-        }
     }
 
     if(node) {
@@ -21785,7 +21994,8 @@ PRIVATE BOOL blob_sweep_cb(
     }
 
     /*
-     *  '<id>.<ext>', and '<id>.<ext>.tmp' for a write that never renamed
+     *  '<id>.<ext>', '<id>.<ext>.enc' when it is encrypted, and either of
+     *  them with '.tmp' for a write that never renamed
      */
     char id[SHA256_HEX_LEN + 1];
     const char *dot = strchr(name, '.');

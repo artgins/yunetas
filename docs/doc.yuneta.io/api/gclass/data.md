@@ -1246,8 +1246,10 @@ command-yuno id=<id> service=treedbs command=reload-keys
 # -> 0 <role^name>: keys of the 2 stores of 'treedbs' read again
 ```
 
-- These stay in clear: the schema files, the names of the keys (the `id` of
-  each node), and the bytes of the `file` columns (the `.blobs` directory).
+- These stay in clear: the schema files, and the names of the keys (the `id` of
+  each node).
+- The files of the `file` columns (the `.blobs` directory) are encrypted too
+  (7.46.0+). See [the files of a treedb](#encryption-files).
 - A store that has plain records keeps them. Only the new records are
   encrypted.
 - `open-treedb` has no parameter for the keys: the configuration decides.
@@ -2094,6 +2096,11 @@ on disk. Design note:
   its hook — and the children it held — away with it.
 - **The bytes live under the treedb**, at `<treedb dir>/.blobs/ab/cd/<sha256>.<ext>`,
   so a `cp -a` of the treedb directory carries the nodes **and** their bytes.
+- **In a store with keys, a new file is encrypted** (7.46.0+), and its name is
+  `<sha256>.<ext>.enc`. The files of before stay in clear, and both are read.
+  When the file must be encrypted and it cannot be, for example with no keys,
+  the write is refused and nothing goes to the disk. See
+  [the files of a treedb](#encryption-files).
 - **The bytes ride beside the record**, never inside the column, in a
   `__files__` manifest keyed by column, consumed at the door. A browser sends
   `content64`. A C caller (command or `EV_TREEDB_UPDATE_NODE` alike) puts a
@@ -2338,6 +2345,13 @@ and answers inline when they are not. So the caller has **one** code path,
 and a node with no web server in front of it still shows its images instead
 of showing nothing.
 
+It also answers inline for an encrypted file (7.46.0+), whatever is
+configured, because a web server cannot decrypt it. The file goes whole in one
+message, a third larger. So in a store with keys, keep `files_max_size` under
+three quarters of `MEM_MAX_BLOCK`. When the file cannot be decrypted, the
+answer is `-1` with *"asset '...' is encrypted and cannot be read"*, and the log
+says the cause.
+
 The signed form reproduces, byte for byte, what this nginx block hashes.
 **Do not use `/assets/`**: a Vite SPA on the same vhost already owns that
 prefix for its content-hashed bundles, and if you use it, the two locations fight
@@ -2366,4 +2380,5 @@ web server is replaced.
 `tests/c/c_assets` covers the whole round trip: a record with its bytes
 beside it through `update-node`, both doors (`content64` and a `gbuffer` of
 two slices), `get-asset` inline and signed, `import-assets` with hostile
-paths (`..`, absolute, a symlink out of the root), and `gc-assets`.
+paths (`..`, absolute, a symlink out of the root), `gc-assets`, and an
+encrypted file with a web server configured.

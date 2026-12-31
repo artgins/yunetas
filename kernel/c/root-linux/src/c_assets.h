@@ -36,6 +36,10 @@ extern "C"{
  *        when `public_url` and `sign_secret` are both configured;
  *      - the bytes inline in the answer, when they are not.
  *
+ *  A treedb with `keys_file` stores its files encrypted (7.46.0+), and a web
+ *  server cannot open them: such a file always goes inline, also with
+ *  `public_url` and `sign_secret`.
+ *
  *  So a node with no web server in front of it still shows its images, and
  *  the caller has one code path either way. See `get-asset`: it takes the
  *  asset ID and nothing else -- the id is the sha256 of the content, so a

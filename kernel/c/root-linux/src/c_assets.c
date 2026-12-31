@@ -671,10 +671,14 @@ PRIVATE json_t *cmd_get_asset(hgobj gobj, const char *cmd, json_t *kw, hgobj src
     JSON_DECREF(node)
 
     /*----------------------------------------*
-     *      A signed url when we can
+     *      A signed url when we can: a web
+     *      server cannot decrypt a file
      *----------------------------------------*/
+    json_t *tranger = gobj_read_pointer_attr(priv->gobj_treedb, "tranger");
+    BOOL encrypted = tranger &&
+        treedb_find_blob(tranger, id, content_type, NULL, 0) == TREEDB_BLOB_ENCRYPTED;
     const char *prefer = kw_get_str(gobj, kw, "prefer", "url", 0);
-    if(strcmp(prefer, "inline") != 0) {
+    if(!encrypted && strcmp(prefer, "inline") != 0) {
         json_t *jn_url = sign_asset_url(gobj, rel);
         if(jn_url) {
             json_object_set_new(answer, "mode", json_string("url"));
@@ -702,36 +706,34 @@ PRIVATE json_t *cmd_get_asset(hgobj gobj, const char *cmd, json_t *kw, hgobj src
     /*----------------------------------------*
      *      Otherwise the bytes themselves
      *----------------------------------------*/
-    json_t *tranger = gobj_read_pointer_attr(priv->gobj_treedb, "tranger");
-    char full[PATH_MAX];
-    if(!tranger || treedb_blob_path(tranger, id, content_type, full, sizeof(full)) < 0) {
+    gbuffer_t *gbuf = tranger? treedb_read_blob(tranger, id, content_type): NULL;
+    if(!gbuf) {
+        // Error already logged
         JSON_DECREF(answer)
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("%s: cannot build the blob path of '%s'", gobj_yuno_role_plus_name(), id),
+            encrypted?
+                json_sprintf("%s: asset '%s' is encrypted and cannot be read",
+                    gobj_yuno_role_plus_name(), id
+                ):
+                json_sprintf("%s: asset '%s' has no bytes on disk",
+                    gobj_yuno_role_plus_name(), id
+                ),
             0,
             0,
             kw  // owned
         );
     }
-    gbuffer_t *gbuf_b64 = gbuffer_file2base64(full);
+    gbuffer_t *gbuf_b64 = gbuffer_binary_to_base64(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf));
+    GBUFFER_DECREF(gbuf)
     if(!gbuf_b64) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Asset node exists but its blob does not",
-            "id",           "%s", id,
-            "path",         "%s", full,
-            NULL
-        );
+        // Error already logged
         JSON_DECREF(answer)
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("%s: asset '%s' has no bytes on disk",
-                gobj_yuno_role_plus_name(), id
-            ),
+            json_sprintf("%s: no memory to answer asset '%s'", gobj_yuno_role_plus_name(), id),
             0,
             0,
             kw  // owned

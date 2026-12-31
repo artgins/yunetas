@@ -85,7 +85,7 @@ static char schema_sample[]= "\
  *  A SECOND treedb on the same tranger: __assets__ is the tranger's, so the
  *  two share the topic and the blobs, each with its own copy of the nodes.
  */
-static char schema_sample2[]= "\
+static char schema_sample2[] __attribute__((unused)) = "\
 {                                                                   \n\
     'topics': [                                                     \n\
         {                                                           \n\

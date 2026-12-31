@@ -867,7 +867,8 @@ PUBLIC json_t *treedb_get_topic_hooks(
  *  A column flagged ['fkey','file'] holds an fkey into the system topic
  *  __assets__ (created at open, its hooks derived from the 'file' columns
  *  and never persisted). The bytes live under <treedb dir>/.blobs/,
- *  addressed by their sha256, which is the asset id.
+ *  addressed by their sha256, which is the asset id. In a store that
+ *  encrypts they are encrypted too, see treedb_find_blob().
  */
 #define TREEDB_ASSETS_TOPIC     "__assets__"
 
@@ -913,6 +914,9 @@ PUBLIC int treedb_set_files_limits(
 
 /*
  *  Where the bytes of an asset live: <treedb dir>/.blobs/ab/cd/<id>.<ext>
+ *  It is the name of a file in clear. In a store that encrypts, a new file
+ *  has that name with `.enc` at its end: treedb_find_blob() says which one
+ *  is there.
  */
 PUBLIC int treedb_blob_path(
     json_t *tranger,
@@ -920,6 +924,39 @@ PUBLIC int treedb_blob_path(
     const char *content_type,
     char *bf,
     size_t bflen
+);
+
+/*
+ *  The file that has the bytes of an asset. `bf` (optional) gets its path;
+ *  with TREEDB_BLOB_NONE, the path of a file in clear.
+ *  An encrypted file is of use only through treedb_read_blob(): who gives
+ *  its path to another program (a web server, tar) gives it bytes that say
+ *  nothing.
+ */
+typedef enum {
+    TREEDB_BLOB_ERROR       = -1,   // the id is not one of an asset (logged)
+    TREEDB_BLOB_NONE        = 0,    // no bytes on disk
+    TREEDB_BLOB_PLAIN       = 1,    // in clear: stored with no keys, or before them
+    TREEDB_BLOB_ENCRYPTED   = 2,    // `<id>.<ext>.enc`, a frame of the cipher of the store
+} treedb_blob_t;
+
+PUBLIC treedb_blob_t treedb_find_blob(
+    json_t *tranger,
+    const char *id,
+    const char *content_type,
+    char *bf,
+    size_t bflen
+);
+
+/*
+ *  The bytes of an asset, in clear, whatever the store has on disk.
+ *  Return is YOURS, or NULL (logged): there are no bytes, or they are
+ *  encrypted and this tranger has not their key.
+ */
+PUBLIC gbuffer_t *treedb_read_blob(
+    json_t *tranger,
+    const char *id,
+    const char *content_type
 );
 PUBLIC const char *treedb_file_ext(const char *content_type);
 PUBLIC const char *treedb_content_type_of_name(const char *name);

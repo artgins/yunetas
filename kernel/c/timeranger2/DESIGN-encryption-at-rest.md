@@ -134,7 +134,8 @@ store over flat files where **the index is the file system**.
 | The md2 row | 32 bytes: `__t__`, `__tm__`, `__offset__`, `__size__`, flags | **No.** It is the index: a range of time, a page, the `g_rowid` are computed from it without reading a record. It leaks when a record was written and how long it is |
 | The key | the NAME of the directory `keys/<key>/` | **Not without losing the store.** A keyed hash in its place breaks `list-keys`, the `rkey` filters, a human who reads the directory, and in a treedb every `id` and every fkey reference |
 | `topic_desc.json`, `topic_cols.json`, `topic_var.json` | json | No: the names of the columns are the schema |
-| The files of a treedb (`.blobs`, the bytes of its `file` columns), its schema files and `saved_schemas/` | files beside the topics | **Not today**: they stay in clear (§13) |
+| The files of a treedb (`.blobs`, the bytes of its `file` columns) | `.blobs/ab/cd/<sha256>.<ext>` | **Yes**, since 7.46.0 (§13): `<sha256>.<ext>.enc`. The sha256, the type and the size stay in clear |
+| The schema files of a treedb and `saved_schemas/` | files beside the topics | No: they are the schema |
 | The `disks/<rt_id>/` hard links | links to the same files | Nothing to do: a follower reads the same bytes, so it needs the same key (§7) |
 
 For a **treedb** there is one more constraint. A treedb loads every node into
@@ -685,6 +686,44 @@ from 1 key to 2 000, and 48 to 72 % more with the first one from 64 keys on.
 `cipher_appends_keys_encrypted` is the case to watch in a later change of
 the cache.
 
+### The files of a treedb (2026-12-31)
+
+Up to 7.45.0 an encrypted treedb had its records encrypted and the bytes of
+its `file` columns (`.blobs`) in clear, which was a surprise for who reads "the
+treedb is encrypted". Now the keys of the store encrypt them too, with no
+setting of their own.
+
+- **A file is one frame** (§6), sealed as a record of its asset: the topic is
+  `__assets__` and the key is the id of the asset. So a rotation, a group of
+  the topic `__assets__` and the delete of the keys of that group work as in
+  the records. The place in the associated data is the text `.blobs`, offset 0
+  and time 0: no record has it. A file in the place of another one does not
+  open.
+- **The decision is the one of the records of `__assets__`**: the file is
+  encrypted when a new record of that topic is. When it must be and it cannot
+  be, the file is refused and nothing is written, not even in clear.
+- **It has another name, `<id>.<ext>.enc`.** The store tells the two kinds by
+  the name, with no look inside, and a web server in front of the directory
+  answers "not found" and not bytes that say nothing.
+- **The files of before stay in clear**, as the records do. When the same bytes
+  arrive again, a good file is not written again. An encrypted file is good when it
+  opens, not when it has its size: with its key deleted, the bytes that arrive
+  again are written again.
+- **A web server cannot decrypt**, so `C_ASSETS` answers inline for an
+  encrypted file. The alternative was a key for the web server, and then the
+  web server is one more place with the keys.
+- **`program_runner` gives the archive to `tar` from memory** (`memfd_create()`),
+  because a clear copy on the disk stays there after a crash. The unpacked tool
+  is in clear on the disk, as before: a program is run from there.
+- **No new mark of the least SDK (below).** An SDK of 7.36.0 to 7.45.0 opens the store,
+  answers that the asset has no bytes on disk, and damages nothing: its gc
+  takes the id from the start of the name, so it keeps the file of an asset
+  that has a row.
+- What stays in clear is the name: the sha256 of the bytes and the type. Who
+  has a copy of a document can tell that it is in the store.
+- The cost is one pass of the cipher over the file, and the memory of the file
+  two times during a read or a write.
+
 ### An SDK of before the encryption writes plain records
 
 **Do not run the master of an encrypted store with an SDK of 7.35.0 or
@@ -736,10 +775,7 @@ only `min_read_version`.
 ### What it does not do
 
 - The md2 rows, the names of the keys and the topic files stay in clear (§4).
-- **The files of a treedb stay in clear.** The records of an encrypted treedb
-  are encrypted, and the bytes of its `file` columns (`.blobs`), its schema
-  files and `saved_schemas/` are not. A document that must not be read in a
-  backup does not go in a `file` column of that treedb.
+- The schema files of a treedb and `saved_schemas/` stay in clear.
 - The log does not show a record that an encrypted store refuses to append,
   nor the node or the message that causes an error of a treedb or a msg2db:
   it says the topic and the id (`tranger2_trace_record()`). It can still show

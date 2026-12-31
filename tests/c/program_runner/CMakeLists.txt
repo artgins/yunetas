@@ -85,3 +85,4 @@ target_link_libraries(${binary}
 #   Test
 ##############################################
 add_test("${current_directory_name}/test" ${binary})
+add_test("${current_directory_name}/test_encrypted" ${binary} encrypted)

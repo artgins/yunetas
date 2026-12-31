@@ -24,6 +24,10 @@
  *             a sleep in a group of its own): killed at the next start,
  *             with a WARNING.
  *
+ *          With the argument `encrypted` the store of the tools has keys
+ *          (`keys_file`): the archive is encrypted in the disk, and tar
+ *          unpacks it all the same.
+ *
  *          The steps are watched with a timer on the stats of the runner:
  *          a test driver, not a yuno.
  *
@@ -44,7 +48,6 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
-#define TEST_STORE      "test_program_runner"
 #define POLL_MS         100
 #define STEP_TIMEOUT_MS 20000
 #define OUTPUT_MAX_SIZE 5000
@@ -343,7 +346,7 @@ PRIVATE int prepare(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *home = getenv("HOME");
-    build_path(priv->base, sizeof(priv->base), home, "tests_yuneta", TEST_STORE, NULL);
+    build_path(priv->base, sizeof(priv->base), home, "tests_yuneta", test_store, NULL);
     rmrdir(priv->base);
 
     char src[PATH_MAX];
@@ -392,6 +395,15 @@ PRIVATE int prepare(hgobj gobj)
         "keep_runs", 2,
         "output_max_size", OUTPUT_MAX_SIZE
     );
+    if(test_with_keys) {
+        build_path(path, sizeof(path), priv->base, "tools.keys", NULL);
+        json_t *info = tranger2_keys_file_create(gobj, path);
+        if(!info) {
+            fail("Cannot make the keys of the tools", path);
+        }
+        JSON_DECREF(info)
+        json_object_set_new(kw, "keys_file", json_string(path));
+    }
     priv->runner = gobj_create_service("program_runner", C_PROGRAM_RUNNER, kw, gobj);
     if(!priv->runner) {
         return -1;  // Error already logged
@@ -414,6 +426,11 @@ PRIVATE int prepare(hgobj gobj)
         fail("The tool was not installed", NULL);
     }
     tool_state_is(gobj, "installed");
+    json_t *tranger = gobj_read_pointer_attr(gobj_find_service("tranger_program_runner", TRUE), "tranger");
+    if(treedb_find_blob(tranger, priv->sha256, "application/gzip", NULL, 0) !=
+            (test_with_keys? TREEDB_BLOB_ENCRYPTED: TREEDB_BLOB_PLAIN)) {
+        fail("The archive of the tool is not in the disk as the keys say", NULL);
+    }
 
     /*
      *  The parameters: as text, as json, refused

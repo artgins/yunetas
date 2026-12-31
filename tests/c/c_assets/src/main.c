@@ -112,7 +112,7 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Starting yuno",
             "msg", "Creating __timeranger2__.json",
             "msg", "Creating TreeDB schema file",
@@ -134,6 +134,9 @@ static int register_yuno_and_more(void)
              *  sweeps the blob no row names  */
             "msg", "gc refused: a snap is active, the nodes in memory are its photo and not the live links (deactivate it first)",
             "msg", "gc: the asset rows were refused; blobs no row names were taken",
+            /*  case 9: the store gets keys, and an encrypted file is damaged  */
+            "msg", "An SDK older than this cannot open the store from now on",
+            "msg", "Cannot read the file, it is encrypted and it cannot be decrypted",
             "msg", "All c_assets tests PASSED",
             "msg", "Exit to die",
             "msg", "Exit to die",

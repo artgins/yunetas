@@ -40,39 +40,36 @@ if(CONFIG_FULLY_STATIC)
 endif()
 
 ##############################################
-#   Source
+#   The tests of this directory
 ##############################################
-set(SRCS
-    test_tr_treedb_files.c
+set(TESTS
+    test_tr_treedb_files
+    test_tr_treedb_files_encrypted
 )
 
-##############################################
-#   Binary
-##############################################
-add_yuno_executable(${PROJECT_NAME} ${SRCS})
+foreach(test ${TESTS})
+    add_yuno_executable(${test} ${test}.c)
 
-if(CONFIG_FULLY_STATIC)
-    set_target_properties(${PROJECT_NAME} PROPERTIES
-        LINK_SEARCH_START_STATIC TRUE
-        LINK_SEARCH_END_STATIC TRUE
+    if(CONFIG_FULLY_STATIC)
+        set_target_properties(${test} PROPERTIES
+            LINK_SEARCH_START_STATIC TRUE
+            LINK_SEARCH_END_STATIC TRUE
+        )
+    endif()
+
+    # Low-level test: only needs timeranger2, yev_loop, gobj (not root-linux)
+    target_link_libraries(${test}
+        ${LIB_DEST_DIR}/libtimeranger2.a
+        ${LIB_DEST_DIR}/libyev_loop.a
+        ${LIB_DEST_DIR}/libytls.a
+        ${LIB_DEST_DIR}/libyunetas-gobj.a
+        ${YUNETAS_EXTERNAL_LIBS}
+        ${YUNETAS_PCRE_LIBS}
+        ${JWT_LIBS}
+        ${OPENSSL_LIBS}
+        ${MBEDTLS_LIBS}
+        ${DEBUG_LIBS}
     )
-endif()
 
-# Low-level test: only needs timeranger2, yev_loop, gobj (not root-linux)
-target_link_libraries(${PROJECT_NAME}
-    ${LIB_DEST_DIR}/libtimeranger2.a
-    ${LIB_DEST_DIR}/libyev_loop.a
-    ${LIB_DEST_DIR}/libytls.a
-    ${LIB_DEST_DIR}/libyunetas-gobj.a
-    ${YUNETAS_EXTERNAL_LIBS}
-    ${YUNETAS_PCRE_LIBS}
-    ${JWT_LIBS}
-    ${OPENSSL_LIBS}
-    ${MBEDTLS_LIBS}
-    ${DEBUG_LIBS}
-)
-
-##############################################
-#   Test
-##############################################
-add_test(NAME ${PROJECT_NAME} COMMAND ${PROJECT_NAME})
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()

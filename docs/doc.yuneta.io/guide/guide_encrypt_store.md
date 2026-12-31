@@ -105,7 +105,8 @@ These parts stay in clear, because the store uses them as its index:
 - The names of the keys. In a treedb they are the `id` of each node.
 - The times and the size of each record.
 - The names of the topics and their columns.
-- The bytes of the `file` columns of a treedb.
+- The size, the type and the sha256 of each file of a `file` column. The bytes of the file
+  [are encrypted](#encryption-files) (7.46.0+).
 
 The keys protect what leaves the node: a disk, a backup, or an archive. They do
 not protect the store from the people who run the node, because the file of keys

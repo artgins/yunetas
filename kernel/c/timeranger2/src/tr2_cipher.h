@@ -3,7 +3,8 @@
  *
  *          The encryption at rest of timeranger2: the keyring of a tranger
  *          and the frame of an encrypted record (sf_cipher_record).
- *          Internal to the store: timeranger2.c is its only caller.
+ *          Internal to the store: timeranger2.c is its only caller. At the
+ *          end, what timeranger2.c does with the cipher for tr_treedb.c.
  *          See tr2_cipher.c and DESIGN-encryption-at-rest.md.
  *
  *          Copyright (c) 2026, ArtGins.
@@ -184,6 +185,39 @@ int tranger2_install_groups_dir(
  *  store? 0, or -1 (logged)
  */
 int tranger2_check_keys_place(json_t *tranger, const char *path);
+
+/*
+ *  In timeranger2.c, for tr_treedb.c: the bytes of a file that a treedb
+ *  keeps beside its topics (`.blobs`), encrypted as a record of `key` in
+ *  `topic_name`: the same keys, those of its group too, in a place that no
+ *  record has. `topic_name` is an open topic.
+ *
+ *  tranger2_topic_encrypts(): do its new records go encrypted? 1, 0, or -1
+ *  (logged) when it is not open.
+ *  tranger2_seal_bytes(): the frame, yours (gbmem_free()), or NULL (logged):
+ *  nothing can be written.
+ *  tranger2_open_bytes(): the length of the bytes, put in `plain`
+ *  (`frame_len` bytes are enough), or a TR2_CIPHER_* below 0, not logged. A
+ *  failure for the key or the tag counts in "not_read" of
+ *  tranger2_keys_info(), as the one of a record.
+ */
+int tranger2_topic_encrypts(json_t *tranger, const char *topic_name);
+uint8_t *tranger2_seal_bytes(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *bytes,
+    size_t len,
+    size_t *frame_len
+);
+int tranger2_open_bytes(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const uint8_t *frame,
+    size_t frame_len,
+    char *plain
+);
 
 /*
  *  Is it the first byte of a frame (of the store or of a group)?
