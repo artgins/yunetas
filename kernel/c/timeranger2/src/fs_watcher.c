@@ -1439,11 +1439,13 @@ PRIVATE int add_watch(
              *  signals a deleted key to its followers by creating and
              *  removing the key's directory (appear-and-vanish), so in a
              *  recursive watch this is that signal arriving late, not a
-             *  fault: the parent's IN_DELETE follows. Only for what the
+             *  fault: the parent's IN_DELETE follows. An INFO: up to 7.44.5
+             *  it was a WARNING, and a replica said it each day, when the
+             *  retention of its master purged a key. Only for what the
              *  watch meets on its way: a ROOT that does not exist is a
              *  misconfigured path, and stays an error.
              */
-            gobj_log_warning(fs_event->gobj, 0,
+            gobj_log_info(fs_event->gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
                 "msg",          "%s", "Directory gone before it could be watched",
