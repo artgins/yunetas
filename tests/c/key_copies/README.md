@@ -26,7 +26,11 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
     secrets that the yuno saves counts too.
 13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This step does not run as root, and the test says it.
 14. A file that was deleted and is there again, but cannot be read, is not a deleted one: nobody must delete its copies. A file that changed and cannot
-    be read is not `safe` with the copy of before. A fingerprint that a person writes in capitals is the same one.
+    be read is not `safe` with the copy of before, also after more looks that fail and after a start of the agent. Who confirms a copy of
+    all the groups gets the count of the files that were not noted. A fingerprint that a person writes in capitals is the same one.
+15. The keys are in a disk that is mounted after the agent starts, through a link higher up in the path or on the directory of the keys. What a
+    person said of the copies is there when the disk comes, and the files are not files deleted while it is away. The same when the directory
+    of the records cannot be read at the start (not as root, and the test says it).
 
 ## Run
 

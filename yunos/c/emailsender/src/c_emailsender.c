@@ -164,7 +164,7 @@ SDATA (DTP_STRING,      "topic_emails_queue",   SDF_RD,                 "",     
 SDATA (DTP_STRING,      "topic_emails_failed",   SDF_RD,                "",     "queue topic for emails failing"),
 SDATA (DTP_STRING,      "tkey",                 SDF_RD,                 "",     "trq_open tkey"),
 SDATA (DTP_STRING,      "system_flag",          SDF_RD,                 "",     "trq_open system_flag"),
-SDATA (DTP_INTEGER,     "on_critical_error",    SDF_RD,                 "0",    "LOG_OPT_TRACE_STACK"),
+SDATA (DTP_INTEGER,     "on_critical_error",    SDF_RD,                 "0",    "What a critical error of the queues does (a store that does not open, or that another process has): 0, it is logged and the yuno goes on; with an exit option (2), the yuno ends"),
 SDATA (DTP_STRING,      "keys_file",            SDF_RD,                 "",     "Encryption at rest of the queues (the emails that wait, and the failed ones): the keys_file of their C_TRANGER, the path of the file with the keys, never the keys. A store that is encrypted and has no keys does not open its queues: no email is taken nor sent, and the yuno says it is degraded. Empty: plain queues"),
 SDATA (DTP_INTEGER,     "backup_queue_size",SDF_WR|SDF_PERSIST, "1000000",  "Do backup at this size"),
 

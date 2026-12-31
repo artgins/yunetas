@@ -128,6 +128,9 @@ PUBLIC BOOL key_copies_on_its_way(key_copies_t *kc);
  *  has now, or (`gone`) that the one in `place`, a holder or not, is no more.
  *  `all_groups`: of the keys of the store and of every group of it. Return how
  *  many files of keys it is about, 0: there is none, or no such copy.
+ *  `not_noted`: the ones that it is not about, because nobody can say which
+ *  keys they have now (the file does not load, or it changed and it cannot be
+ *  read).
  */
 PUBLIC int key_copies_by_hand(
     key_copies_t *kc,
@@ -135,7 +138,8 @@ PUBLIC int key_copies_by_hand(
     const char *group,
     BOOL all_groups,
     const char *place,
-    BOOL gone
+    BOOL gone,
+    int *not_noted
 );
 
 /*

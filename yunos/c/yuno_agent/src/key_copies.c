@@ -41,6 +41,7 @@ struct key_copies_s {
     char keys_dir[PATH_MAX];
     uint64_t retry_ms;
     json_t *records;    // {id: record}, id "<name>/<group>": neither can have a '/'
+    BOOL records_loaded;    // the ones of the disk
     json_t *queues;     // {holder: {id: true}}: the copies to make
     json_t *waits;      // {holder: {until, wait, why, id, wrapped_for}}: its last copy was not made
     json_t *sent;       // {holder, node_id, id, fingerprint, wrapped_for, until}: waits for its answer
@@ -57,6 +58,8 @@ struct key_copies_s {
     json_t *not_read_before;    // during a look, the one of the look before: said
     json_t *groups_dirs;        // the directories of groups that the last look read, NULL: it did not read theirs
 };
+
+PRIVATE int save_record(key_copies_t *kc, json_t *jn_record, BOOL sync);
 
 /***************************************************************************
  *
@@ -150,33 +153,31 @@ PRIVATE json_t *name_of_disk(const char *filename, size_t len)
 }
 
 /***************************************************************************
- *  Something that the look cannot read: what is known of it stays. `changed`:
- *  the file is another one than the record says, and nobody can see which.
+ *  Something that the look cannot read: what is known of it stays
  ***************************************************************************/
-PRIVATE void note_not_read(key_copies_t *kc, const char *id, const char *path, int err, BOOL changed)
+PRIVATE void note_not_read(key_copies_t *kc, const char *id, const char *path, int err)
 {
-    json_object_set_new(kc->not_read, id, json_pack("{s:s, s:i, s:b}",
+    json_object_set_new(kc->not_read, id, json_pack("{s:s, s:i}",
         "path", path,
-        "errno", err,
-        "changed", changed
+        "errno", err
     ));
 }
 
 /***************************************************************************
  *  A file of keys whose name is there, and nobody can read it. If its record
  *  says that it was deleted, it is back, and its copies are not to be deleted.
+ *  `changed`: it is another one than its record says. In both cases nobody
+ *  sees which keys it has: its record has no stamp until it is read.
  ***************************************************************************/
 PRIVATE void note_file_not_read(key_copies_t *kc, const char *id, const char *path, int err, BOOL changed)
 {
     json_t *jn_record = json_object_get(kc->records, id);
-    if(int_of(jn_record, "deleted_t") > 0) {
+    if(int_of(jn_record, "deleted_t") > 0 || (changed && json_object_get(jn_record, "stamp"))) {
         json_object_set_new(jn_record, "deleted_t", json_integer(0));
-        json_object_del(jn_record, "stamp");    // looked at when it can be read
+        json_object_del(jn_record, "stamp");
+        save_record(kc, jn_record, FALSE);  // Error already logged
     }
-    if(jn_record && !json_object_get(jn_record, "stamp")) {
-        changed = TRUE;     // nobody saw which keys it has
-    }
-    note_not_read(kc, id, path, err, changed);
+    note_not_read(kc, id, path, err);
 }
 
 /***************************************************************************
@@ -198,15 +199,12 @@ PRIVATE BOOL is_not_read(key_copies_t *kc, const char *name, const char *group)
 
 /***************************************************************************
  *  The keys that a file has now, "" when it is not there, when it does not
- *  load, or when it changed and nobody can read it: a copy of the ones of
- *  before is not a copy of it.
+ *  load, or when it changed and nobody can read it (no stamp): a copy of the
+ *  ones of before is not a copy of it.
  ***************************************************************************/
-PRIVATE const char *fingerprint_of_now(key_copies_t *kc, json_t *jn_record)
+PRIVATE const char *fingerprint_of_now(json_t *jn_record)
 {
-    char id[ID_SIZE];
-    id_of(text_of(jn_record, "name"), text_of(jn_record, "group"), id, sizeof(id));
-    if(int_of(jn_record, "deleted_t") > 0 ||
-            json_is_true(json_object_get(json_object_get(kc->not_read, id), "changed"))) {
+    if(int_of(jn_record, "deleted_t") > 0 || empty_string(text_of(jn_record, "stamp"))) {
         return "";
     }
     return text_of(jn_record, "fingerprint");
@@ -261,8 +259,9 @@ PRIVATE void say_dir_not_read(hgobj gobj, const char *path)
 
 /***************************************************************************
  *  stat(): 1 it is there, 0 it is not, -1 nobody knows (errno). A directory
- *  with `r` and no `x` says its names and nothing of its files, and a link can
- *  go to a disk that is not mounted: they are not files deleted.
+ *  with `r` and no `x` says its names and nothing of its files, and a link, the
+ *  path or a directory of it, can go to a disk that is not mounted: they are
+ *  not files deleted.
  ***************************************************************************/
 PRIVATE int look_at_path(const char *path, struct stat *st)
 {
@@ -270,7 +269,30 @@ PRIVATE int look_at_path(const char *path, struct stat *st)
         return 1;
     }
     int err = errno;
-    if((err == ENOENT || err == ENOTDIR || err == ELOOP) && lstat(path, st) < 0) {
+    if(err != ENOENT && err != ENOTDIR) {
+        return -1;
+    }
+
+    /*
+     *  The nearest directory of the path that has a name in the disk: if it is
+     *  there, the next name is not in it. If it is not, it is a link, and with
+     *  a file in its place nobody knows either.
+     */
+    char up[PATH_MAX];
+    snprintf(up, sizeof(up), "%s", path);
+    BOOL itself = TRUE;
+    while(lstat(up, st) < 0) {
+        if(errno != ENOENT && errno != ENOTDIR) {
+            return -1;
+        }
+        char *slash = strrchr(up, '/');
+        if(!slash || slash == up) {
+            return 0;
+        }
+        *slash = 0;
+        itself = FALSE;
+    }
+    if(!itself && stat(up, st) == 0 && S_ISDIR(st->st_mode)) {
         return 0;
     }
     errno = err;
@@ -292,7 +314,7 @@ PRIVATE json_t *read_names(hgobj gobj, const char *dir, const char *suffix, BOOL
     if(!dp) {
         struct stat st;
         int err = errno;
-        if(err == ENOENT && lstat(dir, &st) < 0) {
+        if(look_at_path(dir, &st) == 0) {
             return json_array();
         }
         errno = err;
@@ -529,13 +551,37 @@ PRIVATE void forget_record(key_copies_t *kc, const char *id)
 }
 
 /***************************************************************************
- *  The records of a directory. One that does not load is made again by the
- *  next look: its copies are asked for again, and one made by hand has to be
- *  confirmed again.
+ *  The names in a directory of the records, NULL when one of them, or the
+ *  directory, cannot be read (errno, not logged). Yours.
  ***************************************************************************/
-PRIVATE void load_records(key_copies_t *kc, const char *dir)
+PRIVATE json_t *names_of_records(key_copies_t *kc, const char *dir, const char *suffix, BOOL directories)
 {
-    json_t *jn_names = names_in(kc->gobj, dir, ".json", FALSE);
+    json_t *jn_unknown = json_object();
+    json_t *jn_names = read_names(kc->gobj, dir, suffix, directories, jn_unknown);
+    int err = 0;
+    const char *name; json_t *jn_errno;
+    json_object_foreach(jn_unknown, name, jn_errno) {
+        err = (int)json_integer_value(jn_errno);
+    }
+    if(json_object_size(jn_unknown) > 0) {
+        JSON_DECREF(jn_names)
+    }
+    JSON_DECREF(jn_unknown)
+    errno = err;
+    return jn_names;
+}
+
+/***************************************************************************
+ *  The records of a directory, -1 when it cannot be read (errno, not logged).
+ *  One that does not load is made again by the next look: its copies are asked
+ *  for again, and one made by hand has to be confirmed again.
+ ***************************************************************************/
+PRIVATE int load_records(key_copies_t *kc, const char *dir)
+{
+    json_t *jn_names = names_of_records(kc, dir, ".json", FALSE);
+    if(!jn_names) {
+        return -1;
+    }
     size_t idx; json_t *jn_name;
     json_array_foreach(jn_names, idx, jn_name) {
         char filename[NAME_MAX + 1];
@@ -564,6 +610,46 @@ PRIVATE void load_records(key_copies_t *kc, const char *dir)
         json_object_set_new(kc->records, id_of(name, group, id, sizeof(id)), jn_record);
     }
     JSON_DECREF(jn_names)
+    return 0;
+}
+
+/***************************************************************************
+ *  The records of the disk, once: at the start, or at the first look that
+ *  finds their directory. It can be in a disk that is mounted later, on the
+ *  empty directory of the keys too, and a look makes new records over the
+ *  ones that were not loaded: what a person said is in no other place.
+ *  Return -1 when they are there and cannot be read (errno, not logged).
+ ***************************************************************************/
+PRIVATE int load_all_records(key_copies_t *kc)
+{
+    if(kc->records_loaded) {
+        return 0;
+    }
+    char dir[PATH_MAX];
+    if(!build_path(dir, sizeof(dir), kc->keys_dir, COPIES_DIR, NULL)) {
+        return -1;  // Error already logged
+    }
+    struct stat st;
+    int there = look_at_path(dir, &st);
+    if(there <= 0) {
+        return there;
+    }
+    json_t *jn_stores = names_of_records(kc, dir, ".groups", TRUE);
+    int ret = jn_stores? load_records(kc, dir) : -1;
+    int err = errno;
+    size_t idx; json_t *jn_store;
+    json_array_foreach(jn_stores, idx, jn_store) {
+        json_t *jn_dir = subdir_path(dir, json_string_value(jn_store), ".groups");
+        if(ret == 0 && jn_dir && load_records(kc, json_string_value(jn_dir)) < 0) {
+            err = errno;
+            ret = -1;
+        }
+        JSON_DECREF(jn_dir)
+    }
+    JSON_DECREF(jn_stores)
+    kc->records_loaded = ret == 0? TRUE : FALSE;
+    errno = err;
+    return ret;
 }
 
 /***************************************************************************
@@ -585,21 +671,7 @@ PUBLIC key_copies_t *key_copies_open(hgobj gobj, const char *keys_dir, uint64_t 
     kc->bad_names = json_object();
     kc->not_read = json_object();
 
-    char dir[PATH_MAX];
-    if(build_path(dir, sizeof(dir), keys_dir, COPIES_DIR, NULL)) {
-        load_records(kc, dir);
-        json_t *jn_stores = names_in(gobj, dir, ".groups", TRUE);
-        size_t idx; json_t *jn_store;
-        json_array_foreach(jn_stores, idx, jn_store) {
-            char dirname[NAME_MAX + 1];
-            char groups_dir[PATH_MAX];
-            snprintf(dirname, sizeof(dirname), "%s.groups", json_string_value(jn_store));
-            if(build_path(groups_dir, sizeof(groups_dir), dir, dirname, NULL)) {
-                load_records(kc, groups_dir);
-            }
-        }
-        JSON_DECREF(jn_stores)
-    }
+    load_all_records(kc);   // if it cannot, the look says it and tries again
     return kc;
 }
 
@@ -697,7 +769,7 @@ PRIVATE int add_files_of(key_copies_t *kc, json_t *jn_files, json_t *jn_bad, con
     json_t *jn_unknown = json_object();
     json_t *jn_names = read_names(kc->gobj, dir, ".keys", FALSE, jn_unknown);
     if(!jn_names) {
-        note_not_read(kc, name, dir, (int)int_of(jn_unknown, ""), FALSE);   // "": the directory of the keys, else the groups of `name`
+        note_not_read(kc, name, dir, (int)int_of(jn_unknown, ""));   // "": the directory of the keys, else the groups of `name`
         JSON_DECREF(jn_unknown)
         return -1;
     }
@@ -738,7 +810,7 @@ PRIVATE json_t *files_of_keys(key_copies_t *kc)
     if(add_files_of(kc, jn_files, jn_bad, kc->keys_dir, "") >= 0) {
         jn_stores = read_names(kc->gobj, kc->keys_dir, ".groups", TRUE, jn_unknown);
         if(!jn_stores) {
-            note_not_read(kc, "", kc->keys_dir, (int)int_of(jn_unknown, ""), FALSE);
+            note_not_read(kc, "", kc->keys_dir, (int)int_of(jn_unknown, ""));
         }
     }
     JSON_DECREF(kc->groups_dirs)
@@ -771,7 +843,7 @@ PRIVATE json_t *files_of_keys(key_copies_t *kc)
     json_object_foreach(jn_unknown, name, jn_errno) {
         json_t *jn_dir = subdir_path(kc->keys_dir, name, ".groups");
         if(jn_dir) {
-            note_not_read(kc, name, json_string_value(jn_dir), (int)json_integer_value(jn_errno), FALSE);
+            note_not_read(kc, name, json_string_value(jn_dir), (int)json_integer_value(jn_errno));
         }
         JSON_DECREF(jn_dir)
     }
@@ -978,6 +1050,13 @@ PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders)
     kc->not_read_before = kc->not_read;
     kc->not_read = json_object();
     json_t *jn_files = files_of_keys(kc);
+    if(jn_files && load_all_records(kc) < 0) {
+        int err = errno;
+        json_t *jn_dir = subdir_path(kc->keys_dir, "", COPIES_DIR);
+        note_not_read(kc, "", jn_dir? json_string_value(jn_dir) : kc->keys_dir, err);
+        JSON_DECREF(jn_dir)
+        JSON_DECREF(jn_files)
+    }
     const char *id; json_t *jn_file; void *n;
     json_object_foreach(jn_files, id, jn_file) {
         look_at_file(kc, id, jn_file);
@@ -1318,7 +1397,7 @@ PRIVATE BOOL say_by_hand(key_copies_t *kc, json_t *jn_record, const char *place,
         json_object_del(jn_copies, place);
         json_object_del(jn_by_hand, place);
     } else {
-        const char *fingerprint = fingerprint_of_now(kc, jn_record);
+        const char *fingerprint = fingerprint_of_now(jn_record);
         if(empty_string(fingerprint)) {
             return FALSE;
         }
@@ -1340,15 +1419,22 @@ PUBLIC int key_copies_by_hand(
     const char *group,
     BOOL all_groups,
     const char *place,
-    BOOL gone
+    BOOL gone,
+    int *not_noted
 )
 {
     int files = 0;
+    *not_noted = 0;
     const char *id; json_t *jn_record; void *n;
     json_object_foreach_safe(kc->records, n, id, jn_record) {
         if(strcmp(text_of(jn_record, "name"), name) != 0 ||
-                (!all_groups && strcmp(text_of(jn_record, "group"), group) != 0) ||
-                !say_by_hand(kc, jn_record, place, gone, !all_groups)) {
+                (!all_groups && strcmp(text_of(jn_record, "group"), group) != 0)) {
+            continue;
+        }
+        if(!say_by_hand(kc, jn_record, place, gone, !all_groups)) {
+            if(!gone && int_of(jn_record, "deleted_t") == 0) {
+                (*not_noted)++;
+            }
             continue;
         }
         files++;
@@ -1395,9 +1481,9 @@ PRIVATE BOOL add_copies(json_t *jn_rows, json_t *jn_copies, json_t *holders, BOO
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE BOOL copies_of(key_copies_t *kc, json_t *jn_record, json_t *holders, json_t *jn_rows)
+PRIVATE BOOL copies_of(json_t *jn_record, json_t *holders, json_t *jn_rows)
 {
-    const char *fingerprint = fingerprint_of_now(kc, jn_record);
+    const char *fingerprint = fingerprint_of_now(jn_record);
     BOOL in_holders = add_copies(jn_rows, json_object_get(jn_record, "copies"), holders, FALSE, fingerprint);
     BOOL by_hand = add_copies(jn_rows, json_object_get(jn_record, "by_hand"), holders, TRUE, fingerprint);
     return in_holders || by_hand;
@@ -1406,14 +1492,15 @@ PRIVATE BOOL copies_of(key_copies_t *kc, json_t *jn_record, json_t *holders, jso
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE json_t *row_of_record(key_copies_t *kc, json_t *jn_record, json_t *holders)
+PRIVATE json_t *row_of_record(json_t *jn_record, json_t *holders)
 {
     json_t *jn_rows = json_array();
-    BOOL safe = copies_of(kc, jn_record, holders, jn_rows);
+    BOOL safe = copies_of(jn_record, holders, jn_rows);
     return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:o}",
         "name", text_of(jn_record, "name"),
         "group", text_of(jn_record, "group"),
-        "fingerprint", text_of(jn_record, "fingerprint"),
+        "fingerprint", int_of(jn_record, "deleted_t") > 0?
+            text_of(jn_record, "fingerprint") : fingerprint_of_now(jn_record),  // of a deleted one: which keys its copies are
         "created_t", int_of(jn_record, "created_t"),
         "changed_t", int_of(jn_record, "changed_t"),
         "deleted_t", int_of(jn_record, "deleted_t"),
@@ -1429,7 +1516,7 @@ PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *nam
 {
     char id[ID_SIZE];
     json_t *jn_record = json_object_get(kc->records, id_of(name, group, id, sizeof(id)));
-    return jn_record? row_of_record(kc, jn_record, holders) : NULL;
+    return jn_record? row_of_record(jn_record, holders) : NULL;
 }
 
 /***************************************************************************
@@ -1445,7 +1532,7 @@ PUBLIC json_t *key_copies_rows(key_copies_t *kc, json_t *holders, const char *na
                 (!empty_string(name) && strcmp(text_of(jn_record, "name"), name) != 0)) {
             continue;
         }
-        json_array_append_new(jn_rows, row_of_record(kc, jn_record, holders));
+        json_array_append_new(jn_rows, row_of_record(jn_record, holders));
     }
     return jn_rows;
 }
@@ -1679,15 +1766,15 @@ PRIVATE void add_count(json_t *jn_name, const char *count)
 }
 
 /***************************************************************************
- *  Has a directory a record of a file of it? "": the one of the keys, else
- *  the one of the groups of that store
+ *  Has a directory a record of a file of it, that is not of a deleted one?
+ *  "": the one of the keys, else the one of the groups of that store
  ***************************************************************************/
 PRIVATE BOOL has_records(key_copies_t *kc, const char *name)
 {
     const char *id; json_t *jn_record;
     json_object_foreach(kc->records, id, jn_record) {
-        if(empty_string(name) || (!empty_string(text_of(jn_record, "group")) &&
-                strcmp(text_of(jn_record, "name"), name) == 0)) {
+        if(int_of(jn_record, "deleted_t") == 0 && (empty_string(name) ||
+                (!empty_string(text_of(jn_record, "group")) && strcmp(text_of(jn_record, "name"), name) == 0))) {
             return TRUE;
         }
     }
@@ -1716,7 +1803,7 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
             jn_ids = json_object_get(jn_name, "deleted_ids");
         } else {
             add_count(jn_name, "files");
-            if(!copies_of(kc, jn_record, holders, NULL)) {
+            if(!copies_of(jn_record, holders, NULL)) {
                 add_count(jn_name, "not_safe");
                 jn_ids = json_object_get(jn_name, "not_safe_ids");
                 if(not_read) {

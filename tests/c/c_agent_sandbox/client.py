@@ -1133,7 +1133,7 @@ EOF
         ("install-binary", {"id": "oddservice", "content64": base64.b64encode(script.encode()).decode()}),
         ("create-config", {"id": "oddservice.o", "content64": config64}),
         ("create-yuno", {"id": "sandbox_o", "realm_id": "x.prod.test", "yuno_role": "oddservice",
-            "yuno_name": "o", "must_play": False, "disabled": True}),
+            "yuno_name": "o", "must_play": False, "yuno_disabled": True}),
     ):
         r = await ask(ws, cmd, kw, secs=30)
         check("%s: %s" % (cmd, r.get("comment")), r.get("result") == 0)

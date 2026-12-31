@@ -33,6 +33,8 @@
  *                nobody logs in with a token
  *            16. the directory of the store is not there at the next try, 5
  *                seconds later: it goes on closed, and it is tried again
+ *                (test_authz_replica_taken: the directory is there, and the
+ *                file of the schema is damaged, so the treedb does not open)
  *            17. the directory is there again and the master writes the
  *                role: the replica opens the db by itself, at its second
  *                try, 10 seconds after the first one
@@ -100,14 +102,16 @@
         #define APP         "test_authz_replica_taken"
         #define STORE       "/tmp/test_authz_replica_taken_store"
         #define ERRORS_AT_START 1   // its store is taken
+        #define TIMES_CLOSED 3      // steps 15 and 19, and 16: another cause
     #else
         #define APP         "test_authz_replica"
         #define STORE       "/tmp/test_authz_replica_store"
         #define ERRORS_AT_START 0
+        #define TIMES_CLOSED 2      // steps 15 and 19
     #endif
     #define CONFIG_KEYS     ""
     #define TIMES_RELOADED  2       // steps 15 and 19
-    #define TIMES_CLOSED    2
+    #define SCHEMA_FILE     STORE "/" DB ".treedb_schema.json"
     #define TIMES_OPEN      1       // step 17
 #endif
 #ifndef AUTHZ_MASTER
@@ -127,7 +131,8 @@
 #define MAX_TOKENS      2
 #define DB              "treedb_authzs"
 #define STEP_MS         20000   // for the replica to answer as the master
-#define FIRST_TRY_MS    7000    // a closed db is tried again at 5 seconds, and at 15
+#define FIRST_TRY_MS    9000    // a closed db is tried again at 5 seconds, and at 15
+#define SECOND_TRY_MS   12000
 #define STEP_FAILED_MS  500     // the same, once a step failed
 
 /*
@@ -771,7 +776,7 @@ PRIVATE BOOL the_wait_ends(hgobj gobj)
 PRIVATE void wait_the_first_try(void)
 {
     s_wait = start_msectimer(FIRST_TRY_MS);
-    s_second_try = start_msectimer(2*FIRST_TRY_MS);
+    s_second_try = start_msectimer(SECOND_TRY_MS);
 }
 PRIVATE void check_the_first_try(void)
 {
@@ -859,11 +864,31 @@ PRIVATE void damage_a_role(hgobj gobj)
 }
 
 #ifndef WITH_KEYS
-PRIVATE void take_the_directory_away(hgobj gobj)
+/*
+ *  What the next try does not find: the directory of the store, or its schema
+ */
+PRIVATE void break_the_store(hgobj gobj)
 {
     nobody_logs_in(gobj);
-    check_int("16. the store away", rename(STORE, STORE ".away"), 0);
+    if(ERRORS_AT_START == 0) {
+        check_int("16. the store away", rename(STORE, STORE ".away"), 0);
+    } else {
+        check_int("16. the schema away", rename(SCHEMA_FILE, SCHEMA_FILE ".away"), 0);
+        int fd = open(SCHEMA_FILE, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0660);
+        check_int("16. a damaged schema", fd >= 0 && write(fd, "{", 1) == 1, 1);
+        if(fd >= 0) {
+            close(fd);
+        }
+    }
     wait_the_first_try();
+}
+PRIVATE void mend_the_store(void)
+{
+    if(ERRORS_AT_START == 0) {
+        check_int("17. the store again", rename(STORE ".away", STORE), 0);
+    } else {
+        check_int("17. the schema again", rename(SCHEMA_FILE ".away", SCHEMA_FILE), 0);
+    }
 }
 #endif
 
@@ -874,7 +899,7 @@ PRIVATE void write_the_role_again(hgobj gobj)
 #else
     check_the_first_try();
     nobody_logs_in_yet(gobj);
-    check_int("17. the store again", rename(STORE ".away", STORE), 0);
+    mend_the_store();
 #endif
     treedb_update_node(s_master, master_node("roles", "login"),
         json_pack("{s:s}", "description", "To log in"), TRUE);
@@ -925,7 +950,7 @@ PRIVATE const step_t steps[] = {
     {"14. and the db follows its master",       write_one_more_thing,   has_one_more_thing},
     {"15. a role damaged: the db closed",       damage_a_role,          the_db_is_closed},
 #ifndef WITH_KEYS
-    {"16. a try with no directory",             take_the_directory_away, the_wait_ends},
+    {"16. a try with a broken store",           break_the_store,        the_wait_ends},
 #endif
     {"17. written again: the db is open",       write_the_role_again,   the_db_is_open},
     {"18. alice logs in",                       alice_logs_in,          no_answer},
@@ -1167,6 +1192,9 @@ int main(int argc, char *argv[])
 
     /*  The store must exist before C_AUTHZ autostarts (it checks is_directory).  */
     rmrdir(STORE);
+    if(is_directory(STORE ".away")) {
+        rmrdir(STORE ".away");      // of a run that was killed
+    }
     mkrdir(STORE, 02770);
 #ifdef WITH_KEYS
     rmrdir(KEYS_DIR);

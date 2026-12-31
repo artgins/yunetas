@@ -681,8 +681,9 @@ PRIVATE void test_back(void)
     /*
      *  Other keys in the place of the ones of the copy
      */
+    int not_noted = 0;
     if(geteuid() != 0) {
-        check(key_copies_by_hand(kc, "swap", "", FALSE, "usb-1", FALSE) == 1, "14. a copy by hand");
+        check(key_copies_by_hand(kc, "swap", "", FALSE, "usb-1", FALSE, &not_noted) == 1 && not_noted == 0, "14. a copy by hand");
         json_t *jn_info = tranger2_keys_file_create(0, at("other.keys"));
         JSON_DECREF(jn_info)
         rename(at("keys/swap.keys"), at("swap.away"));
@@ -692,8 +693,20 @@ PRIVATE void test_back(void)
         check(!is_safe(kc, holders, "swap") && count_of(kc, holders, "swap", "not_safe") == 1 &&
             count_of(kc, holders, "swap", "not_read") == 1,
             "14. a file that changed and cannot be read is not safe, with a copy in its holder and one by hand");
-        check(key_copies_by_hand(kc, "swap", "", FALSE, "usb-2", FALSE) == 0, "14. nor can a person say that there is a copy of it");
+        check(key_copies_by_hand(kc, "swap", "", FALSE, "usb-2", FALSE, &not_noted) == 0 && not_noted == 1,
+            "14. nor can a person say that there is a copy of it");
+        check(key_copies_by_hand(kc, "swap", "", TRUE, "usb-2", FALSE, &not_noted) == 1 && not_noted == 1,
+            "14. of all its groups: the one that is not noted is said");
         check_messages("14. in the log once", "Cannot read files of keys of the stores", NULL);
+        chmod(at("keys"), 0);
+        key_copies_look(kc, holders);
+        check(!is_safe(kc, holders, "swap"), "14. nor is it when its directory cannot be read either");
+        chmod(at("keys"), 0700);
+        key_copies_close(kc);
+        kc = key_copies_open(0, s_keys_dir, RETRY_MS);
+        key_copies_look(kc, holders);
+        check(!is_safe(kc, holders, "swap"), "14. nor after a start");
+        s_n_msgs = 0;
         chmod(at("keys/swap.keys"), 0600);
         rename(at("swap.away"), at("keys/swap.keys"));
         check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "swap"), "14. with its keys again it is");
@@ -739,6 +752,82 @@ PRIVATE void test_back(void)
     unlink(at("keys/halfway.keys"));
     key_copies_look(kc, holders);
     s_n_msgs = 0;
+    key_copies_close(kc);
+    JSON_DECREF(holders)
+}
+
+/***************************************************************************
+ *  The keys in a disk that is mounted after the agent starts: what a person
+ *  said of their copies is there
+ ***************************************************************************/
+PRIVATE void test_late_disk(void)
+{
+    json_t *holders = json_object();
+    char keys_dir[PATH_MAX];
+    int not_noted = 0;
+    snprintf(keys_dir, sizeof(keys_dir), "%s", at("late-link/keys"));
+    mkdir(at("late-disk"), 0700);
+    mkdir(at("late-disk/keys"), 0700);
+    check(symlink(at("late-disk"), at("late-link")) == 0, "15. the disk, by a link");
+    const char *files[] = {"late-disk/keys/late.keys", "late-disk/keys/dead.keys"};
+    for(size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        json_t *jn_info = tranger2_keys_file_create(0, at(files[i]));
+        JSON_DECREF(jn_info)
+    }
+    key_copies_t *kc = key_copies_open(0, keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    check(key_copies_by_hand(kc, "late", "", FALSE, "usb-1", FALSE, &not_noted) == 1 &&
+        key_copies_by_hand(kc, "dead", "", FALSE, "usb-1", FALSE, &not_noted) == 1, "15. two copies by hand");
+    unlink(at("late-disk/keys/dead.keys"));
+    key_copies_look(kc, holders);
+    check(is_safe(kc, holders, "late") && count_of(kc, holders, "dead", "deleted") == 1, "15. and one of the keys deleted");
+    s_n_msgs = 0;
+
+    rename(at("late-disk"), at("late-disk.away"));
+    check(key_copies_look(kc, holders) == -1 && is_safe(kc, holders, "late") &&
+        count_of(kc, holders, "late", "deleted") == 0, "15. the disk goes: its files are not files deleted");
+    check_messages("15. in the log", "Cannot read files of keys of the stores", NULL);
+    key_copies_close(kc);
+
+    kc = key_copies_open(0, keys_dir, RETRY_MS);
+    check(key_copies_look(kc, holders) == -1, "15. an agent starts with no disk");
+    check_messages("15. in the log too", "Cannot read files of keys of the stores", NULL);
+    rename(at("late-disk.away"), at("late-disk"));
+    check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "15. the disk comes: the copy by hand is there");
+    check(count_of(kc, holders, "dead", "deleted") == 1, "15. and so are the keys deleted that have a copy");
+    s_n_msgs = 0;
+    key_copies_close(kc);
+
+    if(geteuid() != 0) {
+        chmod(at("late-disk/keys/.copies"), 0);
+        kc = key_copies_open(0, keys_dir, RETRY_MS);
+        check(key_copies_look(kc, holders) == -1 && !is_safe(kc, holders, "late"), "15. what is known of the copies cannot be read");
+        check_messages("15. in the log once", "Cannot read files of keys of the stores", NULL);
+        chmod(at("late-disk/keys/.copies"), 0700);
+        check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "15. it can: the copy by hand is there");
+        s_n_msgs = 0;
+        key_copies_close(kc);
+    } else {
+        printf("skip 15. what is known of the copies cannot be read: root reads it\n");
+    }
+
+    mkdir(at("late-mount"), 0700);
+    kc = key_copies_open(0, at("late-mount"), RETRY_MS);
+    check(key_copies_look(kc, holders) == 0, "15. a disk that is mounted on the directory of the keys: it is empty");
+    rmdir(at("late-mount"));
+    rename(at("late-disk/keys"), at("late-mount"));
+    check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "15. the disk comes there: the copy by hand is there");
+    check_messages("15. and nothing in the log", NULL);
+    key_copies_close(kc);
+
+    kc = key_copies_open(0, at("late-mount/late.keys/keys"), RETRY_MS);
+    check(key_copies_look(kc, holders) == -1, "15. a file in the place of a directory of the path: nobody knows");
+    check_messages("15. and it is in the log", "Cannot read files of keys of the stores", NULL);
+    key_copies_close(kc);
+
+    kc = key_copies_open(0, at("nothing/keys"), RETRY_MS);
+    check(key_copies_look(kc, holders) == 0, "15. a directory that is in no place has no keys, and it is no error");
+    check_messages("15. nor in the log", NULL);
     key_copies_close(kc);
     JSON_DECREF(holders)
 }
@@ -864,6 +953,7 @@ int main(int argc, char *argv[])
         test_users();
         test_held();
         test_back();
+        test_late_disk();
     }
     rmrdir(s_root);
 

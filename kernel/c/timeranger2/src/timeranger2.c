@@ -15548,6 +15548,11 @@ PRIVATE int known_life_md2_fd(
  *  Returns -1 (logged) with the cause in errno when the link is LEFT in
  *  the directory (it cannot be opened, or removed); a record that cannot
  *  be read once the link is consumed is read with the key's next link.
+ *
+ *  A link that cannot be opened is told as a lost record, also when its
+ *  read is only late: it is owed to the next event of the feed, which can
+ *  take days, and who listens cannot wait that long (C_AUTHZ: a user that
+ *  was disabled).
  ***************************************************************************/
 PRIVATE int consume_link_by_fd(
     hgobj gobj,

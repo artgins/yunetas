@@ -16528,13 +16528,14 @@ PRIVATE json_t *cmd_confirm_store_key_copy(hgobj gobj, const char *cmd, json_t *
     }
 
     look_at_store_keys(gobj);
-    int files = key_copies_by_hand(priv->key_copies, name, group, groups, where, gone);
+    int not_noted = 0;
+    int files = key_copies_by_hand(priv->key_copies, name, group, groups, where, gone, &not_noted);
     if(files == 0) {
         return msg_iev_build_response(gobj, -1,
             gone?
                 json_sprintf("%s: no copy of the keys %s in %s (encryption-status name=%s)",
                     gobj_yuno_role_plus_name(), name, where, name):
-                json_sprintf("%s: no such keys %s, or their file cannot be read (list-store-keys)", gobj_yuno_role_plus_name(), name),
+                json_sprintf("%s: no such keys %s, or their file does not load or cannot be read (list-store-keys)", gobj_yuno_role_plus_name(), name),
             0, 0, kw);
     }
     gobj_log_info(gobj, 0,
@@ -16548,6 +16549,14 @@ PRIVATE json_t *cmd_confirm_store_key_copy(hgobj gobj, const char *cmd, json_t *
         NULL
     );
     look_at_store_keys(gobj);
+    if(not_noted > 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: noted, %d files of keys of %s have a copy in %s, and %d NOT noted: their file does not load or cannot be read (encryption-status name=%s)",
+                gobj_yuno_role_plus_name(), files, name, where, not_noted, name),
+            0,
+            key_copies_row(priv->key_copies, gobj_read_json_attr(gobj, "key_holders"), name, group),
+            kw);
+    }
     return msg_iev_build_response(gobj, 0,
         gone?
             json_sprintf("%s: noted, %d files of keys of %s have no copy in %s any more",
@@ -16893,7 +16902,7 @@ PRIVATE void add_secret_rows(
         json_object_foreach(jn_secrets, attribute, jn_state) {
             const char *state = json_string_value(jn_state)? json_string_value(jn_state) : "";
             if(strcmp(state, "locked") == 0 && empty_string(keys_file)) {
-                add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s saved and encrypted, and the yuno has no persistent_attrs_keys_file, so it goes on without the secret. Set the file of its keys again and start the yuno. To save the secret in clear, remove-persistent-attrs of it and give it again",
+                add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s saved and encrypted, and the yuno has no persistent_attrs_keys_file, or not its whole path, so it goes on without the secret. Set the file of its keys again and start the yuno. To save the secret in clear, remove-persistent-attrs of it and give it again",
                     yuno, attribute, service));
             } else if(strcmp(state, "locked") == 0) {
                 add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s saved and encrypted, and its keys do not open it, so the yuno goes on without it. Bring its keys back to %s and start the yuno, or give the secret again",
@@ -23297,7 +23306,9 @@ PRIVATE BOOL said_name_ok(const char *name)
         return FALSE;
     }
     for(size_t i = 0; i < len; i++) {
-        if((unsigned char)name[i] < 0x20 || name[i] == 0x7F) {
+        unsigned char c = (unsigned char)name[i];
+        unsigned char next = (unsigned char)name[i + 1];
+        if(c < 0x20 || c == 0x7F || (c == 0xC2 && next < 0xA0)) {   // 0xC2 0x80 to 0x9F: the C1 ones
             return FALSE;
         }
     }

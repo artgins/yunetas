@@ -167,6 +167,8 @@ treedb. The page
   process (`emailsender/store_locked`, `test_c_qiogate_stats`), a role that cannot be read (`test_authz_replica`, and `test_authz_master_role` in a
   master), an account that cannot be saved (`emailsender/not_saved`), and a users store that is loaded again (case 15 of `test_c_controlcenter`).
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
+- **`test_c_agent_sandbox` failed sometimes in its step 25.** A yuno of the test was made enabled by mistake. The agent launched it some
+  seconds after a restart of the node, and at times that was while the test waited for the end of another one with the same name.
 
 ## v7.45.0 (2026-12-31)
 
