@@ -743,6 +743,8 @@ port 18152) pins `max_qos0_unwritten_bytes` (1000000 on the broker's side).
 `nr_stall` and `nr_read` subscribe `f/#` with QoS 0. `nr_read` reads every
 20 ms and `nr_stall` does not read (its socket has a small receive buffer).
 `nr_pub` publishes 16000 QoS 0 messages of 1000 bytes, 100 every 20 ms.
+It waits while `nr_read` has 500 or more of them to get, so a loaded machine
+does not make `nr_read` a client that does not read.
 `nr_read` gets the 16000 and none of its messages is dropped. The transport
 of `nr_stall` (`cur_tx_bytes` of its `C_TCP`) holds no more than the limit
 and one message, and the rest is counted in `msgs_dropped_qos0` of its

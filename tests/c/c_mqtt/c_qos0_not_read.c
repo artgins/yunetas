@@ -11,7 +11,10 @@
  *              nr_stall    subscribes f/# (QoS 0) and does not read.
  *              nr_read     subscribes f/# (QoS 0) and reads everything.
  *              nr_pub      publishes QoS 0 messages of 1000 bytes to f/x,
- *                          100 every 20 ms.
+ *                          100 every 20 ms, and waits while nr_read has
+ *                          500 or more of them to get: nr_read reads, and
+ *                          a loaded machine must not make it one that does
+ *                          not.
  *
  *          1. nr_pub publishes 16000 messages (16 MB). nr_read gets the
  *             16000. The transport of nr_stall holds no more than the
@@ -51,6 +54,7 @@
 #define PAYLOAD_SIZE        1000
 #define N_FLOOD             16000
 #define BATCH               100         // messages in each write of nr_pub
+#define MAX_BEHIND          500         // messages that nr_read can have to get: half of QOS0_LIMIT
 #define PACKET_MAX          (PAYLOAD_SIZE + 16)
 
 enum {
@@ -414,15 +418,16 @@ PRIVATE void client_subscribe(hgobj gobj, client_t *cl, uint16_t mid, const char
 
 /***************************************************************************
  *  nr_pub writes: the rest of its last batch first, then a new batch of
- *  PUBLISH QoS 0 to f/x while there are messages to publish. Its socket
- *  does not block: what it does not take goes in the next call
+ *  PUBLISH QoS 0 to f/x while there are messages to publish and nr_read is
+ *  not behind. Its socket does not block: what it does not take goes in the
+ *  next call
  ***************************************************************************/
 PRIVATE void publisher_write(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     client_t *cl = &priv->cl[CL_PUB];
 
-    if(priv->tx_off == priv->tx_len) {
+    if(priv->tx_off == priv->tx_len && priv->published - priv->cl[CL_READ].publish < MAX_BEHIND) {
         priv->tx_off = 0;
         priv->tx_len = 0;
         for(int i=0; i<BATCH && priv->published < priv->to_publish; i++) {
