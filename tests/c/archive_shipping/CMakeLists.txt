@@ -94,6 +94,9 @@ target_link_libraries(${binary}
 ##############################################
 add_test("${current_directory_name}/test1" ${binary})
 
+# A batch comes while the archive is scanned, in __wrap_opendir()
+target_link_options(${binary} PRIVATE "-Wl,--wrap=opendir")
+
 ##############################################
 #   Binary 2: the keeper against a fake sender
 ##############################################

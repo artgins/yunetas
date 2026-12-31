@@ -36,7 +36,11 @@
  *            goes when the loop is done with the killed rsync, and no fd is
  *            lost.
  *          - a sender whose configuration is refused does not play.
- *          - `rescan` ends also the wait of the queue after a failure.
+ *          - `rescan` ends also the wait of the queue after a failure. A
+ *            batch that comes while `rescan` runs, after its key was looked
+ *            at, is shipped (__wrap_opendir() plants it when the marks are
+ *            read). Up to 7.44.5 its mark was removed as one of no batch,
+ *            and it waited for the next scan.
  *
  *          The steps are watched with a timer on the stats of the three
  *          services: a test driver, not a yuno.
@@ -72,6 +76,7 @@
 #define GOOD2           DATABASE2 "/" TOPIC_NAME "/good/2000-01-03@1"
 #define SLOW            DATABASE2 "/" TOPIC_NAME "/slow/2000-01-01@1"
 #define RESCANNED       DATABASE2 "/" TOPIC_NAME "/rescanned/2000-01-01@1"
+#define LATE            DATABASE2 "/" TOPIC_NAME "/late/2000-01-01@1"
 
 /***************************************************************************
  *              Structures
@@ -464,6 +469,27 @@ PRIVATE int make_pki(void)
         return -1;  // Error already logged
     }
     return 0;
+}
+
+/***************************************************************************
+ *  A batch that comes while the archive is scanned
+ ***************************************************************************/
+PRIVATE void plant_batch(const char *archive, const char *relpath, const char *content);
+
+DIR *__real_opendir(const char *name);
+DIR *__wrap_opendir(const char *name);
+
+PRIVATE const char *late_archive = NULL;    // set: LATE is planted when its marks are read
+
+DIR *__wrap_opendir(const char *name)
+{
+    size_t len = late_archive? strlen(late_archive): 0;
+    if(len > 0 && strncmp(name, late_archive, len) == 0 && strcmp(name + len, "/.ready") == 0) {
+        const char *archive = late_archive;
+        late_archive = NULL;
+        plant_batch(archive, LATE, "rows that come while the archive is scanned");
+    }
+    return __real_opendir(name);
 }
 
 /***************************************************************************
@@ -1016,14 +1042,19 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
              */
             if(gobj_current_state(priv->sender_rsync) == ST_RETRY_WAIT) {
                 gobj_write_str_attr(priv->sender_rsync, "rsync_path", "/usr/bin/rsync");
+                late_archive = priv->archive2;
                 json_t *jn_resp = gobj_command(priv->sender_rsync, "rescan", json_object(), gobj);
                 JSON_DECREF(jn_resp)
+                if(late_archive) {
+                    late_archive = NULL;
+                    fail("No batch came while the archive was scanned", NULL);
+                }
                 next_step(gobj);
             }
             break;
 
         case 17:
-            if(stat_of(priv->sender_rsync, "batches_shipped") == 6) {
+            if(stat_of(priv->sender_rsync, "batches_shipped") == 7) {
                 gobj_pause(priv->sender_rsync);
                 rmrdir(PKI_DIR);
                 EXEC_AND_RESET(tranger2_shutdown, priv->tranger)

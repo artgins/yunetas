@@ -764,6 +764,8 @@
   the list, a feed told as deleted each key that was not read, and the replica forgot them. Now it says the ERROR, and tells nothing.
 - **timeranger2: a read of a record that was wiped does not lose a descriptor.** It occurred with a record that arrived after the compression of its file,
   read with metadata of before the wipe: each read opened the compressed file again.
+- **archive_sender: a batch that comes during a scan of the archive is shipped.** The scan took its mark for one with no batch and removed it, so the batch
+  waited for the next scan.
 - **A live replica whose keeper says a wrong number of bytes does not stop with no message.** The sender waited for room that did not come. Now the try fails,
   the log says it, and it begins again.
 

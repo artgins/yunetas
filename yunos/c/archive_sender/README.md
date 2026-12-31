@@ -55,7 +55,8 @@ a sealed node can also ship.
   scans the whole tree. The scan finds a batch with no mark (a crash before the
   mark, or a mark that the SDK failed to write). The scan also runs when the
   watch lost events, and with the command `rescan`. The yuno removes a mark of
-  a batch that is not there.
+  a batch that is not there. A batch that comes while the scan runs is pending
+  too (after 7.44.5).
 - Order: the oldest batch first (the `<t>` of its name). A batch that
   failed goes to the back of the queue. It waits `retry_period` seconds, and two times longer
   after each failure, up to one hour (after 7.44.5). Thus a batch that the keeper always refuses does
@@ -64,7 +65,14 @@ a sealed node can also ship.
   occurs once for each batch: if the batch fails again, it waits its whole time.
 - A configuration that is refused at the start (for example, `rsync` with no
   `rsync_destination`) gives an ERROR, and the yuno does not play. It ships nothing, and it
-  does not remove a batch that is over `max_archive_bytes` (after 7.44.5).
+  does not remove a batch that is over `max_archive_bytes` (after 7.44.5). The start is not
+  tried again, also when the cause goes away (for example, the disk of `archive_directory` was not mounted).
+  Correct the cause, and then start the yuno again: `play-yuno` is not enough.
+
+  ```bash
+  ycommand -c 'kill-yuno id=<id>'
+  ycommand -c 'run-yuno id=<id>'
+  ```
 
 ## The two transports
 

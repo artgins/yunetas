@@ -976,9 +976,12 @@ PRIVATE int scan_archive(hgobj gobj)
             if(entry->d_name[0] == '.') {
                 continue;
             }
+            /*
+             *  A batch can come after its key was scanned: it is pending too
+             */
             char relpath[PATH_MAX];
             if(!batch_of_mark(entry->d_name, relpath, sizeof(relpath)) ||
-                    !json_object_get(priv->jn_pending, relpath)) {
+                    add_pending(gobj, relpath) < 0) {
                 char mark_path[PATH_MAX];
                 if(build_path(mark_path, sizeof(mark_path), priv->ready_directory, entry->d_name, NULL)) {
                     unlink_stray_mark(gobj, mark_path);
