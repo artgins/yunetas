@@ -34,9 +34,11 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
     of the records cannot be read at the start (not as root, and the test says it).
 16. The disk is mounted on a directory of the keys that has old records of the same keys. What counts is what the disk says, at the start of
     the agent and when the disk is mounted again, and the log says it each time. A record that cannot be read is not made again, and `to_do`
-    names it. What a person says and cannot be saved is not noted, and the person can say it again (these not as root, and the test says it).
+    names it. What a person says and cannot be saved is not noted, and the person can say it again. A file that a command deletes while its
+    record cannot be read is said as deleted, and not as lost, when the record is read (these not as root, and the test says it).
 17. The disk is mounted between two looks, while a copy goes to a holder. Neither the answer of the holder nor what a person says is written over
-    the records of the disk before they are read.
+    the records of the disk before they are read. A command that deletes a file of keys of the directory under the disk says nothing of the file
+    of the disk with the same name.
 
 ## Run
 

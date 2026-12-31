@@ -63,6 +63,7 @@ struct key_copies_s {
     json_t *not_read;
     json_t *not_read_before;    // during a look, the one of the look before: said
     json_t *groups_dirs;        // the directories of groups that the last look read, NULL: it did not read theirs
+    json_t *by_command; // {id: directory}: deleted by a command, and their records do not say it yet
 };
 
 PRIVATE int save_record(key_copies_t *kc, json_t *jn_record, BOOL sync);
@@ -178,9 +179,9 @@ PRIVATE void note_not_read(key_copies_t *kc, const char *id, const char *path, i
 PRIVATE void note_file_not_read(key_copies_t *kc, const char *id, const char *path, int err, BOOL changed)
 {
     json_t *jn_record = json_object_get(kc->records, id);
+    json_object_del(jn_record, "by_command");
     if(int_of(jn_record, "deleted_t") > 0 || (changed && json_object_get(jn_record, "stamp"))) {
         json_object_set_new(jn_record, "deleted_t", json_integer(0));
-        json_object_del(jn_record, "by_command");
         json_object_del(jn_record, "stamp");
         save_record(kc, jn_record, FALSE);  // Error already logged
     }
@@ -773,6 +774,7 @@ PUBLIC key_copies_t *key_copies_open(hgobj gobj, const char *keys_dir, uint64_t 
     kc->held_count = json_object();
     kc->bad_names = json_object();
     kc->not_read = json_object();
+    kc->by_command = json_object();
 
     load_all_records(kc);   // if it cannot, the look says it and tries again
     return kc;
@@ -794,6 +796,7 @@ PUBLIC void key_copies_close(key_copies_t *kc)
     JSON_DECREF(kc->bad_names)
     JSON_DECREF(kc->not_read)
     JSON_DECREF(kc->groups_dirs)
+    JSON_DECREF(kc->by_command)
     GBMEM_FREE(kc)
 }
 
@@ -1034,15 +1037,36 @@ PRIVATE void look_at_file(key_copies_t *kc, const char *id, json_t *jn_file)
 
 /***************************************************************************
  *  See the header. The mark that the delete leaves in the disk does not say
- *  it: it is there yet when keys are made again with that name.
+ *  it: it is there yet when keys are made again with that name. The record can
+ *  be one that is not read yet: the next look that reads them says it there.
  ***************************************************************************/
 PUBLIC void key_copies_deleted(key_copies_t *kc, const char *name, const char *group)
 {
     char id[ID_SIZE];
-    json_t *jn_record = json_object_get(kc->records, id_of(name, group, id, sizeof(id)));
-    if(jn_record) {
-        json_object_set_new(jn_record, "by_command", json_true());  // the next look saves it
+    struct stat st;
+    if(look_at_path(kc->keys_dir, &st) > 0) {   // if not, it is said as lost: nobody deletes its copies
+        json_object_set_new(kc->by_command, id_of(name, group, id, sizeof(id)),
+            json_sprintf("%lu %lu", (unsigned long)st.st_dev, (unsigned long)st.st_ino)
+        );
     }
+}
+
+/***************************************************************************
+ *  The records are read: the ones of the files that a command deleted say it.
+ *  Not the ones of another directory, that has files with the same names.
+ ***************************************************************************/
+PRIVATE void note_deletes_by_command(key_copies_t *kc)
+{
+    char dir[64];
+    snprintf(dir, sizeof(dir), "%lu %lu", (unsigned long)kc->records_dev, (unsigned long)kc->records_ino);
+    const char *id; json_t *jn_dir;
+    json_object_foreach(kc->by_command, id, jn_dir) {
+        json_t *jn_record = json_object_get(kc->records, id);
+        if(jn_record && strcmp(json_string_value(jn_dir), dir) == 0 && !json_object_get(kc->not_read, id)) {
+            json_object_set_new(jn_record, "by_command", json_true());  // file_is_gone() saves it
+        }
+    }
+    json_object_clear(kc->by_command);
 }
 
 /***************************************************************************
@@ -1178,6 +1202,9 @@ PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders)
     if(jn_files && load_all_records(kc) < 0) {
         note_not_read(kc, "", kc->not_loaded, errno);
         JSON_DECREF(jn_files)
+    }
+    if(jn_files) {
+        note_deletes_by_command(kc);
     }
     const char *id; json_t *jn_file; void *n;
     json_object_foreach(jn_files, id, jn_file) {

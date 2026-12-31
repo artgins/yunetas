@@ -878,6 +878,26 @@ PRIVATE void test_another_disk(void)
         key_copies_by_hand(kc, "late", "", FALSE, "usb-1", TRUE, &not_noted) == 1 && not_noted == 0 &&
         !is_safe(kc, holders, "late"), "16. and it can be said again");
     s_n_msgs = 0;
+
+    /*
+     *  A command deletes the file while its record cannot be read
+     */
+    check(key_copies_by_hand(kc, "late", "", FALSE, "usb-3", FALSE, &not_noted) == 1, "16. one more copy by hand");
+    key_copies_close(kc);
+    chmod(at("another/.copies/late.json"), 0);
+    kc = key_copies_open(0, keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    tranger2_keys_file_delete(0, at("another/late.keys"));
+    key_copies_deleted(kc, "late", "");
+    key_copies_look(kc, holders);
+    chmod(at("another/.copies/late.json"), 0600);
+    s_n_msgs = 0;
+    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "late", "deleted") == 1 &&
+        count_of(kc, holders, "late", "lost") == 0, "16. a delete with its record not read: it is one deleted by a command");
+    key_copies_close(kc);
+    kc = key_copies_open(0, keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "late", "deleted") == 1, "16. also after a start");
     key_copies_close(kc);
     JSON_DECREF(holders)
 }
@@ -925,6 +945,20 @@ PRIVATE void test_disk_between_looks(void)
         "17. and only that one");
     JSON_DECREF(jn_row)
     check_messages("17. and nothing else in the log", NULL);
+
+    /*
+     *  The directory of before is there again, a command deletes its file, and
+     *  the disk, whose file is lost, comes before a look
+     */
+    swap_directory(keys_dir, at("between.disk"), at("between.under"));
+    tranger2_keys_file_delete(0, at("between/both.keys"));
+    key_copies_deleted(kc, "both", "");
+    swap_directory(keys_dir, at("between.under"), at("between.disk"));
+    unlink(at("between/both.keys"));
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "both", "lost") == 1 && count_of(kc, holders, "both", "deleted") == 0,
+        "17. the delete was in the other directory: the file of the disk is lost");
+    check_messages("17. with its ERROR", "A file of keys is not there", NULL);
     key_copies_close(kc);
     JSON_DECREF(holders)
 }
