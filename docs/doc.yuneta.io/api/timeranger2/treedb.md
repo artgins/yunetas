@@ -691,7 +691,7 @@ if(treedb_activate_snap(tranger, "treedb_agent", "__clear__") < 0) {
 }
 ```
 
-A snap is not activated while another treedb is open on the same tranger (after 7.44.5). `__snaps__` is a topic of the tranger, and the other treedb, whose records have not the tag, loads empty under that snap. The call answers `-1` with the ERROR *"Cannot activate a snap: another treedb is open on the tranger, it would load empty"* (`other_treedb`). A deactivation always goes. See [one treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
+A snap is not activated while another treedb is open on the same tranger (after 7.44.5). `__snaps__` is a topic of the tranger, and the other treedb, whose records have not the tag, loads empty under that snap. The call answers `-1` with the ERROR *"Cannot activate a snap: another treedb is open on the tranger, it would load empty"* (`other_treedb`). A deactivation is not refused for this. See [one treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
 
 Only one snap can be active. When the treedb finds two or more snaps marked
 active (at open, and when a snap is shot or activated), it logs *"Too much
@@ -1603,6 +1603,14 @@ Nothing is written: the rows of the instance are tombstoned, and a record with
 its fkeys cleared, if written, brings it back. Its fkeys stay as they are. An instance
 that is also the primary (the same object in the primary index) stays the node
 in memory, with its links.
+
+In a topic with two `pkey2s`, the call looks at one of them only. It tombstones every row with that value, and an instance of those rows
+stays in the index of the other `pkey2` until the next open. A save of that instance writes it again. So delete the value of
+each `pkey2`, as `delete-node` of `C_NODE` does with a record that names the two:
+
+```bash
+delete-node topic_name=builds record={"id":"M","release":"r1","build":"b1"}
+```
 
 In 7.25.4 the instance stayed in the hooks of its parents. A delete of such a
 parent without `force` was refused for an instance that was gone, and a forced
@@ -4170,7 +4178,7 @@ treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // -1: `snaps` does not 
 treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // 0: s4 with all the records
 ```
 
-A snap must have a record of every node, or it is not made (after 7.44.5). When a topic of the treedb did not open, the call answers `-1` with *"Cannot shoot a snap: a topic did not open, the snap would not have its records"*. When a node did not load, it answers `-1` with *"Cannot shoot a snap: a node did not load, the snap would not have it"* (`key`). Up to 7.44.5 the snap was made without them, and an activation of it showed a treedb with fewer nodes. See [a topic that did not load whole](<#treedb-topic-not-loaded-whole>).
+A snap must have a record of every node, or it is not made (after 7.44.5). When a topic of the treedb did not open, the call answers `-1` with *"Cannot shoot a snap: a topic did not open, the snap would not have its records"*. When a node did not load, it answers `-1` with *"Cannot shoot a snap: a node did not load, the snap would not have it"* (`id`). Up to 7.44.5 the snap was made without them, and an activation of it showed a treedb with fewer nodes. See [a topic that did not load whole](<#treedb-topic-not-loaded-whole>).
 
 **Behavior**
 
