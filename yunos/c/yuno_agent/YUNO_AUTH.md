@@ -821,6 +821,16 @@ holds (one WARNING, *"Drop session, max sessions reached"*, for each). With
 `max_sessions` 2, three tabs of one token stay, and a third token drops the
 connections of the first one.
 
+The oldest session is often the link that a yuno keeps open. When other
+programs log in with the account of that yuno, its link is the first one to
+go. The yuno connects again, and it has no link in the meantime. Give each
+program its own account, or give more sessions to the account of the yuno:
+
+```bash
+# The default of the control center and of the agents is 4 for each user
+ycommand -c 'command-yuno id=<yuno> service=authz command=set-max-sessions username=deployer@example.com max_sessions=16'
+```
+
 Roles can inherit from a parent (`parent_role_id`) — [`get_user_roles()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_authz.c#L5304)
 at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_authz.c) walks the chain and accumulates effective
 authzs.
