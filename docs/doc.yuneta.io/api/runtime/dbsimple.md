@@ -7,7 +7,7 @@ Simple file-based JSON database for persistent GObj attributes.
 ---
 
 (db_load_persistent_attrs)=
-## [`db_load_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/dbsimple.c#L1022)
+## [`db_load_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/dbsimple.c#L1364)
 
 Loads writable persistent attributes from the file-based store and
 updates the gobj's attributes.
@@ -33,7 +33,7 @@ int db_load_persistent_attrs(
 ---
 
 (db_save_persistent_attrs)=
-## [`db_save_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/dbsimple.c#L1067)
+## [`db_save_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/dbsimple.c#L1427)
 
 Saves writable persistent attributes to the file-based store.
 
@@ -153,7 +153,7 @@ if(gobj_save_persistent_attrs(gobj, json_string("password")) < 0) {
 ---
 
 (db_remove_persistent_attrs)=
-## [`db_remove_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/dbsimple.c#L1110)
+## [`db_remove_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/dbsimple.c#L1484)
 
 Removes persistent attributes from the file-based store: the file is written
 again without them, as [`db_save_persistent_attrs()`](#db_save_persistent_attrs)
@@ -180,7 +180,7 @@ int db_remove_persistent_attrs(
 ---
 
 (db_list_persistent_attrs)=
-## [`db_list_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/dbsimple.c#L1143)
+## [`db_list_persistent_attrs()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/dbsimple.c#L1521)
 
 Lists persistent attributes stored for a gobj.
 

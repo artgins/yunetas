@@ -46,7 +46,7 @@ ls -l /proc/<pid>/fd    # 0, 1 and 2 only (and what the program opened)
 ---
 
 (run_command)=
-## [`run_command()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/run_command.c#L517)
+## [`run_command()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/run_command.c#L517)
 
 Runs a command with `/bin/sh -c` (`posix_spawn()`), waits for its end and
 returns its output, stdout and stderr in one.
@@ -108,7 +108,7 @@ if(gbuf) {
 ---
 
 (run_command_timeout)=
-## [`run_command_timeout()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/run_command.c#L528)
+## [`run_command_timeout()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/run_command.c#L528)
 
 [`run_command()`](#run_command) for a command that can hang: the command
 has `timeout_ms` to end its output **and** to exit. When it has not, it is
@@ -179,7 +179,7 @@ gbuffer_decref(gbuf);
 ---
 
 (run_process2)=
-## [`run_process2()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/run_command.c#L547)
+## [`run_process2()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/run_command.c#L547)
 
 Runs a program and waits for its end: `posix_spawn()` and `waitpid()`, with no
 shell, so `argv` reaches the program as it is. The program starts with no
@@ -236,7 +236,7 @@ status = run_process2("/bin/sh", sh);   // a shell command, with its status
 ---
 
 (run_process2_timeout)=
-## [`run_process2_timeout()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/run_command.c#L559)
+## [`run_process2_timeout()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/run_command.c#L559)
 
 [`run_process2()`](#run_process2) for a program that can hang. The program has
 `timeout_ms` to exit. If it does not exit in that time, it is killed.
@@ -296,7 +296,7 @@ if(status != 0) {
 ---
 
 (pty_sync_spawn)=
-## [`pty_sync_spawn()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/run_command.c#L760)
+## [`pty_sync_spawn()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/run_command.c#L760)
 
 Spawns a command synchronously in a pseudo-terminal (via `forkpty()`),
 providing interactive terminal I/O between parent and child. The command

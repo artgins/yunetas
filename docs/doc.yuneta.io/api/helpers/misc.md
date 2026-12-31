@@ -4,11 +4,11 @@ Miscellaneous helpers that do not fit anywhere else: byte-order conversion, base
 
 Source code:
 
-- [`helpers.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.h)
-- [`helpers.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c)
+- [`helpers.h`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.h)
+- [`helpers.c`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c)
 
 (get_hostname)=
-## [`get_hostname()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L10609)
+## [`get_hostname()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L10613)
 
 Retrieves the hostname of the current system. On Linux, it reads from `/etc/hostname`, while on ESP32, it returns a default value.
 
@@ -33,7 +33,7 @@ The returned string is statically allocated and must not be modified or freed by
 ---
 
 (get_os_info)=
-## [`get_os_info()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L10683)
+## [`get_os_info()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L10687)
 
 The operating system of this machine (7.31.21+): what [os-release(5)](https://www.freedesktop.org/software/systemd/man/latest/os-release.html) says of the distribution, and what `uname(2)` says of the kernel. The agent puts it in the card it presents to its control center, so `list-agents` and `list-nodes` show it, and `info-os` and `info-machine` answer it.
 
@@ -79,7 +79,7 @@ A value between quotes in os-release loses them, and the `\` before an escaped `
 ---
 
 (node_uuid)=
-## [`node_uuid()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L10870)
+## [`node_uuid()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L10874)
 
 The `node_uuid()` function retrieves a unique identifier for the current machine. On Linux, it reads or generates a UUID stored in `/yuneta/store/agent/uuid/uuid.json`. On ESP32, it derives the UUID from the device's MAC address.
 
@@ -117,7 +117,7 @@ Without the package (a node that builds from source and never installed it), `no
 ---
 
 (get_inotify_self_usage)=
-## [`get_inotify_self_usage()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12541)
+## [`get_inotify_self_usage()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12545)
 
 How many inotify instances and watches THIS process is holding.
 
@@ -148,7 +148,7 @@ eventually makes an unrelated daemon fail to watch anything.
 ---
 
 (check_open_fds)=
-## [`check_open_fds()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12287)
+## [`check_open_fds()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12291)
 
 Returns the number of currently open file descriptors in the process. On Linux, reads from `/proc/self/fd`. On other systems, returns 0.
 
@@ -169,7 +169,7 @@ The number of open file descriptors in the calling process. Returns 0 on non-Lin
 ---
 
 (cap_open_files_limit_to_nr_open)=
-## [`cap_open_files_limit_to_nr_open()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12406)
+## [`cap_open_files_limit_to_nr_open()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12410)
 
 `cap_open_files_limit_to_nr_open()` lowers the hard limit of open files of the
 process to `fs.nr_open` when it is above it, and the soft limit with it when
@@ -236,7 +236,7 @@ if(cap_open_files_limit_to_nr_open(gobj, &hard_was, &nr_open) > 0) {
 ---
 
 (cpu_usage)=
-## [`cpu_usage()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L9975)
+## [`cpu_usage()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L9979)
 
 Returns the accumulated CPU time of the current process in jiffies (scheduler clock ticks). On Linux, reads from `/proc/self/stat`. On other systems, returns 0.
 
@@ -257,7 +257,7 @@ The sum of user time (utime) and system time (stime) in jiffies. Returns 0 on no
 ---
 
 (cpu_usage_percent)=
-## [`cpu_usage_percent()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L10011)
+## [`cpu_usage_percent()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L10015)
 
 Calculates the CPU usage percentage of the current process over an elapsed time interval. Must be called repeatedly to track CPU usage over time.
 
@@ -282,7 +282,7 @@ CPU usage percentage as a double ranging from 0.0 to 100.0+. Returns 0.0 on the 
 ---
 
 (create_random_uuid)=
-## [`create_random_uuid()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L10745)
+## [`create_random_uuid()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L10749)
 
 Generates a cryptographically secure random UUID (version 4) and formats it as a string.
 
@@ -307,7 +307,7 @@ Returns 0 on success. Returns -1 if the buffer is too small or if random number 
 ---
 
 (free_ram_in_kb)=
-## [`free_ram_in_kb()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L11769)
+## [`free_ram_in_kb()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L11773)
 
 Returns the amount of free RAM available in the system in kilobytes. On Linux, reads from `/proc/meminfo`. On other systems, returns 0.
 
@@ -328,7 +328,7 @@ The amount of free RAM in kilobytes.
 ---
 
 (get_name_from_nn_table)=
-## [`get_name_from_nn_table()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13168)
+## [`get_name_from_nn_table()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13172)
 
 Looks up a name string in a number-to-name lookup table by matching a numeric value.
 
@@ -353,7 +353,7 @@ A pointer to the name string corresponding to the given number, or NULL if not f
 ---
 
 (get_number_from_nn_table)=
-## [`get_number_from_nn_table()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13147)
+## [`get_number_from_nn_table()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13151)
 
 Looks up a numeric value in a number-to-name lookup table by matching a name string.
 
@@ -378,7 +378,7 @@ The numeric value corresponding to the given name, or -1 if not found.
 ---
 
 (get_yunetas_base)=
-## [`get_yunetas_base()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12984)
+## [`get_yunetas_base()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12988)
 
 Resolves the Yunetas base directory path. The environment variable `YUNETAS_BASE` takes priority, followed by standard paths.
 
@@ -399,7 +399,7 @@ A pointer to a static string containing the Yunetas base directory path.
 ---
 
 (is_yuneta_user)=
-## [`is_yuneta_user()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12916)
+## [`is_yuneta_user()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12920)
 
 Checks whether a given username belongs to the "yuneta" group or is exactly the "yuneta" user.
 
@@ -422,7 +422,7 @@ Returns TRUE if the user is "yuneta" or belongs to the "yuneta" group. Returns F
 ---
 
 (print_open_fds)=
-## [`print_open_fds()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12323)
+## [`print_open_fds()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12327)
 
 Logs information about all currently open file descriptors in the process using a formatted prefix string.
 
@@ -447,7 +447,7 @@ The number of open file descriptors found and logged.
 ---
 
 (sha256_digest)=
-## [`sha256_digest()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13602)
+## [`sha256_digest()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13691)
 
 Computes the SHA-256 (FIPS 180-4) of a buffer. Standalone: no TLS backend is involved, so it works in any yuno, whatever `.config` selects. An x86-64 with the SHA instructions uses them (7.46.0+), some 1.3 GB each second. The
 portable code does 0.2 to 0.35 GB. The digest is the same.
@@ -485,7 +485,7 @@ sha256_digest("abc", 3, digest);
 ---
 
 (sha256_hex)=
-## [`sha256_hex()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13644)
+## [`sha256_hex()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13733)
 
 The SHA-256 of a buffer as 64 lowercase hex characters plus the terminating nul — the form a content address or a checksum field stores. It is [`sha256_digest()`](#sha256_digest), written out.
 
@@ -525,7 +525,7 @@ if(sha256_hex("abc", 3, hex, sizeof(hex)) == 0) {
 ---
 
 (sha256_init)=
-## [`sha256_init()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13525)
+## [`sha256_init()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13616)
 
 Starts the SHA-256 of bytes that come in parts: a file read a chunk at a time, data that arrives in frames. Give each part to [`sha256_update()`](#sha256_update) and end with [`sha256_final()`](#sha256_final) or [`sha256_final_hex()`](#sha256_final_hex): the digest is the one of [`sha256_digest()`](#sha256_digest) over all the parts joined. The context holds no memory, so there is nothing to free. It can be a local variable, or live in a struct for as long as the parts keep coming.
 
@@ -571,7 +571,7 @@ sha256_final_hex(&ctx, hex, sizeof(hex));
 ---
 
 (sha256_update)=
-## [`sha256_update()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13539)
+## [`sha256_update()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13630)
 
 Adds one part of the bytes to a SHA-256 started with [`sha256_init()`](#sha256_init). The parts can have any size, `0` included. How the bytes are cut does not change the digest.
 
@@ -612,7 +612,7 @@ sha256_final_hex(&ctx, hex, sizeof(hex));
 ---
 
 (sha256_final)=
-## [`sha256_final()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13573)
+## [`sha256_final()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13665)
 
 Ends a SHA-256 started with [`sha256_init()`](#sha256_init) and writes the 32 raw bytes of the digest. After it the context is spent: init it again to hash something else.
 
@@ -649,7 +649,7 @@ sha256_final(&ctx, digest);
 ---
 
 (sha256_final_hex)=
-## [`sha256_final_hex()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13658)
+## [`sha256_final_hex()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13747)
 
 [`sha256_final()`](#sha256_final), written out as [`sha256_hex()`](#sha256_hex) writes it: 64 lowercase hex characters and the terminating nul.
 
@@ -689,7 +689,7 @@ if(sha256_final_hex(&ctx, hex, sizeof(hex)) == 0) {
 ---
 
 (source2base64_for_yunetas)=
-## [`source2base64_for_yunetas()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13017)
+## [`source2base64_for_yunetas()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L13021)
 
 Converts a file to base64-encoded format, finding the file in either the current path or relative to the Yunetas base directory.
 
@@ -716,7 +716,7 @@ A `gbuffer_t` pointer containing the base64-encoded file content, or NULL if the
 ---
 
 (total_ram_in_kb)=
-## [`total_ram_in_kb()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L11816)
+## [`total_ram_in_kb()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L11820)
 
 Returns the total amount of RAM installed in the system in kilobytes. On Linux, reads from `/proc/meminfo`.
 
@@ -737,7 +737,7 @@ The total RAM in kilobytes.
 ---
 
 (yuneta_getgrgid)=
-## [`yuneta_getgrgid()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12890)
+## [`yuneta_getgrgid()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12894)
 
 Portable wrapper around `getgrgid()` that looks up group information by group ID (7.34.4+). With `CONFIG_FULLY_STATIC` it reads `/etc/group` itself, because a static binary has no NSS.
 
@@ -772,7 +772,7 @@ if(stat("/yuneta/agent/yuneta_agent22.json", &st) == 0) {
 ---
 
 (yuneta_getgrnam)=
-## [`yuneta_getgrnam()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12881)
+## [`yuneta_getgrnam()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12885)
 
 Portable wrapper around `getgrnam()` that looks up group information by name. Uses static implementations when `CONFIG_FULLY_STATIC` is defined.
 
@@ -795,7 +795,7 @@ A pointer to a `struct group`, or NULL if the group is not found.
 ---
 
 (yuneta_getgrouplist)=
-## [`yuneta_getgrouplist()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12899)
+## [`yuneta_getgrouplist()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12903)
 
 Portable wrapper around `getgrouplist()` that retrieves all groups a user belongs to.
 
@@ -824,7 +824,7 @@ The number of groups on success. Returns -1 if the array is too small.
 ---
 
 (yuneta_getpwnam)=
-## [`yuneta_getpwnam()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12872)
+## [`yuneta_getpwnam()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12876)
 
 Portable wrapper around `getpwnam()` that looks up user information by username.
 
@@ -847,7 +847,7 @@ A pointer to a `struct passwd`, or NULL if the username is not found.
 ---
 
 (yuneta_getpwuid)=
-## [`yuneta_getpwuid()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L12863)
+## [`yuneta_getpwuid()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/gobj-c/src/helpers.c#L12867)
 
 Portable wrapper around `getpwuid()` that looks up user information by user ID.
 

@@ -34,7 +34,7 @@ for function.
 ---
 
 (register_c_timer)=
-## [`register_c_timer()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer.c#L302)
+## [`register_c_timer()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer.c#L302)
 
 Registers the `C_TIMER` GClass.
 
@@ -55,7 +55,7 @@ int register_c_timer(void);
 ---
 
 (set_timeout)=
-## [`set_timeout()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer.c#L320)
+## [`set_timeout()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer.c#L320)
 
 Arms a **one-shot** timer. Starts the gobj if it is not already running.
 
@@ -77,7 +77,7 @@ This function does not return a value.
 ---
 
 (set_timeout_periodic)=
-## [`set_timeout_periodic()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer.c#L353)
+## [`set_timeout_periodic()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer.c#L353)
 
 Arms a **periodic** (recurring) timer. Starts the gobj if it is not
 already running.
@@ -100,7 +100,7 @@ This function does not return a value.
 ---
 
 (clear_timeout)=
-## [`clear_timeout()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer.c#L386)
+## [`clear_timeout()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer.c#L386)
 
 Disarms and stops the timer.
 
@@ -129,7 +129,7 @@ need the lower-level control.
 ---
 
 (register_c_timer0)=
-## [`register_c_timer0()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer0.c#L360)
+## [`register_c_timer0()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer0.c#L360)
 
 Registers the `C_TIMER0` GClass.
 
@@ -150,7 +150,7 @@ int register_c_timer0(void);
 ---
 
 (set_timeout0)=
-## [`set_timeout0()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer0.c#L378)
+## [`set_timeout0()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer0.c#L378)
 
 Arms a **one-shot** low-level timer.
 
@@ -172,7 +172,7 @@ This function does not return a value.
 ---
 
 (set_timeout_periodic0)=
-## [`set_timeout_periodic0()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer0.c#L420)
+## [`set_timeout_periodic0()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer0.c#L420)
 
 Arms a **periodic** low-level timer.
 
@@ -194,7 +194,7 @@ This function does not return a value.
 ---
 
 (clear_timeout0)=
-## [`clear_timeout0()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_timer0.c#L462)
+## [`clear_timeout0()`](https://github.com/artgins/yunetas/blob/7.46.0/kernel/c/root-linux/src/c_timer0.c#L462)
 
 Disarms and stops the low-level timer.
 

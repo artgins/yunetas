@@ -1,10 +1,25 @@
 # **Changelog**
 
-## Unreleased
+## v7.46.0 (2026-12-31)
 
-The encryption of the stores stays off by default. What is new is the custody of its keys, more classes with `keys_file`, and the files of a
-treedb. The page
-[Encryption: where everything is set](https://doc.yuneta.io/encryption) has every setting and the steps for an installation.
+This release completes the encryption at rest. The agents keep a safe copy of the keys of a node in another node. All the classes that make a
+store of their own can encrypt it. The files of a treedb and the secrets that a yuno saves can be encrypted too. The encryption stays off by
+default, and no store changes with the update. The page [Encryption: where everything is set](https://doc.yuneta.io/encryption) has every setting and the
+steps for an installation.
+
+The speed is the one of 7.45.0: of the 59 figures of a short study, 57 are the same, and two are 2 and 5% slower with the same instructions. See
+[the study](https://doc.yuneta.io/performance).
+
+### Before you use it
+
+- **Build every yuno again.** The changes of the kernel are in each yuno, so a yuno takes them with its next build. The external libraries are
+  the ones of 7.45.0. A node of packages needs only the package.
+- **Update a node for tests first.** The agents have one change of behavior: see *Changed behavior of the agents* below.
+- **If a yuno has `enable_command_authz`**, look at who uses `list-sessions` of `archive_keeper`, and `list-pending` and `rescan` of `archive_sender`.
+  They need the permission `__execute_command__` now.
+- **If you want the safe copies of the keys**, update the control center first, then the node that keeps the copies, and then the nodes with
+  keys. Then run the commands of the first item below.
+- **If an application opens the path of `treedb_blob_path()` by itself**, and its store has keys, change it to `treedb_read_blob()`.
 
 ### Added
 
@@ -176,6 +191,7 @@ treedb. The page
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
 - **`test_c_agent_sandbox` failed sometimes in its step 25.** A yuno of the test was made enabled by mistake. The agent launched it some
   seconds after a restart of the node, and at times that was while the test waited for the end of another one with the same name.
+- **`c_mqtt/qos0_not_read` failed sometimes in a loaded machine.** Its publisher did not wait for the subscriber that reads.
 
 ## v7.45.0 (2026-12-31)
 
