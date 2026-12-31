@@ -127,6 +127,16 @@ def held_files(node_id):
     return sorted(glob.glob(os.path.join(HOLDER, KEYS, ".held", node_id, "**", "*.json"), recursive=True))
 
 
+def confirmed_ago(root, name, where, days):
+    """Set back the time of a copy, in its record: with the agent stopped"""
+    path = os.path.join(root, KEYS, ".copies", name + ".json")
+    with open(path) as f:
+        record = json.load(f)
+    record["copies"][where]["t"] -= days * 24 * 3600
+    with open(path, "w") as f:
+        json.dump(record, f)
+
+
 async def main():
     p_cc = cc_client.start("/yuneta/agent/controlcenter", "/yuneta/agent/controlcenter.json", "cc.log")
     p_node = p_holder = None
@@ -146,7 +156,7 @@ async def main():
         #
         await good(node, "create-store-key", name="mydb")
         key_file(NODE, "mydb")
-        await add_the_holder(node, holder)
+        recipient = await add_the_holder(node, holder)
         data = await status_when(node, "1. the holder is off, and the node says it",
             lambda d: "keep_store_keys" in ([h["why"] for h in d["holders"]] or [""])[0])
         check("1. its holder: %s" % data["holders"], [(h["name"], h["node_id"], h["hostname"], h["copies"], h["missing"])
@@ -253,6 +263,30 @@ async def main():
         cc = await Peer(cc_client.CC_PORT, "controlcenter", "controlcenter").open()
         data = await status_when(node, "5. it is back, and the copy is made", safe("later"), secs=60)
 
+        #   The holder goes away. A copy that it confirmed two days ago is safe
+        #   yet, and one of four days ago is not
+        holder.close()
+        stop(p_holder, "the agent of the holder")
+        p_holder = None
+        for days, is_safe in ((2, True), (4, False)):
+            node.close()
+            stop(p_node, "the agent of the node")
+            confirmed_ago(NODE, "mydb", "box", days)
+            p_node = start_agent(NODE)
+            node = await operator(NODE)
+            data = await status_when(node, "5. the holder is not there since %d days, and it says why" % days,
+                lambda d: "not connected" in d["holders"][0]["why"])
+            row = row_of(data, "mydb")
+            check("5. safe: %s %s" % (row.get("safe"), row.get("copies")), row.get("safe") is is_safe and
+                [(c["current"], c["confirmed"]) for c in row["copies"] if c["where"] == "box"] == [(True, is_safe)])
+            check("5. the holder: %s" % data["holders"], data["holders"][0]["missing"] == (0 if is_safe else 1))
+            check("5. and it is left to do: %s" % data["to_do"],
+                any(("does not confirm" if is_safe else "no safe copy (1): mydb") in text for text in data["to_do"]))
+        p_holder = start_agent(HOLDER)
+        holder = await operator(HOLDER)
+        data = await status_when(node, "5. the holder is back, and it confirms them",
+            lambda d: safe("mydb")(d) and d["holders"][0]["why"] == "", secs=60)
+
         #
         #   6. The keys of the node are lost: they come back from the holder
         #
@@ -302,6 +336,11 @@ async def main():
             and row_of(data, "mydb").get("safe") is False and [c["holder"] for c in row_of(data, "mydb")["copies"]
             if c["where"] == "box"] == [False])
         await refused(node, "delete-key-holder", "no holder", "8. again", name="box")
+        await good(node, "add-key-holder", "8. another node with the name of the old holder", name="box",
+            recipient=dict(recipient, node_id="another-node"), fingerprint=recipient["fingerprint"])
+        data = await status(node)
+        check("8. the copies of the old one are not its copies: %s" % row_of(data, "mydb").get("copies"),
+            row_of(data, "mydb").get("safe") is False and data["holders"][0]["copies"] == 0)
         node.close()
         holder.close()
         cc.close()

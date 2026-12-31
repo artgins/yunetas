@@ -40,7 +40,7 @@ ycommand -c 'encryption-status'
     "keys": [
         {"name": "mydb", "fingerprint": "8b914eeac3cfa7c16539a5e3c2ca5b2a", "current": 1, "versions": 1,
          "created_t": 1798705868, "changed_t": 1798705868, "groups": 0, "not_safe": 0, "used_by": ["myapp^main"], "safe": true,
-         "copies": [{"where": "vault", "by_hand": false, "holder": true, "current": true,
+         "copies": [{"where": "vault", "by_hand": false, "holder": true, "current": true, "confirmed": true,
                      "node_id": "ef9af2be-bef3-4203-96e5-fe4bf6fff4f4", "hostname": "node-v", "t": 1798705874}],
          "error": ""}
     ],
@@ -282,7 +282,8 @@ too, each with its fingerprint. So a node that sends wrong keys does not replace
 ### The holder is lost or changes
 
 The nodes have their keys yet, so nothing is lost. In each node, run `delete-key-holder name=vault`,
-and then `add-key-holder` with the new holder. The copies go by themselves.
+and then `add-key-holder` with the new holder. The copies go by themselves. Give the new holder another
+name, for example `vault2`. Then the node still says which copies the old holder has, when you delete some keys.
 
 If a node and its only holder are lost at the same time, the keys of that node are lost. A second holder
 prevents it.
@@ -354,7 +355,8 @@ export of the keys of another node is a WARNING.
 ## How the copies work
 
 - The node sends each file of keys when it is made, when it changes, and once a day. The holder opens the copy
-  that it has each time, so `safe` means that the copy opens today, not that it opened once.
+  that it has each time, and says so. A copy that its holder did not confirm in the last three days is not `safe`,
+  and the alert starts. In the meantime `why` of the holder and `to_do` say that it does not answer.
 - A copy travels encrypted for the holder, with a method that resists a quantum computer (X25519 and ML-KEM-768
   together, then AES-256-GCM). The control center cannot open it.
 - The holder writes the copies as they come, wrapped, in `/yuneta/agent/keys/.held/<node_id>/`. The key that
@@ -362,8 +364,9 @@ export of the keys of another node is a WARNING.
   the holder again in each node, with its new public key.
 - The holder knows which node sends a copy because the control center knows the node by its key. A node cannot write in the
   copies of another one.
-- `safe` means that the last keys have a copy in a holder of now, or in a place that a person confirmed. A copy
-  in a node that is not a holder any more is in the list, but does not count.
+- `safe` means that the last keys have a copy that a holder of now confirmed in the last three days, or a copy
+  in a place that a person confirmed. A copy in a node that is not a holder any more is in the list, but does not
+  count. Another node with the name of the old holder does not make it count again.
 - The copies go one at a time. The first copies of 3000 groups take about one minute, and the agent works as
   always during that time.
 - The holder keeps 20000 copies for each node at most. Each rotation of a key adds one.

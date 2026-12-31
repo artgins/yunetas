@@ -16147,6 +16147,10 @@ PRIVATE void arm_key_copies_timer(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     uint64_t deadline = priv->t_keys_look;
+    uint64_t trust_ends = key_copies_trust_ends(priv->key_copies);
+    if(trust_ends > 0 && (deadline == 0 || trust_ends < deadline)) {
+        deadline = trust_ends;
+    }
     if(controlcenter_in_session(gobj) && priv->cc_takes_key_copies) {
         uint64_t t = key_copies_deadline(priv->key_copies);
         if(t > 0 && (deadline == 0 || t < deadline)) {
@@ -16209,7 +16213,8 @@ PRIVATE json_t *all_key_rows(hgobj gobj, json_t *jn_holders)
 
 /***************************************************************************
  *  The holders of this node, a row for each one: how many files of keys have
- *  their copy there with the keys of now, how many have not, and why
+ *  their copy there, with the keys of now and confirmed lately, how many have
+ *  not, and what is wrong with the holder, that can be before a copy is missing
  ***************************************************************************/
 PRIVATE json_t *rows_of_holders(hgobj gobj)
 {
@@ -16226,7 +16231,8 @@ PRIVATE json_t *rows_of_holders(hgobj gobj)
             size_t i; json_t *jn_copy;
             json_array_foreach(json_object_get(jn_file, "copies"), i, jn_copy) {
                 if(kw_get_bool(gobj, jn_copy, "current", 0, KW_REQUIRED) &&
-                        !kw_get_bool(gobj, jn_copy, "by_hand", 0, KW_REQUIRED) &&
+                        kw_get_bool(gobj, jn_copy, "confirmed", 0, KW_REQUIRED) &&
+                        kw_get_bool(gobj, jn_copy, "holder", 0, KW_REQUIRED) &&
                         strcmp(kw_get_str(gobj, jn_copy, "where", "", KW_REQUIRED), name) == 0) {
                     copies++;
                 }
@@ -16245,7 +16251,7 @@ PRIVATE json_t *rows_of_holders(hgobj gobj)
             "added_t", (json_int_t)kw_get_int(gobj, jn_holder, "added_t", 0, 0),
             "copies", copies,
             "missing", missing,
-            "why", missing > 0? why : ""
+            "why", why
         ));
     }
     JSON_DECREF(jn_files)
@@ -16878,6 +16884,15 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
             path, join_texts(jn_list, users, sizeof(users))));
     }
     JSON_DECREF(jn_users)
+    json_t *jn_holder_rows = rows_of_holders(gobj);
+    size_t idx; json_t *jn_holder;
+    json_array_foreach(jn_holder_rows, idx, jn_holder) {
+        const char *why = kw_get_str(gobj, jn_holder, "why", "", KW_REQUIRED);
+        if(!empty_string(why) && kw_get_int(gobj, jn_holder, "missing", 0, KW_REQUIRED) == 0) {
+            add_to_do(jn_to_do, json_sprintf("the holder %s does not confirm the copies that it has, and in three days with no answer they are not safe: %s",
+                kw_get_str(gobj, jn_holder, "name", "", KW_REQUIRED), why));
+        }
+    }
     if(json_array_size(jn_keys) > 0 && !can_wrap_keys()) {
         add_to_do(jn_to_do, json_string("this agent has no OpenSSL: it sends no copy of its keys to a holder. Make each copy by hand, and say it with confirm-store-key-copy"));
     }
@@ -16913,7 +16928,6 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
         }
         json_array_append_new(jn_stores, jn_store);
     }
-    size_t idx;
     json_array_foreach(jn_unknown, idx, jn_row) {
         json_array_append_new(jn_stores, encryption_of_store(gobj, jn_row, NULL));
     }
@@ -16924,7 +16938,7 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
 
     json_t *jn_data = json_pack("{s:o, s:o, s:o, s:o, s:o}",
         "node", jn_node,
-        "holders", rows_of_holders(gobj),
+        "holders", jn_holder_rows,
         "keys", jn_keys,
         "deleted_keys", key_copies_rows(priv->key_copies, jn_holders, name, TRUE),
         "stores", jn_stores

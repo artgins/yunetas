@@ -1558,7 +1558,9 @@ agent of the node                      control center              agent of the 
   the keys must work when the treedb of the agent does not open.
 - **A holder keeps every version of a file, each under its fingerprint.** A node that is attacked, or that makes a new file with an
   old name, sends keys that open nothing. They do not replace the good ones.
-- **The holder opens the copy before it says that it has it**, and again each day. A copy that nobody opened is not a copy.
+- **The holder opens the copy before it says that it has it**, and again each day. A copy that nobody opened is not a copy. One
+  that was not confirmed in three days is not safe, so a holder that is gone is seen. Three days let a holder be off for a
+  weekend. A copy counts only in the node, and for the public key, of the holder of now, not for its name.
 - **One copy at a time for each node**, and a wait that doubles after a refusal, for each holder. The copy that was refused goes to
   the end of the queue, so one bad file does not stop the others.
 - **The records are written with no `fsync`.** A record that a power cut takes is made again from its file of keys, and its copies

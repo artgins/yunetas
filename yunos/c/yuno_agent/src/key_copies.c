@@ -26,6 +26,7 @@
 #define COPIES_DIR          ".copies"
 #define HELD_DIR            ".held"
 #define ASK_AGAIN           (24*60*60)      // seconds: a copy is asked for again
+#define TRUST_COPY          (3*24*60*60)    // seconds: a copy that its holder did not confirm for so long is not safe
 #define MAX_RETRY           (60*60*1000)    // milliseconds: the longest wait of a holder
 #define MAX_KEYS_NAME       (NAME_MAX - 8)  // "<name>.groups"
 #define ID_SIZE             (NAME_MAX*2 + 2)
@@ -43,6 +44,7 @@ struct key_copies_s {
     json_t *waits;      // {holder: {until, wait, why, id}}: its last copy was not made
     json_t *sent;       // {holder, id, fingerprint, until}: waits for its answer
     uint64_t t_ask_again;
+    uint64_t t_trust_ends;  // the first copy that is not safe any more, if nobody confirms it
     json_t *held_count; // {node_id: copies kept}
 };
 
@@ -578,14 +580,46 @@ PRIVATE void file_is_gone(key_copies_t *kc, const char *id)
 }
 
 /***************************************************************************
+ *  Is this copy in the holder of now: in its node, and wrapped for its key?
+ *  The name of a holder that was lost can be the one of another node now.
+ ***************************************************************************/
+PRIVATE BOOL is_in_holder(json_t *jn_copy, json_t *jn_holder)
+{
+    return jn_copy && jn_holder &&
+        strcmp(text_of(jn_copy, "node_id"), text_of(jn_holder, "node_id")) == 0 &&
+        strcmp(text_of(jn_copy, "wrapped_for"), text_of(jn_holder, "fingerprint")) == 0;
+}
+
+/***************************************************************************
+ *  Seconds that are left of `period` since `t`, 0: it is over. A `t` that
+ *  is to come (the clock was set back) says nothing.
+ ***************************************************************************/
+PRIVATE json_int_t left_of(json_int_t t, json_int_t period, json_int_t now)
+{
+    return (t <= now && now - t < period)? t + period - now : 0;
+}
+
+/***************************************************************************
+ *  The nearest of a time that is set and one in `seconds`
+ ***************************************************************************/
+PRIVATE void bring_near(uint64_t *deadline, json_int_t seconds)
+{
+    uint64_t t = start_msectimer((uint64_t)seconds * 1000);
+    if(*deadline == 0 || t < *deadline) {
+        *deadline = t;
+    }
+}
+
+/***************************************************************************
  *  The copies to make for each holder. The one that was not made the last
  *  time goes last: it never stops the others.
  ***************************************************************************/
 PRIVATE void make_queues(key_copies_t *kc, json_t *holders)
 {
     json_int_t now = (json_int_t)time(NULL);
-    json_int_t left = 0;    // seconds to the first copy to ask for again, 0: none
 
+    kc->t_ask_again = 0;
+    kc->t_trust_ends = 0;
     json_object_clear(kc->queues);
     const char *holder; json_t *jn_holder;
     json_object_foreach(holders, holder, jn_holder) {
@@ -599,11 +633,13 @@ PRIVATE void make_queues(key_copies_t *kc, json_t *holders)
             }
             json_t *jn_copy = json_object_get(json_object_get(jn_record, "copies"), holder);
             json_int_t t = int_of(jn_copy, "t");
-            if(strcmp(text_of(jn_copy, "fingerprint"), fingerprint) == 0 &&
-                    strcmp(text_of(jn_copy, "node_id"), text_of(jn_holder, "node_id")) == 0 &&
-                    t <= now && now - t < ASK_AGAIN) {
-                json_int_t this_left = t + ASK_AGAIN - now;
-                left = left == 0? this_left : MIN(left, this_left);
+            BOOL good = is_in_holder(jn_copy, jn_holder) &&
+                strcmp(text_of(jn_copy, "fingerprint"), fingerprint) == 0;
+            if(good && left_of(t, TRUST_COPY, now) > 0) {
+                bring_near(&kc->t_trust_ends, left_of(t, TRUST_COPY, now));
+            }
+            if(good && left_of(t, ASK_AGAIN, now) > 0) {
+                bring_near(&kc->t_ask_again, left_of(t, ASK_AGAIN, now));
                 continue;
             }
             json_object_set_new(jn_queue, id, json_true());
@@ -615,7 +651,6 @@ PRIVATE void make_queues(key_copies_t *kc, json_t *holders)
             json_object_set_new(jn_queue, last, json_true());
         }
     }
-    kc->t_ask_again = left > 0? start_msectimer((uint64_t)left * 1000) : 0;
 }
 
 /***************************************************************************
@@ -624,6 +659,7 @@ PRIVATE void make_queues(key_copies_t *kc, json_t *holders)
 PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders)
 {
     kc->t_ask_again = 0;
+    kc->t_trust_ends = 0;
     json_t *jn_files = files_of_keys(kc);
     if(!jn_files) {
         return -1;  // Error already logged
@@ -813,9 +849,10 @@ PUBLIC int key_copies_answer(key_copies_t *kc, json_t *holders, json_t *jn_answe
             NULL
         );
     }
-    json_object_set_new(json_object_get(jn_record, "copies"), holder, json_pack("{s:s, s:s, s:s, s:I}",
+    json_object_set_new(json_object_get(jn_record, "copies"), holder, json_pack("{s:s, s:s, s:s, s:s, s:I}",
         "node_id", node_id,
         "hostname", text_of(jn_answer, "holder_hostname"),
+        "wrapped_for", text_of(jn_holder, "fingerprint"),
         "fingerprint", fingerprint,
         "t", (json_int_t)time(NULL)
     ));
@@ -823,10 +860,8 @@ PUBLIC int key_copies_answer(key_copies_t *kc, json_t *holders, json_t *jn_answe
     if(strcmp(fingerprint, text_of(jn_record, "fingerprint")) == 0) {
         json_object_del(json_object_get(kc->queues, holder), id);   // a look can have put it there meanwhile
     }
-    uint64_t t_ask_again = start_msectimer((uint64_t)ASK_AGAIN * 1000);
-    if(!kc->t_ask_again || t_ask_again < kc->t_ask_again) {
-        kc->t_ask_again = t_ask_again;
-    }
+    bring_near(&kc->t_ask_again, ASK_AGAIN);
+    bring_near(&kc->t_trust_ends, TRUST_COPY);
     return 0;
 }
 
@@ -865,6 +900,14 @@ PUBLIC uint64_t key_copies_deadline(key_copies_t *kc)
         }
     }
     return deadline;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC uint64_t key_copies_trust_ends(key_copies_t *kc)
+{
+    return kc->t_trust_ends;
 }
 
 /***************************************************************************
@@ -953,19 +996,22 @@ PUBLIC int key_copies_by_hand(
 PRIVATE BOOL add_copies(json_t *jn_rows, json_t *jn_copies, json_t *holders, BOOL by_hand, const char *fingerprint)
 {
     BOOL safe = FALSE;
+    json_int_t now = (json_int_t)time(NULL);
     const char *where; json_t *jn_copy;
     json_object_foreach(jn_copies, where, jn_copy) {
-        BOOL holder = !by_hand && json_object_get(holders, where);
+        BOOL holder = !by_hand && is_in_holder(jn_copy, json_object_get(holders, where));
         BOOL current = !empty_string(fingerprint) && strcmp(text_of(jn_copy, "fingerprint"), fingerprint) == 0;
-        if(current && (by_hand || holder)) {
+        BOOL confirmed = by_hand || left_of(int_of(jn_copy, "t"), TRUST_COPY, now) > 0;
+        if(current && confirmed && (by_hand || holder)) {
             safe = TRUE;
         }
         if(jn_rows) {
-            json_array_append_new(jn_rows, json_pack("{s:s, s:b, s:b, s:b, s:s, s:s, s:I}",
+            json_array_append_new(jn_rows, json_pack("{s:s, s:b, s:b, s:b, s:b, s:s, s:s, s:I}",
                 "where", where,
                 "by_hand", by_hand,
                 "holder", holder,
                 "current", current,
+                "confirmed", confirmed,
                 "node_id", text_of(jn_copy, "node_id"),
                 "hostname", text_of(jn_copy, "hostname"),
                 "t", int_of(jn_copy, "t")
@@ -1187,8 +1233,9 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
         }
         json_object_set_new(jn_name, count, json_integer(int_of(jn_name, count) + 1));
         if(jn_ids && json_array_size(jn_ids) < MAX_IDS_SAID) {
-            json_array_append_new(jn_ids, empty_string(group)?
-                json_string(name) : json_sprintf("%s, group %s", name, group));
+            BOOL bad_file = int_of(jn_record, "deleted_t") == 0 && empty_string(text_of(jn_record, "fingerprint"));
+            json_array_append_new(jn_ids, json_sprintf("%s%s%s%s",
+                name, empty_string(group)? "" : ", group ", group, bad_file? " (its file does not load)" : ""));
         }
     }
     return jn_names;
@@ -1199,6 +1246,10 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
  ***************************************************************************/
 PUBLIC const char *key_copies_why(key_copies_t *kc, const char *holder)
 {
+    if(json_object_size(json_object_get(kc->queues, holder)) == 0 &&
+            strcmp(text_of(kc->sent, "holder"), holder) != 0) {
+        return "";  // the copy that was not made is not to be made any more
+    }
     return text_of(json_object_get(kc->waits, holder), "why");
 }
 

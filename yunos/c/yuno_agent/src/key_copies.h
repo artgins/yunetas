@@ -13,7 +13,9 @@
  *                  the record of each file of keys, no key in it:
  *                  name, group, fingerprint, stamp (of the file: it changed),
  *                  created_t, changed_t, deleted_t (0: it is there),
- *                  copies  {holder: {node_id, hostname, fingerprint, t}}
+ *                  copies  {holder: {node_id, hostname, wrapped_for, fingerprint, t}}
+ *                          wrapped_for: the fingerprint of the public key of the
+ *                          holder, t: the last time that the holder confirmed it
  *                  by_hand {place: {fingerprint, t}}
  *
  *              <keys_dir>/.held/<node_id>/<name>.keys/<keys_fingerprint>.json
@@ -25,7 +27,8 @@
  *                  The mtime is the last time that the node asked for it.
  *
  *          A copy is SAFE when it has the keys that the file has now, in a
- *          holder of the node, or in a place that a person confirmed.
+ *          holder of the node that confirmed it in the last three days (it is
+ *          asked each day), or in a place that a person confirmed.
  *
  *          The tables of holders ({holder: {node_id, hostname, alg, public,
  *          fingerprint}}) are of the caller, and never owned here.
@@ -102,6 +105,12 @@ PUBLIC BOOL key_copies_no_answer(key_copies_t *kc);
 PUBLIC uint64_t key_copies_deadline(key_copies_t *kc);
 
 /*
+ *  When the first copy stops being safe if its holder does not confirm it
+ *  (monotonic milliseconds), 0: none. It comes also with no session.
+ */
+PUBLIC uint64_t key_copies_trust_ends(key_copies_t *kc);
+
+/*
  *  Is there a copy to make?
  */
 PUBLIC BOOL key_copies_pending(key_copies_t *kc);
@@ -129,7 +138,7 @@ PUBLIC int key_copies_by_hand(
 /*
  *  The record of a file of keys, for a person:
  *      {name, group, fingerprint, created_t, changed_t, deleted_t, safe,
- *       copies: [{where, by_hand, holder, current, node_id, hostname, t}]}
+ *       copies: [{where, by_hand, holder, current, confirmed, node_id, hostname, t}]}
  *  NULL (no log) when there is none. Yours.
  */
 PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *name, const char *group);

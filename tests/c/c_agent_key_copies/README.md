@@ -20,16 +20,18 @@ certificate, so two agents with the same certificate are one node.
    the directory by hand, a group made by command, and a group whose file its yuno makes get their copies by themselves.
 4. `confirm-store-key-copy` notes a copy made by hand. After a rotation it is not a copy any more.
 5. After a restart the node knows its copies. With no control center there is no copy, and the status says why. When it is back,
-   the copy is made.
+   the copy is made. When the holder is gone, a copy that it confirmed two days ago is safe, and the status says that it does not
+   answer. One of four days ago is not safe.
 6. The file of keys is lost: the log has an ERROR and the status has the copies. `export-held-key` in the holder and
    `import-store-key` in the node bring back the same keys.
 7. `delete-store-key` says where the copies are. `delete-held-key` and `confirm-store-key-copy gone=1` end with them.
-8. The holder does not take a copy that a peer sends, only the ones of its control center. After `delete-key-holder` no copy is safe.
+8. The holder does not take a copy that a peer sends, only the ones of its control center. After `delete-key-holder` no copy is safe,
+   and another node with the name of the old holder does not make them safe.
 
 At the end, no log has a key, nothing in the holder or in the records of the copies has a key in clear, no yuno has *"system memory
 not free"*, and the only two ERRORs are of the node: the wrong fingerprint of the step 1 and the lost file of the step 6.
 
-It takes some 20 seconds. Skipped (exit 77) without the two binaries, `openssl`, `ip` or unprivileged namespaces.
+It takes some 25 seconds. Skipped (exit 77) without the two binaries, `openssl`, `ip` or unprivileged namespaces.
 
 ## Run
 
