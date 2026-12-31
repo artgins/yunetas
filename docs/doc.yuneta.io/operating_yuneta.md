@@ -24,3 +24,6 @@ full yuno lifecycle, and the runtime subsystems behind them.
   `mt_*`, SData, and the runtime tree.
 - [timeranger2 + treedb crash course](../../yunos/c/yuno_agent/YUNO_TREEDB.md) —
   the persistence and graph-memory layers.
+- [Encryption: where everything is set](encryption.md): each setting of the
+  encrypted stores, the safe copies of their keys, and the steps for a new
+  installation.

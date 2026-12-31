@@ -1,0 +1,380 @@
+(encryption)=
+# Encryption: where everything is set
+
+This page has all the settings of the encryption of an installation: what each
+one does, where it goes, who sets it, and an example. It also has the steps for a
+new installation, from the first node to the safe copies of the keys.
+
+The encryption is off by default. No node, no control center and no name is
+special for Yuneta. Each installation decides which stores it encrypts, and which
+node keeps the copies of the keys. The copies of the keys and
+`encryption-status` need SDK 7.46.0 or later in the agents and in the control
+center. The encrypted stores need 7.36.1 or later.
+
+The examples use these names. Replace them with yours:
+
+| Name | What it is |
+|---|---|
+| `mydb` | The name that you give to the keys of a store |
+| `vault` | The name that you give to the node that keeps the copies of the keys, its **holder** |
+| `<id>` | The id of a yuno, as `list-yunos` says it |
+
+## See what a node has
+
+One command shows everything about the encryption of a node. It never shows a
+key.
+
+```bash
+ycommand -c 'encryption-status'
+```
+
+```json
+{
+    "node": {"node_id": "22091d80-ee3b-4b20-8f41-ddda3cea6294", "hostname": "node-a", "can_wrap": true,
+             "wrap_fingerprint": "", "keeps_store_keys": false, "controlcenter": true,
+             "store_keys_dir": "/yuneta/agent/keys"},
+    "holders": [
+        {"name": "vault", "node_id": "ef9af2be-bef3-4203-96e5-fe4bf6fff4f4", "hostname": "node-v",
+         "fingerprint": "c8cf71d90a59de7b66b77da59c5b6d77", "added_t": 1798705873, "copies": 1, "missing": 0, "why": ""}
+    ],
+    "keys": [
+        {"name": "mydb", "fingerprint": "8b914eeac3cfa7c16539a5e3c2ca5b2a", "current": 1, "versions": 1,
+         "created_t": 1798705868, "changed_t": 1798705868, "groups": 0, "not_safe": 0, "used_by": ["myapp^main"], "safe": true,
+         "copies": [{"where": "vault", "by_hand": false, "holder": true, "current": true,
+                     "node_id": "ef9af2be-bef3-4203-96e5-fe4bf6fff4f4", "hostname": "node-v", "t": 1798705874}],
+         "error": ""}
+    ],
+    "deleted_keys": [],
+    "stores": [
+        {"path": "/yuneta/store/myapp/mydb", "yuno": "myapp^main", "yuno_id": "12", "state": "encrypted",
+         "keys_file": "/yuneta/agent/keys/mydb.keys", "groups_keys_dir": "", "keys": "current", "why": "", "running": true}
+    ],
+    "held": [],
+    "to_do": []
+}
+```
+
+Read `to_do` first. It says in words what is left to do, and an empty list means
+that nothing is. For example:
+
+```json
+"to_do": [
+    "keys with no safe copy (1): mydb. Why: this node does not keep keys of other nodes (its keep_store_keys is off)",
+    "myapp^main writes with older keys than its file has: reload-keys in its C_TRANGER, in the replicas first and in the master last. Store: /yuneta/store/myapp/mydb"
+]
+```
+
+| Part | What it says |
+|---|---|
+| `node` | Who this node is, whether it can wrap keys (`can_wrap`, it needs OpenSSL), whether it keeps keys of other nodes, and whether it has a session with its control center |
+| `holders` | The nodes that keep the copies of the keys of this node: how many files of keys have their copy there (`copies`), how many do not (`missing`), and `why` |
+| `keys` | A row for each file of keys: when somebody made it and changed it, the yunos that use it, its copies, and `safe` |
+| `deleted_keys` | The keys that this node deleted and that have a copy yet. Who opens that copy reads their old records |
+| `stores` | A row for each store: its `state`, its file of keys, and `keys`: whether its yuno has the last ones in memory |
+| `held` | The nodes whose keys this node keeps, when it is a holder |
+| `to_do` | What is left to do |
+
+`state` is `encrypted`, `plain`, `cannot` (its class takes no keys) or `unknown` (its
+yuno does not say its stores). `keys` is `current`, `older` (send
+`reload-keys`), `none` (its records are not read), `not said` or `not known`. When
+the word is not enough, `why` has the cause.
+
+With `name=mydb` the answer has only those keys, and a list `groups` with a row for each
+[group of keys](#c-tranger-groups).
+
+## Every setting
+
+### In the configuration of a yuno: which stores are encrypted
+
+A store is encrypted when its class has the path of a file of keys. The path goes in the
+configuration of the yuno (`yunetas sync-configs`, or `create-config`). The key
+never goes in a configuration.
+
+| Setting | Class | What it does |
+|---|---|---|
+| `keys_file` | [`C_TRANGER`](#c-tranger-keys-file) | Encrypts the store of the tranger |
+| `keys_file` | [`C_TREEDB`](#c-treedb-keys-file) | Encrypts all the treedbs of the service |
+| `keys_file` | [`C_QIOGATE`](#c-qiogate-keys-file) | Encrypts the messages that wait in the queue |
+| `groups_keys_dir` | `C_TRANGER`, `C_QIOGATE` | The directory of the keys of the [groups](#c-tranger-groups): one device or one customer with its own key |
+| `topic_groups` | `C_TRANGER`, `C_QIOGATE` | Which group each topic belongs to |
+| `groups_autocreate` | `C_TRANGER`, `C_QIOGATE` | The yuno makes the keys of a new group by itself |
+
+```json
+"global": {
+    "tranger.keys_file": "/yuneta/agent/keys/mydb.keys",
+    "treedbs.keys_file": "/yuneta/agent/keys/mydb.keys"
+}
+```
+
+Here `tranger` and `treedbs` are the names of the services of the yuno. Each replica
+of the store needs the same setting and the same keys.
+
+### In the file of keys
+
+The agent makes the file, and nobody writes a key by hand. One field is yours:
+
+| Field | Default | What it does |
+|---|---|---|
+| `encrypt` | `true` | With `false`, the new records are plain and the old ones are still read ([Go back to a plain store](#guide-encrypt-store)) |
+
+### In the agent of each node: the keys and their copies
+
+| Setting | How it is set | Default | What it does |
+|---|---|---|---|
+| The keys | `create-store-key`, `rotate-store-key`, `import-store-key`, `delete-store-key` | none | The files `<name>.keys` of the node ([the commands](#yuneta-agent-store-keys)) |
+| `key_holders` | `add-key-holder`, `delete-key-holder` | none | Which nodes keep a copy of the keys of this node |
+| `keep_store_keys` | `write-attr` or configuration | off | This node is a holder: it keeps the copies of other nodes |
+| `alert_key_without_copy` | `write-attr` or configuration | 10 minutes | How long some keys can have no safe copy before the [alert](#yuneta-agent-alerts) `store_key_without_copy`. `0`: no alert |
+| `key_copies_retry` | configuration | 1 minute | The first wait before a copy that was not made is tried again. It doubles each time, up to one hour |
+| `store_keys_dir` | configuration | `/yuneta/agent/keys` | The directory of the files of keys |
+
+`write-attr` sets a value in an agent that runs, and the value stays:
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=keep_store_keys value=1'
+```
+
+The configuration of the agent is `/yuneta/agent/yuneta_agent.json`. Times are in
+milliseconds:
+
+```json
+"global": {
+    "agent.keep_store_keys": true,
+    "agent.alert_key_without_copy": 600000
+}
+```
+
+### In the control center: nothing
+
+The control center carries the copies from a node to its holder, and keeps nothing
+of them. It has no setting for the encryption. It asks for two things:
+
+- The node and its holder are connected to the same control center.
+- The control center [accepted the two by their key](#controlcenter-node-keys). It
+  does not carry the keys of a node accepted without key.
+
+### In the schema of a treedb: a value that only its end user reads
+
+A column with the flag `e2e` holds a text that the browser encrypted. The server
+has no key for it ([End-to-End Encrypted Values](api/js/e2e.md)):
+
+```c
+    'secret': {                                     \n\
+        'header': 'Private note',                   \n\
+        'type': 'string',                           \n\
+        'flag': ['persistent', 'writable', 'e2e']   \n\
+    }                                               \n\
+```
+
+## A new installation, step by step
+
+CAUTION: a lost key is lost data. Do steps 1 to 5 before a yuno writes its first encrypted
+record (step 6).
+
+CAUTION: a holder can open the keys of all the nodes that it keeps. Choose a node that few
+people enter.
+
+1. Choose the holder. It must be a node of the installation that is not the one with the
+   data, connected to the same control center. On the holder, let it keep
+   the keys of other nodes:
+
+   ```bash
+   ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=keep_store_keys value=1'
+   ```
+
+2. On the holder, read its public key:
+
+   ```bash
+   ycommand -c 'node-wrap-key'
+   # -> {
+   #     "alg": "X25519MLKEM768",
+   #     "public": "aOe1mkHOAilOUZCkzZFNT6FU...",
+   #     "fingerprint": "c8cf71d90a59de7b66b77da59c5b6d77",
+   #     "node_id": "ef9af2be-bef3-4203-96e5-fe4bf6fff4f4",
+   #     "hostname": "node-v"
+   # }
+   ```
+
+3. On each node with data, say who its holder is. Put the whole answer of step 2 between
+   single quotes in `recipient`. Read the `fingerprint` on the console of the holder,
+   not in the message that brought you the answer:
+
+   ```bash
+   ycommand -c "add-key-holder name=vault fingerprint=c8cf71d90a59de7b66b77da59c5b6d77 recipient='{ ...the answer of node-wrap-key... }'"
+   ```
+
+4. Give the holder a holder of its own, if it has encrypted stores too. It must be another node,
+   because a copy beside its keys is lost with them. Do steps 1 to 3 again with the other node
+   as the holder. When there is no other node, make the copy by hand
+   ([below](#encryption-by-hand)).
+
+5. On each node with data, make the keys. Wait until their copy is safe:
+
+   ```bash
+   ycommand -c 'create-store-key name=mydb'
+   ycommand -c 'encryption-status name=mydb'       # "safe": true
+   ```
+
+   The copy takes some seconds. If `safe` stays `false`, `to_do` says why.
+
+6. Put the path of the keys in the configuration of the yuno, and restart it, as in
+   [Encrypt a store](#guide-encrypt-store).
+
+7. Run `encryption-status` in the node again. The store must be `encrypted`, its `keys` must be
+   `current`, and `to_do` must be empty.
+
+8. Send the alerts of the node to a person ([`alert_to`](#yuneta-agent-alerts), or
+   [`alerts_to_controlcenter`](#yuneta-agent-alerts-to-controlcenter)). A copy that
+   cannot be made is an alert.
+
+For more safety, give each node two holders. A second `add-key-holder` with another `name` does it.
+
+## When something changes
+
+### The keys change
+
+After `rotate-store-key` the node sends the copy again by itself, and so does it when a yuno makes
+the keys of a new group. Wait for `safe` before the yunos use the new key:
+
+```bash
+ycommand -c 'rotate-store-key name=mydb'
+ycommand -c 'encryption-status name=mydb'       # "safe": true
+ycommand -c 'command-yuno id=<replica> service=tranger command=reload-keys'
+ycommand -c 'command-yuno id=<master> service=tranger command=reload-keys'
+```
+
+### A node is lost
+
+The holder gives the keys back to the node that replaces it. They travel wrapped for the new
+node, and only the new node opens them.
+
+1. On the new node, run `node-wrap-key`.
+2. On the holder, look for the lost node and its keys:
+
+   ```bash
+   ycommand -c 'list-held-keys'
+   # -> [{"node_id": "22091d80-ee3b-4b20-8f41-ddda3cea6294", "hostname": "node-a", "keys": 1, "groups": 0, "copies": 2, "last_t": 1798705874}]
+   ycommand -c 'list-held-keys node_id=22091d80-ee3b-4b20-8f41-ddda3cea6294'
+   # -> [{"name": "mydb", "group": "", "keys_fingerprint": "8b914eeac3cfa7c16539a5e3c2ca5b2a", "last": true, ...}, ...]
+   ```
+
+3. On the holder, wrap the keys for the new node. The `recipient` is the answer of step 1, and the
+   `fingerprint` is the one that you read on the console of the new node:
+
+   ```bash
+   ycommand -c "export-held-key node_id=22091d80-ee3b-4b20-8f41-ddda3cea6294 name=mydb fingerprint=<fingerprint> recipient='{ ... }'"
+   ```
+
+4. On the new node, import the answer of step 3. Then compare the `fingerprint` with
+   the `keys_fingerprint` of step 2:
+
+   ```bash
+   ycommand -c "import-store-key name=mydb wrapped='{ ... }'"
+   ```
+
+5. Restore the store from its copy, and run `add-key-holder` in the new node: it is another
+   node, with no holder yet.
+
+Each group of keys is one export and one import, with `group=<group>`. With no
+`keys_fingerprint` the holder gives the last keys that the node sent. The older ones are there
+too, each with its fingerprint. So a node that sends wrong keys does not replace the good ones.
+
+### The holder is lost or changes
+
+The nodes have their keys yet, so nothing is lost. In each node, run `delete-key-holder name=vault`,
+and then `add-key-holder` with the new holder. The copies go by themselves.
+
+If a node and its only holder are lost at the same time, the keys of that node are lost. A second holder
+prevents it.
+
+### The keys must disappear
+
+A key that somebody deletes to erase data must disappear from the holders too:
+
+1. In the node, run `delete-store-key name=mydb force=1`. Its answer names the places that have a
+   copy yet.
+2. In each holder, run `delete-held-key node_id=<node_id> name=mydb force=1`.
+3. In the node, say it: `confirm-store-key-copy name=mydb where=vault gone=1`.
+
+Until step 3, `encryption-status` has the keys in `deleted_keys` and in `to_do`. With
+`group=<group>` the three commands erase one device or one customer.
+
+(encryption-by-hand)=
+## With no holder: copies by hand
+
+A node with no control center, or an agent with no OpenSSL, has no holder. Copy the files to a
+safe place outside the node after each change, and say it to the agent:
+
+```bash
+ycommand -c 'confirm-store-key-copy name=mydb where=safe-usb-1 groups=1'
+```
+
+`where` is a name for the place. `groups=1` says that the copy has the keys of all the groups too.
+The keys are `safe` until they change. After a rotation, make another copy and confirm it again. The agent cannot
+look at that copy, so it believes you.
+
+## What is encrypted and what is not
+
+In an encrypted store, the content of each new record is encrypted, in all its topics. You do not choose the
+topics of a treedb: `keys_file` encrypts all of them. For one value that not even the server
+reads, there is the `e2e` column.
+
+These stay in clear:
+
+- The `id` of each node of a treedb, and the key of each record.
+- The date and the size of each record.
+- The names of the topics and of the columns.
+- The content of the `file` columns of a treedb.
+- The records that were written before the store had keys.
+- The stores of the classes that take no keys: `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`,
+  `program_runner` and `webstats`.
+- The logs and the configurations.
+
+The keys protect what leaves the node: a disk, a backup, an archive. They do not protect the
+store from who has a shell of the user `yuneta` in that node, because that user reads the files
+of keys. The traffic between nodes has its own protection, [TLS](guide/guide_tls.md).
+
+Two things must stay out of the backups: `/yuneta/agent/keys` of a node, in the backup of its stores, and
+`/yuneta/agent/keys` of a holder, in any place where the backups of the nodes go. Who has the two opens
+everything.
+
+## Who can do each thing
+
+On a [closed leaf](#yuneta-agent-closed-leaf), each command asks for a role:
+
+| Role | Commands |
+|---|---|
+| `agent-read` | `encryption-status`, `list-store-keys`, `list-key-holders`, `list-held-keys` |
+| `agent-deploy` | The commands that make, change, delete, export and import the keys of the node, `node-wrap-key`, `add-key-holder`, `delete-key-holder` and `confirm-store-key-copy` |
+| `root` only | `export-held-key` and `delete-held-key`, because they act on the keys of other nodes |
+
+Each change, export and import leaves a line in the log of the agent, with the fingerprints and never a key. An
+export of the keys of another node is a WARNING.
+
+## How the copies work
+
+- The node sends each file of keys when it is made, when it changes, and once a day. The holder opens the copy
+  that it has each time, so `safe` means that the copy opens today, not that it opened once.
+- A copy travels encrypted for the holder, with a method that resists a quantum computer (X25519 and ML-KEM-768
+  together, then AES-256-GCM). The control center cannot open it.
+- The holder writes the copies as they come, wrapped, in `/yuneta/agent/keys/.held/<node_id>/`. The key that
+  opens them is `/yuneta/agent/keys/.wrap/node.private`. If that file is lost, its copies cannot be opened. Then add
+  the holder again in each node, with its new public key.
+- The holder knows which node sends a copy because the control center knows the node by its key. A node cannot write in the
+  copies of another one.
+- `safe` means that the last keys have a copy in a holder of now, or in a place that a person confirmed. A copy
+  in a node that is not a holder any more is in the list, but does not count.
+- The copies go one at a time. The first copies of 3000 groups take about one minute, and the agent works as
+  always during that time.
+- The holder keeps 20000 copies for each node at most. Each rotation of a key adds one.
+
+## What it does not do
+
+- `encryption-status` shows the stores that a yuno opens to write. A replica, which only reads, is not in
+  the list.
+- The node believes the answer of its control center. A control center in the wrong hands cannot open
+  the keys, but it can say that a copy is there when it is not. To be sure, look at `list-held-keys` in the holder.
+- The agent does not send `reload-keys` to the yunos after a rotation. `to_do` says which ones need it.
+- The last keys go to the holder some seconds after somebody makes them. If the disk of the node is lost in
+  those seconds, the records written with them are lost too.
+- `export-held-key` gives one file of keys each time.

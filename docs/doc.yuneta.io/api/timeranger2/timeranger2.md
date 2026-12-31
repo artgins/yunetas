@@ -5741,6 +5741,117 @@ What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2]
 
 ---
 
+(tranger2_check_wrap_public_key)=
+## [`tranger2_check_wrap_public_key()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
+
+Make sure that a json is the public key of a holder, and the one of its fingerprint. [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) does the same check. This function does it when there are no keys to wrap yet.
+
+```C
+int tranger2_check_wrap_public_key(
+    hgobj gobj,
+    json_t *jn_public   // NOT owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `jn_public` | `json_t *` | The public key (not owned): `{"alg": "X25519MLKEM768", "public": "<base64>"}`. With a `"fingerprint"`, the public key must be the one of that fingerprint. |
+
+**Returns**
+
+`0`, or `-1` (logged) when it is no public key of a wrap, or when its fingerprint is another one.
+
+**Notes**
+
+- Since 7.46.0.
+- The command `add-key-holder` of the agent calls it.
+- Example:
+
+  ```C
+  json_object_set_new(jn_public, "fingerprint", json_string(fingerprint_read_on_the_holder));
+  if(tranger2_check_wrap_public_key(gobj, jn_public) < 0) {
+      return -1;  // Error already logged
+  }
+  ```
+
+---
+
+(tranger2_wrapped_keys_info)=
+## [`tranger2_wrapped_keys_info()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
+
+What wrapped keys are. The function opens them in memory and writes nothing. A node that keeps a safe copy of the keys of another node calls it to make sure that the copy opens.
+
+```C
+json_t *tranger2_wrapped_keys_info(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `jn_wrapped` | `json_t *` | The wrap, as [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) returned it (not owned). |
+| `private_path` | `const char *` | The private file of the holder. |
+
+**Returns**
+
+What the keys are, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`. `NULL` (logged) when the wrap does not open, for the causes of [`tranger2_keys_file_unwrap()`](#tranger2_keys_file_unwrap).
+
+**Notes**
+
+- Since 7.46.0.
+- Example: `json_t *jn_info = tranger2_wrapped_keys_info(gobj, jn_wrapped, "/yuneta/agent/keys/.wrap/node.private");`.
+
+---
+
+(tranger2_wrapped_keys_rewrap)=
+## [`tranger2_wrapped_keys_rewrap()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
+
+Open wrapped keys in memory and wrap them again for another holder. The keys are never in clear in the disk. A safe copy goes back to its node this way, or to the node that replaces it.
+
+```C
+json_t *tranger2_wrapped_keys_rewrap(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path,
+    json_t *jn_public   // NOT owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `jn_wrapped` | `json_t *` | The wrap that this holder keeps (not owned). |
+| `private_path` | `const char *` | The private file of this holder. |
+| `jn_public` | `json_t *` | The public key of the new holder (not owned), with the `"fingerprint"` that the new holder said, as in [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap). |
+
+**Returns**
+
+The new wrap, yours, with the same fields as the one of [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap). Its `keys_fingerprint` is the same, because the keys are the same. `NULL` (logged) when the wrap does not open, or the public key is not the one of its fingerprint.
+
+**Notes**
+
+- Since 7.46.0.
+- Example:
+
+  ```C
+  json_object_set_new(jn_public, "fingerprint", json_string(fingerprint_read_on_the_new_node));
+  json_t *jn_for_new_node = tranger2_wrapped_keys_rewrap(
+      gobj, jn_kept, "/yuneta/agent/keys/.wrap/node.private", jn_public
+  );
+  ```
+
+---
+
 (tranger2_keys_info)=
 ## [`tranger2_keys_info()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c#L3660)
 

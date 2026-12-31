@@ -155,7 +155,10 @@ GOBJ_DECLARE_EVENT(EV_SUBSCRIPTION_REFUSED);
  *      EV_YUNO_STORE   {"path": "/yuneta/store/app/tr_tracks", "last_try": "failed",
  *                       "last_try_cause": "...", "last_try_t": 1798201046}
  *                      How the last work of a copy of that store ended
- *                      (C_TRANGER). The yuno knows by itself which stores it
+ *                      (C_TRANGER).
+ *                      {"path": "...", "keys_fingerprint": "5d0c7a1e94b2f3a8..."}
+ *                      The keys that the store loaded (its keys_file), never
+ *                      a key. The yuno knows by itself which stores it
  *                      has: timeranger2 says each one that opens as a master.
  *  and what the yuno then tells its agent (public in C_AGENT), when it changes:
  *      EV_YUNO_STATUS  {"busy", "busy_why", "busy_detail", "busy_since",
@@ -164,7 +167,9 @@ GOBJ_DECLARE_EVENT(EV_SUBSCRIPTION_REFUSED);
  *                       "min_sdk_version",
  *                       "stores": {path: {"database", "gobj", "copy_directory",
  *                                         "copy_at", "copies_kept", "last_try",
- *                                         "last_try_cause", "last_try_t"}}}
+ *                                         "last_try_cause", "last_try_t",
+ *                                         "keys_file", "groups_keys_dir",
+ *                                         "keys_fingerprint"}}}
  */
 GOBJ_DECLARE_EVENT(EV_YUNO_BUSY);
 GOBJ_DECLARE_EVENT(EV_YUNO_HEALTH);
@@ -185,6 +190,27 @@ GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
  *      EV_NODE_ERRORS  the same with "node_id" and "hostname": the control
  *                      center publishes it, to who has its permission
  *                      read-node-errors.
+ */
+/*
+ *  The safe copies of the keys of the encrypted stores (events of
+ *  g_ev_kernel.h). A node sends each file of keys to its holders, wrapped for
+ *  the public key of each one. The two agents never talk to each other: the
+ *  control center carries both events, and writes who sends each one.
+ *      EV_STORE_KEY_COPY   the agent to its control center:
+ *                              {"holder_id", "name", "group", "wrapped"}
+ *                          the control center to the agent of the holder:
+ *                              {"node_id", "hostname", "name", "group", "wrapped"}
+ *                          `wrapped`: of tranger2_keys_file_wrap(), no key in
+ *                          clear. `group`: "" for the keys of the store.
+ *      EV_STORE_KEY_KEPT   the agent of the holder to the control center:
+ *                              {"node_id", "name", "group", "keys_fingerprint",
+ *                               "result", "comment"}
+ *                          the control center to the agent of the node:
+ *                              {"holder_id", "holder_hostname", "name", "group",
+ *                               "keys_fingerprint", "result", "comment",
+ *                               "delivered"}
+ *                          `delivered` false: the control center could not
+ *                          give the copy to the holder, and says why.
  */
 
 /***************************************************

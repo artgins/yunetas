@@ -14,6 +14,11 @@
 #   4. A copy that cannot start: `no-copy`, and the cause.
 #   5. The filters. The agent made a copy of its own treedb: it has the
 #      `copy_directory` and the `copy_at` in the `global` of its json.
+#   K. encryption-status, with the keys of the stores: a store encrypted with
+#      the keys that the file has now, with older ones (rotate-store-key and
+#      no reload-keys), with none (its yuno is stopped), the plain ones and
+#      the ones that take no keys, who uses each file of keys, and what is
+#      left to do.
 #   6. A yuno of an SDK before 7.41.0, played by this client: `unknown`, and
 #      it says why. A store that is not an absolute path is not taken.
 #   7. The yuno does not run: its stores stay, and none is open. The copies
@@ -70,6 +75,91 @@ async def until(ws, what, ready, **kw):
     check("%s: %s" % (what, {k: (r["state"], r["why"], r["last_try"], r["last_try_cause"], r["open"])
         for k, r in rows.items() if r["yuno_id"]}), ready(rows))
     return rows
+
+
+async def encryption_until(ws, what, ready, **kw):
+    """The data of encryption-status, its stores by path. The yuno says its
+    stores in its next tick"""
+    for i in range(50):
+        r = await ask(ws, "encryption-status", kw)
+        data = r.get("data") or {}
+        by_path = {row["path"] or row["yuno"]: row for row in data.get("stores", [])}
+        if r.get("result") == 0 and ready(data, by_path):
+            break
+        await asyncio.sleep(0.2)
+    else:
+        check("%s: %s" % (what, r), False)
+    check(what, True)
+    return data, by_path
+
+
+async def encryption(ws, yid):
+    path = "/yuneta/agent/keys/teller.keys"
+    data, by_path = await encryption_until(ws, "K. nothing is encrypted", lambda d, s: len(s) >= 6)
+    check("K. no keys: %s" % data["keys"], data["keys"] == [] and data["holders"] == [] and data["held"] == [])
+    check("K. nothing to do: %s" % data["to_do"], data["to_do"] == [])
+    states = {p: (row["state"], row["keys"], row["why"]) for p, row in by_path.items()}
+    check("K. its stores: %s" % states, states[TELLER + "a"][:2] == ("plain", "")
+        and states[TELLER + "c"][0] == "cannot" and "no C_TRANGER" in states[TELLER + "c"][2]
+        and states["status_teller^y"][0] == "unknown"
+        and [row["state"] for row in by_path.values() if row["yuno"].startswith("yuneta_agent^")][0] == "plain")
+    node = data["node"]
+    check("K. the node: %s" % node, node["node_id"] and node["hostname"] and not node["keeps_store_keys"]
+        and not node["controlcenter"] and node["wrap_fingerprint"] == "" and node["store_keys_dir"] == "/yuneta/agent/keys")
+
+    r = await ask(ws, "create-store-key", {"name": "teller"})
+    check("K. create-store-key: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. keys that nobody uses", lambda d, s: len(d["keys"]) == 1)
+    check("K. what is left to do: %s" % data["to_do"],
+        any("no yuno of this node names the keys teller" in text for text in data["to_do"])
+        and any("no safe copy (1): teller." in text and "no holder" in text for text in data["to_do"]))
+
+    r = await teller(ws, yid, "open-store", store_name="k", store_keys=path)
+    check("K. open-store k: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. an encrypted store with the keys of now",
+        lambda d, s: s.get(TELLER + "k", {}).get("keys") == "current")
+    k, key = by_path[TELLER + "k"], data["keys"][0]
+    check("K. the store: %s" % k, k["state"] == "encrypted" and k["yuno"] == "status_teller^x" and k["yuno_id"] == yid
+        and k["keys_file"] == path and k["why"] == "" and k["running"])
+    check("K. the keys: %s" % key, key["name"] == "teller" and key["used_by"] == ["status_teller^x"]
+        and key["current"] == 1 and key["versions"] == 1 and len(key["fingerprint"]) == 32
+        and not key["safe"] and key["not_safe"] == 1 and key["groups"] == 0 and key["copies"] == []
+        and abs(key["changed_t"] - time.time()) < 60 and key["created_t"] <= key["changed_t"])
+    check("K. somebody uses them: %s" % data["to_do"], not any("no yuno" in text for text in data["to_do"]))
+    rows = await stores(ws, id=yid)
+    check("K. list-stores has the columns of always, and says it: %s" % rows[TELLER + "k"], rows[TELLER + "k"]["encrypted"])
+
+    r = await ask(ws, "rotate-store-key", {"name": "teller"})
+    check("K. rotate-store-key: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. with older keys than its file",
+        lambda d, s: s[TELLER + "k"]["keys"] == "older")
+    check("K. it says so: %s" % data["to_do"], any("reload-keys" in text and TELLER + "k" in text for text in data["to_do"])
+        and data["keys"][0]["versions"] == 2)
+    r = await teller(ws, yid, "reload-keys", service="k")
+    check("K. reload-keys: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. and with the keys of now again",
+        lambda d, s: s[TELLER + "k"]["keys"] == "current")
+    check("K. nothing of reload-keys is left: %s" % data["to_do"], not any("reload-keys" in t for t in data["to_do"]))
+    r = await ask(ws, "list-store-keys", {})
+    row = (r.get("data") or [{}])[0]
+    check("K. list-store-keys: %s" % row, row.get("used_by") == ["status_teller^x"] and row.get("safe") is False
+        and row.get("copies") == [] and row.get("changed_t", 0) >= row.get("created_t", 0) > 0)
+    r = await ask(ws, "confirm-store-key-copy", {"name": "teller", "where": "usb-1"})
+    check("K. confirm-store-key-copy: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. with a copy made by hand", lambda d, s: d["keys"][0]["safe"])
+    check("K. nothing to do: %s %s" % (data["keys"], data["to_do"]), data["to_do"] == []
+        and [(c["where"], c["by_hand"], c["current"]) for c in data["keys"][0]["copies"]] == [("usb-1", True, True)])
+
+    #   Keys out of the directory of the keys: nobody makes a copy of them
+    shutil.copy(path, "/yuneta/agent/away.keys")
+    r = await teller(ws, yid, "open-store", store_name="o", store_keys="/yuneta/agent/away.keys")
+    check("K. open-store o: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. a store with keys of another directory",
+        lambda d, s: s.get(TELLER + "o", {}).get("keys") == "current")
+    check("K. it says so: %s" % data["to_do"],
+        any("/yuneta/agent/away.keys" in text and "status_teller^x" in text for text in data["to_do"]))
+    r = await ask(ws, "encryption-status", {"name": "../x"})
+    check("K. a bad name: %s" % r.get("comment"), r.get("result") == -1)
 
 
 async def own_store(ws):
@@ -185,6 +275,8 @@ async def main():
         rows = await stores(ws, **kw)
         check("5. %s: %d" % (kw, len(rows)), len(rows) == n)
 
+    await encryption(ws, yid)
+
     #   6.
     y = ids["y"]
     old = json.loads(sandbox.card("status_teller", os.getpid(), yuno_id=y["id"], yuno_name="y",
@@ -218,6 +310,10 @@ async def main():
     for i in ids.values():
         r = await ask(ws, "disable-yuno", {"id": i["id"]}, secs=30)
         check("7. disable-yuno: %s" % r.get("comment"), r.get("result") == 0)
+    data, by_path = await encryption_until(ws, "K. the encrypted store of a yuno that does not run",
+        lambda d, s: s[TELLER + "k"]["keys"] == "not said")
+    check("K. nobody has it open: %s" % by_path[TELLER + "k"], "nobody has it open" in by_path[TELLER + "k"]["why"]
+        and not by_path[TELLER + "k"]["running"] and data["keys"][0]["used_by"] == ["status_teller^x"])
     shutil.rmtree(TELLER + "d")
     rows = await until(ws, "7. it does not run", lambda rows: not any(r["running"] for r in rows.values()), id=yid)
     check("7. its stores, none of them open: %s" % sorted(rows), not any(r["open"] for r in rows.values())

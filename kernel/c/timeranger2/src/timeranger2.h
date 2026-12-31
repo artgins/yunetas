@@ -491,10 +491,32 @@ PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path);
    Anybody with the public key can wrap keys for it: the caller compares
    that fingerprint with the one the sender said.
 
+   tranger2_check_wrap_public_key(): is `jn_public` (NOT owned) the public
+   key of a holder, and the one of its "fingerprint" when it has one? The
+   same check that the wrap does, before there is anything to wrap. Return
+   0 or -1 (logged).
+
+   A holder that KEEPS wrapped keys (a safe copy of the keys of another
+   node) never needs them in clear in its disk:
+
+   tranger2_wrapped_keys_info(): opens `jn_wrapped` (NOT owned) in memory
+   only and returns what the keys are, never a key, as the unwrap does. It
+   is how the holder knows that the copy it was given opens.
+
+   tranger2_wrapped_keys_rewrap(): opens `jn_wrapped` in memory only and
+   wraps the keys again for `jn_public` (neither is owned; its
+   "fingerprint" is checked as in tranger2_keys_file_wrap()): how the copy
+   goes back to its node, or to the one that replaces it. The return is a
+   wrap (yours), as the one of tranger2_keys_file_wrap().
+
    All return NULL (logged) on error.
 */
 PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path);
 PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path);
+PUBLIC int tranger2_check_wrap_public_key(
+    hgobj gobj,
+    json_t *jn_public   // NOT owned
+);
 PUBLIC json_t *tranger2_keys_file_wrap(
     hgobj gobj,
     const char *keys_path,
@@ -505,6 +527,17 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
     json_t *jn_wrapped, // NOT owned
     const char *private_path,
     const char *keys_path
+);
+PUBLIC json_t *tranger2_wrapped_keys_info(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path
+);
+PUBLIC json_t *tranger2_wrapped_keys_rewrap(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path,
+    json_t *jn_public   // NOT owned
 );
 
 /*

@@ -566,7 +566,7 @@ SDATA (DTP_STRING,  "health_detail",    SDF_RD|SDF_STATS,"",            "Text of
 SDATA (DTP_INTEGER, "health_since",     SDF_RD|SDF_STATS,"0",           "Time (epoch, seconds) of the start of that fault, 0 when ok"),
 SDATA (DTP_LIST,    "alerts",           SDF_RD,         "[]",           "What somebody has to look at in a yuno that works: [{gobj, why, id, detail, since}], said by its gobjs (EV_YUNO_ALERT)"),
 SDATA (DTP_STRING,  "min_sdk_version",  SDF_RD,         "",             "The oldest SDK whose binary of this yuno can open its stores, the highest one said by its gobjs (EV_YUNO_MIN_SDK). Empty: any"),
-SDATA (DTP_DICT,    "stores",           SDF_RD,         "{}",           "The stores of timeranger2 that this yuno opened as their master since it started: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t}}. An empty gobj: no C_TRANGER has it, so nothing can copy it"),
+SDATA (DTP_DICT,    "stores",           SDF_RD,         "{}",           "The stores of timeranger2 that this yuno opened as their master since it started: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, keys_file, groups_keys_dir, keys_fingerprint}}. An empty gobj: no C_TRANGER has it, so nothing can copy it, nor give it keys. keys_fingerprint: of the keys that the store has loaded, never a key; empty: none"),
 SDATA (DTP_INTEGER, "disk_alert_percent",SDF_WR|SDF_PERSIST,"10",       "An alert disk_low while disk_min_free_percent is below it, until 2 points above it. 0: no alert"),
 
 SDATA (DTP_LIST,    "tags",             SDF_RD,         "[]",           "tags"),
@@ -7131,8 +7131,9 @@ PRIVATE void note_store(hgobj gobj, const char *path, json_t *jn_store) // jn_st
 
 /***************************************************************************
  *  Callback of tranger2_set_store_opened_callback(): this process has a
- *  store open as its master. Only a C_TRANGER has the attributes of a copy
- *  and of a journal: a store that another code opens has nobody to copy it.
+ *  store open as its master. Only a C_TRANGER has the attributes of a copy,
+ *  of a journal and of the keys: a store that another code opens has nobody
+ *  to copy it, nor to give it keys.
  ***************************************************************************/
 PRIVATE void store_opened(json_t *tranger, hgobj gobj_store)
 {
@@ -7141,7 +7142,7 @@ PRIVATE void store_opened(json_t *tranger, hgobj gobj_store)
     const char *database = json_string_value(json_object_get(tranger, "database"));
 
     BOOL copies = gobj_store && gobj_has_attr(gobj_store, "copy_directory");
-    json_t *jn_store = json_pack("{s:s, s:s, s:s, s:s, s:I, s:s, s:s, s:s, s:I}",
+    json_t *jn_store = json_pack("{s:s, s:s, s:s, s:s, s:I, s:s, s:s, s:s, s:I, s:s, s:s, s:s}",
         "database", database,
         "gobj", !copies? "" :
             gobj_is_service(gobj_store)? gobj_name(gobj_store) : gobj_full_name(gobj_store),
@@ -7151,7 +7152,10 @@ PRIVATE void store_opened(json_t *tranger, hgobj gobj_store)
         "journal_directory", copies? gobj_read_str_attr(gobj_store, "journal_directory") : "",
         "last_try", "",
         "last_try_cause", "",
-        "last_try_t", (json_int_t)0
+        "last_try_t", (json_int_t)0,
+        "keys_file", copies? gobj_read_str_attr(gobj_store, "keys_file") : "",
+        "groups_keys_dir", copies? gobj_read_str_attr(gobj_store, "groups_keys_dir") : "",
+        "keys_fingerprint", ""      // it says them when it loads them (EV_YUNO_STORE)
     );
     note_store(gobj, path, jn_store);
 }
@@ -7532,7 +7536,8 @@ PRIVATE int ac_yuno_min_sdk(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  A C_TRANGER says how the last work of a copy of its store ended
+ *  A C_TRANGER says how the last work of a copy of its store ended, or which
+ *  keys the store loaded
  ***************************************************************************/
 PRIVATE int ac_yuno_store(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {

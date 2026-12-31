@@ -94,6 +94,7 @@ PRIVATE sdata_desc_t pm_open_store[] = {
 SDATAPM (DTP_STRING,    "store_name",   0,              "",         "Name of the store, and of its C_TRANGER"),
 SDATAPM (DTP_STRING,    "store_copies", 0,              "",         "copy_directory of the C_TRANGER"),
 SDATAPM (DTP_STRING,    "store_journals",0,             "",         "journal_directory of the C_TRANGER"),
+SDATAPM (DTP_STRING,    "store_keys",   0,              "",         "keys_file of the C_TRANGER"),
 SDATA_END()
 };
 
@@ -491,12 +492,13 @@ PRIVATE json_t *cmd_open_store(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     const char *store_name = kw_get_str(gobj, kw, "store_name", "", 0);
 
     hgobj gobj_tranger = gobj_create_service(store_name, C_TRANGER,
-        json_pack("{s:s, s:s, s:b, s:s, s:s}",
+        json_pack("{s:s, s:s, s:b, s:s, s:s, s:s}",
             "path", "/yuneta/store/teller",
             "database", store_name,
             "master", 1,
             "copy_directory", kw_get_str(gobj, kw, "store_copies", "", 0),
-            "journal_directory", kw_get_str(gobj, kw, "store_journals", "", 0)
+            "journal_directory", kw_get_str(gobj, kw, "store_journals", "", 0),
+            "keys_file", kw_get_str(gobj, kw, "store_keys", "", 0)
         ),
         gobj
     );

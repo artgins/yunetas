@@ -308,6 +308,9 @@ PRIVATE char variable_config[]= "\
                             'node-wrap-key',                        \n\
                             'export-store-key',                     \n\
                             'import-store-key',                     \n\
+                            'add-key-holder',                       \n\
+                            'delete-key-holder',                    \n\
+                            'confirm-store-key-copy',               \n\
                             'set-certbot-account',                  \n\
                             'set-certbot-credentials',              \n\
                             'upload-gui',                           \n\
@@ -422,6 +425,9 @@ PRIVATE char variable_config[]= "\
                             'cert-sync-status',                     \n\
                             'info-certs',                           \n\
                             'list-store-keys',                      \n\
+                            'encryption-status',                    \n\
+                            'list-key-holders',                     \n\
+                            'list-held-keys',                       \n\
                             'list-stores',                          \n\
                             'webserver-status',                     \n\
                             'list-webserver-confs',                 \n\

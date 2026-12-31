@@ -387,4 +387,5 @@ async def main():
     raise SystemExit(1 if failures else 0)
 
 
-asyncio.run(main())
+if __name__ == "__main__":   # c_agent_key_copies takes its helpers
+    asyncio.run(main())

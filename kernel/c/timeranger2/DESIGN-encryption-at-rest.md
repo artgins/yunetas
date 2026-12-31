@@ -4,8 +4,8 @@ Status: **L1, L2 AND L3 IMPLEMENTED** (2026-12-23). What stays a proposal is
 said at the end of §13, §14, §15 and §16. §13 says what is in the code of phase 1, the decisions it took,
 its measured cost and what it does not do. §14 is phase 2: the agent as keeper
 of the keys. §15 is L2: the key of a group, and the post-quantum wrap. §16 is
-L3: the key of the end user. The sections before it are the study as it was written, before
-the code. It
+L3: the key of the end user. §17 is the safe copy of the keys and the list of what a node has (2026-12-31).
+The sections before §13 are the study as it was written, before the code. It
 answers the question *"what does Yuneta lack so that the data in a treedb or
 a timeranger2 store is kept encrypted, post-quantum, with a key of the end
 user that only its owner can open, or with a key of a higher level (system,
@@ -1522,3 +1522,59 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
 - A yuno in C has no function to make or read these values: the level is of
   the end user, in the client.
 - The metadata stays: who wrote a node, when, and the length of the value.
+
+## 17. The safe copies of the keys, and what a node has
+
+Written on 2026-12-31, for 7.46.0. A lost file of keys is lost data, and up to 7.45.0 the only copy was the one that
+a person made by hand after each change. With `groups_autocreate`, a yuno makes files of keys at any time, so
+nobody can make those copies by hand. And no command said which stores of a node are encrypted, with which keys and who uses
+them. How to use it is in `docs/doc.yuneta.io/encryption.md`. The tests are `test_c_agent_key_copies`,
+`test_c_agent_list_stores` (section K) and `test_cipher_groups`.
+
+### The path of a copy
+
+```
+agent of the node                      control center              agent of the holder
+  looks at its files of keys
+  wraps one for the holder
+  EV_STORE_KEY_COPY  ------------->  who is it? (its session)
+  {holder_id, name, group,           is the holder here?
+   wrapped}                          EV_STORE_KEY_COPY  --------->  opens it, compares, keeps it wrapped
+                                     {node_id, hostname, ...}
+  notes the copy  <---------------  EV_STORE_KEY_KEPT  <----------  EV_STORE_KEY_KEPT
+  sends the next one                 (to the node that waits)       {keys_fingerprint, result, comment}
+```
+
+### Decisions taken
+
+- **Nothing is tied to an installation.** The holder is a node that each node names (`add-key-holder`), and a node is a holder
+  when somebody says it there (`keep_store_keys`). The control center has no setting.
+- **The node pushes its copies.** The node knows when a key changes: it watches the directory of the keys (`C_FS`), because a
+  yuno makes keys too. A holder that asks each node is a poll, and it needs a permission in each node.
+- **The control center carries them and keeps nothing.** It is the only link that a leaf node has. It says to the holder who the
+  node is, because it knows the node by the key of its certificate. The keys go wrapped for the holder (§15).
+- **The files are the truth, not a topic.** The files of `store_keys_dir` give the list of the keys, and a small record of each
+  one (`.copies/`, with no key) says its copies. A topic of a treedb with the same data can say something else than the disk, and
+  the keys must work when the treedb of the agent does not open.
+- **A holder keeps every version of a file, each under its fingerprint.** A node that is attacked, or that makes a new file with an
+  old name, sends keys that open nothing. They do not replace the good ones.
+- **The holder opens the copy before it says that it has it**, and again each day. A copy that nobody opened is not a copy.
+- **One copy at a time for each node**, and a wait that doubles after a refusal, for each holder. The copy that was refused goes to
+  the end of the queue, so one bad file does not stop the others.
+- **The records are written with no `fsync`.** A record that a power cut takes is made again from its file of keys, and its copies
+  are asked for again. With two `fsync` for each record, the agent did not answer for 38 seconds when it saw 3000 new
+  groups. What a person says of one file, and a copy that a holder keeps, are synced. On the development machine, 3001 copies
+  took 43 seconds and 3 seconds of CPU, and the agent answered in less than 0.1 seconds all that time.
+- **The holder gives the keys back wrapped for another public key** (`tranger2_wrapped_keys_rewrap()`). They are never in clear in its
+  disk, nor in an answer.
+- **A copy by hand is a word of a person.** It counts until the keys change.
+- **A yuno says the keys that it has in memory** by their fingerprint (`stores` of `C_YUNO`), so a yuno that did not get
+  `reload-keys` after a rotation is seen.
+
+### What it does not do
+
+- The keys of the holder are the weak point: who has its `.wrap/node.private` opens the copies of all its nodes.
+- A control center in the wrong hands can say that a holder has a copy when it has not. An answer signed by the holder
+  closes it.
+- The agent does not send `reload-keys` after a rotation, and `export-held-key` gives one file each time.
+- A replica is not in the list: a yuno says only the stores that it opens to write.

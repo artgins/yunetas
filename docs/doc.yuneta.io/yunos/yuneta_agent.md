@@ -1483,7 +1483,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | `agent-deploy-configs` | (7.45.0+) `create-realm`, `create-config`, `create-yuno`, `shoot-snap` and `deactivate-snap`: a node that takes its configurations from a deploy center, and never a binary ([below](#agent-deploy-configs)). A configuration can make a yuno run a command of the system, so give it only to a deploy center that you trust. Its child role `agent-deploy-configs-store` gives what the snaps ask in the treedb of the agent. |
 | `agent-console` | (7.45.0+) `open-console`, `write-tty`, `list-consoles` and `close-console`, and nothing else. A console is a shell: who has this role can do everything in the node ([below](#agent-console)). Its child role `agent-console-agent22` gives the same in agent22. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `encryption-status`, `list-key-holders`, `list-held-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
 | `agent-reset-log-counters` | (7.44.4+) `command-yuno` for `reset-counters` of the yuno `logcenter`, and nothing else ([below](#agent-read-log-summary)). |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
@@ -2050,6 +2050,9 @@ its key, so nobody writes a key by hand. The files are in
 `0700`, and each file has the mode `0600`. No answer, log or audit record of
 these commands has a key.
 
+This section is the reference of the commands. Where each setting of the encryption goes,
+and the steps for a new installation, are in [Encryption](#encryption).
+
 ```bash
 ycommand -c 'create-store-key name=mydb'
 ycommand -c 'list-store-keys'
@@ -2061,7 +2064,7 @@ ycommand -c 'delete-store-key name=mydb force=1'
 |---|---|
 | `create-store-key name=<name>` | Makes `<name>.keys` with one random key, version 1. The name is of `[A-Za-z0-9._-]`. A name that exists is refused: `-1` *"\<role^name>: the keys mydb exist (rotate-store-key adds a key to them)"* |
 | `rotate-store-key name=<name>` | Adds a key version to the file and makes it the current one. The old versions stay, to read the old records |
-| `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt`, `suite`, `fingerprint` and `groups` (how many groups of the store have keys). A file that does not load has an `error`. So has a store whose keys were deleted and whose groups have keys |
+| `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt`, `suite`, `fingerprint` and `groups` (how many groups of the store have keys). Since 7.46.0 also `created_t`, `changed_t`, `used_by` (the yunos whose configuration names the file), `safe` and `copies` ([the safe copies](#yuneta-agent-key-copies)). A file that does not load has an `error`. So has a store whose keys were deleted and whose groups have keys |
 | `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused. The keys of the groups of the store stay, and the answer says how many: delete each one with `group=`. A yuno that runs keeps the keys in memory: see the note below |
 
 `rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
@@ -2207,7 +2210,8 @@ needs an agent built with OpenSSL.
 # 1. On the node that will get the keys
 ycommand -c 'node-wrap-key'
 # -> {"alg": "X25519MLKEM768", "public": "<base64>",
-#     "fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12"}
+#     "fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12",
+#     "node_id": "ef9af2be-bef3-4203-96e5-fe4bf6fff4f4", "hostname": "node-b"}
 
 # 2. On the node that has the keys, with that public key AND its fingerprint
 ycommand -c 'export-store-key name=mydb fingerprint=8f3a1c9e4b7d2a605e1f8c3b9d4a7e12 recipient={"alg":"X25519MLKEM768","public":"<base64>"}'
@@ -2222,7 +2226,7 @@ ycommand -c 'import-store-key name=mydb wrapped={"wrap":1,"alg":"X25519MLKEM768+
 
 | Command | What it does |
 |---|---|
-| `node-wrap-key` | Answers the public key of the node and its `fingerprint`, and makes its key pair at the first call. The private key is `/yuneta/agent/keys/.wrap/node.private`, mode `0600`, and never leaves the node. The public key is not a secret |
+| `node-wrap-key` | Answers the public key of the node and its `fingerprint` (since 7.46.0 also its `node_id` and `hostname`), and makes its key pair at the first call. The private key is `/yuneta/agent/keys/.wrap/node.private`, mode `0600`, and never leaves the node. The public key is not a secret |
 | `export-store-key name=<name> recipient=<public key> fingerprint=<fingerprint>` | Wraps the keys for the public key, only when it is the one of the fingerprint. Its answer has no key in clear, so it can go by any channel. It says who the wrap is for (`recipient_fingerprint`) and the fingerprint of the keys (`keys_fingerprint`). With `group=<group>`, the keys of a group |
 | `import-store-key name=<name> wrapped=<wrap>` | Opens a wrap that was made for THIS node and makes the keys `<name>`. It answers the `fingerprint` of the keys it made. A name that exists is refused: keys are never replaced. A wrap for another node, or with changed bytes, is refused and nothing is made |
 
@@ -2246,8 +2250,11 @@ place, and the keys would be wrapped for it.
    not a wrap that came from the right node.
 :::
 
-Use it for a replica yuno of the store on another node, and for a safe copy:
-export the keys for the public key of a machine that is kept apart.
+Use it for a replica yuno of the store on another node. For a safe copy, a
+[holder](#yuneta-agent-key-copies) gets the keys by itself.
+
+An answer goes in the next command as it is, between single quotes:
+`recipient='{ ... }'`, `wrapped='{ ... }'`.
 
 The three commands need an SDK built with OpenSSL. An agent built with mbedTLS
 alone refuses them: *"the wrap of the keys needs OpenSSL, and this agent is
@@ -2256,6 +2263,63 @@ built with mbedTLS alone"*. The encrypted stores work with both.
 On a closed leaf, `list-store-keys` is in the role `agent-read`. The other
 commands are in `agent-deploy`, `node-wrap-key` too: its first call makes the
 private key of the node.
+
+(yuneta-agent-key-copies)=
+### The safe copies of the keys (`add-key-holder`, `encryption-status`)
+
+A node sends a copy of its files of keys to another node, its **holder**, through their control center
+(7.46.0+). The copy is wrapped for the public key of the holder, so only the holder opens it. The node sends it
+when a file is made or changes, and once a day. The steps, with an example of each answer, are in
+[Encryption](#encryption).
+
+```bash
+# On the holder: keep the keys of other nodes, and its public key
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=keep_store_keys value=1'
+ycommand -c 'node-wrap-key'
+
+# On the node with the keys: its holder, with that answer and the fingerprint read on the holder
+ycommand -c "add-key-holder name=vault fingerprint=c8cf71d90a59de7b66b77da59c5b6d77 recipient='{ ... }'"
+ycommand -c 'encryption-status'
+```
+
+| Command | What it does |
+|---|---|
+| `encryption-status [name=<name>]` | Everything about the encryption of the node: its holders, its keys, its stores, the copies that it keeps for others, and `to_do`, what is left to do in words. With `name`, only those keys, and their groups |
+| `list-key-holders` | The holders of this node: how many files of keys have their copy there (`copies`), how many do not (`missing`), and `why` |
+| `add-key-holder name=<holder> recipient=<answer of node-wrap-key> fingerprint=<fingerprint>` | Adds a holder. It refuses this node itself, a fingerprint that is not the one of the public key, and a node that is a holder already |
+| `delete-key-holder name=<holder>` | Sends no more copies there. The ones that the holder has stay in it |
+| `confirm-store-key-copy name=<name> where=<place> [group=<group>\|groups=1] [gone=1]` | Notes a copy that a person made by hand. It is safe until the keys change. With `gone=1`, that the copy in that place is no more |
+| `list-held-keys [node_id=<node_id>] [name=<name>]` | On the holder: the nodes whose keys it keeps. With `node_id`, each copy: its keys, their fingerprint, when it came (`t`) and the last time that the node asked for it (`last_t`) |
+| `export-held-key node_id=<node_id> name=<name> recipient=<public key> fingerprint=<fingerprint> [group=<group>] [keys_fingerprint=<fingerprint>]` | On the holder: wraps the keys of a node for the node that gets them back. `import-store-key` opens the answer there |
+| `delete-held-key node_id=<node_id> name=<name> force=1 [group=<group>] [keys_fingerprint=<fingerprint>]` | On the holder: deletes the copies of those keys |
+
+These attributes of the service `agent` control it:
+
+| Attribute | Default | Use |
+|---|---|---|
+| `keep_store_keys` | `false` | This node is a holder. `write-attr`, or `"agent.keep_store_keys"` in `global` of the configuration |
+| `key_holders` | `{}` | The holders of this node. Only `add-key-holder` and `delete-key-holder` write it |
+| `alert_key_without_copy` | `600000` | Milliseconds that some keys can have no safe copy before the [alert](#yuneta-agent-alerts) `store_key_without_copy`. `0`: no alert |
+| `key_copies_retry` | `60000` | Milliseconds before a copy that was not made is tried again. It doubles each time, up to one hour. Only in the configuration |
+
+When a copy is not made, the agent logs one WARNING with the cause, and tries again until the holder takes it. A new session
+with the control center tries at once. The cause is in `why` of `list-key-holders` and in `to_do` of `encryption-status`:
+
+| `why` | What to do |
+|---|---|
+| *"this node does not keep keys of other nodes (its keep_store_keys is off)"* | Set `keep_store_keys` in the holder |
+| *"the holder is not connected to the control center of this node"* | Look at the link of the holder. The two nodes must have the same control center |
+| *"this node is not accepted with its key in the control center"* | [Accept it by its key](#controlcenter-node-keys) |
+| *"it is wrapped for another key than the one of this node: ..."* | The holder has a new wrap key. Run `node-wrap-key` there, then `delete-key-holder` and `add-key-holder` here |
+| *"the holder takes no copies of keys: its agent is older than 7.46.0, or it has no OpenSSL"* | Update the agent of the holder |
+| *"the control center does not carry the copies, it is older than 7.46.0"* | Update the control center |
+
+If a file of keys disappears and nobody used `delete-store-key`, the agent logs an ERROR, because the data of its store
+is lost with it. `deleted_keys` of `encryption-status` says who has a copy.
+
+On a closed leaf, `encryption-status`, `list-key-holders` and `list-held-keys` are in the role `agent-read`.
+`add-key-holder`, `delete-key-holder` and `confirm-store-key-copy` are in `agent-deploy`. No role has `export-held-key`
+and `delete-held-key`, which act on the keys of other nodes: only `root` runs them.
 
 (yuneta-agent-gui)=
 ## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)
@@ -2817,7 +2881,7 @@ An alert has one of three kinds:
 |---|---|---|
 | `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. Or the agent launched the yuno and it did not connect (`not_connected`, 7.45.0+). | The yuno connects again, for example because its watcher launched it. |
 | `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
-| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `restart_not_confirmed`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`. | It says that the alert is over. |
+| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `restart_not_confirmed`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`, `store_key_without_copy` ([some keys have no safe copy](#yuneta-agent-key-copies), 7.46.0+). | It says that the alert is over. |
 
 The three are over too when the agent stops the yuno (`kill-yuno`,
 `deactivate-snap`), and when somebody disables or deletes it. The agent says its own

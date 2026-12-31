@@ -281,7 +281,8 @@ async def main():
         keys.get("current") == 2)
     check("the file is still of its owner alone",
         stat.S_IMODE(os.stat(path).st_mode) == 0o600)
-    check("nothing else is left in the directory", os.listdir(KEYS_DIR) == ["mydb.keys"])
+    check("nothing else is left in the directory",
+        [name for name in os.listdir(KEYS_DIR) if name != ".copies"] == ["mydb.keys"])
     check("the answer has no key", not has_a_key(r, seen_keys))
 
     with open(os.path.join(KEYS_DIR, "broken.keys"), "w") as f:

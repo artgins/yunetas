@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+The encryption of the stores does not change, and it stays off by default. What is new is the custody of its keys. The page
+[Encryption: where everything is set](https://doc.yuneta.io/encryption) has every setting and the steps for an installation.
+
+### Added
+
+- **The agent: a safe copy of the keys of the encrypted stores in another node.** A lost file of keys is lost data, and up to now a person
+  made each copy by hand. Now a node says which node keeps its keys, its holder, with `add-key-holder`. Each file of keys goes there by itself
+  when it is made, when it changes and once a day, through the control center. It goes wrapped for the holder: the control center cannot open
+  it. A node is a holder when its attribute `keep_store_keys` is on. It is off by default, and a node with no holder works as before.
+
+  ```bash
+  # on the holder
+  ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=keep_store_keys value=1'
+  ycommand -c 'node-wrap-key'
+  # on the node with the keys
+  ycommand -c "add-key-holder name=vault fingerprint=<fingerprint> recipient='{ ...the answer of node-wrap-key... }'"
+  ```
+
+  A node that is lost gets its keys back with `export-held-key` in the holder and `import-store-key` in the new node. The other commands are
+  `list-key-holders`, `delete-key-holder`, `list-held-keys`, `delete-held-key`, and `confirm-store-key-copy` for a copy made by hand. The node, the
+  holder and the control center need this version.
+- **The agent: `encryption-status` says everything about the encryption of a node**, never a key: which stores are encrypted and which are not,
+  with which keys, who uses them, whether each yuno has the last ones in memory, where their copies are, and `to_do`, what is left to do
+  in words. A yuno built with an older SDK does not say its keys.
+- **The agent: the alert `store_key_without_copy`.** It starts when some keys have no safe copy for 10 minutes (`alert_key_without_copy`). It also starts for
+  a node that has keys today and no holder: add one, make a copy by hand and confirm it, or set the attribute to 0.
+- **The agent: the roles of a closed leaf have the new commands.** `agent-read` has `encryption-status`, `list-key-holders` and `list-held-keys`.
+  `agent-deploy` has `add-key-holder`, `delete-key-holder` and `confirm-store-key-copy`. Only `root` runs `export-held-key` and `delete-held-key`.
+- **The agent: `list-store-keys` answers `created_t`, `changed_t`, `used_by`, `safe` and `copies`**, and `node-wrap-key` answers `node_id` and
+  `hostname`. The answer of `delete-store-key` says which places have a copy yet.
+- **timeranger2: `tranger2_wrapped_keys_info()`, `tranger2_wrapped_keys_rewrap()` and `tranger2_check_wrap_public_key()`**, for who keeps the
+  wrapped keys of others.
+- **C_YUNO: `stores` says the `keys_file`, the `groups_keys_dir` and the `keys_fingerprint` of each store.**
+
 ### Changed behavior
 
 - **`archive_keeper`: the command `list-sessions` needs a permission.** It was the only command of the yuno that did not ask for one. With

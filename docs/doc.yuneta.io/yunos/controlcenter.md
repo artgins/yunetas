@@ -762,6 +762,22 @@ It is not over when the node disconnects, because nobody knows if it is.
 
 When the control center starts again, each node says its alerts again, so the next email says them as new ones.
 
+(controlcenter-key-copies)=
+### The copies of the keys of the nodes (`EV_STORE_KEY_COPY`)
+
+A node sends a copy of the keys of its encrypted stores to its [holder](#encryption), another node of this control
+center (7.46.0+). The control center carries the copy and its answer. It has no setting for it.
+
+- The keys go wrapped for the holder. The control center cannot open them, and it keeps nothing of them.
+- It carries them only between two nodes [accepted by their key](#controlcenter-node-keys). The holder is told who the
+  node is by the session of the node, not by what the event says.
+- Only the holder of a copy can answer it, and only while the node waits for it.
+- When the copy cannot go, the node gets the cause at once: the holder is not connected, it is not accepted by its key, or its
+  agent takes no copies. The node says it in `encryption-status`, and tries again.
+- A node has one copy on its way, of 64 KB at most.
+
+There is one WARNING for a session whose copies are refused.
+
 (controlcenter-node-errors)=
 ### The errors of the nodes (`EV_NODE_ERRORS`)
 

@@ -831,13 +831,14 @@ PRIVATE int test_wrap(void)
     build_path(private2, sizeof(private2), path_groups, "holder2.private", NULL);
 
     set_expected_results("8. keys wrapped for a holder are opened by it alone",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Cannot create the file of keys, it exists",
             "msg", "The public key is not the one of its fingerprint: the keys are not wrapped for it",
             "msg", "The wrapped keys are for another holder: its fingerprint is not the one of this private key",
             "msg", "The wrapped keys do not open: they are not for this private key, or their bytes changed",
             "msg", "The wrapped keys do not open: they are not for this private key, or their bytes changed",
             "msg", "The wrapped keys are not the keys of their fingerprint: nothing made",
+            "msg", "The wrapped keys are for another holder: its fingerprint is not the one of this private key",
             "msg", "Cannot create the file of keys, it exists"
         ), NULL, NULL, 1
     );
@@ -960,6 +961,46 @@ PRIVATE int test_wrap(void)
     }
     JSON_DECREF(jn_info)
     JSON_DECREF(jn_other_keys)
+
+    /*
+     *  A holder that keeps the wrap: what it has, opened in memory, and the
+     *  same keys wrapped again for another one, nothing in clear in the disk
+     */
+    if(tranger2_check_wrap_public_key(0, jn_public2) != 0) {
+        printf("%sERROR%s --> 8: the public key of a holder is not taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    jn_info = tranger2_wrapped_keys_info(0, jn_wrapped, private2);
+    if(jn_info) {
+        printf("%sERROR%s --> 8: another holder read what a wrap has\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    jn_info = tranger2_wrapped_keys_info(0, jn_wrapped, private1);
+    result += expect("8. what a wrap has: the fingerprint of its keys",
+        kw_get_str(0, jn_info, "fingerprint", "", 0), keys_fp);
+    result += expect_int("8. what a wrap has: current", (long)kw_get_int(0, jn_info, "current", 0, 0), 2);
+    if(json_object_get(jn_info, "keys")) {
+        printf("%sERROR%s --> 8: what a wrap has says a key\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    json_t *jn_rewrapped = tranger2_wrapped_keys_rewrap(0, jn_wrapped, private1, jn_public2);
+    result += expect("8. wrapped again: the same keys",
+        kw_get_str(0, jn_rewrapped, "keys_fingerprint", "", 0), keys_fp);
+    if(access(copy_path, F_OK) == 0) {
+        printf("%sERROR%s --> 8: a wrap opened in memory made a file\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    jn_info = tranger2_keys_file_unwrap(0, jn_rewrapped, private2, copy_path);
+    if(!jn_info || !same_file_json(keys_path, copy_path)) {
+        printf("%sERROR%s --> 8: the keys wrapped again are not the same ones for their new holder\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    unlink(copy_path);
+    JSON_DECREF(jn_info)
+    JSON_DECREF(jn_rewrapped)
 
     /*  Its holder  */
     jn_info = tranger2_keys_file_unwrap(0, jn_wrapped, private1, copy_path);

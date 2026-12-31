@@ -236,7 +236,10 @@ ycommand -c 'command-yuno id=7601 service=__yuno__ command=view-attrs gobj_name=
         "journal_directory": "",
         "last_try": "ok",
         "last_try_cause": "",
-        "last_try_t": 1798201046
+        "last_try_t": 1798201046,
+        "keys_file": "/yuneta/agent/keys/tracks.keys",
+        "groups_keys_dir": "",
+        "keys_fingerprint": "8b914eeac3cfa7c16539a5e3c2ca5b2a"
     }
 }
 ```
@@ -244,8 +247,10 @@ ycommand -c 'command-yuno id=7601 service=__yuno__ command=view-attrs gobj_name=
 `gobj` is the `C_TRANGER` that has the store, and the three fields of the copies are of
 its configuration. So is `journal_directory` (7.42.0+), where the store writes [its journal](#c-tranger-journal-directory) for a
 live replica. `last_try` says how the last work of [a copy](#c-tranger-copy-directory) ended since the
-yuno started. The yuno tells all this to its agent, and
-[`list-stores`](#yuneta-agent-list-stores) of the agent has the stores of all the node.
+yuno started. `keys_file` and `groups_keys_dir` (7.46.0+) are the ones of its configuration, and
+`keys_fingerprint` is the fingerprint of the keys that the store has in memory. It is never a key, and it is empty for a store with no
+keys. The yuno tells all this to its agent. There,
+[`list-stores`](#yuneta-agent-list-stores) has the stores of all the node, and [`encryption-status`](#encryption) has their keys.
 
 You do not have to write code for it. timeranger2 says each store that opens
 ([](#tranger2_set_store_opened_callback)), and `C_TRANGER` says each copy

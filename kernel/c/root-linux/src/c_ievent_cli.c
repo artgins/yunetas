@@ -1606,6 +1606,9 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
         if(kw_get_bool(gobj, kw, "takes_log_errors", 0, 0)) {
             json_object_set_new(kw_on_open, "takes_log_errors", json_true());
         }
+        if(kw_get_bool(gobj, kw, "takes_store_key_copies", 0, 0)) {
+            json_object_set_new(kw_on_open, "takes_store_key_copies", json_true());
+        }
 
         gobj_publish_event(gobj, EV_ON_OPEN, kw_on_open);
 

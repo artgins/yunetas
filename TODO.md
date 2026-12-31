@@ -502,13 +502,15 @@ out of this file with the release that has it.
 
 - **Encryption at rest: what is not done**
   (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md`, the ends of §13 to
-  §16). The store key sealed to a TPM. The old plain records of a
+  §17). The store key sealed to a TPM. The old plain records of a
   timeranger2 store encrypted in place (`tr2migrate --key-file` does it from a
   timeranger v1). Write-only ingestion for a locked group (a
   wrapped data key beside each file). Groups in a topic of a treedb. The
   wrap of §15 on the mbedTLS backend (it needs ML-KEM). The treedb views of
   gobj-ui reading and writing an `e2e` column with the key of the user. The
-  agent sending `reload-keys` to the yunos after a rotation. `keys_file` in
+  agent sending `reload-keys` to the yunos after a rotation (`encryption-status` says which ones need it, §17).
+  All the keys of a node in one `export-held-key`, for a store with many groups. The answer of a holder of keys signed by it (§17:
+  today the node believes its control center). `keys_file` in
   the gclasses that make a `C_TRANGER` of their own and do not pass it:
   `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`,
   `program_runner`, `webstats`, `mqtt_tui`. The keys in locked pages: a machine with swap

@@ -1389,40 +1389,26 @@ PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path)
 #endif
 }
 
-/***************************************************************************
- *  Wrap a file of keys for a public key. See timeranger2.h.
- ***************************************************************************/
-PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t *jn_public)
-{
 #if defined(CONFIG_HAVE_OPENSSL)
-    json_t *jn_keys = load_keys_file(gobj, keys_path);
-    if(!jn_keys) {
+/***************************************************************************
+ *  The public key of a holder, and the one its holder says it is: the
+ *  "fingerprint" that came with it, by a channel that the public key did not
+ *  take. Its bytes in `pub_out`, its own fingerprint in `pub_fp`. Return is
+ *  yours (EVP_PKEY_free), NULL (logged).
+ ***************************************************************************/
+PRIVATE EVP_PKEY *public_pkey_of_holder(
+    hgobj gobj,
+    json_t *jn_public,
+    uint8_t pub_out[TR2_WRAP_PUBLIC_SIZE],
+    char pub_fp[FINGERPRINT_TEXT_SIZE]
+)
+{
+    EVP_PKEY *pkey = wrap_pkey_of_json(gobj, jn_public, FALSE, pub_out);
+    if(!pkey) {
         return NULL;    // Error already logged
     }
-    json_t *jn_summary = keys_file_summary(gobj, jn_keys);
-    if(!jn_summary) {
-        wipe_json_keys(jn_keys);
-        JSON_DECREF(jn_keys)
-        return NULL;    // Error already logged: not a keyring
-    }
-    char keys_fp[FINGERPRINT_TEXT_SIZE];
-    snprintf(keys_fp, sizeof(keys_fp), "%s",
-        json_string_value(json_object_get(jn_summary, "fingerprint")));
-    JSON_DECREF(jn_summary)
-    char *plain = tr2_secret_json_dumps(jn_keys, JSON_COMPACT);
-    wipe_json_keys(jn_keys);
-    JSON_DECREF(jn_keys)
-
-    /*
-     *  The public key, and the one its holder says it is: the fingerprint
-     *  that came with it, by a channel that the public key did not take
-     */
-    uint8_t pub[TR2_WRAP_PUBLIC_SIZE];
-    char pub_fp[FINGERPRINT_TEXT_SIZE];
-    EVP_PKEY *pkey = wrap_pkey_of_json(gobj, jn_public, FALSE, pub);
     const char *said_fp = json_string_value(json_object_get(jn_public, "fingerprint"));
-    BOOL good = (plain && pkey && fingerprint(gobj, WRAP_PUBLIC_LABEL, pub, sizeof(pub), pub_fp) == 0)?
-        TRUE: FALSE;
+    BOOL good = fingerprint(gobj, WRAP_PUBLIC_LABEL, pub_out, TR2_WRAP_PUBLIC_SIZE, pub_fp) == 0;
     if(good && !empty_string(said_fp) && strcasecmp(said_fp, pub_fp) != 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1435,12 +1421,34 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
         good = FALSE;
     }
     if(!good) {
+        EVP_PKEY_free(pkey);    // Error already logged
+        return NULL;
+    }
+    return pkey;
+}
+
+/***************************************************************************
+ *  The keys of a file (jn_keys, NOT owned), wrapped for a public key
+ ***************************************************************************/
+PRIVATE json_t *wrap_keys(hgobj gobj, json_t *jn_keys, json_t *jn_public)
+{
+    json_t *jn_summary = keys_file_summary(gobj, jn_keys);
+    if(!jn_summary) {
+        return NULL;    // Error already logged: not a keyring
+    }
+    char keys_fp[FINGERPRINT_TEXT_SIZE];
+    snprintf(keys_fp, sizeof(keys_fp), "%s",
+        json_string_value(json_object_get(jn_summary, "fingerprint")));
+    JSON_DECREF(jn_summary)
+    char *plain = tr2_secret_json_dumps(jn_keys, JSON_COMPACT);
+
+    uint8_t pub[TR2_WRAP_PUBLIC_SIZE];
+    char pub_fp[FINGERPRINT_TEXT_SIZE];
+    EVP_PKEY *pkey = plain? public_pkey_of_holder(gobj, jn_public, pub, pub_fp) : NULL;
+    if(!pkey) {
         if(plain) {
             tr2_wipe(plain, strlen(plain));
             gbmem_free(plain);
-        }
-        if(pkey) {
-            EVP_PKEY_free(pkey);
         }
         return NULL;    // Error already logged
     }
@@ -1521,28 +1529,21 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
     }
     EVP_PKEY_free(pkey);
     return jn_wrapped;
-#else
-    gobj_log_error(gobj, 0,
-        "function",     "%s", __FUNCTION__,
-        "msgset",       "%s", MSGSET_PARAMETER,
-        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
-        NULL
-    );
-    return NULL;
-#endif
 }
 
 /***************************************************************************
- *  Open wrapped keys into a NEW file of keys. See timeranger2.h.
+ *  Open wrapped keys with the private key of `private_path`: the keys, in
+ *  memory only (yours: wipe_json_keys() before their decref), and in
+ *  `*pjn_info` what they are, with no key (yours). NULL (logged): not opened
  ***************************************************************************/
-PUBLIC json_t *tranger2_keys_file_unwrap(
+PRIVATE json_t *open_wrapped_keys(
     hgobj gobj,
     json_t *jn_wrapped,
     const char *private_path,
-    const char *keys_path
+    json_t **pjn_info
 )
 {
-#if defined(CONFIG_HAVE_OPENSSL)
+    *pjn_info = NULL;
     const char *alg = json_string_value(json_object_get(jn_wrapped, "alg"));
     const char *data_text = json_string_value(json_object_get(jn_wrapped, "data"));
     uint8_t kem[TR2_WRAP_KEM_SIZE + 3];      // + the padding a base64 decode writes
@@ -1604,7 +1605,7 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         return NULL;
     }
 
-    json_t *jn_info = NULL;
+    json_t *jn_opened = NULL;
     size_t plain_len = (size_t)data_len - TR2_FRAME_TAG_SIZE;
     char *plain = gbmem_malloc(plain_len + 1);
     uint8_t secret[64];
@@ -1659,11 +1660,12 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
                 "of_the_keys",  "%s", keys_fp? keys_fp: "",
                 NULL
             );
-        } else if(check_deleted_keys(gobj, keys_path, jn_keys) == 0 &&
-                save_keys_file(gobj, keys_path, jn_keys, TRUE) == 0) {
-            jn_info = jn_summary;
+        } else {
+            jn_opened = jn_keys;
+            jn_keys = NULL;
+            *pjn_info = jn_summary;
             jn_summary = NULL;
-        }   // else Error already logged
+        }
         JSON_DECREF(jn_summary)
         if(jn_keys) {
             wipe_json_keys(jn_keys);
@@ -1688,7 +1690,144 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         EVP_CIPHER_free(aes);
     }
     EVP_PKEY_free(pkey);
+    return jn_opened;
+}
+#endif /* CONFIG_HAVE_OPENSSL */
+
+/***************************************************************************
+ *  Wrap a file of keys for a public key. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t *jn_public)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    json_t *jn_keys = load_keys_file(gobj, keys_path);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_wrapped = wrap_keys(gobj, jn_keys, jn_public);   // Error already logged
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    return jn_wrapped;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
+}
+
+/***************************************************************************
+ *  Open wrapped keys into a NEW file of keys. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_unwrap(
+    hgobj gobj,
+    json_t *jn_wrapped,
+    const char *private_path,
+    const char *keys_path
+)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    json_t *jn_info;
+    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, &jn_info);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    if(check_deleted_keys(gobj, keys_path, jn_keys) < 0 ||
+            save_keys_file(gobj, keys_path, jn_keys, TRUE) < 0) {
+        JSON_DECREF(jn_info)    // Error already logged
+    }
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
     return jn_info;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
+}
+
+/***************************************************************************
+ *  Is it the public key of a holder? See timeranger2.h.
+ ***************************************************************************/
+PUBLIC int tranger2_check_wrap_public_key(hgobj gobj, json_t *jn_public)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    uint8_t pub[TR2_WRAP_PUBLIC_SIZE];
+    char pub_fp[FINGERPRINT_TEXT_SIZE];
+    EVP_PKEY *pkey = public_pkey_of_holder(gobj, jn_public, pub, pub_fp);
+    if(!pkey) {
+        return -1;  // Error already logged
+    }
+    EVP_PKEY_free(pkey);
+    return 0;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return -1;
+#endif
+}
+
+/***************************************************************************
+ *  What wrapped keys are, opened in memory only. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_wrapped_keys_info(
+    hgobj gobj,
+    json_t *jn_wrapped,
+    const char *private_path
+)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    json_t *jn_info;
+    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, &jn_info);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    return jn_info;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
+}
+
+/***************************************************************************
+ *  Wrapped keys, wrapped again for another holder. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_wrapped_keys_rewrap(
+    hgobj gobj,
+    json_t *jn_wrapped,
+    const char *private_path,
+    json_t *jn_public
+)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    json_t *jn_info;
+    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, &jn_info);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    JSON_DECREF(jn_info)
+    json_t *jn_rewrapped = wrap_keys(gobj, jn_keys, jn_public);     // Error already logged
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    return jn_rewrapped;
 #else
     gobj_log_error(gobj, 0,
         "function",     "%s", __FUNCTION__,

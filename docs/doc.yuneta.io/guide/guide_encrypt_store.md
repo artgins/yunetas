@@ -7,7 +7,10 @@ compression needs 7.36.0 or later. Both features are off by default, and you can
 use one without the other.
 
 The page [Three keys of a store](https://doc.yuneta.io/store-encryption) shows
-who can open each record at each level of encryption.
+who can open each record at each level of encryption. The page
+[Encryption: where everything is set](#encryption) has all the settings, and the
+steps for a new installation: which node keeps the copies of the keys, and how to
+see the state of each node.
 
 The examples use these names. Replace them with yours:
 
@@ -41,9 +44,12 @@ Run the commands on the node of the yuno.
    #     "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
    ```
 
-3. Copy `/yuneta/agent/keys/mydb.keys` to a safe place outside the node, as the
-   user `yuneta`. Keep it apart from the backup of the store. Write down the
-   `fingerprint` too.
+3. Make sure that the keys have a safe copy. When the node has a
+   [holder](#encryption) (7.46.0+), the copy goes there by itself, and
+   `encryption-status name=mydb` says `"safe": true`. When it has none, copy
+   `/yuneta/agent/keys/mydb.keys` to a safe place outside the node, as the user
+   `yuneta`, and say it to the agent with `confirm-store-key-copy`. Keep the copy
+   apart from the backup of the store. Write down the `fingerprint` too.
 
 4. Put the path of the file in the configuration of the yuno. Do the same in
    each replica yuno of the store:
@@ -122,8 +128,9 @@ new key cannot read what the master writes with it.
    ycommand -c 'rotate-store-key name=mydb'
    ```
 
-2. Copy the file to the safe place again. The old copy does not have the new
-   key.
+2. Make sure that the new key has a safe copy: `encryption-status name=mydb` says
+   `"safe": true`. A holder gets it by itself. With no holder, copy the file to the safe
+   place again and confirm it, because the old copy does not have the new key.
 
 3. Give the new key to each replica, and then to the master:
 
@@ -165,8 +172,9 @@ After the restart, run `cipher-info` and read `topic_groups`. Each topic must
 have `"open": true`. If it has `false`, the topic is not open or its name is
 wrong. The records of a topic with a wrong name go with the key of the store.
 
-CAUTION: with `groups_autocreate`, new files of keys appear at any time. Copy
-the directory `mydb.groups` to the safe place regularly.
+CAUTION: with `groups_autocreate`, new files of keys appear at any time. A
+[holder](#encryption) gets each one some seconds later. With no holder, copy the directory
+`mydb.groups` to the safe place regularly.
 
 ### Erase the history of a group
 
@@ -178,8 +186,9 @@ ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
 ycommand -c 'command-yuno id=<id> service=tranger command=reload-keys'
 ```
 
-Then delete the copies of that file: the safe copy, the backups of the node, and
-the other nodes that have it. Each copy still opens the history.
+Then delete the copies of that file: the one of each holder
+([`delete-held-key`](#encryption)), the safe copy, the backups of the node, and the other
+nodes that have it. Each copy still opens the history.
 
 Without `reload-keys` the yuno continues to read and write the group with the
 keys in its memory. Do not delete the file with `rm`. It leaves no mark of the
@@ -211,8 +220,9 @@ public key proves nothing.
 | `not_read.no_key` is not 0 | A key version or a group is not here | Bring back the newest copy of the file |
 | `not_read.bad_tag` is not 0 | The bytes of a record changed on the disk, or its key is another one | Look for the records in the log of the yuno. Restore the damaged files from a backup |
 
-To bring back a file of keys, run these commands on the node as the user
-`yuneta`:
+If the node has a holder, `export-held-key` in the holder and `import-store-key` in
+the node bring the file back ([the steps](#encryption)). From a copy made by hand, run
+these commands on the node as the user `yuneta`:
 
 ```bash
 cp /path/of/the/safe/copy/mydb.keys /yuneta/agent/keys/mydb.keys
@@ -314,6 +324,7 @@ figures are in [Performance](../performance.md).
 
 ## The reference
 
+- Every setting, in one page: [Encryption](#encryption).
 - The attributes: [`C_TRANGER`](#c-tranger-keys-file).
 - The commands of the keys: [the agent](#yuneta-agent-store-keys).
 - The design and its limits:

@@ -275,6 +275,9 @@
 #define MAX_LOG_ERRORS      100     // rows of an EV_LOG_ERRORS of a node, what its logcenter sends at most
 #define MAX_LOG_ERROR_TEXT  256     // bytes of each text of a row
 #define MAX_LOG_ERRORS_PER_MINUTE 120 // events of a session: its logcenter sends one a second at most
+#define MAX_KEY_COPY        (64*1024) // bytes of the wrapped keys of an EV_STORE_KEY_COPY, what a holder takes at most
+#define KEY_COPY_TIMEOUT    20000   // ms that a holder has to answer, before the 30 seconds that the node waits
+#define MAX_KEY_COPY_TEXT   256     // bytes of the comment of a holder
 #define MAX_ALERT_ID        512     // and of what names it (its yuno, its kind, its gobj, why): what the agent keeps of an id
 
 /*  A store event that does not come from the store: one warning per this
@@ -7414,6 +7417,196 @@ PRIVATE int ac_log_errors(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  What is wrong with a session that sends or answers the copy of some keys,
+ *  one WARNING for each session
+ ***************************************************************************/
+PRIVATE void say_key_copy_refused(hgobj gobj, hgobj channel_gobj, const char *msg, const char *cause)
+{
+    if(json_is_true(gobj_read_user_data(channel_gobj, "key_copies_refused"))) {
+        return;
+    }
+    gobj_write_user_data(channel_gobj, "key_copies_refused", json_true());
+    const char *node_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", msg,
+        "cause",        "%s", cause,
+        "node",         "%s", node_id? node_id : "",
+        "channel",      "%s", gobj_short_name(channel_gobj),
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  Is the copy `name`, `group` for `holder_id` the one that waits for its
+ *  answer in this session of the node?
+ ***************************************************************************/
+PRIVATE BOOL waits_for_key_copy(hgobj channel_gobj, const char *holder_id, const char *name, const char *group)
+{
+    json_t *jn_waits = gobj_read_user_data(channel_gobj, "key_copy");
+    return json_is_object(jn_waits) &&
+        strcmp(text_of_alert(jn_waits, "holder_id"), holder_id)==0 &&
+        strcmp(text_of_alert(jn_waits, "name"), name)==0 &&
+        strcmp(text_of_alert(jn_waits, "group"), group)==0;
+}
+
+/***************************************************************************
+ *  Send an event of the copies of the keys to the service `agent` of a node,
+ *  `agent_srv` its C_IEVENT_SRV. Return -1 (logged) on error.
+ ***************************************************************************/
+PRIVATE int send_to_agent(hgobj gobj, hgobj agent_srv, gobj_event_t event, json_t *kw)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_set_new(kw, "__service__", json_string("agent"));
+    priv->txMsgs++;
+    return gobj_send_event(agent_srv, event, kw, gobj);
+}
+
+/***************************************************************************
+ *  The copy of a file of keys, from the agent of its node to the one of its
+ *  holder. The keys go wrapped for the holder: nobody opens them here, and
+ *  nothing of them is kept. The holder is told who the node is by its session,
+ *  not by what the event says. Every refusal is answered: the node waits.
+ ***************************************************************************/
+PRIVATE int ac_store_key_copy(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!is_from_agent_side(gobj, event, kw, src)) {
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
+    const char *node_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
+    const char *holder_id = text_of_alert(kw, "holder_id");
+    const char *name = text_of_alert(kw, "name");
+    const char *group = text_of_alert(kw, "group");
+    json_t *jn_wrapped = json_object_get(kw, "wrapped");
+    json_t *jn_waits = gobj_read_user_data(channel_gobj, "key_copy");
+
+    json_t *jn_node = node_accepted_with_key(gobj, node_id? node_id : "",
+        json_string_value(gobj_read_user_data(channel_gobj, "node_key")));
+    hgobj holder_srv = empty_string(holder_id)? NULL : agent_channel_of_uuid(gobj, holder_id);
+    hgobj holder_channel = channel_of_side(priv->gobj_input_side, holder_srv);
+    json_t *jn_holder = holder_channel? node_accepted_with_key(gobj, holder_id,
+        json_string_value(gobj_read_user_data(holder_channel, "node_key"))) : NULL;
+
+    const char *cause = NULL;
+    if(!jn_node) {
+        cause = "this node is not accepted with its key in the control center";
+        say_key_copy_refused(gobj, channel_gobj, "The copy of the keys of a node is refused", cause);
+    } else if(empty_string(holder_id) || empty_string(name) || strlen(name) > NAME_MAX || strlen(group) > NAME_MAX ||
+            !json_is_object(jn_wrapped) || json_dumpb(jn_wrapped, NULL, 0, JSON_COMPACT) > MAX_KEY_COPY) {
+        cause = "it is no copy of keys, or it is too big";
+        say_key_copy_refused(gobj, channel_gobj, "The copy of the keys of a node is refused", cause);
+    } else if(strcmp(holder_id, node_id)==0) {
+        cause = "a node is not the holder of its own keys";
+    } else if(json_is_object(jn_waits) &&
+            !test_msectimer((uint64_t)json_integer_value(json_object_get(jn_waits, "until")))) {
+        cause = "another copy of this node waits for its answer";
+    } else if(!holder_channel) {
+        cause = "the holder is not connected to the control center of this node";
+    } else if(!jn_holder) {
+        cause = "the holder is not accepted with its key in the control center";
+    } else if(!json_is_true(json_object_get(gobj_read_json_attr(holder_srv, "identity_card"), "takes_store_key_copies"))) {
+        cause = "the holder takes no copies of keys: its agent is older than 7.46.0, or it has no OpenSSL";
+    }
+
+    if(!cause) {
+        gobj_write_user_data(channel_gobj, "key_copy", json_pack("{s:s, s:s, s:s, s:I}",
+            "holder_id", holder_id,
+            "name", name,
+            "group", group,
+            "until", (json_int_t)start_msectimer(KEY_COPY_TIMEOUT)
+        ));
+        if(send_to_agent(gobj, holder_srv, EV_STORE_KEY_COPY, json_pack("{s:s, s:s, s:s, s:s, s:O}",
+                "node_id", node_id,
+                "hostname", kw_get_str(gobj, jn_node, "hostname", "", 0),
+                "name", name,
+                "group", group,
+                "wrapped", jn_wrapped
+            )) < 0) {
+            // Error already logged
+            gobj_write_user_data(channel_gobj, "key_copy", json_null());
+            cause = "the copy could not be sent to the holder";
+        }
+    }
+    if(cause) {
+        hgobj node_srv = gobj_find_child(channel_gobj, json_pack("{s:s}", "__gclass_name__", C_IEVENT_SRV));
+        send_to_agent(gobj, node_srv, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:s, s:b}",
+            "holder_id", holder_id,
+            "holder_hostname", text_of_alert(jn_holder, "hostname"),
+            "name", name,
+            "group", group,
+            "keys_fingerprint", "",
+            "result", -1,
+            "comment", cause,
+            "delivered", 0
+        ));     // Error already logged: the node asks again
+    }
+
+    JSON_DECREF(jn_holder)
+    JSON_DECREF(jn_node)
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  The answer of a holder, to the node that waits for it: the one that sent
+ *  that copy to this holder, and nobody else
+ ***************************************************************************/
+PRIVATE int ac_store_key_kept(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!is_from_agent_side(gobj, event, kw, src)) {
+        KW_DECREF(kw);
+        return 0;
+    }
+
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
+    const char *holder_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
+    const char *node_id = text_of_alert(kw, "node_id");
+    const char *name = text_of_alert(kw, "name");
+    const char *group = text_of_alert(kw, "group");
+
+    json_t *jn_holder = node_accepted_with_key(gobj, holder_id? holder_id : "",
+        json_string_value(gobj_read_user_data(channel_gobj, "node_key")));
+    hgobj node_srv = jn_holder && !empty_string(node_id)? agent_channel_of_uuid(gobj, node_id) : NULL;
+    hgobj node_channel = channel_of_side(priv->gobj_input_side, node_srv);
+    if(!jn_holder) {
+        say_key_copy_refused(gobj, channel_gobj, "The answer of a holder of keys is ignored",
+            "the holder is not accepted with its key");
+    } else if(!node_channel || !waits_for_key_copy(node_channel, holder_id, name, group)) {
+        /*
+         *  The node left, or did not wait so long: it asks again
+         */
+        say_key_copy_refused(gobj, channel_gobj, "The answer of a holder of keys is ignored",
+            "no node waits for it");
+    } else {
+        gobj_write_user_data(node_channel, "key_copy", json_null());
+        const char *comment = text_of_alert(kw, "comment");
+        send_to_agent(gobj, node_srv, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:o, s:b}",
+            "holder_id", holder_id,
+            "holder_hostname", text_of_alert(jn_holder, "hostname"),
+            "name", name,
+            "group", group,
+            "keys_fingerprint", text_of_alert(kw, "keys_fingerprint"),
+            "result", json_integer_value(json_object_get(kw, "result")) < 0? -1 : 0,
+            "comment", one_line(json_stringn(comment, (size_t)utf8_prefix_len(comment, MAX_KEY_COPY_TEXT))),
+            "delivered", 1
+        ));     // Error already logged: the node asks again
+    }
+
+    JSON_DECREF(jn_holder)
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
  *  Something changed in the users store: a change of what a user may do
  *  -- a role, or a link from a role (a user given or taken it, a child
  *  role) -- is told to the clients, which ask `my-permissions` again. A
@@ -8080,6 +8273,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_STATS,             ac_yuno_stats_relay,     0},
         {EV_NODE_ALERTS,            ac_node_alerts,          0},
         {EV_LOG_ERRORS,             ac_log_errors,           0},
+        {EV_STORE_KEY_COPY,         ac_store_key_copy,       0},
+        {EV_STORE_KEY_KEPT,         ac_store_key_kept,       0},
         {EV_WRITE_TTY,              ac_write_tty,            0},
 
         {EV_ON_OPEN,                ac_on_open,              0},
@@ -8121,6 +8316,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_STATS,             EVF_PUBLIC_EVENT},
         {EV_NODE_ALERTS,            EVF_PUBLIC_EVENT},
         {EV_LOG_ERRORS,             EVF_PUBLIC_EVENT},
+        {EV_STORE_KEY_COPY,         EVF_PUBLIC_EVENT},
+        {EV_STORE_KEY_KEPT,         EVF_PUBLIC_EVENT},
         {EV_NODE_ERRORS,            EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_MT_STATS_ANSWER,        EVF_PUBLIC_EVENT},
         {EV_WRITE_TTY,              0},
