@@ -325,6 +325,9 @@ async def main():
         os.unlink(path)
         data = await status_when(node, "6. the file is lost, and its copies are known",
             lambda d: "mydb" in [x["name"] for x in d["deleted_keys"]], name="mydb")
+        check("6. nobody deleted it, and its copies must stay: %s" % data["to_do"], data["deleted_keys"][0]["lost"] is True and
+            any("nobody deleted them" in text for text in data["to_do"]) and
+            not any("deleted keys of mydb" in text for text in data["to_do"]))
         r = await good(node, "node-wrap-key")
         mine = r.get("data") or {}
         await refused(holder, "export-held-key", "fingerprint", "6. with no fingerprint",
@@ -368,7 +371,8 @@ async def main():
         r = await good(node, "delete-store-key", name="later", force=1)
         check("7. its answer says where the copies are", "COPIES" in r["comment"] and "box" in r["comment"])
         data = await status_when(node, "7. deleted keys with a copy", lambda d: "later" in [x["name"] for x in d["deleted_keys"]])
-        check("7. it is left to do: %s" % data["to_do"], any("deleted keys of later" in text for text in data["to_do"]))
+        check("7. it is left to do: %s" % data["to_do"], any("deleted keys of later" in text for text in data["to_do"]) and
+            data["deleted_keys"][0]["lost"] is False)
         await refused(holder, "delete-held-key", "force=1", "7. with no force", node_id=node_id, name="later")
         await good(holder, "delete-held-key", node_id=node_id, name="later", force=1)
         check("7. its file is gone", not any("/later." in f for f in held_files(node_id)))

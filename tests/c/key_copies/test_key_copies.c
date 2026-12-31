@@ -45,6 +45,7 @@ PRIVATE char s_root[] = "/tmp/test_key_copies.XXXXXX";
 PRIVATE char s_keys_dir[PATH_MAX];
 PRIVATE char s_msgs[MAX_MSGS][160];     // of the WARNINGs and the ERRORs, since the last check of them
 PRIVATE int s_n_msgs = 0;
+PRIVATE int s_n_errors = 0;
 
 /***************************************************************************
  *
@@ -65,6 +66,9 @@ PRIVATE int note_messages(void *h, int priority, const char *bf, size_t len)
 {
     const char *mark = "\"msg\": \"";
     const char *msg = priority <= LOG_WARNING? memmem(bf, len, mark, strlen(mark)) : NULL;
+    if(priority <= LOG_ERR) {
+        s_n_errors++;
+    }
     if(msg && s_n_msgs < MAX_MSGS) {
         msg += strlen(mark);
         const char *end = memchr(msg, '"', len - (size_t)(msg - bf));
@@ -660,11 +664,11 @@ PRIVATE void test_back(void)
 
     rename(at("keys/back.keys"), at("back.away"));
     key_copies_look(kc, holders);
-    check(count_of(kc, holders, "back", "deleted") == 1, "14. one is deleted, and its holder has a copy");
+    check(count_of(kc, holders, "back", "lost") == 1, "14. one is deleted, and its holder has a copy");
     check_messages("14. with its ERROR", "A file of keys is not there", NULL);
     check(symlink(at("nodisk/back.keys"), at("keys/back.keys")) == 0, "14. a link");
     key_copies_look(kc, holders);
-    check(count_of(kc, holders, "back", "deleted") == 0 && count_of(kc, holders, "back", "files") == 1 &&
+    check(count_of(kc, holders, "back", "lost") == 0 && count_of(kc, holders, "back", "files") == 1 &&
         count_of(kc, holders, "back", "not_read") == 1 && !is_safe(kc, holders, "back"),
         "14. it is back and cannot be read: its copies are not to be deleted, and nobody knows if they are of it");
     json_t *jn_rows = key_copies_rows(kc, holders, "back", TRUE);
@@ -672,9 +676,9 @@ PRIVATE void test_back(void)
     JSON_DECREF(jn_rows)
     unlink(at("keys/back.keys"));
     key_copies_look(kc, holders);
-    check(count_of(kc, holders, "back", "deleted") == 1, "14. deleted again");
+    check(count_of(kc, holders, "back", "lost") == 1, "14. deleted again");
     rename(at("back.away"), at("keys/back.keys"));
-    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "back", "deleted") == 0 && is_safe(kc, holders, "back"),
+    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "back", "lost") == 0 && is_safe(kc, holders, "back"),
         "14. back with the same keys: its copy is good");
     s_n_msgs = 0;
 
@@ -721,7 +725,7 @@ PRIVATE void test_back(void)
     rename(at("keys"), at("keys.moved"));
     check(symlink(at("nodisk"), at("keys")) == 0, "14. the directory of the keys is a link to nothing");
     check(key_copies_look(kc, holders) == -1 && is_safe(kc, holders, "swap") &&
-        count_of(kc, holders, "swap", "files") == files && count_of(kc, holders, "back", "deleted") == 0,
+        count_of(kc, holders, "swap", "files") == files && count_of(kc, holders, "back", "lost") == 0,
         "14. its files are not files deleted");
     check_messages("14. in the log once too", "Cannot read files of keys of the stores", NULL);
     key_copies_close(kc);
@@ -803,7 +807,7 @@ PRIVATE void test_another_disk(void)
 
     swap_directory(keys_dir, at("another.disk"), at("another.under"));
     kc = key_copies_open(0, keys_dir, RETRY_MS);
-    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "late", "deleted") == 1,
+    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "late", "lost") == 1,
         "16. an agent starts with no disk, and the directory has old records");
     swap_directory(keys_dir, at("another.under"), at("another.disk"));
     check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "16. the disk comes: the copy by hand is there");
@@ -811,7 +815,7 @@ PRIVATE void test_another_disk(void)
 
     swap_directory(keys_dir, at("another.disk"), at("another.under"));
     key_copies_look(kc, holders);
-    check(!is_safe(kc, holders, "late") && count_of(kc, holders, "late", "deleted") == 1, "16. the disk goes: the keys are not there");
+    check(!is_safe(kc, holders, "late") && count_of(kc, holders, "late", "lost") == 1, "16. the disk goes: the keys are not there");
     swap_directory(keys_dir, at("another.under"), at("another.disk"));
     check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "16. and it comes back: the copy by hand is there");
     check_messages("16. each time in the log", "is another one", "is another one", NULL);
@@ -840,8 +844,60 @@ PRIVATE void test_another_disk(void)
     json_t *jn_row = key_copies_row(kc, holders, "late", "");
     check(json_array_size(json_object_get(jn_row, "copies")) == 1, "16. nor is it in the answer");
     JSON_DECREF(jn_row)
+    check(key_copies_by_hand(kc, "late", "", FALSE, "usb-1", TRUE, &not_noted) == 0 && not_noted == 1,
+        "16. nor that a copy is no more");
     chmod(at("another/.copies"), 0700);
+    check(is_safe(kc, holders, "late") &&
+        key_copies_by_hand(kc, "late", "", FALSE, "usb-1", TRUE, &not_noted) == 1 && not_noted == 0 &&
+        !is_safe(kc, holders, "late"), "16. and it can be said again");
     s_n_msgs = 0;
+    key_copies_close(kc);
+    JSON_DECREF(holders)
+}
+
+/***************************************************************************
+ *  A disk that is mounted between two looks: nothing is written over its
+ *  records until they are read
+ ***************************************************************************/
+PRIVATE void test_disk_between_looks(void)
+{
+    json_t *holders = holders_with("a.private");
+    int not_noted = 0;
+    char keys_dir[PATH_MAX];
+    snprintf(keys_dir, sizeof(keys_dir), "%s", at("between"));
+    mkdir(keys_dir, 0700);
+    mkdir(at("between.disk"), 0700);
+    const char *files[] = {"between/both.keys", "between.disk/both.keys"};
+    for(size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        json_t *jn_info = tranger2_keys_file_create(0, at(files[i]));
+        JSON_DECREF(jn_info)
+    }
+    key_copies_t *kc = key_copies_open(0, at("between.disk"), RETRY_MS);
+    json_t *jn_nobody = json_object();
+    key_copies_look(kc, jn_nobody);
+    check(key_copies_by_hand(kc, "both", "", FALSE, "usb-1", FALSE, &not_noted) == 1, "17. a copy by hand of the keys of the disk");
+    JSON_DECREF(jn_nobody)
+    key_copies_close(kc);
+
+    kc = key_copies_open(0, keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    json_t *jn_copy = key_copies_next(kc, holders, ANSWER_MS);
+    check(jn_copy != NULL, "17. a copy goes, of the keys that are under the disk");
+    s_n_msgs = 0;
+    swap_directory(keys_dir, at("between.under"), at("between.disk"));
+    give_answer(kc, holders, jn_copy, json_integer(0));
+    JSON_DECREF(jn_copy)
+    check(key_copies_by_hand(kc, "both", "", FALSE, "usb-2", FALSE, &not_noted) == 0 && not_noted == 1,
+        "17. the disk comes: what a person says of the keys of before is not noted");
+    check_messages("17. it is said one time", "is not read yet: nothing is written there", NULL);
+    check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "both"), "17. the copy by hand of the disk is there");
+    json_t *jn_row = key_copies_row(kc, holders, "both", "");
+    json_t *jn_copies = json_object_get(jn_row, "copies");
+    check(json_array_size(jn_copies) == 1 &&
+        strcmp(json_string_value(json_object_get(json_array_get(jn_copies, 0), "where")), "usb-1") == 0,
+        "17. and only that one");
+    JSON_DECREF(jn_row)
+    check_messages("17. and nothing else in the log", NULL);
     key_copies_close(kc);
     JSON_DECREF(holders)
 }
@@ -870,12 +926,12 @@ PRIVATE void test_late_disk(void)
         key_copies_by_hand(kc, "dead", "", FALSE, "usb-1", FALSE, &not_noted) == 1, "15. two copies by hand");
     unlink(at("late-disk/keys/dead.keys"));
     key_copies_look(kc, holders);
-    check(is_safe(kc, holders, "late") && count_of(kc, holders, "dead", "deleted") == 1, "15. and one of the keys deleted");
+    check(is_safe(kc, holders, "late") && count_of(kc, holders, "dead", "lost") == 1, "15. and one of the keys deleted");
     s_n_msgs = 0;
 
     rename(at("late-disk"), at("late-disk.away"));
     check(key_copies_look(kc, holders) == -1 && is_safe(kc, holders, "late") &&
-        count_of(kc, holders, "late", "deleted") == 0, "15. the disk goes: its files are not files deleted");
+        count_of(kc, holders, "late", "lost") == 0, "15. the disk goes: its files are not files deleted");
     check_messages("15. in the log", "Cannot read files of keys of the stores", NULL);
     key_copies_close(kc);
 
@@ -884,7 +940,7 @@ PRIVATE void test_late_disk(void)
     check_messages("15. in the log too", "Cannot read files of keys of the stores", NULL);
     rename(at("late-disk.away"), at("late-disk"));
     check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "15. the disk comes: the copy by hand is there");
-    check(count_of(kc, holders, "dead", "deleted") == 1, "15. and so are the keys deleted that have a copy");
+    check(count_of(kc, holders, "dead", "lost") == 1, "15. and so are the keys deleted that have a copy");
     s_n_msgs = 0;
     key_copies_close(kc);
 
@@ -950,6 +1006,24 @@ PRIVATE void test_held(void)
         check(jn_held != NULL, "13. a fingerprint in capitals is the same");
         JSON_DECREF(jn_held)
     }
+
+    /*
+     *  A copy of another node that does not open: a WARNING, it is not of here
+     */
+    json_t *jn_bad = json_pack("{s:s, s:s, s:s, s:o}",
+        "node_id", NODE_ID,
+        "name", "aged",
+        "group", "",
+        "wrapped", tranger2_keys_file_wrap(0, at("keys/aged.keys"), jn_public)
+    );
+    json_object_set_new(json_object_get(jn_bad, "wrapped"), "data", json_string("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+    char no_fingerprint[NAME_MAX];
+    char why_not[256] = "";
+    s_n_errors = 0;
+    check(held_key_keep(kc, at("a.private"), jn_bad, no_fingerprint, sizeof(no_fingerprint), why_not, sizeof(why_not)) == -1 &&
+        s_n_errors == 0, "13. a copy that does not open is not kept, with no ERROR");
+    check_messages("13. and with its WARNINGs", "do not open", "is not kept", NULL);
+    JSON_DECREF(jn_bad)
     JSON_DECREF(jn_public)
 
     const char *group_dir = at("keys/.held/" NODE_ID "/aged.groups/group-1.keys");
@@ -1045,6 +1119,7 @@ int main(int argc, char *argv[])
         test_back();
         test_late_disk();
     test_another_disk();
+    test_disk_between_looks();
     }
     rmrdir(s_root);
 

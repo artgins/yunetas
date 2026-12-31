@@ -87,7 +87,7 @@ that nothing is. For example:
 | `node` | Who this node is, whether it can wrap keys (`can_wrap`, it needs OpenSSL), whether it keeps keys of other nodes, and whether it has a session with its control center |
 | `holders` | The nodes that keep the copies of the keys of this node: how many files of keys have their copy there (`copies`), how many do not (`missing`), and `why` |
 | `keys` | A row for each file of keys: when somebody made it and changed it, the yunos that use it, its copies, and `safe` |
-| `deleted_keys` | The keys that this node deleted and that have a copy yet. Who opens that copy reads their old records |
+| `deleted_keys` | The keys that are not in this node any more and that have a copy yet. Who opens that copy reads their old records. With `lost` true, nobody deleted them with `delete-store-key`: their file is lost, or its disk is not mounted |
 | `stores` | A row for each store: its `state`, its file of keys, and `keys`: whether its yuno has the last ones in memory |
 | `secrets` | A row for each [secret that a yuno saved](#encryption-secrets), for example a password. It says where the secret is and its `state`, never the secret |
 | `secrets_not_said` | The yunos that do not say their secrets: their SDK is older than 7.46.0, or they did not run since the agent has this version |
@@ -115,6 +115,8 @@ open it. For example, a password whose file of keys is lost, and a yuno with an 
 | `to_do` | What to do |
 |---|---|
 | *"the keys mydb are not here, and myapp^main needs them to open its store or its saved secrets"* | When nothing is encrypted yet, make them (`create-store-key`). When there is encrypted data, [bring them back](#encryption-lost-node) |
+| *"2 files of keys of mydb are not there, and nobody deleted them with delete-store-key"* | Mount the disk of the keys, or [bring them back](#encryption-lost-node). Do not delete their copies: they are what is left of the keys |
+| *"deleted keys of mydb have copies yet"* | Somebody deleted them with `delete-store-key`. [Delete their copies too](#encryption-delete-keys), or keep them when you want to read the old records |
 | *"no configuration of this node names the keys mydb, and no yuno said that it uses them"* | Put their path in the `keys_file` of their store, or in the `persistent_attrs_keys_file` of their yuno. Do not delete them until you are sure that no store needs them |
 | *"emailsender^main has the secret password of its service emailsender saved and encrypted, and its keys do not open it"* | The keys of the secret are lost, or they are other ones. [Bring them back, or give the secret again](#encryption-secrets) |
 | *"emailsender^main has the secret password of its service emailsender in clear, and it has a file of keys"* | The yuno did not encrypt it at its start. The log of the yuno says why |
@@ -570,6 +572,7 @@ ycommand -c 'delete-held-key node_id=22091d80-ee3b-4b20-8f41-ddda3cea6294 whole_
 
 If the node is alive yet, run `delete-key-holder` in it before. If you do not, it sends its copies again.
 
+(encryption-delete-keys)=
 ### The keys must disappear
 
 A key that somebody deletes to erase data must disappear from the holders too:
@@ -721,11 +724,12 @@ of an export has the fingerprint of its receiver too. An export or a delete of t
 - A file of keys that the agent cannot read now (a link to a disk that is not mounted, a permission) stays as it was in the list: it is not
   a file that was deleted. No copy of it goes until the agent reads it. The copies of the other files go as always. The log says it one time, *"Cannot read files of keys of
   the stores: no copy of them goes until they are read"*, with the first path and how many they are. `to_do` says it too.
-- If the directory of the keys is where a disk is mounted, and the disk is not mounted, the agent sees an empty directory. It takes the keys as
-  deleted, and lists them in `deleted_keys`. Mount the disk before you follow what `to_do` says of a deleted key. With the files back, the agent
+- If the directory of the keys is where a disk is mounted, and the disk is not mounted, the agent sees an empty directory. It lists the keys
+  in `deleted_keys` with `lost` true, and `to_do` says that nobody deleted them. Mount the disk. With the files back, the agent
   takes the keys as before. An agent that starts before the disk is mounted reads what it knows of the copies when the disk is there.
   After you mount the disk, run `encryption-status`: nothing tells the agent of a mount, and this command looks at the directory. The log
-  says *"The directory of the keys of the stores is another one"*. The agent does not know then what you confirmed while the disk was not there.
+  says *"The directory of the keys of the stores is another one"*. The agent does not know then what you confirmed while the disk was not there. In a holder with its disk not
+  mounted, the copies that come are written under it, and the node sends them again in the next day.
 - A file of keys that changed and that the agent cannot read has an empty `fingerprint` in `encryption-status`, and it is not `safe`: nobody
   knows which keys it has now.
 - The holder keeps the copies of every node that its control center accepted, 20000 for each node at most. Each rotation of a

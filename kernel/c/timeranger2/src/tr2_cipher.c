@@ -1573,15 +1573,19 @@ PRIVATE json_t *wrap_keys(hgobj gobj, json_t *jn_keys, json_t *jn_public)
 /***************************************************************************
  *  Open wrapped keys with the private key of `private_path`: the keys, in
  *  memory only (yours: wipe_json_keys() before their decref), and in
- *  `*pjn_info` what they are, with no key (yours). NULL (logged): not opened
+ *  `*pjn_info` what they are, with no key (yours). NULL (logged): not opened.
+ *  `of_a_peer`: another node sent them, so what is bad in them is a WARNING
  ***************************************************************************/
 PRIVATE json_t *open_wrapped_keys(
     hgobj gobj,
     json_t *jn_wrapped,
     const char *private_path,
+    BOOL of_a_peer,
     json_t **pjn_info
 )
 {
+    void (*log_bad)(hgobj gobj, log_opt_t opt, ...) = of_a_peer? gobj_log_warning : gobj_log_error;
+    const char *msgset = of_a_peer? MSGSET_PROTOCOL : MSGSET_PARAMETER;
     *pjn_info = NULL;
     const char *alg = json_string_value(json_object_get(jn_wrapped, "alg"));
     const char *data_text = json_string_value(json_object_get(jn_wrapped, "data"));
@@ -1596,9 +1600,9 @@ PRIVATE json_t *open_wrapped_keys(
             !alg || strcmp(alg, TR2_WRAP_ALG) != 0 ||
             kem_len != TR2_WRAP_KEM_SIZE || nonce_len != NONCE_SIZE ||
             data_len <= TR2_FRAME_TAG_SIZE) {
-        gobj_log_error(gobj, 0,
+        log_bad(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
+            "msgset",       "%s", msgset,
             "msg",          "%s", "Not wrapped keys: {\"wrap\": 1, \"alg\": \"X25519MLKEM768+AES-256-GCM\", \"kem\", \"nonce\", \"data\"}",
             NULL
         );
@@ -1631,9 +1635,9 @@ PRIVATE json_t *open_wrapped_keys(
      */
     const char *for_fp = json_string_value(json_object_get(jn_wrapped, "recipient_fingerprint"));
     if(!empty_string(for_fp) && strcasecmp(for_fp, pub_fp) != 0) {
-        gobj_log_error(gobj, 0,
+        log_bad(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
+            "msgset",       "%s", msgset,
             "msg",          "%s", "The wrapped keys are for another holder: its fingerprint is not the one of this private key",
             "wrapped_for",  "%s", for_fp,
             "this_holder",  "%s", pub_fp,
@@ -1671,9 +1675,9 @@ PRIVATE json_t *open_wrapped_keys(
          *  Another private key, or changed bytes: the KEM answers a secret
          *  that is not the one of the wrap, and the tag does not verify
          */
-        gobj_log_error(gobj, 0,
+        log_bad(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
+            "msgset",       "%s", msgset,
             "msg",          "%s", "The wrapped keys do not open: they are not for this private key, or their bytes changed",
             NULL
         );
@@ -1684,16 +1688,16 @@ PRIVATE json_t *open_wrapped_keys(
         const char *said_fp = json_string_value(json_object_get(jn_wrapped, "keys_fingerprint"));
         const char *keys_fp = json_string_value(json_object_get(jn_summary, "fingerprint"));
         if(!jn_summary) {
-            gobj_log_error(gobj, 0,
+            log_bad(gobj, 0,
                 "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PARAMETER,
+                "msgset",       "%s", msgset,
                 "msg",          "%s", "The wrapped keys are not the keys of a store",
                 NULL
             );
         } else if(!empty_string(said_fp) && strcasecmp(said_fp, keys_fp? keys_fp: "") != 0) {
-            gobj_log_error(gobj, 0,
+            log_bad(gobj, 0,
                 "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PARAMETER,
+                "msgset",       "%s", msgset,
                 "msg",          "%s", "The wrapped keys are not the keys of their fingerprint: nothing made",
                 "fingerprint",  "%s", said_fp,
                 "of_the_keys",  "%s", keys_fp? keys_fp: "",
@@ -1770,7 +1774,7 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
 {
 #if defined(CONFIG_HAVE_OPENSSL)
     json_t *jn_info;
-    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, &jn_info);
+    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, FALSE, &jn_info);
     if(!jn_keys) {
         return NULL;    // Error already logged
     }
@@ -1828,7 +1832,7 @@ PUBLIC json_t *tranger2_wrapped_keys_info(
 {
 #if defined(CONFIG_HAVE_OPENSSL)
     json_t *jn_info;
-    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, &jn_info);
+    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, TRUE, &jn_info);
     if(!jn_keys) {
         return NULL;    // Error already logged
     }
@@ -1858,7 +1862,7 @@ PUBLIC json_t *tranger2_wrapped_keys_rewrap(
 {
 #if defined(CONFIG_HAVE_OPENSSL)
     json_t *jn_info;
-    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, &jn_info);
+    json_t *jn_keys = open_wrapped_keys(gobj, jn_wrapped, private_path, FALSE, &jn_info);
     if(!jn_keys) {
         return NULL;    // Error already logged
     }

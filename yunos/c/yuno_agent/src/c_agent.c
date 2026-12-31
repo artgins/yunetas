@@ -17027,6 +17027,7 @@ PRIVATE json_t *rows_of_keys(
         int files = (int)json_integer_value(json_object_get(jn_name, "files"));
         int not_safe = (int)json_integer_value(json_object_get(jn_name, "not_safe"));
         int deleted = (int)json_integer_value(json_object_get(jn_name, "deleted"));
+        int lost = (int)json_integer_value(json_object_get(jn_name, "lost"));
         if(!empty_string(only) && strcmp(only, name) != 0) {
             continue;
         }
@@ -17034,6 +17035,10 @@ PRIVATE json_t *rows_of_keys(
         if(deleted > 0) {
             add_to_do(jn_to_do, json_sprintf("deleted keys of %s have copies yet, and who opens one reads their records: %s. delete-held-key in each holder, and then confirm-store-key-copy gone=1 here",
                 name, join_texts(json_object_get(jn_name, "deleted_ids"), ids, sizeof(ids))));
+        }
+        if(lost > 0) {
+            add_to_do(jn_to_do, json_sprintf("%d files of keys of %s are not there, and nobody deleted them with delete-store-key: %s. Mount their disk, or bring them back: export-held-key in a holder, and import-store-key here. Do not delete their copies",
+                lost, name, join_texts(json_object_get(jn_name, "lost_ids"), ids, sizeof(ids))));
         }
         if(files == 0) {
             continue;

@@ -24,7 +24,7 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
     another name counts when its path is in the directory. Only `keys_file`, `groups_keys_dir` and `persistent_attrs_keys_file` are said when they are out of it.
 12. The stores that a yuno said, when the directory of keys is not there yet. A store that is not open needs no keys. The file of keys of the
     secrets that the yuno saves counts too.
-13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This step does not run as root, and the test says it.
+13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This does not run as root, and the test says it. A copy that does not open is a WARNING and not an ERROR: another node sent it.
 14. A file that was deleted and is there again, but cannot be read, is not a deleted one: nobody must delete its copies. A file that changed and cannot
     be read is not `safe` with the copy of before, also after more looks that fail and after a start of the agent. Who confirms a copy of
     all the groups gets the count of the files that were not noted. A fingerprint that a person writes in capitals is the same one.
@@ -33,7 +33,9 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
     of the records cannot be read at the start (not as root, and the test says it).
 16. The disk is mounted on a directory of the keys that has old records of the same keys. What counts is what the disk says, at the start of
     the agent and when the disk is mounted again, and the log says it each time. A record that cannot be read is not made again, and `to_do`
-    names it. What a person says and cannot be saved is not noted (these two not as root, and the test says it).
+    names it. What a person says and cannot be saved is not noted, and the person can say it again (these not as root, and the test says it).
+17. The disk is mounted between two looks, while a copy goes to a holder. Neither the answer of the holder nor what a person says is written over
+    the records of the disk before they are read.
 
 ## Run
 

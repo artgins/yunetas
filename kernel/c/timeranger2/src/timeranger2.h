@@ -507,7 +507,8 @@ PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path);
 
    tranger2_wrapped_keys_info(): opens `jn_wrapped` (NOT owned) in memory
    only and returns what the keys are, never a key, as the unwrap does. It
-   is how the holder knows that the copy it was given opens.
+   is how the holder knows that the copy it was given opens. One that does
+   not is what another node sent: a WARNING, not an ERROR.
 
    tranger2_wrapped_keys_rewrap(): opens `jn_wrapped` in memory only and
    wraps the keys again for `jn_public` (neither is owned; its

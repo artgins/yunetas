@@ -41,9 +41,10 @@ struct key_copies_s {
     char keys_dir[PATH_MAX];
     uint64_t retry_ms;
     json_t *records;    // {id: record}, id "<name>/<group>": neither can have a '/'
-    BOOL records_loaded;    // the ones of the disk, and of which directory of keys
-    dev_t records_dev;
+    BOOL records_loaded;    // the ones of the disk
+    dev_t records_dev;      // the directory of keys that the records are of
     ino_t records_ino;
+    BOOL not_saved_said;    // that they are not saved in another one, since the last look
     char not_loaded[PATH_MAX];  // what the last load could not read
     json_t *queues;     // {holder: {id: true}}: the copies to make
     json_t *waits;      // {holder: {until, wait, why, id, wrapped_for}}: its last copy was not made
@@ -51,6 +52,8 @@ struct key_copies_s {
     uint64_t t_ask_again;
     uint64_t t_trust_ends;  // the first copy that is not safe any more, if nobody confirms it
     json_t *held_count; // {node_id: copies kept}
+    dev_t held_dev;     // the directory of keys where they were counted
+    ino_t held_ino;
     json_t *bad_names;  // {file: files of keys}: what the last look took no copy of, a directory of groups counts its files
     /*
      *  What the last look could not read, {id: {path, errno}}: id "" the directory of
@@ -514,10 +517,26 @@ PRIVATE int record_place(
 /***************************************************************************
  *  With no `sync`: a node can have thousands of files of keys, and a record
  *  that a power cut takes is made again from its file and its holders. What
- *  a person said is in no other place.
+ *  a person said is in no other place, so nothing is written over the records
+ *  of a directory that was not read (a disk was mounted since the last look).
  ***************************************************************************/
 PRIVATE int save_record(key_copies_t *kc, json_t *jn_record, BOOL sync)
 {
+    struct stat st;
+    if(look_at_path(kc->keys_dir, &st) > 0 &&
+            (st.st_dev != kc->records_dev || st.st_ino != kc->records_ino)) {
+        if(!kc->not_saved_said) {
+            kc->not_saved_said = TRUE;
+            gobj_log_warning(kc->gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "The directory of the keys of the stores is another one, and it is not read yet: nothing is written there",
+                "keys_dir",     "%s", kc->keys_dir,
+                NULL
+            );
+        }
+        return -1;
+    }
     char dir[PATH_MAX];
     char filename[NAME_MAX + 1];
     if(record_place(kc, text_of(jn_record, "name"), text_of(jn_record, "group"),
@@ -587,18 +606,22 @@ PRIVATE json_t *read_record(const char *path)
         return NULL;
     }
     struct stat st;
-    char *bf = fstat(fd, &st) == 0? gbmem_malloc((size_t)st.st_size + 1) : NULL;
+    int err = fstat(fd, &st) < 0? errno : 0;
+    char *bf = err == 0? gbmem_malloc((size_t)st.st_size + 1) : NULL;
+    if(err == 0 && !bf) {
+        err = ENOMEM;
+    }
     size_t len = 0;
-    ssize_t n = bf? 1 : -1;
-    while(n > 0 && len < (size_t)st.st_size) {
-        n = read(fd, bf + len, (size_t)st.st_size - len);
-        if(n < 0 && errno == EINTR) {
-            n = 1;
-        } else if(n > 0) {
+    while(err == 0 && len < (size_t)st.st_size) {
+        ssize_t n = read(fd, bf + len, (size_t)st.st_size - len);
+        if(n > 0) {
             len += (size_t)n;
+        } else if(n == 0) {
+            break;
+        } else if(errno != EINTR) {
+            err = errno;
         }
     }
-    int err = n < 0? (errno? errno : ENOMEM) : 0;
     close(fd);
     json_t *jn_record = err == 0? json_loadb(bf, len, 0, NULL) : NULL;
     GBMEM_FREE(bf)
@@ -692,6 +715,10 @@ PRIVATE int load_all_records(key_copies_t *kc)
     }
     snprintf(kc->not_loaded, sizeof(kc->not_loaded), "%s", dir);
     there = look_at_path(dir, &st);
+    if(there == 0) {
+        kc->records_dev = st_keys.st_dev;   // it has none: the ones of memory are written there
+        kc->records_ino = st_keys.st_ino;
+    }
     if(there <= 0) {
         return there;
     }
@@ -1004,6 +1031,16 @@ PRIVATE void look_at_file(key_copies_t *kc, const char *id, json_t *jn_file)
 }
 
 /***************************************************************************
+ *  Did delete-store-key delete this file of keys? It leaves a mark. With no
+ *  mark the file is lost, or its disk is not mounted.
+ ***************************************************************************/
+PRIVATE BOOL is_deleted_by_command(key_copies_t *kc, const char *name, const char *group)
+{
+    char mark[PATH_MAX];
+    return keys_path(kc, name, group, ".gone", mark, sizeof(mark)) && access(mark, F_OK) == 0? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  A file of keys that is not there any more. Its record stays while there
  *  are copies of it, or one on its way: its keys open the store, and somebody
  *  has them.
@@ -1017,8 +1054,7 @@ PRIVATE void file_is_gone(key_copies_t *kc, const char *id)
     if(int_of(jn_record, "deleted_t") == 0) {
         const char *name = text_of(jn_record, "name");
         const char *group = text_of(jn_record, "group");
-        char mark[PATH_MAX];
-        if(keys_path(kc, name, group, ".gone", mark, sizeof(mark)) && access(mark, F_OK) != 0) {
+        if(!is_deleted_by_command(kc, name, group)) {
             gobj_log_error(kc->gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_OPERATIONAL,
@@ -1124,6 +1160,7 @@ PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders)
 {
     kc->not_read_before = kc->not_read;
     kc->not_read = json_object();
+    kc->not_saved_said = FALSE;
     json_t *jn_files = files_of_keys(kc);
     if(jn_files && load_all_records(kc) < 0) {
         note_not_read(kc, "", kc->not_loaded, errno);
@@ -1457,7 +1494,8 @@ PUBLIC BOOL key_copies_on_its_way(key_copies_t *kc)
 /***************************************************************************
  *  What a person says of the copy in `place` of a file of keys: 1 it is noted,
  *  0 there is nothing to say, -1 it is not noted: nobody knows which keys the
- *  file has now, or the record is not saved (logged).
+ *  file has now, or the record is not saved (logged). Then who calls puts the
+ *  record as it was.
  ***************************************************************************/
 PRIVATE int say_by_hand(key_copies_t *kc, json_t *jn_record, const char *place, BOOL gone, BOOL sync)
 {
@@ -1474,21 +1512,10 @@ PRIVATE int say_by_hand(key_copies_t *kc, json_t *jn_record, const char *place, 
         if(empty_string(fingerprint)) {
             return int_of(jn_record, "deleted_t") > 0? 0 : -1;
         }
-        json_t *jn_before = json_incref(json_object_get(jn_by_hand, place));
         json_object_set_new(jn_by_hand, place, json_pack("{s:s, s:I}",
             "fingerprint", fingerprint,
             "t", (json_int_t)time(NULL)
         ));
-        if(save_record(kc, jn_record, sync) < 0) {
-            // Error already logged
-            json_object_del(jn_by_hand, place);
-            if(jn_before) {
-                json_object_set_new(jn_by_hand, place, jn_before);
-            }
-            return -1;
-        }
-        JSON_DECREF(jn_before)
-        return 1;
     }
     return save_record(kc, jn_record, sync) < 0? -1 : 1;   // Error already logged
 }
@@ -1537,17 +1564,27 @@ PUBLIC int key_copies_by_hand(
 {
     int files = 0;
     *not_noted = 0;
+    json_t *jn_before = json_object();  // {id: what its record said}
     const char *id; json_t *jn_record; void *n;
     json_object_foreach_safe(kc->records, n, id, jn_record) {
         if(strcmp(text_of(jn_record, "name"), name) != 0 ||
                 (!all_groups && strcmp(text_of(jn_record, "group"), group) != 0)) {
             continue;
         }
+        json_t *jn_said = json_pack("{s:o, s:o}",
+            "copies", json_deep_copy(json_object_get(jn_record, "copies")),
+            "by_hand", json_deep_copy(json_object_get(jn_record, "by_hand"))
+        );
         int noted = say_by_hand(kc, jn_record, place, gone, !all_groups);
+        if(noted < 0) {
+            json_object_update(jn_record, jn_said);
+            (*not_noted)++;
+        }
         if(noted <= 0) {
-            *not_noted += noted < 0? 1 : 0;
+            JSON_DECREF(jn_said)
             continue;
         }
+        json_object_set_new(jn_before, id, jn_said);
         files++;
         if(int_of(jn_record, "deleted_t") > 0) {
             char id_[ID_SIZE];      // `id` is the key of the record that goes
@@ -1556,9 +1593,15 @@ PUBLIC int key_copies_by_hand(
         }
     }
     if(all_groups && files > 0 && sync_records(kc) < 0) {
-        *not_noted += files;    // Error already logged
+        // Error already logged. As before, and the command can be run again
+        json_t *jn_said;
+        json_object_foreach(jn_before, id, jn_said) {
+            json_object_update(json_object_get(kc->records, id), jn_said);
+        }
+        *not_noted += files;
         files = 0;
     }
+    JSON_DECREF(jn_before)
     return files;
 }
 
@@ -1607,11 +1650,13 @@ PRIVATE BOOL copies_of(json_t *jn_record, json_t *holders, json_t *jn_rows)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE json_t *row_of_record(json_t *jn_record, json_t *holders)
+PRIVATE json_t *row_of_record(key_copies_t *kc, json_t *jn_record, json_t *holders)
 {
     json_t *jn_rows = json_array();
     BOOL safe = copies_of(jn_record, holders, jn_rows);
-    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:o}",
+    BOOL lost = int_of(jn_record, "deleted_t") > 0 &&
+        !is_deleted_by_command(kc, text_of(jn_record, "name"), text_of(jn_record, "group"));
+    return json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:b, s:o}",
         "name", text_of(jn_record, "name"),
         "group", text_of(jn_record, "group"),
         "fingerprint", int_of(jn_record, "deleted_t") > 0?
@@ -1619,6 +1664,7 @@ PRIVATE json_t *row_of_record(json_t *jn_record, json_t *holders)
         "created_t", int_of(jn_record, "created_t"),
         "changed_t", int_of(jn_record, "changed_t"),
         "deleted_t", int_of(jn_record, "deleted_t"),
+        "lost", lost,
         "safe", safe,
         "copies", jn_rows
     );
@@ -1631,7 +1677,7 @@ PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *nam
 {
     char id[ID_SIZE];
     json_t *jn_record = json_object_get(kc->records, id_of(name, group, id, sizeof(id)));
-    return jn_record? row_of_record(jn_record, holders) : NULL;
+    return jn_record? row_of_record(kc, jn_record, holders) : NULL;
 }
 
 /***************************************************************************
@@ -1647,7 +1693,7 @@ PUBLIC json_t *key_copies_rows(key_copies_t *kc, json_t *holders, const char *na
                 (!empty_string(name) && strcmp(text_of(jn_record, "name"), name) != 0)) {
             continue;
         }
-        json_array_append_new(jn_rows, row_of_record(jn_record, holders));
+        json_array_append_new(jn_rows, row_of_record(kc, jn_record, holders));
     }
     return jn_rows;
 }
@@ -1858,14 +1904,16 @@ PRIVATE json_t *counts_of(json_t *jn_names, const char *name)
 {
     json_t *jn_name = json_object_get(jn_names, name);
     if(!jn_name) {
-        jn_name = json_pack("{s:i, s:i, s:i, s:i, s:i, s:[], s:[]}",
+        jn_name = json_pack("{s:i, s:i, s:i, s:i, s:i, s:i, s:[], s:[], s:[]}",
             "files", 0,
             "not_safe", 0,
             "not_loaded", 0,
             "not_read", 0,
             "deleted", 0,
+            "lost", 0,
             "not_safe_ids",
-            "deleted_ids"
+            "deleted_ids",
+            "lost_ids"
         );
         json_object_set_new(jn_names, name, jn_name);
     }
@@ -1914,8 +1962,9 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
             if(not_read) {
                 continue;   // its directory cannot be read: nobody knows if it is back
             }
-            add_count(jn_name, "deleted");
-            jn_ids = json_object_get(jn_name, "deleted_ids");
+            BOOL lost = !is_deleted_by_command(kc, name, group);
+            add_count(jn_name, lost? "lost" : "deleted");
+            jn_ids = json_object_get(jn_name, lost? "lost_ids" : "deleted_ids");
         } else {
             add_count(jn_name, "files");
             if(!copies_of(jn_record, holders, NULL)) {
@@ -2250,6 +2299,15 @@ PUBLIC int held_key_keep(
         json_t *jn_kept_info = tranger2_wrapped_keys_info(gobj, jn_kept_wrapped, private_path);
         BOOL same = strcmp(text_of(jn_kept_info, "fingerprint"), fingerprint) == 0;
         JSON_DECREF(jn_kept_info)
+        if(!same) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "The copy that was here of the keys of another node is not good any more: the new one takes its place",
+                "path",         "%s", path,
+                NULL
+            );
+        }
         if(same) {
             JSON_DECREF(jn_kept)
             if(utimensat(AT_FDCWD, path, NULL, 0) < 0) {
@@ -2268,6 +2326,12 @@ PUBLIC int held_key_keep(
     }
     JSON_DECREF(jn_kept)
 
+    struct stat st;
+    if(look_at_path(kc->keys_dir, &st) > 0 && (st.st_dev != kc->held_dev || st.st_ino != kc->held_ino)) {
+        json_object_clear(kc->held_count);      // of another disk
+        kc->held_dev = st.st_dev;
+        kc->held_ino = st.st_ino;
+    }
     json_t *jn_count = json_object_get(kc->held_count, node_id);
     json_int_t count = jn_count? json_integer_value(jn_count) : look_at_held_node(kc, node_id, NULL);
     if(count < 0 || (!is_kept && count >= MAX_HELD_OF_NODE)) {
