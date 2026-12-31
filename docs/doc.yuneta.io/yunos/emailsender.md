@@ -49,7 +49,7 @@ external JSON. Inspect it at runtime with
 | `keys_file` | `""` | Encryption at rest of the two queues (7.46.0+). Empty: plain queues. See [Encrypted queues](#emailsender-keys-file) |
 | `topic_emails_queue` | `emails_queue` | Pending-queue topic |
 | `topic_emails_failed` | `emails_failed` | Dead-letter topic |
-| `backup_queue_size` | `1000000` | Backup the queue topic at this size |
+| `backup_queue_size` | `1000000` | It has no effect: the yuno makes no backup of its queues |
 
 `url`, `from`, `username` and `password` are persistent attributes: set them at
 runtime with the `set-email-user` / `set-url-from` commands (below) and they are
@@ -142,13 +142,34 @@ sends it. `skip-email` does not move it. `list-queues` shows it too:
 
 Up to 7.45.0 the yuno moved it to `emails_failed`, which cannot read it either, and the email was lost.
 
+(emailsender-not-moved)=
+### An email that cannot go to the failed queue
+
+An email leaves `emails_queue` only when it is sent, or when its copy is in `emails_failed` (7.46.0+). The copy can fail: the
+disk is full, or `emails_failed` is not open. Then the email stays in `emails_queue`, and the log has an ERROR with the `cause`:
+
+```json
+{
+    "msg": "email NOT moved to the failed queue: it waits in its queue until the next play",
+    "cause": "the failed queue is not open",
+    "rowid": 1
+}
+```
+
+The yuno sends the next emails, and it does not try that one again until the next play. `skip-email` answers `-1` for it.
+
+When `emails_queue` opens and `emails_failed` does not, the yuno sends its emails, and it is [`degraded`](#c_yuno_status) with
+the cause `failed_queue_not_open`. Repair what the log says, then pause the yuno and play it.
+
+Up to 7.45.0 that email left `emails_queue` without its copy, and it was lost.
+
 ## Commands
 
 | Command | Parameters | Description |
 |---------|------------|-------------|
 | `send-email` | `to`, `subject`, `body`, `reply-to`, `attachment`, `inline_file_id`, `is_html` | Enqueue an email. `to`/`cc`/`bcc` accept comma- **or** semicolon-separated lists. Recipients are deduplicated. An `attachment` that cannot be read, or is not in `attachments_dir`, is refused: the command answers `-1` and queues nothing (up to 7.33.0 it queued the email without the attachment and answered `0`). It answers `-1` too when the email is not queued, for example because the yuno does not play and its queue is closed (up to 7.37.2 it answered `0`, and the email was lost). |
-| `list-queues` | — | Dump the messages in `emails_queue` and `emails_failed` with totals. Works while paused (queues are opened temporarily). One that cannot be read [is in the list too](#emailsender-not-read). |
-| `remove-emails-failed` | — | Purge the `emails_failed` dead-letter queue. Works while paused. |
+| `list-queues` | — | Dump the messages in `emails_queue` and `emails_failed` with totals. Works while paused (queues are opened temporarily). One that cannot be read [is in the list too](#emailsender-not-read). It answers `-1` when a queue is not open (7.46.0+, before it said that there were 0 emails). |
+| `remove-emails-failed` | — | Purge the `emails_failed` dead-letter queue. Works while paused. It answers `-1` when that queue is not open. |
 | `skip-email` | — | Move the email at the head of `emails_queue` (the one being tried, which every other waits behind) to `emails_failed` at once, with a WARNING. It answers with its `to` and `subject`. Works while paused, and while the email is in its mail transaction: the SMTP session is stopped and the next email goes on a new connection. Example: `ycommand -c 'command-yuno id=<id> service=emailsender command=skip-email'` |
 | `set-email-user` | `username`, `password`, `url`, `from` | Set the AUTH PLAIN credentials (required) and optionally the SMTP url / default From. All saved as persistent attrs. When the account is [complete](#emailsender-account), the queue is sent at once. |
 | `set-url-from` | `url`, `from` | Set the SMTP url, the default From, or both, and save them as persistent attrs (at least one required). When the account is [complete](#emailsender-account), the queue is sent at once. |

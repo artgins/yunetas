@@ -97,6 +97,7 @@ SET(SRCS
     account_by_parts
     account_in_pause
     unreadable
+    failed_queue_closed
 )
 
 ##############################################

@@ -80,8 +80,13 @@ treedb. The page
 - **emailsender: an email that the yuno cannot read was lost.** When the bytes of an email in the queue were damaged, the yuno moved it to the
   failed queue, which cannot read it either. Now it stays in the queue, the log says it one time in each play, and the next emails go.
   `list-queues` shows it with an `error`. Before, it was not in the list.
-- **emailsender: a yuno whose queues do not open says that it is `degraded`**, with the cause `queues_not_open`. Before, it said that it was
-  `ok` and refused each email.
+- **emailsender: an email that was not copied to the failed queue was lost.** With a full disk, or with a failed queue that did not open, the
+  yuno took a refused email out of its queue without its copy in the other one. Now it leaves its queue only when the copy is there. If not, it waits
+  until the next play, and `skip-email` answers `-1`. See
+  [An email that cannot go to the failed queue](https://doc.yuneta.io/emailsender#emailsender-not-moved).
+- **emailsender: a yuno whose queues do not open says that it is `degraded`**, with the cause `queues_not_open`, or `failed_queue_not_open` when it is
+  only the one of the failed emails. Before, it said that it was `ok` and refused each email. `list-queues`, `skip-email` and
+  `remove-emails-failed` answer `-1` then. Before, they said that there were no emails.
 - **timeranger2: a reader in another process missed a key deleted some milliseconds after the change before it.** Only in 7.45.0. When a reader
   opens a feed (`tranger2_open_rt_disk()`), it looks for the keys that the master deleted before the feed was there. It does not look when the
   directory `keys/` keeps the time of its last change. In Linux before 6.13, that time moves by steps of 1 to 10 milliseconds. So a delete in the

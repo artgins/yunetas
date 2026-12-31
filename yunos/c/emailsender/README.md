@@ -31,6 +31,10 @@ ycommand -c 'command-yuno id=<id> service=emailsender command=skip-email'
 
 To drain the failed queue, run the `remove-emails-failed` command.
 
+An email leaves its queue only when it is sent, or when its copy is in the
+failed queue. If the copy fails, the email waits in its queue until the next
+play, `skip-email` answers `-1`, and an ERROR has the cause.
+
 The sections below explain what each command does and how the yuno handles
 failures.
 

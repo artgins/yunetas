@@ -23,9 +23,10 @@
  *              Constants
  ***************************************************************************/
 /*
- *  Soft mark (in memory) of an email of the queue that could not be read
+ *  Soft mark (in memory) of an email of the queue that could not be read, or
+ *  not moved to the failed queue: it is not sent until the next play
  */
-#define MARK_NOT_READ   0x01
+#define MARK_LEFT_ASIDE   0x01
 
 /***************************************************************************
  *              Structures
@@ -36,6 +37,7 @@
  ***************************************************************************/
 PRIVATE int open_queues(hgobj gobj);
 PRIVATE void say_health(hgobj gobj, const char *why, const char *detail);
+PRIVATE void say_health_of_queues(hgobj gobj);
 PRIVATE const char *account_missing(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE void say_account_missing(hgobj gobj, const char *missing);
 PRIVATE int start_smtp(hgobj gobj);
@@ -55,7 +57,7 @@ PRIVATE int process_smtp_response(
 PRIVATE char *join_addresses(json_t *jn_list);
 PRIVATE int count_addresses(const char *addresses);
 PRIVATE q_msg_t *first_readable_email(hgobj gobj, json_t **jn_email);
-PRIVATE q_msg_t *enqueue_failing_message(hgobj gobj, q_msg_t *msg);
+PRIVATE int move_to_failed_queue(hgobj gobj, q_msg_t *msg, json_t *jn_email, int result);
 PRIVATE const char *attachment_refused(hgobj gobj, const char *attachment);
 
 /***************************************************************************
@@ -341,7 +343,7 @@ PRIVATE int mt_play(hgobj gobj)
      *--------------------------------*/
     if(open_queues(gobj) < 0) {
         // Error already logged
-        say_health(gobj, "queues_not_open", "no email is taken nor sent: the queues of the emails are not open, see the log");
+        say_health_of_queues(gobj);
     }
 
     /*--------------------------------*
@@ -754,6 +756,7 @@ PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         }
     }
 
+    BOOL not_open = !priv->trq_emails_queue || !priv->trq_emails_failed;
     if(!gobj_is_playing(gobj)) {
         // In pause the queues are closed
         close_queues(gobj);
@@ -764,9 +767,10 @@ PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      */
     return msg_iev_build_response(
         gobj,
-        0,
-        json_sprintf("%s: Email Queues: in queue %d, failed %d",
-            gobj_yuno_role_plus_name(), total_queues, total_fails
+        not_open? -1: 0,
+        json_sprintf("%s: Email Queues: in queue %d, failed %d%s",
+            gobj_yuno_role_plus_name(), total_queues, total_fails,
+            not_open? ". Not all: a queue is not open, see the log": ""
         ),
         0,
         jn_data,
@@ -795,6 +799,7 @@ PRIVATE json_t *cmd_remove_emails_failed(hgobj gobj, const char *cmd, json_t *kw
         }
     }
 
+    BOOL not_open = !priv->trq_emails_failed;
     if(!gobj_is_playing(gobj)) {
         // In pause the queues are closed
         close_queues(gobj);
@@ -805,8 +810,10 @@ PRIVATE json_t *cmd_remove_emails_failed(hgobj gobj, const char *cmd, json_t *kw
      */
     return msg_iev_build_response(
         gobj,
-        0,
-        json_sprintf("%s: Deleted Emails failed: %d", gobj_yuno_role_plus_name(), total_fails),
+        not_open? -1: 0,
+        not_open?
+            json_sprintf("%s: The queue of the failed emails is not open, see the log", gobj_yuno_role_plus_name()):
+            json_sprintf("%s: Deleted Emails failed: %d", gobj_yuno_role_plus_name(), total_fails),
         0,
         0,
         kw  // owned
@@ -833,13 +840,19 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     json_t *jn_email = NULL;
     q_msg_t *head = priv->trq_emails_queue? first_readable_email(gobj, &jn_email) : NULL;
     if(!head) {
+        BOOL not_open = !priv->trq_emails_queue;
         if(!playing) {
             close_queues(gobj);
         }
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("%s: No email pending", gobj_yuno_role_plus_name()),
+            json_sprintf(
+                not_open?
+                    "%s: The queue of the emails is not open, see the log":
+                    "%s: No email pending",
+                gobj_yuno_role_plus_name()
+            ),
             0,
             0,
             kw  // owned
@@ -862,19 +875,19 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         "cc", kw_get_str(gobj, jn_email, "cc", "", 0),
         "subject", kw_get_str(gobj, jn_email, "subject", "", 0)
     );
-    gobj_log_warning(gobj, 0,
-        "msgset",       "%s", MSGSET_APP,
-        "msg",          "%s", "email skipped by command: moved to failed queue",
-        "to",           "%s", kw_get_str(gobj, jn_email, "to", "", 0),
-        "cc",           "%s", kw_get_str(gobj, jn_email, "cc", "", 0),
-        "bcc_count",    "%d", count_addresses(kw_get_str(gobj, jn_email, "bcc", "", 0)),
-        "subject",      "%s", kw_get_str(gobj, jn_email, "subject", "", 0),
-        NULL
-    );
+    int moved = move_to_failed_queue(gobj, head, jn_email, -1);
+    if(moved == 0) {
+        gobj_log_warning(gobj, 0,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "email skipped by command: moved to failed queue",
+            "to",           "%s", kw_get_str(gobj, jn_email, "to", "", 0),
+            "cc",           "%s", kw_get_str(gobj, jn_email, "cc", "", 0),
+            "bcc_count",    "%d", count_addresses(kw_get_str(gobj, jn_email, "bcc", "", 0)),
+            "subject",      "%s", kw_get_str(gobj, jn_email, "subject", "", 0),
+            NULL
+        );
+    }
     JSON_DECREF(jn_email)
-
-    enqueue_failing_message(gobj, head);
-    trq_unload_msg(head, -1);
     priv->cur_retries = 0;
 
     if(!playing) {
@@ -888,8 +901,11 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 
     return msg_iev_build_response(
         gobj,
-        0,
-        json_sprintf("%s: email skipped to the failed queue: to '%s', subject '%s'",
+        moved,
+        json_sprintf(
+            moved == 0?
+                "%s: email skipped to the failed queue: to '%s', subject '%s'":
+                "%s: email NOT copied to the failed queue, see the log. It waits in its queue until the next play: to '%s', subject '%s'",
             gobj_yuno_role_plus_name(),
             kw_get_str(gobj, jn_data, "to", "", 0),
             kw_get_str(gobj, jn_data, "subject", "", 0)
@@ -950,6 +966,24 @@ PRIVATE void say_health(hgobj gobj, const char *why, const char *detail)
     } else if(priv->fault_said) {
         priv->fault_said = FALSE;
         gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
+}
+
+/***************************************************************************
+ *  What the queues let the yuno do. Without the one of the failed emails
+ *  the others go, and an email that fails waits in its own queue (see
+ *  move_to_failed_queue()).
+ ***************************************************************************/
+PRIVATE void say_health_of_queues(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->trq_emails_queue) {
+        say_health(gobj, "queues_not_open", "no email is taken nor sent: the queues of the emails are not open, see the log");
+    } else if(!priv->trq_emails_failed) {
+        say_health(gobj, "failed_queue_not_open", "the queue of the failed emails is not open, see the log: an email that fails waits for the next play");
+    } else {
+        say_health(gobj, NULL, NULL);
     }
 }
 
@@ -1019,7 +1053,7 @@ PRIVATE int start_smtp(hgobj gobj)
 
     gobj_start(priv->smtp);
     priv->smtp_started = TRUE;
-    say_health(gobj, NULL, NULL);
+    say_health_of_queues(gobj);     // no fault of the account any more
     return 0;
 }
 
@@ -1202,14 +1236,16 @@ PRIVATE int open_queues(hgobj gobj)
         gobj_read_integer_attr(gobj, "backup_queue_size")
     );
 
-    if(!priv->trq_emails_queue || !priv->trq_emails_failed) {
-        return -1;  // Error already logged
+    if(priv->trq_emails_queue && trq_load(priv->trq_emails_queue) < 0) {
+        // Error already logged
+        EXEC_AND_RESET(trq_close, priv->trq_emails_queue);
+    }
+    if(priv->trq_emails_failed && trq_load(priv->trq_emails_failed) < 0) {
+        // Error already logged
+        EXEC_AND_RESET(trq_close, priv->trq_emails_failed);
     }
 
-    trq_load(priv->trq_emails_queue);
-    trq_load(priv->trq_emails_failed);
-
-    return 0;
+    return (priv->trq_emails_queue && priv->trq_emails_failed)? 0: -1;  // Error already logged
 }
 
 /***************************************************************************
@@ -1249,7 +1285,7 @@ PRIVATE q_msg_t *first_readable_email(hgobj gobj, json_t **jn_email)
     *jn_email = NULL;
     q_msg_t *qmsg;
     qmsg_foreach_forward(priv->trq_emails_queue, qmsg) {
-        if(trq_get_soft_mark(qmsg) & MARK_NOT_READ) {
+        if(trq_get_soft_mark(qmsg) & MARK_LEFT_ASIDE) {
             continue;
         }
         *jn_email = trq_msg_json(qmsg);
@@ -1257,7 +1293,8 @@ PRIVATE q_msg_t *first_readable_email(hgobj gobj, json_t **jn_email)
             return qmsg;
         }
         // Error already logged
-        trq_set_soft_mark(qmsg, MARK_NOT_READ, TRUE);
+        trq_set_soft_mark(qmsg, MARK_LEFT_ASIDE, TRUE);
+        priv->cur_retries = 0;  // they were of this one
     }
     return NULL;
 }
@@ -1300,32 +1337,48 @@ PRIVATE q_msg_t *enqueue_message(
 }
 
 /***************************************************************************
- *  Enqueue failing message
+ *  Move an email to the failed queue: it leaves its own queue only when its
+ *  copy is in the other one.
+ *
+ *  Return -1 (logged) when the copy cannot be made: the failed queue is not
+ *  open, the disk is full, or the email cannot be read any more. The email is
+ *  left aside, as the ones of first_readable_email(): it stays pending in
+ *  its queue on disk, and the next play sends it. Not before: the
+ *  server refused it, and it would be tried again with no pause. Up to
+ *  7.45.0 it left its queue in any case, and it was lost.
  ***************************************************************************/
-PRIVATE q_msg_t *enqueue_failing_message(
+PRIVATE int move_to_failed_queue(
     hgobj gobj,
-    q_msg_t *msg
+    q_msg_t *msg,
+    json_t *jn_email,   // not owned, the json of `msg`; NULL (logged): it cannot be read
+    int result
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(!priv->trq_emails_failed) {
-        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+    const char *cause = NULL;
+    if(!jn_email) {
+        cause = "the email cannot be read";
+    } else if(!priv->trq_emails_failed) {
+        cause = "the failed queue is not open";
+    } else if(!trq_append(priv->trq_emails_failed, json_incref(jn_email))) {
+        cause = "the failed queue did not take it";   // Error already logged
+    }
+    if(cause) {
+        gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "trq_msgs NULL",
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "email NOT moved to the failed queue: it waits in its queue until the next play",
+            "cause",        "%s", cause,
+            "rowid",        "%ld", (long)trq_msg_rowid(msg),
             NULL
         );
-        return 0;
+        trq_set_soft_mark(msg, MARK_LEFT_ASIDE, TRUE);
+        return -1;
     }
 
-    json_t *kw = trq_msg_json(msg);
-    msg = trq_append(
-        priv->trq_emails_failed,
-        kw
-    );
-
-    return msg;
+    trq_unload_msg(msg, result);
+    return 0;
 }
 
 /***************************************************************************
@@ -1727,7 +1780,8 @@ PRIVATE char *join_addresses(json_t *jn_list)
  *            message at the head of the queue (NOT unloaded) so the next
  *            dequeue retries it. max_retries bounds total attempts.
  *          - permanent (bad content), or retries exhausted -> move to the
- *            failed (dead-letter) queue and unload.
+ *            failed (dead-letter) queue; left aside in this one when it
+ *            cannot be copied there.
  *  The message is never lost: it stays persisted in emails_queue until it is
  *  either sent or copied into emails_failed.
  ***************************************************************************/
@@ -1850,11 +1904,14 @@ PRIVATE int process_smtp_response(
         } else {
             /*
              *  Permanent failure, or retries exhausted: move to the failed
-             *  (dead-letter) queue and unload from the main queue.
+             *  (dead-letter) queue.
              */
+            BOOL moved = move_to_failed_queue(gobj, msg, jn_email, result) == 0;
             gobj_log_error(gobj, 0,
                 "msgset",       "%s", MSGSET_APP,
-                "msg",          "%s", "email NOT sent, moved to failed queue",
+                "msg",          "%s", moved?
+                    "email NOT sent, moved to failed queue":
+                    "email NOT sent, left in its queue until the next play",
                 "to",           "%s", to,
                 "cc",           "%s", cc,
                 "bcc_count",    "%d", bcc_count,
@@ -1864,8 +1921,6 @@ PRIVATE int process_smtp_response(
                 "permanent",    "%d", permanent?1:0,
                 NULL
             );
-            enqueue_failing_message(gobj, msg);
-            trq_unload_msg(msg, result);
             priv->cur_retries = 0;
         }
     }

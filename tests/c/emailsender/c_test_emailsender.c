@@ -111,6 +111,15 @@
  *                      must hold nothing pending and `bad_count` failed
  *                      (list-queues), and the yuno ends.
  *
+ *          "failed_closed"  the queue of the failed emails cannot be
+ *                      opened: `blocked_topic`, a file, is in the place of
+ *                      its directory. Two emails, and the server refuses
+ *                      the first one. `action_delay` ms later it must be
+ *                      pending in its queue, and the yuno degraded. Then a
+ *                      pause, where skip-email must not lose it, the file is
+ *                      deleted, and a play. `action_delay` ms later no
+ *                      queue has an email, and the yuno is ok.
+ *
  *          "attachments"  first send-email with each path of
  *                      `refused_attachments`: every answer must be a
  *                      refusal, and nothing is queued. Then one email per
@@ -152,6 +161,7 @@ PRIVATE int set_url_from(hgobj gobj, const char *url, BOOL expect_wait);
 PRIVATE int check_queues(hgobj gobj, int expect_queued, int expect_failed);
 PRIVATE void damage_first_email(hgobj gobj);
 PRIVATE void check_health(hgobj gobj, const char *missing);
+PRIVATE void check_why(hgobj gobj, const char *expected_health, const char *expected_why);
 PRIVATE void set_account(hgobj gobj, const char *command, const char *expected);
 
 /***************************************************************************
@@ -179,6 +189,7 @@ SDATA (DTP_INTEGER,     "act_on_connect_n", SDF_RD,             "1",        "sce
 SDATA (DTP_STRING,      "email_from",       SDF_RD,             "",         "from of the emails sent (not foreign_from's first); empty: the default of the emailsender"),
 SDATA (DTP_INTEGER,     "email_count",      SDF_RD,             "1",        "scenario send_check: emails sent at once"),
 SDATA (DTP_INTEGER,     "expect_queued",    SDF_RD,             "0",        "scenario send_check: pending emails expected. -1: the queues are not checked"),
+SDATA (DTP_STRING,      "blocked_topic",    SDF_RD,             "",         "scenario failed_closed: the file that is in the place of the directory of the failed queue"),
 SDATA (DTP_INTEGER,     "expect_failed",    SDF_RD,             "0",        "scenario send_check: failed emails expected"),
 SDATA (DTP_INTEGER,     "max_wait",         SDF_RD,             "0",        "scenario set_url_stash: ms the session may take to connect after the play. 0: no check"),
 SDATA (DTP_INTEGER,     "bad_count",        SDF_RD,             "0",        "scenario bad_burst: emails with no recipient queued behind the good one"),
@@ -382,6 +393,13 @@ PRIVATE int start_scenario(hgobj gobj)
             send_one_email(gobj);
         }
         return 0;
+    }
+
+    if(strcmp(scenario, "failed_closed") == 0) {
+        check_why(gobj, "degraded", "failed_queue_not_open");
+        set_timeout(priv->timer, gobj_read_integer_attr(gobj, "action_delay"));
+        send_one_email(gobj);
+        return send_one_email(gobj);
     }
 
     if(strcmp(scenario, "two") == 0) {
@@ -593,6 +611,63 @@ PRIVATE void check_health(hgobj gobj, const char *missing)
             NULL
         );
     }
+}
+
+/***************************************************************************
+ *  The health of the yuno and its cause: an INFO, an ERROR if it is another
+ ***************************************************************************/
+PRIVATE void check_why(hgobj gobj, const char *expected_health, const char *expected_why)
+{
+    const char *health = gobj_read_str_attr(gobj_yuno(), "health");
+    const char *why = gobj_read_str_attr(gobj_yuno(), "health_why");
+
+    if(strcmp(health, expected_health) == 0 && strcmp(why, expected_why) == 0) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "The health of the yuno is what is expected",
+            "health",       "%s", health,
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The health of the yuno is NOT what is expected",
+            "health",       "%s", health,
+            "why",          "%s", why,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  skip-email with the queue of the failed emails closed: it answers -1,
+ *  and says that the email waits in its queue
+ ***************************************************************************/
+PRIVATE void check_skip_refused(hgobj gobj)
+{
+    json_t *jn_resp = gobj_command(
+        gobj_find_service("emailsender", TRUE), "skip-email", json_object(), gobj
+    );
+    int result = (int)kw_get_int(gobj, jn_resp, "result", 0, 0);
+    const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+    if(result == -1 && strstr(comment, "email NOT copied to the failed queue")) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "skip-email refused",
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "skip-email did not answer as expected",
+            "result",       "%d", result,
+            "comment",      "%s", comment,
+            NULL
+        );
+    }
+    JSON_DECREF(jn_resp)
 }
 
 /***************************************************************************
@@ -952,6 +1027,24 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             (int)gobj_read_integer_attr(gobj, "expect_failed")
         );
         set_yuno_must_die();
+
+    } else if(strcmp(scenario, "failed_closed") == 0) {
+        hgobj emailsender = gobj_find_service("emailsender", TRUE);
+        const char *blocked_topic = gobj_read_str_attr(gobj, "blocked_topic");
+        if(is_regular_file(blocked_topic)) {
+            check_queues(gobj, 1, 0);
+            gobj_pause(emailsender);
+            check_skip_refused(gobj);
+            unlink(blocked_topic);
+            set_timeout(priv->timer, 500);  // the server ends its side of the session
+        } else if(!gobj_is_playing(emailsender)) {
+            gobj_play(emailsender);
+            set_timeout(priv->timer, gobj_read_integer_attr(gobj, "action_delay"));
+        } else {
+            check_queues(gobj, 0, 0);
+            check_why(gobj, "ok", "");
+            set_yuno_must_die();
+        }
 
     } else if(strcmp(scenario, "bad_burst") == 0) {
         check_queues(gobj, 0, (int)gobj_read_integer_attr(gobj, "bad_count"));
