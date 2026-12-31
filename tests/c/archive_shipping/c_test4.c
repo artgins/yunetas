@@ -1090,6 +1090,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 look_ends();
                 check(in_base(gobj, "! grep -q 99999999999 kept/.sources.json && grep -q first_t kept/.sources.json"),
                     "9. a time that has not come");
+                const sdata_desc_t *desc = gobj_command_desc(priv->keeper, NULL, TRUE);
+                for(; desc && desc->name; desc++) {
+                    if(strcmp(desc->name, "help") != 0 && strcmp(desc->name, "authzs") != 0) {
+                        check((desc->flag & SDF_AUTHZ_X)? TRUE: FALSE, desc->name);
+                    }
+                }
             }
             {
                 char copy[601];

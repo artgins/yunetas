@@ -218,7 +218,7 @@ PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
-SDATACM2 (DTP_SCHEMA,   "list-sessions",    0,                  0,              0,              cmd_list_sessions,"The batches being received, one per channel"),
+SDATACM2 (DTP_SCHEMA,   "list-sessions",    SDF_AUTHZ_X,        0,              0,              cmd_list_sessions,"The batches being received, one per channel"),
 SDATACM2 (DTP_SCHEMA,   "list-copies",      SDF_AUTHZ_X,        0,              pm_list_copies, cmd_copies,     "The copies of the stores and directories of each node, whole or arriving, and the expected ones that never came"),
 SDATACM2 (DTP_SCHEMA,   "check-copy",       SDF_AUTHZ_X,        0,              pm_check_copy,  cmd_copies,     "Read a copy again, in the background, and compare each file with what arrived. The result is in list-copies"),
 SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,        0,              pm_delete_copy, cmd_copies,     "Delete a copy, also one that is arriving. The other copies keep their files"),

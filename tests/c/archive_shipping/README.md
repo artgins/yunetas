@@ -182,6 +182,7 @@ what it gives.
   another list it is refused.
 - The number `try` of the node, in what the keeper asks for and in what it refuses.
 - `.sources.json` with times that have not come.
+- Every command of the keeper asks for a permission, except `help` and `authzs`.
 - The alert `copies_disk_low` is over after some hours with no refusal (`--wrap=start_msectimer`). A disk that is
   full when the copy begins (`--wrap=mkdir`) starts it too.
 - A damaged copy that is read again is damaged until the check ends. The check of an older copy is not the one of the

@@ -1,5 +1,13 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed behavior
+
+- **`archive_keeper`: the command `list-sessions` needs a permission.** It was the only command of the yuno that did not ask for one. With
+  `enable_command_authz` in the yuno, every user with a login read the names of the nodes, the batches and the files that arrive.
+  Now it needs `__execute_command__`, as the other commands of the keeper do. With no `enable_command_authz` (the default), nothing changes.
+
 ## v7.45.0 (2026-12-31)
 
 This release closes the review of the C kernel. Almost all of it is corrections, found by reading the code of the SDK written since

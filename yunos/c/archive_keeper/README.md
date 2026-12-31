@@ -771,6 +771,9 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 | `promote-replica` | [A replica takes the place of its store](#archive-keeper-promotion) |
 | `delete-replica` | Remove a replica, or forget its promotion |
 
+With `enable_command_authz` in the yuno, each of these commands needs the permission `__execute_command__`.
+`list-sessions` did not ask for it before 7.45.1.
+
 Stats: `batches_stored`, `bytes_stored`, `batches_already` (offered and already
 here), `batches_refused` (batches, not frames: once per batch refused). For the
 copies: `copies_stored`, `copies_refused` and `copies_bytes_received`. For the replicas:
