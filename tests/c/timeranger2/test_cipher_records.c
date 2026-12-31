@@ -406,8 +406,8 @@ PRIVATE int test_encrypted_store(void)
     result += expect_int("1. size of the md2", (long)file_size_of("md2"), 4*ROW);
 
     json_t *jn_info = tranger2_keys_info(tranger);
-    json_t *jn_expected = json_pack("{s:b, s:b, s:b, s:i, s:[i], s:{s:i, s:i}}",
-        "keys", 1, "encrypt", 1, "required", 1, "current", 1, "versions", 1,
+    json_t *jn_expected = json_pack("{s:b, s:b, s:b, s:b, s:i, s:[i], s:{s:i, s:i}}",
+        "keys", 1, "encrypt", 1, "required", 1, "reads_all", 1, "current", 1, "versions", 1,
         "not_read", "no_key", 0, "bad_tag", 0);
     result += expect_int("1. the fingerprint of the keys",
         (long)strlen(kw_get_str(0, jn_info, "fingerprint", "", 0)), 32);
