@@ -7,7 +7,7 @@ together the three tools that do the work:
 
 | Tool | What it is | Where it lives |
 |------|------------|----------------|
-| [`yunetas`](yunetas-cli.md) | The CLI that manages and builds (`pipx install yunetas`). It is the front end for everything below. | [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.44.5/utils/python/tui_yunetas) (git submodule, published on PyPI) |
+| [`yunetas`](yunetas-cli.md) | The CLI that manages and builds (`pipx install yunetas`). It is the front end for everything below. | [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.45.0/utils/python/tui_yunetas) (git submodule, published on PyPI) |
 | [`sync_binaries.py`](tools/sync_binaries.md) | Compares the built binaries with the agent's installed set, then pushes the differences. | ships **inside the CLI** (`yunetas.agent_tools`) since 0.17.0 |
 | [`sync_configs.py`](tools/sync_configs.md) | Compares a directory of `*.json` yuno configs with the agent's installed set, then pushes the differences. | ships **inside the CLI** (`yunetas.agent_tools`) since 0.17.0 |
 
@@ -818,7 +818,7 @@ Do not `deactivate-snap` while the bad release is still installed. Doing so
 starts the node again on the release you rolled back from.
 
 `activate-snap` does not delete the yunos that were created after the snap. To see them and to delete
-them, use [`list-yunos-out-of-snap` and `delete-yuno out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap) (7.44.6+).
+them, use [`list-yunos-out-of-snap` and `delete-yuno out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap) (7.45.0+).
 
 Details, including why snap-tagged binaries refuse deletion, in
 [Yuno lifecycle §6.6](../../yunos/c/yuno_agent/YUNO_LIFECYCLE.md).

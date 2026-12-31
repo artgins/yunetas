@@ -299,7 +299,7 @@ async def main():
     check("promoter: deactivate-snap with back_to refused: %s" % r.get("comment"),
         r.get("result") == -403 and "no permission to 'activate-snap'" in (r.get("comment") or ""))
 
-    #   3b2. configs (agent-deploy-configs, 7.44.6+): realms, configurations
+    #   3b2. configs (agent-deploy-configs, 7.45.0+): realms, configurations
     #        and the records of yunos, promoted with its snaps, and no binary
     ws = sessions["configs"]
     config64 = base64.b64encode(json.dumps({"__version__": "1", "__description__": "sandbox"}).encode()).decode()
@@ -317,7 +317,7 @@ async def main():
         r = await ask(ws, line)
         check("configs: %s refused: %s" % (line, r.get("comment")), refused(r))
 
-    #   3b3. console (agent-console, 7.44.6+): it opens a console, types in
+    #   3b3. console (agent-console, 7.45.0+): it opens a console, types in
     #        it, lists and closes it. A console is a shell, so no other role
     #        gives it: not the ones of a deploy center either
     ws = sessions["console"]

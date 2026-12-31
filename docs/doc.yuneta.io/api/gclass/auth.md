@@ -92,7 +92,7 @@ attribute of the service. An empty attribute `algorithm` is `sha512`. Up to
 }
 ```
 
-A login checks at most four `credentials` of a user (after 7.44.5). Each one
+A login checks at most four `credentials` of a user (7.45.0+). Each one
 costs a hash, and the commands write only one. If a user has more, the login
 checks the first four and logs an ERROR. A stored credential that is not
 base64 matches no password and logs an ERROR.
@@ -635,7 +635,7 @@ carries a key of its scope with a value out of it.
 
 ### The client of a login token (`accepted_clients`)
 
-New after 7.44.5. All the clients of a realm get tokens with the same issuer.
+New in 7.45.0. All the clients of a realm get tokens with the same issuer.
 So the token that a user gave to one application of the realm also logs in to
 the yunos of the others. The roles of the user in each yuno decide what that
 session can do. `accepted_clients` decides which applications can bring the

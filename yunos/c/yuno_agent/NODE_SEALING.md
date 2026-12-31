@@ -40,7 +40,7 @@ chosen for OVH-hosted nodes — see [§6](#6-break-glass-the-provider-console-is
 | Dual-homing (agent `:1988` / agent22 `:1989`, `.com`/`.ovh`, and `:1994`/`:1995` before 7.30.4) | **Exists** | both `main.c` `__output_url__` |
 | `node_owner != "none"` gates the CC link | **Exists** | [`c_agent.c`](src/c_agent.c) `mt_start`, [`c_agent22.c`](../yuno_agent22/src/c_agent22.c) `mt_start` |
 | Long-lived controlcenter JWT + cert auto-sync | **Exists** | agent config `controlcenter.jwt`, `cert_sync_*` (see [`YUNO_AUTH.md`](YUNO_AUTH.md)) |
-| agent22 survives an empty `node_owner` | **Exists** (7.44.6+) | Hardening #0 — [§5.1](#51-hardening-0-agent22-must-never-suicide) |
+| agent22 survives an empty `node_owner` | **Exists** (7.45.0+) | Hardening #0 — [§5.1](#51-hardening-0-agent22-must-never-suicide) |
 | **agent22 → agent CC-connection heartbeat** | **Proposed** | [§5.2](#52-the-agent22agent-heartbeat) |
 | **`seal-node` / `unseal-node` / `node-seal-status`** | **Proposed** | [§3](#3-command-surface), [§4](#4-the-seal-is-self-proving-and-self-validating) |
 | **`/yuneta/bin/yuneta-unseal-local`** (console break-glass) | **Proposed** | [§6](#6-break-glass-the-provider-console-is-the-contract) |
@@ -182,7 +182,7 @@ through the door that replaces it.
 
 ### 5.1 Hardening #0: agent22 must never suicide
 
-Done (7.44.6+). When `node_owner` is empty, both agents say it with an ERROR,
+Done (7.45.0+). When `node_owner` is empty, both agents say it with an ERROR,
 write `"none"` and go on with no link to the control center (`mt_create` of
 [`c_agent.c`](src/c_agent.c) and of [`c_agent22.c`](../yuno_agent22/src/c_agent22.c)).
 
@@ -615,7 +615,7 @@ The price is that **`open-console` is effectively root on the box** — under a
 seal it is the only door, and that door is total. Two consequences:
 
 - The `open-console` permission is the entire security boundary of a sealed
-  node. It must never be granted as a convenience. Since 7.44.6 the role
+  node. It must never be granted as a convenience. Since 7.45.0 the role
   `agent-console` gives it alone, for the person who repairs the node: that
   person needs no `root` in the agent, and nobody has the role by default.
 - Promoting Tier 2 items to Tier 1 is worth real effort — a structured

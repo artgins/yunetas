@@ -179,7 +179,7 @@ it before it gets here (7.30.27+, see
 And an event of a peer that no subscriber of the gate takes in its current
 state (no action for it there, no `mt_inject_event`) is refused by the gate:
 the frame is dropped, the channel stays, and the subscriber never sees it. If
-one subscriber takes it, the gate publishes it (after 7.44.5. Before, one
+one subscriber takes it, the gate publishes it (7.45.0+. Before, one
 subscriber that did not take it was enough to drop it for all). The subscriber is often the yuno's main gclass, subscribed to every
 event of the gate, and a peer can name any event some gclass has as public.
 Said with a WARNING at most once per 10 s per channel, `suppressed` the ones

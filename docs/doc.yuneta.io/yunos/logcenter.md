@@ -279,7 +279,7 @@ One datagram fans out three ways; only JSON bodies reach the summary tree.
    [the details](#logcenter-summary-details) of the warnings and errors.
 
 `logcenter` writes its own records to the same file. Its own warnings and errors are in the counters and in the summary
-too (7.44.6+). Before, they were only in the file.
+too (7.45.0+). Before, they were only in the file.
 
 ## Configuration
 
@@ -342,7 +342,7 @@ affected: logcenter reads its own file.
 | `display-summary-examples` | `previous` | The rows of `details=1`, each with [an example](#logcenter-summary-examples): its first record |
 | `send-summary` | — | E-mail the summary report now (via `emailsender`). The answer is `-1` if `emailsender` does not take it, see [The summary e-mail](#logcenter-summary-email) |
 | `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled` |
-| `reset-counters` | `keep_file` | Zero the priority counters and summary trees, and empty the current log file. With `keep_file=1` the log file stays (7.44.6+). `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
+| `reset-counters` | `keep_file` | Zero the priority counters and summary trees, and empty the current log file. With `keep_file=1` the log file stays (7.45.0+). `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
 | `search` | `text`, `maxcount`, and the filters | [Search the stored log records](#logcenter-search), 1000 at most by default |
 | `tail` | `lines`, and the filters | Output the last `lines` log records (default 100) |
 | `restart-yuneta-on-queue-alarm` | `enable`, `queue_restart_limit`, `timeout_restart_yuneta` | Configure the queue-alarm self-heal |
@@ -351,7 +351,7 @@ affected: logcenter reads its own file.
 (logcenter-search)=
 ### Search the log file
 
-`search` and `tail` take these filters (7.44.6+). A record must agree with all of them:
+`search` and `tail` take these filters (7.45.0+). A record must agree with all of them:
 
 | Parameter | The record |
 |---|---|
@@ -412,7 +412,7 @@ with `result` 0. So a program looks at the answer: a summary with no `Since` is 
 ### Who and when (`details=1`)
 
 The summary says how many times each error came. With `details=1` it also has `Details`: a list with one row for each
-warning, error, critical and alert, the worst level first (7.44.6+):
+warning, error, critical and alert, the worst level first (7.45.0+):
 
 ```bash
 ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary details=1'
@@ -470,7 +470,7 @@ each table of the errors of a database:
 (logcenter-summary-examples)=
 ### An example of each error (`display-summary-examples`)
 
-The command answers the same rows in `Details`. Each one has the field `example`, its first record (7.44.6+):
+The command answers the same rows in `Details`. Each one has the field `example`, its first record (7.45.0+):
 
 ```bash
 ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary-examples'
@@ -490,7 +490,7 @@ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-
 
 The counters begin again with each log file. A person or a program that reads the summary every few hours does not see
 what came between its last look and the new file. For that, `logcenter` keeps the last summary of the previous file
-(7.44.6+):
+(7.45.0+):
 
 ```bash
 ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=display-summary previous=1 details=1'
@@ -506,7 +506,7 @@ ERROR -1: logcenter^mynode: No previous summary: the log file did not change sin
 (logcenter-log-errors)=
 ### The errors when they happen (`EV_LOG_ERRORS`)
 
-`logcenter` publishes `EV_LOG_ERRORS` with the warnings and errors that it receives (7.44.6+). The first one goes at
+`logcenter` publishes `EV_LOG_ERRORS` with the warnings and errors that it receives (7.45.0+). The first one goes at
 once. The ones that come after it go together, one `log_errors_period` later:
 
 ```json
@@ -584,7 +584,7 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
   `min_free_disk` / `min_free_mem` it logs a warning and e-mails a report.
 - **Alert of little memory:** once a minute `logcenter` reads the available memory of the node. Below
   `mem_alert_percent` it says the [alert](#c_yuno_alerts) `mem_low`, which `list-alerts` of the agent shows
-  (7.44.6+). The alert is over 2 points above that limit. The disk has its own alert in each yuno, `disk_low`.
+  (7.45.0+). The alert is over 2 points above that limit. The disk has its own alert in each yuno, `disk_low`.
 - **Queue-alarm restart:** when a record of the msgset `Queue` carries a
   `queue_size` field and
   `restart_on_alarm` is set with `queue_size ≥ queue_restart_limit`, it runs

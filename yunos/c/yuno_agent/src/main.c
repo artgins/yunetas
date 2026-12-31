@@ -179,13 +179,13 @@ PRIVATE char fixed_config[]= "\
  *  it for the summary of the errors of the node (display-summary of the
  *  yuno logcenter). `agent-reset-log-counters` (7.44.4+) sets that summary
  *  to zero, and with it the log of the day: no other role has it, nor is it
- *  a child of one. `agent-deploy-configs` (7.44.6+), with its child
+ *  a child of one. `agent-deploy-configs` (7.45.0+), with its child
  *  `agent-deploy-configs-store`, creates realms, configurations and the
  *  records of yunos, and promotes them with its snaps; it installs no
  *  binary: for a node that takes only its configurations from a deploy
  *  center. It keeps the binaries of the node, and it is no barrier against
  *  who has it: a configuration chooses the services of a yuno, and C_PTY,
- *  which every yuno registers, runs a process. `agent-console` (7.44.6+),
+ *  which every yuno registers, runs a process. `agent-console` (7.45.0+),
  *  with its child `agent-console-agent22`, opens a console, which is a
  *  shell: who has it can do everything in the node, so no other role gives
  *  it and set-leaf does not link it. Nobody has these two until an

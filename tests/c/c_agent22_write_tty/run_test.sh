@@ -41,7 +41,7 @@
 #   install-package-status does not. Up to 7.32.4 write-tty asked no
 #   permission, and the keys of such an operator reached the console.
 #
-#   And an operator whose only role is agent-console (7.44.6+) opens a
+#   And an operator whose only role is agent-console (7.45.0+) opens a
 #   console, types in it and closes it, with what its child role
 #   agent-console-agent22 gives it in agent22; upgrade-agent answers "No
 #   permission". The two roles are the ones that the main agent seeds.
@@ -359,7 +359,7 @@ if ! grep -q "^COMMENT 'AS $D install-package-status': " "$WORK/cc.out" ||
     echo "TEST FAILED: install-package-status of $D did not run (its role grants it)"
     failed=1
 fi
-#   An operator whose only role is agent-console (7.44.6+) opens a console,
+#   An operator whose only role is agent-console (7.45.0+) opens a console,
 #   types in it and closes it, and nothing else: its child role
 #   agent-console-agent22 gives it here
 O="console@sandbox.test"

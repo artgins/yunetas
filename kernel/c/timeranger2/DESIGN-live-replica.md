@@ -174,7 +174,7 @@ replica that is up to date goes on with the new epoch and does not look at the b
 compares its files with the list.
 
 `epoch.json` says also if the store is encrypted, and which SDK can read it. A store can begin to encrypt or to compress its files in the
-middle of an epoch. The round that has it writes `epoch.json` again (SDK later than 7.44.5).
+middle of an epoch. The round that has it writes `epoch.json` again (SDK 7.45.0 or later).
 
 The journal removes an old epoch with its `epoch.json` first. A sender that is still in that epoch finds that a round or a segment is
 missing. It then looks for that file. With no `epoch.json` the epoch is an old one, and the replica gets a base. With it, the journal is damaged,
@@ -229,12 +229,12 @@ They are as the ones of a copy: a compact json, and with bytes a NUL and the byt
 | Frame | From | Fields | Answer |
 |---|---|---|---|
 | `replica-begin` | sender | `manifest`: `database`, `directory`, `encrypted`, `min_read_version`, `sdk` | `replica-at` or `replica-refused` |
-| `replica-at` | keeper | `epoch`, `round`: what it has in the disk, `epoch` 0 for nothing. `until`: `[epoch, round]`. `stored`: `[epoch, round, t]`, its last instant. `acks_base`: it says what it takes of a base (SDK later than 7.44.5) | `replica-round` or `replica-base` |
+| `replica-at` | keeper | `epoch`, `round`: what it has in the disk, `epoch` 0 for nothing. `until`: `[epoch, round]`. `stored`: `[epoch, round, t]`, its last instant. `acks_base`: it says what it takes of a base (SDK 7.45.0 or later) | `replica-round` or `replica-base` |
 | `replica-base` | sender | `copy`, `list_size`, `list_sha256` as `copy-begin`. `epoch`, `round`: the round of the base | `replica-want` |
 | `replica-want` | keeper | As `copy-want` | `replica-data` |
 | `replica-data` | sender | As `copy-data`. `gone`: the file is not there any more | `replica-ack` with `bytes` |
 | `replica-whole` | keeper | It has all the files of the base | `replica-round` with `base` |
-| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base`. `renames`: how many renamed names its list has. `encrypted`, `min_read_version`: as in `replica-begin`, because a store can begin to encrypt or to compress with the link open (SDK later than 7.44.5) | |
+| `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base`. `renames`: how many renamed names its list has. `encrypted`, `min_read_version`: as in `replica-begin`, because a store can begin to encrypt or to compress with the link open (SDK 7.45.0 or later) | |
 | `replica-bytes` | sender | `offset`, then NUL and the bytes. The last one has `end`: `size`, `list` (where the list begins), `sha256`, `until`, `even` | `replica-ack` |
 | `replica-even` | sender | The journal has nothing more | |
 | `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, or of this base, for the window. One each 256 KB. Less than the one before is a failure of the link | |

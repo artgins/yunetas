@@ -4,11 +4,11 @@ Graph memory database with hook/fkey relationships, persisted through timeranger
 
 Source code:
 
-- [`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.h)
-- [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)
+- [`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.h)
+- [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)
 
 (_treedb_create_topic_cols_desc)=
-## [`_treedb_create_topic_cols_desc()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L1335)
+## [`_treedb_create_topic_cols_desc()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1399)
 
 The `_treedb_create_topic_cols_desc()` function creates and returns a JSON object describing the column schema for a TreeDB topic.
 
@@ -39,7 +39,7 @@ added to that skip list too.
 ---
 
 (add_jtree_path)=
-## [`add_jtree_path()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18276)
+## [`add_jtree_path()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18504)
 
 The `add_jtree_path()` function appends a child node to a parent node in a hierarchical JSON tree structure.
 
@@ -68,7 +68,7 @@ The function does not take ownership of the `parent` or `child` nodes. This mean
 ---
 
 (create_template_record)=
-## [`create_template_record()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22781)
+## [`create_template_record()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L23487)
 
 `create_template_record()` generates a new template record based on the provided column definitions and input data.
 
@@ -99,7 +99,7 @@ The returned JSON object must be decremented (`json_decref()`) by the caller whe
 ---
 
 (current_snap_tag)=
-## [`current_snap_tag()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L548)
+## [`current_snap_tag()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L555)
 
 Retrieves the current snapshot tag of the specified `treedb_name` in the given `tranger` instance.
 
@@ -128,7 +128,7 @@ The snapshot tag is used to track versions of the tree database.
 ---
 
 (decode_child_ref)=
-## [`decode_child_ref()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L7263)
+## [`decode_child_ref()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L7433)
 
 Parses a child reference string formatted as 'child_topic_name^child_id' and extracts its components into separate buffers.
 
@@ -182,7 +182,7 @@ none.
 ---
 
 (decode_parent_ref)=
-## [`decode_parent_ref()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L7142)
+## [`decode_parent_ref()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L7312)
 
 Parses a parent reference string into its components: topic name, ID, and hook name. The reference format is 'parent_topic_name^parent_id^hook_name'.
 
@@ -230,7 +230,7 @@ if(!decode_parent_ref("departments^direction^users",
 ---
 
 (node_collapsed_view)=
-## [`node_collapsed_view()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L16739)
+## [`node_collapsed_view()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16967)
 
 Generates a collapsed view of a node in the tree database, applying filtering and transformation options.
 
@@ -502,7 +502,7 @@ shown = treedb_view_tranger_json(
 ---
 
 (parse_hooks)=
-## [`parse_hooks()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L4203)
+## [`parse_hooks()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L4336)
 
 `parse_hooks()` processes the schema to extract and validate hook definitions.
 
@@ -529,7 +529,7 @@ This function makes sure that hooks in the schema are correctly defined and stru
 ---
 
 (parse_schema)=
-## [`parse_schema()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L4058)
+## [`parse_schema()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L4191)
 
 `parse_schema()` validates and processes a JSON schema definition. This makes sure of its structure and integrity.
 
@@ -594,7 +594,7 @@ caller's [`treedb_create_topic()`](#treedb_create_topic). Name it otherwise:
 ---
 
 (parse_schema_cols)=
-## [`parse_schema_cols()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L4093)
+## [`parse_schema_cols()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L4226)
 
 `parse_schema_cols()` validates and processes the column definitions in a schema. This makes sure of correctness and consistency.
 
@@ -623,7 +623,7 @@ The function makes sure that the column definitions conform to the expected sche
 ---
 
 (set_volatil_values)=
-## [`set_volatil_values()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L5262)
+## [`set_volatil_values()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L5395)
 
 The `set_volatil_values()` function assigns volatile values to a record in the TreeDB. This makes sure that non-persistent fields are set using default values if not provided.
 
@@ -657,7 +657,7 @@ This function does not modify foreign key (`fkey`), hook, or persistent fields. 
 ---
 
 (treedb_activate_snap)=
-## [`treedb_activate_snap()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22562)
+## [`treedb_activate_snap()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L23242)
 
 Marks a previously shot snapshot as active (`active: true` on the snap node in `__snaps__`). Use the reserved name `"__clear__"` to instead deactivate whichever snap is currently active — this is the *deactivate-snap* path.
 
@@ -691,7 +691,7 @@ if(treedb_activate_snap(tranger, "treedb_agent", "__clear__") < 0) {
 }
 ```
 
-A snap is not activated while another treedb is open on the same tranger (after 7.44.5). `__snaps__` is a topic of the tranger, and the other treedb, whose records have not the tag, loads empty under that snap. The call answers `-1` with the ERROR *"Cannot activate a snap: another treedb is open on the tranger, it would load empty"* (`other_treedb`). A deactivation is not refused for this. See [one treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
+A snap is not activated while another treedb is open on the same tranger (7.45.0+). `__snaps__` is a topic of the tranger, and the other treedb, whose records have not the tag, loads empty under that snap. The call answers `-1` with the ERROR *"Cannot activate a snap: another treedb is open on the tranger, it would load empty"* (`other_treedb`). A deactivation is not refused for this. See [one treedb for each tranger](https://doc.yuneta.io/yuno-treedb#one-treedb-for-each-tranger).
 
 Only one snap can be active. When the treedb finds two or more snaps marked
 active (at open, and when a snap is shot or activated), it logs *"Too much
@@ -759,7 +759,7 @@ Make sure that the snapshot exists before calling [`treedb_activate_snap()`](<#t
 ---
 
 (treedb_autolink)=
-## [`treedb_autolink()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L15528)
+## [`treedb_autolink()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L15756)
 
 `treedb_autolink()` automatically links a node using foreign key fields from the provided JSON object.
 
@@ -838,7 +838,7 @@ if(treedb_autolink(tranger, alice, kw, TRUE) < 0) {
 ---
 
 (treedb_blob_path)=
-## [`treedb_blob_path()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18887)
+## [`treedb_blob_path()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L19115)
 
 Where the bytes of an asset of a `file` column live: `<treedb dir>/.blobs/ab/cd/<id>.<ext>`. The id is the lowercase sha256 of the bytes. The two fanout levels are its first four hex characters, and the extension is taken from the stored content type ([`treedb_file_ext()`](#treedb_file_ext)), never from the name the file was given. The directory starts with a dot so no scan of the treedb directory takes it for a topic.
 
@@ -879,7 +879,7 @@ treedb_blob_path(tranger,
 ---
 
 (treedb_clean_node)=
-## [`treedb_clean_node()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L15392)
+## [`treedb_clean_node()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L15620)
 
 `treedb_clean_node()` removes all foreign key links from a given node in the tree database, effectively disconnecting it from its parent and child relationships.
 
@@ -910,7 +910,7 @@ This function only removes foreign key links. It does not delete the node itself
 ---
 
 (treedb_close_db)=
-## [`treedb_close_db()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L2240)
+## [`treedb_close_db()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L2361)
 
 Closes the TreeDB instance identified by `treedb_name` in the given `json_t *` `tranger`. This function makes sure that all resources associated with the TreeDB instance are properly released.
 
@@ -939,7 +939,7 @@ Make sure that [`treedb_open_db()`](<#treedb_open_db>) was previously called bef
 ---
 
 (treedb_close_topic)=
-## [`treedb_close_topic()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3592)
+## [`treedb_close_topic()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3725)
 
 Closes the specified topic in the TreeDB system. This makes sure that all associated resources are properly released.
 
@@ -970,7 +970,7 @@ Make sure that the topic is not in use before calling [`treedb_close_topic()`](<
 ---
 
 (treedb_content_type_of_name)=
-## [`treedb_content_type_of_name()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18727)
+## [`treedb_content_type_of_name()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18955)
 
 The mime type a file NAME claims, by its extension (case-insensitive). The pairs that share a container are told apart by extension on purpose: `.webm` is video and `.weba` audio, `.mp4` video and `.m4a` audio, `.ogv` video and `.ogg` audio. A name is only a claim: the write path checks it against the bytes ([`treedb_sniff_content_type()`](#treedb_sniff_content_type)).
 
@@ -1002,7 +1002,7 @@ treedb_content_type_of_name("node-v24.12.0-linux-x64.tar.xz");  /* "application/
 ---
 
 (treedb_create_node)=
-## [`treedb_create_node()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L9128)
+## [`treedb_create_node()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L9296)
 
 Creates a new node in the TreeDB. The node is stored in [`tranger`](<#treedb_create_node>) under the specified [`treedb_name`](<#treedb_create_node>) and [`topic_name`](<#treedb_create_node>).
 
@@ -1180,7 +1180,7 @@ See the [TreeDB crash course](../../../../yunos/c/yuno_agent/YUNO_TREEDB.md)
 ---
 
 (treedb_create_topic)=
-## [`treedb_create_topic()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3263)
+## [`treedb_create_topic()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3400)
 
 `treedb_create_topic()` creates a new topic in the TreeDB with the specified schema and primary key constraints.
 
@@ -1413,7 +1413,7 @@ ycommand -c 'command-yuno id=<yuno> service=treedbs command=save-schema treedb_n
 ---
 
 (treedb_check_new_topic)=
-## [`treedb_check_new_topic()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3091)
+## [`treedb_check_new_topic()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3212)
 
 What [`treedb_create_topic()`](<#treedb_create_topic>) refuses of a NEW
 topic, asked BEFORE anything is created: the name, the columns, the `file`
@@ -1487,7 +1487,7 @@ if(ret < 0) {
 ---
 
 (treedb_check_file_hooks)=
-## [`treedb_check_file_hooks()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3145)
+## [`treedb_check_file_hooks()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3266)
 
 Each `file` column derives a hook of `__assets__` named `as_<topic>_<col>`
 (see [File columns](#treedb-file-columns)). The name is ambiguous: the topic
@@ -1558,7 +1558,7 @@ json_decref(topics);
 ---
 
 (treedb_delete_instance)=
-## [`treedb_delete_instance()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L13383)
+## [`treedb_delete_instance()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L13607)
 
 `treedb_delete_instance()` durably deletes ONE instance of a node — one value of a secondary key (`pkey2`). Its slot in that `pkey2` index goes, every md2 row of that `(id, pkey2 value)` is tombstoned on disk, and the instance leaves the hooks of its parents in memory: nothing writes it back, and a reopen does not bring it back. The primary `id` index is not touched: route only a NON-primary instance here. [`treedb_delete_node()`](<#treedb_delete_node>) deletes a whole key.
 
@@ -1690,7 +1690,7 @@ window answered no cause.
 ---
 
 (treedb_delete_node)=
-## [`treedb_delete_node()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L12544)
+## [`treedb_delete_node()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L12751)
 
 The `treedb_delete_node()` function deletes a node from the tree database. If the node has existing links, the deletion will fail unless the 'force' option is enabled.
 
@@ -1879,7 +1879,7 @@ A record marked immutable (`` __md_treedb__`immutable ``, see
 ---
 
 (treedb_delete_topic)=
-## [`treedb_delete_topic()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3649)
+## [`treedb_delete_topic()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3782)
 
 Deletes a topic from the TreeDB identified by `treedb_name`. The topic and all its associated data will be permanently removed.
 
@@ -1913,7 +1913,7 @@ is refused. There is no `force` override.
 ---
 
 (treedb_file_ext)=
-## [`treedb_file_ext()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18698)
+## [`treedb_file_ext()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18926)
 
 The extension a blob is stored with, derived from its mime type: it is what a web server reads to set the `Content-Type`, so it is taken from the type stored and never from the name given.
 
@@ -1943,7 +1943,7 @@ treedb_file_ext("text/plain");         /* "bin" */
 ---
 
 (treedb_gc_files)=
-## [`treedb_gc_files()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L21756)
+## [`treedb_gc_files()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L22310)
 
 The garbage collector of the bytes of `file` columns. It takes every asset of `__assets__` that **no live node, no instance of one, and no snapshotted version of a node** links (row and bytes), and every blob of `.blobs/` that no row names (what an interrupted write leaves: the blob goes down before the index node). Never automatic: `treedb_delete_node()` with `force` UNLINKS the children instead of deleting them, so an unlinked asset is a normal intermediate state of a bulk operation. It reads the snapshots on disk, which makes the answer conservative. The command is C_NODE's `gc-assets`.
 
@@ -1970,16 +1970,16 @@ The list of asset ids taken (or, with `dry_run`, to be taken), **yours** to decr
 `NULL`, and **nothing taken** -- no asset row, and not even the blobs no row names -- when the gc is refused. It refuses:
 
 - while a **snap is active** in any treedb of the tranger. The nodes in memory are then the snap's photo: a node written after the snap is not there, and the asset it links reads as linked by nobody. *"gc refused: a snap is active, the nodes in memory are its photo and not the live links (deactivate it first)"*. Up to 7.25.4 (since 7.18.1) the gc took the row and the bytes of such an asset, a live node's on disk.
-- while **a topic of the store with a `file` column is open in no treedb** (after 7.44.5). What its records link is not in memory, and the gc took its files. It can be a topic of a closed treedb, a topic that the schema does not name any more, or a topic that `create-topic` made and that no treedb opened after a restart. *"gc refused: a topic of this store with files is not open, its links are unknown: open its treedb, or delete the topic if it is gone (see the log)"*. The ERROR before it gives the name of the topic (*"a topic with files is open in no treedb: the assets that its records link are unknown"*, `topic_name`). Open its treedb. If the topic has no use any more, delete it from the store, with the `delete-topic` of the `C_TRANGER` of that store: `command-yuno id=<id> service=tranger_treedb_items command=delete-topic topic_name=photos force=1`. The backup of a topic (`.bak`) does not count.
+- while **a topic of the store with a `file` column is open in no treedb** (7.45.0+). What its records link is not in memory, and the gc took its files. It can be a topic of a closed treedb, a topic that the schema does not name any more, or a topic that `create-topic` made and that no treedb opened after a restart. *"gc refused: a topic of this store with files is not open, its links are unknown: open its treedb, or delete the topic if it is gone (see the log)"*. The ERROR before it gives the name of the topic (*"a topic with files is open in no treedb: the assets that its records link are unknown"*, `topic_name`). Open its treedb. If the topic has no use any more, delete it from the store, with the `delete-topic` of the `C_TRANGER` of that store: `command-yuno id=<id> service=tranger_treedb_items command=delete-topic topic_name=photos force=1`. The backup of a topic (`.bak`) does not count.
 - when what the snapshots hold cannot be read whole: a tagged record of an existing snap whose content is not an object, a key of a topic with a `file` column whose records do not load (*"cannot read every instance of a topic: the assets a snapshot holds are unknown"*), or a `__snaps__` that did not load whole. The log says which, and *"gc refused: cannot tell which assets a snapshot links"*. Such a record can name any blob, so no asset is taken. Until 7.25.4, the gc took the ones it was not able to see held. [`treedb_delete_node()`](<#treedb_delete_node>) of an `__assets__` node refuses in the same case: *"cannot delete asset, cannot tell which assets a snapshot links (see the log)"*.
 - when a topic that links assets, or `__assets__`, in any treedb of the tranger, did not load whole (see [A topic that did not load whole](<#treedb-topic-not-loaded-whole>)): a node that did not load links its asset all the same, so the live links are unknown (*"gc refused: a topic that links assets did not load whole, the live links are unknown"*). This holds after a restart too: a key whose files were damaged while the yuno was down fails its load the same way.
 
-**The delete of one asset asks the same questions** (after 7.44.5). [`treedb_delete_node()`](<#treedb_delete_node>) of an `__assets__` node
+**The delete of one asset asks the same questions** (7.45.0+). [`treedb_delete_node()`](<#treedb_delete_node>) of an `__assets__` node
 answers `-1` in each of these four cases, with `force` too: *"cannot delete asset, a snap is active, ..."*. Up to 7.44.5 it asked only for
 the snapshots, so with a snap active it deleted an asset that a node written after the snap links.
 
 **Only the master collects.** In a replica the two functions of the gc answer `NULL`, with the ERROR *"Only master can collect the files"*
-(after 7.44.5). The files of a replica are the files of its master.
+(7.45.0+). The files of a replica are the files of its master.
 
 **An instance holds its asset.** After a reopen only the primaries are linked,
 so the hooks of `__assets__` do not show what the other instances of a node
@@ -2009,7 +2009,7 @@ JSON_DECREF(would)
 ---
 
 (treedb_gc_files2)=
-## [`treedb_gc_files2()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L21781)
+## [`treedb_gc_files2()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L22339)
 
 The same gc as [`treedb_gc_files()`](<#treedb_gc_files>), answered as a **report** that says what a refusal still did. The blobs of `.blobs/` that no row names need no link nor snapshot to be judged -- nothing can lead to them -- so they are swept (or listed, `dry_run`) even when the asset rows are refused, and the report names them. For a command that must answer everything it deleted (C_NODE's `gc-assets`).
 
@@ -2065,7 +2065,7 @@ JSON_DECREF(report)
 ---
 
 (treedb_get_id_index)=
-## [`treedb_get_id_index()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L1095)
+## [`treedb_get_id_index()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1159)
 
 `treedb_get_id_index()` retrieves the index of node IDs for a given topic in a TreeDB instance.
 
@@ -2096,7 +2096,7 @@ The returned JSON object must not be modified or freed by the caller.
 ---
 
 (treedb_get_instance)=
-## [`treedb_get_instance()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L16612)
+## [`treedb_get_instance()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16840)
 
 `treedb_get_instance()` retrieves a specific node instance from a TreeDB topic using both primary and secondary keys.
 
@@ -2165,7 +2165,7 @@ treedb_get_instance(tranger, "my_db", "parents", "version", "P", "v2");   // P
 ---
 
 (treedb_get_node)=
-## [`treedb_get_node()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L16569)
+## [`treedb_get_node()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16797)
 
 Retrieves a node from the TreeDB using its primary key. The function returns a reference to the node stored in the database, which must not be modified directly.
 
@@ -2258,7 +2258,7 @@ When two columns identify an instance, make one column of both:
 ---
 
 (treedb_get_topic_hooks)=
-## [`treedb_get_topic_hooks()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18552)
+## [`treedb_get_topic_hooks()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18780)
 
 Retrieves a list of column names that are hooks in the specified topic of the `treedb_name` tree database.
 
@@ -2289,7 +2289,7 @@ Hooks define relationships between nodes in the tree database. Use [`treedb_get_
 ---
 
 (treedb_get_topic_links)=
-## [`treedb_get_topic_links()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18511)
+## [`treedb_get_topic_links()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18739)
 
 `treedb_get_topic_links()` returns a list of column names that are foreign key links in the specified topic of a TreeDB.
 
@@ -2320,7 +2320,7 @@ The function provides insight into the schema of a topic by identifying its fore
 ---
 
 (treedb_history_cut)=
-## `treedb_history_cut()`
+## [`treedb_history_cut()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L21394)
 
 The `treedb_history_cut()` function says where the old files of a key can be cut, in a
 topic that is a [history](#treedb-history-topic). A file with a record that a snapshot
@@ -2373,7 +2373,7 @@ no snapshot in the treedb it reads nothing. `C_TRANGER` calls it for each key in
 ---
 
 (treedb_import_files)=
-## [`treedb_import_files()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22015)
+## [`treedb_import_files()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L22577)
 
 The second door of `file` columns: a directory already on the node becomes N assets in one call, with no bytes on the wire. It creates index nodes in `__assets__` and links nothing. It **answers the map `path -> id`**, so the loader can link what it imported (where a file came from is a fact of the load, not of the asset). The command is C_NODE's `import-assets`.
 
@@ -2420,7 +2420,7 @@ JSON_DECREF(result)
 ---
 
 (treedb_col_name_is_identifier)=
-## [`treedb_col_name_is_identifier()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L1084)
+## [`treedb_col_name_is_identifier()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1148)
 
 `treedb_col_name_is_identifier()` tells whether a name follows the name rule of a **column**: a column id, a hook or an fkey. Since SDK 7.26.9.
 
@@ -2455,7 +2455,7 @@ treedb_col_name_is_identifier("");              // FALSE
 ---
 
 (treedb_is_treedbs_topic)=
-## [`treedb_is_treedbs_topic()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L1015)
+## [`treedb_is_treedbs_topic()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1079)
 
 `treedb_is_treedbs_topic()` checks if a given topic belongs to the internal system topics of a TreeDB instance.
 
@@ -2486,7 +2486,7 @@ System topics include `__snaps__` and `__graphs__`.
 ---
 
 (treedb_link_nodes)=
-## [`treedb_link_nodes()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L16122)
+## [`treedb_link_nodes()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16350)
 
 The `treedb_link_nodes()` function establishes a hierarchical relationship between a parent node and a child node using the specified hook.
 
@@ -2685,7 +2685,7 @@ treedb_unlink_nodes(tranger, "items", p_v1, x);    // -1
 ---
 
 (treedb_list_instances)=
-## [`treedb_list_instances()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L17321)
+## [`treedb_list_instances()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L17549)
 
 `treedb_list_instances()` returns a list of instances from a specified topic in a tree database, optionally filtered by a given JSON filter and a custom match function.
 
@@ -2726,7 +2726,7 @@ The returned list must be decrefed by the caller to avoid memory leaks. Filterin
 ---
 
 (treedb_list_nodes)=
-## [`treedb_list_nodes()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L17178)
+## [`treedb_list_nodes()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L17406)
 
 `treedb_list_nodes()` retrieves a list of nodes from a specified topic in a tree database, optionally filtering the results based on a provided filter and a custom matching function.
 
@@ -2765,7 +2765,7 @@ If `match_fn` is provided, it is used to further refine the selection of nodes b
 ---
 
 (treedb_list_parents)=
-## [`treedb_list_parents()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L17917)
+## [`treedb_list_parents()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18145)
 
 `treedb_list_parents()` returns a list of parent nodes linked to the given node through a specified foreign key (`fkey`). The function can return either full parent nodes or collapsed views based on the `collapsed_view` parameter.
 
@@ -2799,7 +2799,7 @@ The function retrieves parent nodes based on the specified `fkey`. If `collapsed
 ---
 
 (treedb_list_snaps)=
-## [`treedb_list_snaps()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22761)
+## [`treedb_list_snaps()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L23467)
 
 `treedb_list_snaps()` returns a list of snapshots associated with a given TreeDB.
 
@@ -2830,7 +2830,7 @@ The returned JSON array must be properly decremented using `json_decref()` to av
 ---
 
 (treedb_list_treedb)=
-## [`treedb_list_treedb()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3722)
+## [`treedb_list_treedb()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3855)
 
 `treedb_list_treedb()` returns a list of available TreeDB names stored in the given `tranger` instance.
 
@@ -2859,7 +2859,7 @@ The returned list is managed internally and must not be altered or freed by the 
 ---
 
 (treedb_node_children)=
-## [`treedb_node_children()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18212)
+## [`treedb_node_children()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18440)
 
 `treedb_node_children()` returns a list of child nodes linked to a given node through a specified hook, optionally applying filters and recursive traversal.
 
@@ -2904,7 +2904,7 @@ json_decref(children);
 ---
 
 (treedb_node_jtree)=
-## [`treedb_node_jtree()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18428)
+## [`treedb_node_jtree()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18656)
 
 `treedb_node_jtree()` constructs a hierarchical tree representation of child nodes linked through a specified hook.
 
@@ -2954,7 +2954,7 @@ JSON_DECREF(webix)
 ---
 
 (treedb_open_db)=
-## [`treedb_open_db()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L1421)
+## [`treedb_open_db()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1485)
 
 `treedb_open_db()` initializes and opens a tree database within a `tranger` instance, using the specified schema and options.
 
@@ -3003,7 +3003,7 @@ json_t *treedb = treedb_open_db(tranger, "treedb_items", jn_schema, "persistent"
 // every topic loaded: one record per key read, the links hooked
 ```
 
-**A schema file that is there and cannot be read** (cut, not json, or with no permission). This is the behavior after 7.44.5. Its version is unknown, and it can be newer than
+**A schema file that is there and cannot be read** (cut, not json, or with no permission). This is the behavior since 7.45.0. Its version is unknown, and it can be newer than
 `jn_schema`, for example after an `apply-schema`. So a master opens the treedb with `jn_schema` and leaves the file as it is. It logs the ERROR *"The schema file
 cannot be read: the treedb opens with the schema of the code, and the file is left as it is"* (`schema_file`). Up to 7.44.5 it wrote `jn_schema` over the
 file. With `"persistent,impose"` the file does not decide anything, so `jn_schema` takes its place.
@@ -3205,7 +3205,7 @@ find /yuneta/store -name '*.treedb_schema.json' -exec jq -r '
 Three things in it are on purpose:
 
 - the topic is named by `topic_name` first and `id` second, as the treedb
-  names it ([`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)):
+  names it ([`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)):
   a recipe that read `.id // .topic_name` let `` {"id": "ok", "topic_name": "a`b"} ``
   through.
 - a topic with no name at all is a line (`TOPIC ""`), not a jq error that stops
@@ -3280,7 +3280,7 @@ schema file wins unless `jn_schema` has a strictly higher `schema_version`.
 
 Example — the agent's schema marks `realms`, which holds its sub-realms
 through the fkey `parent_realm_id`
-([`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c)):
+([`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c)):
 
 ```c
     'schema_version': '24',                                         \n\
@@ -3456,7 +3456,7 @@ be wrong, until the topic is opened again or the key is deleted:
 |---|---|
 | [`treedb_create_node()`](<#treedb_create_node>) of such an id | refused: *"Cannot create node, its id has records on disk that could not be loaded"*. If created, its record becomes the newest of the key, over records nobody read. Other ids are created as usual. |
 | `__snaps__` | also logs *"__snaps__ loaded without some snaps: the active snap is unknown, ..."*. The treedb is loaded from the live records (the active snap can be the one that did not load). [`treedb_shoot_snap()`](<#treedb_shoot_snap>) and [`treedb_activate_snap()`](<#treedb_activate_snap>) refuse (*"Cannot shoot a snap: __snaps__ did not load whole, the active snap is unknown"*, *"Cannot activate a snap: __snaps__ did not load whole, the active snap is unknown"*. The command `shoot-snap name=s3` answers `-1: <role^name>: cannot shoot snap 's3' (see the log)`). [`treedb_delete_node()`](<#treedb_delete_node>), `treedb_delete_instance()` and the delete of an asset refuse too, because which snap holds a record is unknown (*"cannot tell which snaps exist: __snaps__ did not load whole"*). `ignore_snaps` still overrides the node and instance deletes. |
-| a topic that links assets (a `file` column), or `__assets__`, in ANY treedb of the tranger | [`treedb_gc_files()`](<#treedb_gc_files>) refuses and takes nothing: *"gc refused: a topic that links assets did not load whole, the live links are unknown"*. The delete of one asset refuses too (after 7.44.5). |
+| a topic that links assets (a `file` column), or `__assets__`, in ANY treedb of the tranger | [`treedb_gc_files()`](<#treedb_gc_files>) refuses and takes nothing: *"gc refused: a topic that links assets did not load whole, the live links are unknown"*. The delete of one asset refuses too (7.45.0+). |
 | `__assets__`, in any treedb of the tranger | the sweep of the blobs no row names ([`treedb_gc_files2()`](<#treedb_gc_files2>)) refuses too: *"gc: the blobs are not swept, __assets__ did not load whole"*. |
 | a topic a hook holds (the CHILD topic) | [`treedb_delete_node()`](<#treedb_delete_node>) of a node of the PARENT topic refuses, forced or not, with or without children in memory: *"Cannot delete node: a topic its hooks hold did not load whole, a child that did not load may hang from it"* (`child_topic` names the topic). A child that did not load can name the node, and the links of a node are known only from its children in memory: deleted, the node left that child naming a parent that is gone (new after 7.25.4). |
 
@@ -3667,7 +3667,7 @@ that case, instead of removing it.
 ---
 
 (treedb_parent_refs)=
-## [`treedb_parent_refs()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L17820)
+## [`treedb_parent_refs()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18048)
 
 Retrieves a list of parent references for a given node using a specified foreign key. The references are formatted according to the provided options.
 
@@ -3700,7 +3700,7 @@ The function supports multiple formatting options for the returned references, i
 ---
 
 (treedb_replace_links)=
-## [`treedb_replace_links()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L15969)
+## [`treedb_replace_links()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16197)
 
 `treedb_replace_links()` replaces the links of a node by the ones the fkey columns of `kw` name, and touches only what differs. [`C_NODE`](#gclass-c-node) runs the same replace for an `update-node` with `autolink`, inside [`treedb_update_node_and_links()`](<#treedb_update_node_and_links>), together with the fields and the save.
 
@@ -3781,7 +3781,7 @@ The result: one `EV_TREEDB_NODE_LINKED` (research), no event for engineering. If
 ---
 
 (treedb_save_node)=
-## [`treedb_save_node()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L11388)
+## [`treedb_save_node()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L11589)
 
 The `treedb_save_node()` function directly saves a given node to the `tranger` database. The record is always written with tag 0 (`user_flag`), whether a snap is activated or not: only [`treedb_shoot_snap()`](<#treedb_shoot_snap>) tags a record, so a snap holds exactly what was live when it was shot.
 
@@ -3869,7 +3869,7 @@ treedb_get_instance(tranger, "my_db", "multi", "b", "x", "2");   // Q
 ---
 
 (treedb_set_callback)=
-## [`treedb_set_callback()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L2195)
+## [`treedb_set_callback()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L2316)
 
 Sets a callback function for `treedb_name` in `tranger`. The callback is triggered on node operations such as creation, update, or deletion.
 
@@ -3932,7 +3932,7 @@ PRIVATE int ac_device_created(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 ---
 
 (treedb_set_files_limits)=
-## [`treedb_set_files_limits()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18924)
+## [`treedb_set_files_limits()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L19152)
 
 The ceiling of a treedb's `file` columns: the largest file one write can cost this process, and the mime types the store will ever hold. A column can NARROW it with its `properties.max_size` / `properties.content_types`, never raise it. Without a call the ceiling is 128 MB and the sixteen types of [`treedb_content_type_of_name()`](#treedb_content_type_of_name). C_TREEDB forwards `files_max_size` / `files_content_types` of `open-treedb` here.
 
@@ -3970,7 +3970,7 @@ treedb_set_files_limits(tranger, "treedb_myapp",
 ---
 
 (treedb_set_node_immutable)=
-## [`treedb_set_node_immutable()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L11555)
+## [`treedb_set_node_immutable()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L11756)
 
 `treedb_set_node_immutable()` marks (or unmarks) a single node as immutable —
 once set, the record cannot be deleted by [`treedb_delete_node()`](<#treedb_delete_node>)
@@ -4013,7 +4013,7 @@ To protect a whole topic from deletion (rather than individual records), pass
 ---
 
 (treedb_set_trace)=
-## [`treedb_set_trace()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L8541)
+## [`treedb_set_trace()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L8706)
 
 Enables or disables trace logging for the TreeDB system.
 
@@ -4040,7 +4040,7 @@ This function is useful for debugging and monitoring TreeDB operations.
 ---
 
 (treedb_set_peer_data)=
-## [`treedb_set_peer_data()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L8552)
+## [`treedb_set_peer_data()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L8717)
 
 Say that the data of the calls that follow is from a PEER. A fault of the
 DATA is then logged as a WARNING without a stack trace, not as an ERROR with
@@ -4082,7 +4082,7 @@ delete, link, unlink, import-db), since SDK 7.27.0 -- see
 [what a command names is the peer's data](#c-node-peer-data).
 
 A create and a saved update of a peer do not write the columns that only the
-yuno writes (since SDK 7.44.6): see
+yuno writes (since SDK 7.45.0): see
 [a column that only the yuno writes](#c-node-yuno-columns). So a service that
 passes the `kw` of a command to [`treedb_create_node()`](<#treedb_create_node>)
 does it inside this window, as the agent does in `create-yuno`.
@@ -4106,7 +4106,7 @@ treedb_set_peer_data(peer_data);
 ---
 
 (treedb_peer_data)=
-## [`treedb_peer_data()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L8562)
+## [`treedb_peer_data()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L8727)
 
 `TRUE` while the data in course is a peer's ([`treedb_set_peer_data()`](<#treedb_set_peer_data>)).
 
@@ -4135,7 +4135,7 @@ if(treedb_peer_data()) {
 ---
 
 (treedb_shoot_snap)=
-## [`treedb_shoot_snap()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L22246)
+## [`treedb_shoot_snap()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L22888)
 
 Captures the current primary set of every user topic by stamping each primary record's `user_flag` field with the snap's id. The function reserves the `id`, the next one of `__snaps__`, and writes it *in place* via `tranger2_write_user_flag()` on the live `.md2` record of each current primary. When every record has the tag, the function registers the snap as a row in `__snaps__` with that `id`. The snap is created with `active: false` — use [`treedb_activate_snap()`](<#treedb_activate_snap>) to switch to it.
 
@@ -4154,7 +4154,7 @@ int treedb_shoot_snap(
 |---|---|---|
 | `tranger` | `json_t *` | Pointer to the `tranger` instance managing the TreeDB. |
 | `treedb_name` | `const char *` | Name of the TreeDB instance to snapshot. |
-| `snap_name` | `const char *` | Name assigned to the snapshot. Must be unique within the treedb — the call fails if one already exists. The literal `"__clear__"` is reserved. It is refused, and so is an empty name: *"Cannot shoot a snap with this name"* (after 7.44.5). |
+| `snap_name` | `const char *` | Name assigned to the snapshot. Must be unique within the treedb — the call fails if one already exists. The literal `"__clear__"` is reserved. It is refused, and so is an empty name: *"Cannot shoot a snap with this name"* (7.45.0+). |
 | `description` | `const char *` | Optional description providing details about the snapshot. |
 
 **Returns**
@@ -4169,7 +4169,7 @@ int ret = treedb_shoot_snap(tranger, "treedb_links", "s3", "");
     // -1, ERROR "Cannot shoot a snap: the ids of __snaps__ are spent, ...": no row 's3', the counter as it was
 ```
 
-A snap exists only when all its records have its tag (after 7.44.5). When a tag cannot be written (a full disk), the call logs *"Snap not made: some of its records could not take its tag"* and answers `-1`, and `__snaps__` has no row of it. A stop in the middle of a shot leaves the same. The records keep the tag of a snap that does not exist, and nothing honors it. The same name can be shot again, and it takes a new id. That shot writes a clone of each record that kept the tag (see below), so a shot that fails again and again costs one id and up to one record per node each time: find the cause in the log before you repeat it. Up to 7.44.5 the row was written first. A shot that failed was listed as a snap, and its activation loaded a treedb without the records that had no tag.
+A snap exists only when all its records have its tag (7.45.0+). When a tag cannot be written (a full disk), the call logs *"Snap not made: some of its records could not take its tag"* and answers `-1`, and `__snaps__` has no row of it. A stop in the middle of a shot leaves the same. The records keep the tag of a snap that does not exist, and nothing honors it. The same name can be shot again, and it takes a new id. That shot writes a clone of each record that kept the tag (see below), so a shot that fails again and again costs one id and up to one record per node each time: find the cause in the log before you repeat it. Up to 7.44.5 the row was written first. A shot that failed was listed as a snap, and its activation loaded a treedb without the records that had no tag.
 
 ```C
 /*  the disk is full  */
@@ -4178,7 +4178,7 @@ treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // -1: `snaps` does not 
 treedb_shoot_snap(tranger, "treedb_links", "s4", "");   // 0: s4 with all the records
 ```
 
-A snap must have a record of every node, or it is not made (after 7.44.5). When a topic of the treedb did not open, the call answers `-1` with *"Cannot shoot a snap: a topic did not open, the snap would not have its records"*. When a node did not load, it answers `-1` with *"Cannot shoot a snap: a node did not load, the snap would not have it"* (`id`). Up to 7.44.5 the snap was made without them, and an activation of it showed a treedb with fewer nodes. See [a topic that did not load whole](<#treedb-topic-not-loaded-whole>).
+A snap must have a record of every node, or it is not made (7.45.0+). When a topic of the treedb did not open, the call answers `-1` with *"Cannot shoot a snap: a topic did not open, the snap would not have its records"*. When a node did not load, it answers `-1` with *"Cannot shoot a snap: a node did not load, the snap would not have it"* (`id`). Up to 7.44.5 the snap was made without them, and an activation of it showed a treedb with fewer nodes. See [a topic that did not load whole](<#treedb-topic-not-loaded-whole>).
 
 **Behavior**
 
@@ -4238,7 +4238,7 @@ Snapshots allow restoring the TreeDB to a previous state using [`treedb_activate
 ---
 
 (treedb_sniff_content_type)=
-## [`treedb_sniff_content_type()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L18766)
+## [`treedb_sniff_content_type()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L18994)
 
 The mime type the BYTES say, from their first bytes (magic numbers). Containers shared by several types answer one representative (`video/mp4` for the ISO-BMFF family, `video/webm` for EBML, `audio/ogg` for Ogg). The declared type then picks the member. An SVG or any HTML/XML text is recognized on purpose, as `image/svg+xml` / `text/html`, so the allowlist can REFUSE it by name. Otherwise, declared as `image/png` by a client, it walks past the check. Since 7.34.31 it also knows the gzip (`application/gzip`, the bytes `1F 8B`) and xz (`application/x-xz`, the bytes `FD 37 7A 58 5A 00`) archives, for a treedb that keeps the files of a program ([`program_runner`](../../yunos/program_runner.md)). They are not in the default list of types: only a treedb that names them in `files_content_types` takes them. `application/x-gzip`, the name some browsers give, is taken as gzip.
 
@@ -4271,9 +4271,9 @@ treedb_sniff_content_type("\x1f\x8b\x08\x00....", 8);      /* "application/gzip"
 ---
 
 (treedb_store_files)=
-## [`treedb_store_files()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L19593)
+## [`treedb_store_files()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L19894)
 
-The write path of a record with `file` columns: it consumes the `__files__` manifest (and the kw's `gbuffer`), stores the bytes under `.blobs/`, creates or refreshes the `__assets__` node and rewrites every `file` column into its full fkey reference, `__assets__^<id>^as_<topic>_<column>`. [`treedb_create_node()`](#treedb_create_node), [`treedb_update_node()`](#treedb_update_node) and [`treedb_autolink()`](#treedb_autolink) call it. A direct caller needs it only for a kw that never goes through them. Idempotent: a second pass finds full references and no manifest, and does nothing. Design: [`DESIGN-treedb-files.md`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/DESIGN-treedb-files.md).
+The write path of a record with `file` columns: it consumes the `__files__` manifest (and the kw's `gbuffer`), stores the bytes under `.blobs/`, creates or refreshes the `__assets__` node and rewrites every `file` column into its full fkey reference, `__assets__^<id>^as_<topic>_<column>`. [`treedb_create_node()`](#treedb_create_node), [`treedb_update_node()`](#treedb_update_node) and [`treedb_autolink()`](#treedb_autolink) call it. A direct caller needs it only for a kw that never goes through them. Idempotent: a second pass finds full references and no manifest, and does nothing. Design: [`DESIGN-treedb-files.md`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/DESIGN-treedb-files.md).
 
 ```C
 int treedb_store_files(
@@ -4320,7 +4320,7 @@ if(treedb_store_files(tranger, "treedb_myapp", "sites", kw) == 0) {
 ---
 
 (treedb_topic_pkey2s)=
-## [`treedb_topic_pkey2s()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L680)
+## [`treedb_topic_pkey2s()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L744)
 
 `treedb_topic_pkey2s()` returns a list of primary key secondary values (`pkey2s`) for a given topic in the tree database.
 
@@ -4349,7 +4349,7 @@ The returned list must not be modified or freed by the caller.
 ---
 
 (treedb_topic_pkey2s_filter)=
-## [`treedb_topic_pkey2s_filter()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L722)
+## [`treedb_topic_pkey2s_filter()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L786)
 
 `treedb_topic_pkey2s_filter()` retrieves a filtered list of primary key secondary values (`pkey2s`) for a given topic in a TreeDB, based on the provided node and identifier.
 
@@ -4382,7 +4382,7 @@ This function is useful for retrieving secondary key values associated with a pr
 ---
 
 (treedb_create_system_schema)=
-## [`treedb_create_system_schema()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L1304)
+## [`treedb_create_system_schema()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L1368)
 
 The treedb **meta-schema**: the schema that describes what a schema can say.
 
@@ -4403,7 +4403,7 @@ of failing later, once, on the record that happens to use it.
 ---
 
 (treedb_topic_size)=
-## [`treedb_topic_size()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3804)
+## [`treedb_topic_size()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3937)
 
 `treedb_topic_size()` returns the number of nodes in the specified topic within the given TreeDB instance.
 
@@ -4434,7 +4434,7 @@ If the topic does not exist, the function can return `0`.
 ---
 
 (treedb_topics)=
-## [`treedb_topics()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L3755)
+## [`treedb_topics()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L3888)
 
 `treedb_topics()` retrieves a list of topic names from the specified TreeDB, optionally returning detailed information in dictionary format.
 
@@ -4465,7 +4465,7 @@ The returned JSON object must not be modified or freed by the caller. Use [`tree
 ---
 
 (treedb_unlink_nodes)=
-## [`treedb_unlink_nodes()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L16222)
+## [`treedb_unlink_nodes()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16450)
 
 The `treedb_unlink_nodes()` function removes the hierarchical relationship between a parent and a child node in the tree database, identified by the specified hook.
 
@@ -4563,7 +4563,7 @@ treedb_unlink_nodes(tranger, "kids", P, b2);   // 0: P holds nothing; b/v1 and b
 ---
 
 (treedb_update_node)=
-## [`treedb_update_node()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L11820)
+## [`treedb_update_node()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L12027)
 
 `treedb_update_node()` updates an existing node with the provided fields from `kw`, without modifying foreign keys (`fkeys`) or hook fields.
 
@@ -4617,7 +4617,7 @@ json_t *n = treedb_update_node(tranger, node, json_pack("{s:s}", "name", "x"), T
 /*  n == NULL, one error logged, node unchanged  */
 ```
 
-**A `null` in a column flagged `hidden` is no value** (since SDK 7.44.6). A view
+**A `null` in a column flagged `hidden` is no value** (since SDK 7.45.0). A view
 answers `null` for it, so a saved update leaves the column as it is, and a
 create takes it as an absent field. An empty value of the type empties it:
 
@@ -4712,7 +4712,7 @@ treedb_update_node(tranger, layout,
 ---
 
 (treedb_update_node_and_links)=
-## [`treedb_update_node_and_links()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L16047)
+## [`treedb_update_node_and_links()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L16275)
 
 `treedb_update_node_and_links()` writes a record over a node as ONE write: its fields (as [`treedb_update_node()`](<#treedb_update_node>) does), its links replaced by the ones the fkey columns of the record name (as [`treedb_replace_links()`](<#treedb_replace_links>) does), and a save. It is what [`C_NODE`](#gclass-c-node) runs for an `update-node` with `autolink`.
 
@@ -4793,7 +4793,7 @@ json_t *n = treedb_update_node_and_links(
 ---
 
 (get_hook_list)=
-## [`get_hook_list()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L8570)
+## [`get_hook_list()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L8735)
 
 `get_hook_list()` converts hook data of various JSON types into a uniform JSON array of child node references. This normalizes the different internal representations of hook data (array, object, or dict) into a single list format for iteration.
 
@@ -4822,7 +4822,7 @@ When `hook_data` is a JSON array, the returned array is the same object with an 
 ---
 
 (topic_desc_fkey_names)=
-## [`topic_desc_fkey_names()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L4424)
+## [`topic_desc_fkey_names()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L4557)
 
 `topic_desc_fkey_names()` extracts the names of all foreign key (`fkey`) fields from a topic descriptor. It iterates over the columns in the topic descriptor and collects the `id` of each column whose `flag` contains the word `"fkey"`.
 
@@ -4849,7 +4849,7 @@ The `topic_desc` parameter is consumed by this function. Do not use it after cal
 ---
 
 (topic_desc_hook_names)=
-## [`topic_desc_hook_names()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L4399)
+## [`topic_desc_hook_names()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L4532)
 
 `topic_desc_hook_names()` extracts the names of all hook fields from a topic descriptor. It iterates over the columns in the topic descriptor and collects the `id` of each column whose `flag` contains the word `"hook"`.
 

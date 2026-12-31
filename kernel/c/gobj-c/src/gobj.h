@@ -1272,11 +1272,6 @@ PUBLIC hgobj gobj_find_child( // returns the first matched child
     json_t *jn_filter // owned
 );
 
-PUBLIC hgobj gobj_find_child_by_tree( // TODO already implemented in js
-    hgobj gobj,
-    json_t *jn_filter // owned
-);
-
 PUBLIC json_t *gobj_match_children( // return an iter of first level matching jn_filter
     hgobj gobj,
     json_t *jn_filter   // owned
@@ -1498,7 +1493,6 @@ PUBLIC BOOL gobj_change_state(
 PUBLIC gobj_state_t gobj_current_state(hgobj gobj);
 PUBLIC BOOL gobj_in_this_state(hgobj gobj, gobj_state_t state);
 PUBLIC BOOL gobj_has_state(hgobj gobj, gobj_state_t state);
-PUBLIC hgclass gobj_state_find_by_name(gclass_name_t gclass_name); // gclass_name can be 'char *' or gclass_name_t
 
 
 PUBLIC BOOL gobj_has_event(hgobj gobj, gobj_event_t event, event_flag_t event_flag); // old gobj_event_in_input_event_list

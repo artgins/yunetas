@@ -104,7 +104,7 @@ character of its query.
 
 The method, the resource and the headers go as they are, so none can have a CR
 or a LF: the rest of the value is another header, or another request, for the
-server. Such a request is not sent (7.44.6+), with ONE error (*"A request with a
+server. Such a request is not sent (7.45.0+), with ONE error (*"A request with a
 line break in its method, its resource or a header, not sent"*, `where` says
 which), and the action answers `-1`. Encode the parts of a path that are data before
 you put it in `resource`.

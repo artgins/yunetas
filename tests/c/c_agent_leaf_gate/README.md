@@ -49,11 +49,11 @@ loopback, root) and as each user with a password.
    `find-new-yunos create=1`, `deactivate-snap`), and gets -403 for
    `install-binary`, `activate-snap`, `remove-snap` and `list-yunos`. It
    gets -403 for `deactivate-snap` with `back_to` too, because that activates a snap.
-   `configs` (7.44.6+) creates a realm and a configuration, shoots a snap
+   `configs` (7.45.0+) creates a realm and a configuration, shoots a snap
    and runs `deactivate-snap`, and passes the gate with `create-yuno`. It gets
    -403 for `install-binary`, `run-yuno`, `delete-config`, `activate-snap`,
    `open-console` and `list-yunos`.
-   `console` (7.44.6+) opens a console, types in it and gets the answer of
+   `console` (7.45.0+) opens a console, types in it and gets the answer of
    the console, lists it and closes it. It gets -403 for `list-yunos`,
    `install-binary`, `run-yuno` and `command-yuno`. `center` gets -403 for
    `open-console`: a console is a shell, and only the role `agent-console`

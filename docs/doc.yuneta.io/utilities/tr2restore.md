@@ -44,7 +44,7 @@ tr2restore: restored in '/yuneta/store/myapp/myapp'
 (tr2restore-test)=
 ## A test of a copy
 
-`--test` restores the copy in a directory apart, and leaves nothing there. It is new after 7.44.5. `DIRECTORY` must exist, and its disk needs room for the whole copy.
+`--test` restores the copy in a directory apart, and leaves nothing there. It is new in 7.45.0. `DIRECTORY` must exist, and its disk needs room for the whole copy.
 
 ```bash
 tr2restore --test=/yuneta/restore_test /yuneta/copies/myapp/myapp/1798201046

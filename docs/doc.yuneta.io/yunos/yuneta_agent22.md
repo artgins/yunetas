@@ -484,7 +484,7 @@ anybody root. It refuses, and changes nothing, when:
 - A user given has a key other than `id` and `roles` (7.34.41+), so
   `set-leaf` writes no credentials (`bad-seeds`).
 - A user given is linked to another role than `agent-deploy`,
-  `agent-deploy-configs` (7.44.6+), `agent-operate`, `agent-read`,
+  `agent-deploy-configs` (7.45.0+), `agent-operate`, `agent-read`,
   `agent-test` or a role given in the same call (`agent-console` is refused:
   a console is a shell, so it can do what root can), or a role given grants more than `command-yuno` of the service
   `agent`, with a scope and no parent, or its id does not start with
@@ -1739,7 +1739,7 @@ start. After a change in the main agent, a restart of `agent22` was necessary.
 | `help` | none |
 
 The three permissions of a console are in the role `agent-console-agent22`
-(7.44.6+), a child of `agent-console` of the main agent. A user linked to
+(7.45.0+), a child of `agent-console` of the main agent. A user linked to
 `agent-console` has them in both agents (see
 [Who can open a console](#agent-console)):
 
@@ -1907,5 +1907,5 @@ by default, so they run for that user too.
 
 ## Variant
 
-The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent22/src/main44.c)), a second flavour
+The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent22/src/main44.c)), a second flavour
 of the minimal agent.

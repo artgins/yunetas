@@ -120,7 +120,7 @@ Three things are of RHEL only. The program labels the logs for SELinux and uses 
 literal `logpath`, because the globs cannot work there. It does not start
 fail2ban while firewalld is stopped. And the package recommends
 `conntrack-tools`, because a ban of firewalld does not cut the connections that
-the address has open, and the program adds the action that does it (7.44.6+).
+the address has open, and the program adds the action that does it (7.45.0+).
 
 ### io_uring (critical on RHEL)
 

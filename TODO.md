@@ -26,16 +26,7 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-- **`validate-locales` cannot see 69 keys of gui_agent and 35 of
-  gui_treedb.** The apps use them (the 79 that nobody used were deleted on
-  2026-12-30), but they reach `t()` through a helper of the app
-  (`row("tenant", ...)`), so nothing defends them: a deleted one still builds.
-  They are frozen in `src/i18n_keys_seen.test.js` of each app, and the reads
-  that nobody can follow in `src/i18n_key_reads.test.js`. The two lists can only
-  shrink. The way to close it exists since gobj-ui after 7.44.0: an app declares
-  its key functions in its `package.json` (`"key_functions"` of
-  `"validate-locales"`), and the check reads the key in each call. It is to be done
-  in both apps when they take that gobj-ui.
+None known in the SDK, the JavaScript libraries or the CLI (2026-12-31).
 
 ### Projects (code outside this repo)
 

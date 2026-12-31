@@ -107,7 +107,7 @@ The same layout in text:
     …
 ```
 
-Path-building lives in [`kernel/c/timeranger2/src/timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c).
+Path-building lives in [`kernel/c/timeranger2/src/timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c).
 The data filename mask is `"%Y-%m-%d"` by default — each appended
 record lands in the file whose mask matches its `__t__`. Big topics
 naturally rotate every day.
@@ -115,8 +115,8 @@ naturally rotate every day.
 ### 2.2 Records and the `md2` index
 
 Each `.md2` file is an array of fixed 32-byte records in big-endian
-order. The struct ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c), in-memory shape
-`md2_record_ex_t` at [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h)):
+order. The struct ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c), in-memory shape
+`md2_record_ex_t` at [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h)):
 
 ![A md2 record is 32 bytes: four uint64 fields __t__, __tm__, __offset__, __size__. The .md2 file is an array of these, indexed by rowid. A lookup multiplies rowid by 32, seeks the .md2, reads offset and size, then seeks the paired .json. O(1).](../../../docs/doc.yuneta.io/_static/md2_record.svg)
 
@@ -134,7 +134,7 @@ typedef struct {
 ```
 
 The high 16 bits of `__t__` and `__tm__` are reserved for flags. Macros
-at [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c) extract and pack them. Lookup by rowid is
+at [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c) extract and pack them. Lookup by rowid is
 O(1) — multiply by 32, seek the `.md2`, read offset+size, seek the
 `.json`. Lookup by time range is O(N) over `.md2` records, which is
 still fast, because each record is 32 bytes.
@@ -161,10 +161,10 @@ Two rowids per record, both maintained **only** by timeranger2:
 | `g_rowid`   | Global rowid for that key — cumulative across all files, never reset (not even when its old files are purged: the live ones are then `purged+1 .. purged+rows`, see `tranger2_delete_key_files()`) |
 | `i_rowid`   | Rowid within the current `.md2` file — `(offset / sizeof(md2_record_t)) + 1` |
 
-[`tranger2_append_record`](#tranger2_append_record) ([`timeranger2.c:2332`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c#L2332)) computes both and
-returns them in `md_record_ex->rowid` ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)). **Callers
+[`tranger2_append_record`](#tranger2_append_record) ([`timeranger2.c:2332`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c#L2332)) computes both and
+returns them in `md_record_ex->rowid` ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)). **Callers
 never set them.** For topics with `sf_rowid_key`, timeranger2 also
-asserts `g_rowid == i_rowid` ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)) — a mismatch is
+asserts `g_rowid == i_rowid` ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)) — a mismatch is
 a data-corruption indicator.
 
 If you write test fixtures and you fill `g_rowid` by hand, stop. That is
@@ -188,7 +188,7 @@ imported it".
 ### 2.5 Topic declaration
 
 When you create a topic you provide a `topic_desc_t`
-([`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h)):
+([`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h)):
 
 ```c
 typedef struct {
@@ -201,7 +201,7 @@ typedef struct {
 } topic_desc_t;
 ```
 
-`system_flag` bits ([`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h)):
+`system_flag` bits ([`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h)):
 
 | Flag              | Meaning                                                |
 |-------------------|--------------------------------------------------------|
@@ -221,12 +221,12 @@ written plain. `sf_cipher_record` was dead up to 7.35.0, and a topic created
 with it then wrote plain records with the bit in their rows. A read takes them
 for what they are: a frame starts with the byte 1, and no json text does.
 
-Persisted in `topic_desc.json` at create time ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c))
+Persisted in `topic_desc.json` at create time ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c))
 and loaded on open.
 
 ### 2.6 Public API in 12 calls
 
-[`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h). Grouped by purpose:
+[`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h). Grouped by purpose:
 
 ```c
 // lifecycle
@@ -309,7 +309,7 @@ Exactly one process owns a store for writing:
 `master` attr of the yuno's config goes directly to
 [`tranger2_startup`](#tranger2_startup), and **only a yuno configured as master
 opens `__timeranger2__.json` in exclusive mode**
-([`timeranger2.c:443`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c#L443)).
+([`timeranger2.c:443`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c#L443)).
 A yuno configured `master: false` never competes for the lock: it opens the
 file in shared mode and stays a replica, whatever the start order. To move the
 mastership of a store, change the configuration. Do not change the order of the
@@ -484,7 +484,7 @@ Two granularities, both implemented in v7 as of 2026-05-26.
 
 - **Whole record** (= a primary key + every instance under it).
   **[`tranger2_delete_key()`](#tranger2_delete_key)** (renamed from `tranger2_delete_record`
-  on 2026-05-25. A `#define` in [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h) keeps the legacy alias).
+  on 2026-05-25. A `#define` in [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h) keeps the legacy alias).
   Removes `keys/<key>/` and drops the key from `topic_cache`.
   Irrecoverable. Used today by `treedb_delete_node`.
 - **One instance** (one row in the `.md2` file).
@@ -495,7 +495,7 @@ Two granularities, both implemented in v7 as of 2026-05-26.
   Optional `zero_payload` overwrites the matching `__size__` bytes in
   the data `.json` for sensitive-data wipes. Read paths
   ([`tranger2_open_iterator`](#tranger2_open_iterator) history, [`tranger2_iterator_get_page`](#tranger2_iterator_get_page),
-  [`publish_new_rt_disk_records`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c#L882)) skip dead rows. Master-only,
+  [`publish_new_rt_disk_records`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c#L965)) skip dead rows. Master-only,
   idempotent. Slot ids do NOT renumber — `iterator_size` /
   `total_rows` keep counting slots, not live rows.
   **Treedb uses it**: [`treedb_delete_instance()`](#treedb_delete_instance)
@@ -515,7 +515,7 @@ the deleted key. Two paths:
   [`rmrdir`](#rmrdir)s `topic/disks/<rt_id>/<key>/` BEFORE the live
   `keys/<key>/` so the follower's [inotify](https://man7.org/linux/man-pages/man7/inotify.7.html) watcher catches it as
   `FS_SUBDIR_DELETED_TYPE`, which fires the follower's
-  `key_deleted_callback`. [`fire_key_deleted_locally()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c#L8369) is split by
+  `key_deleted_callback`. [`fire_key_deleted_locally()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c#L9104) is split by
   transport (`fs_followers` flag): the master in-process call
   serves non-watcher subscribers, the inotify branch serves the
   fs-watcher followers — each subscriber fires exactly once. No new
@@ -537,7 +537,7 @@ followers that polled their cache on a timer can drop the timer.
 ### 2.10 Durability
 
 `tranger2_append_record` performs the write but **does not `fsync`**
-([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)). Durability is whatever the OS gives you —
+([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)). Durability is whatever the OS gives you —
 on [EXT4](https://en.wikipedia.org/wiki/Ext4) with the default journal, that is "data on disk within the
 journal commit interval, usually 5 s". If you need stronger guarantees,
 add an explicit `fsync` in the wrapping code, but understand the
@@ -737,7 +737,7 @@ hang from their place.
 
 ### 3.3 Column types and flags
 
-Column types live in the JSON spec, parsed by [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c). There
+Column types live in the JSON spec, parsed by [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c). There
 are nine, and the `__system__` treedb refuses any other: `string`,
 `integer`, `real`, `boolean`, `object` / `dict`, `array` / `list`, `blob`.
 `enum`, `wild`, `email`, `url`, `password` and `time` are **flags** on one of
@@ -767,7 +767,7 @@ key:
 }
 ```
 
-Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)):
+Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)):
 
 | Flag         | Effect                                                                  |
 |--------------|-------------------------------------------------------------------------|
@@ -789,7 +789,7 @@ Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https:
 Absence of `persistent` + absence of `hook`/`fkey` means **volatile** —
 in-memory only. A client writes such a column only if it is `writable` too.
 Without `writable` it belongs to the yuno, and what a client says of it is left
-out (7.44.6+, [`C_NODE`](#c-node-yuno-columns)).
+out (7.45.0+, [`C_NODE`](#c-node-yuno-columns)).
 
 The whole vocabulary a column can carry is the `enum` of the `flag` column of
 `treedb_system_schema.c`, and a flag outside it is refused: `persistent`,
@@ -864,8 +864,8 @@ still finds the icon it names.
 
 ### 3.4 The `__md_treedb__` metadata block
 
-Every loaded node carries a metadata sidecar ([`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c),
-attached at [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)):
+Every loaded node carries a metadata sidecar ([`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c),
+attached at [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)):
 
 ```json
 "__md_treedb__": {
@@ -900,7 +900,7 @@ The rule:
 > the persisted `topic_cols.json` continues to mask the new schema. Delete
 > `store/` when you reproduce the problem.
 
-What happens: [`treedb_open_db()`](#treedb_open_db) ([`tr_treedb.c:485`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c#L485)) reads the
+What happens: [`treedb_open_db()`](#treedb_open_db) ([`tr_treedb.c:485`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c#L485)) reads the
 persisted `topic_cols.json` and compares its `topic_version` against
 the schema in code. If they match, the persisted file wins. If you
 edited the schema in code but forgot to bump `topic_version`, your
@@ -935,7 +935,7 @@ changes.
 Two layers — `treedb_*` (the low-level graph API) and `gobj_*node` (the
 gobj wrappers most user code uses).
 
-Low-level ([`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.h)):
+Low-level ([`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.h)):
 
 ```c
 json_t *treedb_create_node(json_t *tranger, const char *treedb_name,
@@ -955,7 +955,7 @@ int     treedb_unlink_nodes(json_t *tranger, const char *hook_name,
                             json_t *parent_node, json_t *child_node);
 ```
 
-gobj-level wrappers ([`gobj.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/gobj-c/src/gobj.h)):
+gobj-level wrappers ([`gobj.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/gobj.h)):
 
 ```c
 json_t *gobj_create_node(hgobj, const char *topic, json_t *kw, json_t *opt, hgobj src);
@@ -1118,11 +1118,11 @@ filesystem watcher fires, and it re-reads the hardlinks.
 
 In a multi-yuno SPA, cross-yuno
 queries from the SPA go through its `db_history` yuno reading B+ yunos'
-stores *non-master* via this pattern. **[`cmd_command_yuno`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L9219) does not
+stores *non-master* via this pattern. **[`cmd_command_yuno`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L9627) does not
 work** for B+ yunos, because they do not publish their service through
 `__top_side__`. The store path is the correct one.
 
-Code: `tranger2_open_rt_disk` at [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h). The
+Code: `tranger2_open_rt_disk` at [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h). The
 mechanism is purely filesystem-mediated — no socket between the master
 and the watchers.
 
@@ -1153,7 +1153,7 @@ the tranger loads under the active snap. So a treedb that the shot did not tag
 loads empty: its records stay on disk, and nobody sees them. `C_TREEDB` makes
 one tranger for each treedb, and there the case does not exist. If your C code
 opens two treedbs on one tranger, do not use snaps. `treedb_activate_snap()`
-refuses while another treedb is open on the tranger (after 7.44.5):
+refuses while another treedb is open on the tranger (7.45.0+):
 
 ```C
 treedb_open_db(tranger, "treedb_a", jn_schema_a, "persistent");
@@ -1397,10 +1397,10 @@ bytes of an asset a shot record names.
   an instance that is not the primary, and the reload said *"Node not found"*
   once that instance was the newest record of its key.
 - The two also refuse while a topic of the store with a `file` column is open in
-  no treedb (after 7.44.5): what its records link is not in memory. The log gives its
+  no treedb (7.45.0+): what its records link is not in memory. The log gives its
   name. Open its treedb, or delete the topic from the store if it is gone.
 - The two also refuse while a snap is ACTIVE in any treedb of the tranger (the
-  delete of an asset, after 7.44.5):
+  delete of an asset, 7.45.0+):
   the nodes in memory are the snap's photo, and the asset of a node written
   after the snap read as linked by nobody (*"gc refused: a snap is active,
   ... (deactivate it first)"*). A refused `treedb_gc_files()` takes nothing
@@ -1562,7 +1562,7 @@ must never be dropped (the `__system__` treedb's structural topics, and
 every treedb's `__snaps__` / `__graphs__` / `__assets__` / `__icons__`). The protection is **metadata,
 never a data column** — it does not touch the user schema and never bumps
 `topic_version`. Design write-up:
-[`DESIGN-immutable-topics-records.md`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/DESIGN-immutable-topics-records.md).
+[`DESIGN-immutable-topics-records.md`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/DESIGN-immutable-topics-records.md).
 
 **Record level** rides a free md2 `system_flag` bit, `sf_immutable_record`
 (`0x0800`, inherited band) — the same metadata channel as the snapshot
@@ -1579,7 +1579,7 @@ never a data column** — it does not touch the user schema and never bumps
 - `treedb_delete_node()` and `treedb_delete_instance()` refuse an immutable
   record, and **`force` does NOT override** (stronger than the snapshot-tag
   guard). A delete of the node takes every instance of its key, so one
-  immutable instance refuses it (after 7.44.5, before only the node given
+  immutable instance refuses it (7.45.0+, before only the node given
   was looked at). `tranger2_delete_instance()` carries the same refusal as a
   backstop.
 - Because the mark is not a JSON field, a client **cannot inject it** via
@@ -1595,7 +1595,7 @@ it. A system topic's **records stay deletable** — only the topic is frozen.
 **Out of scope on purpose:** `delete-treedb` / a whole-store `rm -rf`. This
 protects against CRUD/control-plane deletion, not against an operator wiping
 the realm — "only a full store wipe removes them". Regression coverage:
-[`tests/c/tr_treedb_immutable`](https://github.com/artgins/yunetas/tree/7.44.5/tests/c/tr_treedb_immutable).
+[`tests/c/tr_treedb_immutable`](https://github.com/artgins/yunetas/tree/7.45.0/tests/c/tr_treedb_immutable).
 
 **Declaring the seed: the `initial_load` attr of `C_NODE`.** Marking a record
 immutable protects it, but it does not put it there. The records a system cannot
@@ -1692,7 +1692,7 @@ the first start.
 Do not put anything in `initial_load` that a person is meant to edit or remove
 later: everything it names becomes undeletable, and so do the links it names.
 It is for what the system cannot start without. Regression coverage:
-[`tests/c/c_node_initial_load`](https://github.com/artgins/yunetas/tree/7.44.5/tests/c/c_node_initial_load).
+[`tests/c/c_node_initial_load`](https://github.com/artgins/yunetas/tree/7.45.0/tests/c/c_node_initial_load).
 
 ### 3.11 The `__system__` treedb: a schema stored as data
 
@@ -1752,7 +1752,7 @@ an id carrying one makes every reference to that node undecodable.
 `id` carries the flag **`qualified`**, a third way for the store to hand a key
 out beside `uuid` and `rowid`: a create that sends no `id` gets one composed
 from the parent named in its fkey and the value of the topic's first secondary
-key ([`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c), `build_qualified_id`). So an editor creates a column the
+key ([`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c), `build_qualified_id`). So an editor creates a column the
 same way it creates any other record.
 
 These two topics used to be keyed by a **rowid** handed out from the topic
@@ -1760,7 +1760,7 @@ size. That address was unique but arbitrary: it did not reproduce, it made
 every lookup a linear scan over `value`, and — because a rowid pkey has no
 update — an editor saving a column appended a second one instead of changing
 it. `migrate_schema_ids_to_qualified()` in
-[`c_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_treedb.c) moves a projection made that way, node by node, content
+[`c_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_treedb.c) moves a projection made that way, node by node, content
 and all, when a store written with an older meta-schema is opened. That
 moves ids and re-projects nothing. It runs FIRST, before anything reads the
 projection (the record of the upgrade below compares the ids of the tree
@@ -3000,7 +3000,7 @@ too (*"\<role^name>: what treedb_name?"*, *"\<role^name>: No permission to
 '\<topic>' created in treedb '\<treedb>'"* (7.25.4: *"Topic created!"*),
 `delete-topic` *"\<role^name>: topic '\<topic>' deleted from treedb
 '\<treedb>'"* (7.25.4: *"Topic deleted!"*). A topic with records is deleted only
-with `force=1` (after 7.44.5). Both answer *"\<role^name>:
+with `force=1` (7.45.0+). Both answer *"\<role^name>:
 treedb '\<treedb>' not found"* for a name that is not open (7.25.4:
 *"Treedb_name not found: '\<treedb>'"*).
 
@@ -3238,7 +3238,7 @@ depends on `impose_c_schema`:
 | off | the FILE: the literal is installed only when it is newer, and then WHOLE. The file wins on ties and when it is ahead |
 
 With the flag off, a FILE that is there and cannot be read (cut, not json) is not written over: it can be a schema that `apply-schema`
-put in use (after 7.44.5). The treedb opens with the literal, with an ERROR that gives the path of the file. This is so
+put in use (7.45.0+). The treedb opens with the literal, with an ERROR that gives the path of the file. This is so
 also when `exit_on_error` ends the yuno at a critical error, because the literal is enough. `__system__` is not
 reconciled, so the draft and the saved schema of the operator stay (the WARNING *"The schema file of the treedb cannot be read:
 \_\_system\_\_ is not reconciled"*). To correct it, see [`treedb_open_db()`](https://doc.yuneta.io/treedb#treedb_open_db).
@@ -3543,7 +3543,7 @@ opened the treedb. Note `pause` stops the yuno's other services too, so its
 gate goes down for the cycle.
 
 Round-trip coverage:
-[`tests/c/c_treedb_system_schema`](https://github.com/artgins/yunetas/tree/7.44.5/tests/c/c_treedb_system_schema).
+[`tests/c/c_treedb_system_schema`](https://github.com/artgins/yunetas/tree/7.45.0/tests/c/c_treedb_system_schema).
 
 **`delete-treedb` deletes the schema, and only of a CLOSED treedb.** It
 removes the projection in `__system__` (`delete_client_treedb_schema()`: the
@@ -4030,24 +4030,24 @@ The first one is a master that restarts while the follower opens.
 
 | What                                              | Where                                                                 |
 |---------------------------------------------------|-----------------------------------------------------------------------|
-| timeranger2 public API                            | [`kernel/c/timeranger2/src/timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h) (747 lines)                  |
-| timeranger2 runtime                               | [`kernel/c/timeranger2/src/timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c) (~7.8k lines)                |
-| `md2_record_t` (32-byte index)                    | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)                                                 |
-| `md2_record_ex_t` (in-memory)                     | [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h)                                               |
-| `system_flag2_t` (sf_string_key, sf_int_key, …)   | [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h)                                               |
-| Master / non-master lock                          | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c)                                               |
-| `tranger2_append_record`                          | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c) (g_rowid set at 2667, i_rowid at 2634)      |
-| `tranger2_open_rt_disk` (cross-yuno reads)        | [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.h)                                               |
-| TRACE_FS sites                                    | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/timeranger2.c) (multiple)                   |
-| treedb public API                                 | [`kernel/c/timeranger2/src/tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.h) (617 lines)                    |
-| treedb runtime                                    | [`kernel/c/timeranger2/src/tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c) (~8.9k lines)                  |
-| `__md_treedb__` builder                           | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)                                    |
-| Topic schema loader (`topic_cols.json`)           | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)                                                 |
-| `topic_version` matching                          | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)                                            |
-| `treedb_link_nodes` / `treedb_unlink_nodes`       | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c) (saves child only)                            |
-| `treedb_create/update/delete/get/list_node[s]`    | [`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.h), [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.c)                        |
-| Snapshot API                                      | [`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/timeranger2/src/tr_treedb.h)                                                 |
-| gobj wrappers (`gobj_*node`)                      | [`gobj.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/gobj-c/src/gobj.h)                                                    |
-| `gobj_list_snaps`                                 | [`gobj.h`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/gobj-c/src/gobj.h)                                                    |
-| Canonical schemas                                 | [`yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c), [`kernel/c/root-linux/src/treedb_schema_authzs.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/treedb_schema_authzs.c) |
-| Treedb gclass (gobj wrapper)                      | [`kernel/c/root-linux/src/c_treedb.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_treedb.c), [`c_node.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_node.c)                      |
+| timeranger2 public API                            | [`kernel/c/timeranger2/src/timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h) (747 lines)                  |
+| timeranger2 runtime                               | [`kernel/c/timeranger2/src/timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c) (~7.8k lines)                |
+| `md2_record_t` (32-byte index)                    | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)                                                 |
+| `md2_record_ex_t` (in-memory)                     | [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h)                                               |
+| `system_flag2_t` (sf_string_key, sf_int_key, …)   | [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h)                                               |
+| Master / non-master lock                          | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)                                               |
+| `tranger2_append_record`                          | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c) (g_rowid set at 2667, i_rowid at 2634)      |
+| `tranger2_open_rt_disk` (cross-yuno reads)        | [`timeranger2.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.h)                                               |
+| TRACE_FS sites                                    | [`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c) (multiple)                   |
+| treedb public API                                 | [`kernel/c/timeranger2/src/tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.h) (617 lines)                    |
+| treedb runtime                                    | [`kernel/c/timeranger2/src/tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c) (~8.9k lines)                  |
+| `__md_treedb__` builder                           | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)                                    |
+| Topic schema loader (`topic_cols.json`)           | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)                                                 |
+| `topic_version` matching                          | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)                                            |
+| `treedb_link_nodes` / `treedb_unlink_nodes`       | [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c) (saves child only)                            |
+| `treedb_create/update/delete/get/list_node[s]`    | [`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.h), [`tr_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)                        |
+| Snapshot API                                      | [`tr_treedb.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.h)                                                 |
+| gobj wrappers (`gobj_*node`)                      | [`gobj.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/gobj.h)                                                    |
+| `gobj_list_snaps`                                 | [`gobj.h`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/gobj.h)                                                    |
+| Canonical schemas                                 | [`yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c), [`kernel/c/root-linux/src/treedb_schema_authzs.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/treedb_schema_authzs.c) |
+| Treedb gclass (gobj wrapper)                      | [`kernel/c/root-linux/src/c_treedb.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_treedb.c), [`c_node.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_node.c)                      |

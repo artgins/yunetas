@@ -357,7 +357,7 @@ with no id deleted every binary, those in use too.
 |---|---|---|
 | `delete-binary` | a binary record and its directory `/yuneta/repos/<tags>/<role>/<version>`, or, without `version=` or with the primary's, **every version** of the id | `version=`, `force=1`, `record_only=1` |
 | `delete-config` | a configuration, or, without `version=` or with the primary's, **every version** of the id | `version=`, `force=1` |
-| `delete-yuno` | a release of a yuno, or the yuno. It deletes the release of the primary, when there are others, only with `whole=1`. With the last release go the public services of the yuno, and their ports are free (7.44.6+) | `yuno_release=` or `whole=1` (one of them, not both), or [`out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap) with no `id`, `force=1` |
+| `delete-yuno` | a release of a yuno, or the yuno. It deletes the release of the primary, when there are others, only with `whole=1`. With the last release go the public services of the yuno, and their ports are free (7.45.0+) | `yuno_release=` or `whole=1` (one of them, not both), or [`out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap) with no `id`, `force=1` |
 | `delete-realm` | a realm with no yunos, and its directory `/yuneta/realms/<owner>/<realm>` (7.42.4+, see [below](#yuneta-agent-delete-realm)) | `force=1`, `record_only=1` |
 | `delete-public-service` | a public service | `force=1` |
 
@@ -365,7 +365,7 @@ with no id deleted every binary, those in use too.
 ycommand -c 'delete-binary id=emailsender version=7.29.2'
 ycommand -c 'delete-config id=emailsender version=3'
 ycommand -c 'delete-yuno id=7601 whole=1'
-ycommand -c 'delete-yuno out_of_snap=before-new-gates'   # the yunos created after that snap (7.44.6+)
+ycommand -c 'delete-yuno out_of_snap=before-new-gates'   # the yunos created after that snap (7.45.0+)
 ycommand -c 'delete-realm id=stress.example.com'
 ycommand -c 'list-public-services'            # the id of a public service is a number
 ycommand -c 'delete-public-service id=3'
@@ -1480,8 +1480,8 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | Role | The commands |
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap`, `confirm-restart` and the rest). Since 7.42.3 also `run-yuno` and `kill-yuno`: a yuno must be stopped before it is deleted, and it starts again if the delete is refused. Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
-| `agent-deploy-configs` | (7.44.6+) `create-realm`, `create-config`, `create-yuno`, `shoot-snap` and `deactivate-snap`: a node that takes its configurations from a deploy center, and never a binary ([below](#agent-deploy-configs)). A configuration can make a yuno run a command of the system, so give it only to a deploy center that you trust. Its child role `agent-deploy-configs-store` gives what the snaps ask in the treedb of the agent. |
-| `agent-console` | (7.44.6+) `open-console`, `write-tty`, `list-consoles` and `close-console`, and nothing else. A console is a shell: who has this role can do everything in the node ([below](#agent-console)). Its child role `agent-console-agent22` gives the same in agent22. |
+| `agent-deploy-configs` | (7.45.0+) `create-realm`, `create-config`, `create-yuno`, `shoot-snap` and `deactivate-snap`: a node that takes its configurations from a deploy center, and never a binary ([below](#agent-deploy-configs)). A configuration can make a yuno run a command of the system, so give it only to a deploy center that you trust. Its child role `agent-deploy-configs-store` gives what the snaps ask in the treedb of the agent. |
+| `agent-console` | (7.45.0+) `open-console`, `write-tty`, `list-consoles` and `close-console`, and nothing else. A console is a shell: who has this role can do everything in the node ([below](#agent-console)). Its child role `agent-console-agent22` gives the same in agent22. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
 | `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `can-execute` ([below](#yuneta-agent-can-execute)), `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. Its child role `agent-read-log-summary` (7.44.4+) gives it for [the summary of the errors](#agent-read-log-summary). It cannot set the statistics of a yuno to zero ([below](#reset-yuno-stats)). |
 | `agent-reset-log-counters` | (7.44.4+) `command-yuno` for `reset-counters` of the yuno `logcenter`, and nothing else ([below](#agent-read-log-summary)). |
@@ -1521,7 +1521,7 @@ does not have it. The agent asks the permission of a console with the gate
 off too. Up to 7.44.5 only `root` was able to open one on a closed
 leaf.
 
-Link the role `agent-console` (7.44.6+) only to a person who repairs the node
+Link the role `agent-console` (7.45.0+) only to a person who repairs the node
 when nothing else can. Such a person then needs no `root` in the agent. The
 agent links nobody to this role, and `set-leaf` refuses it. Write the link in
 the json file of the agent:
@@ -1545,7 +1545,7 @@ refuses each key of that user from then on.
 
 Some nodes build their own binaries, a development machine for example, and
 take only their configurations from a deploy center. Link the user of the
-deploy center to `agent-deploy-configs` (7.44.6+) and to `agent-read`, not to
+deploy center to `agent-deploy-configs` (7.45.0+) and to `agent-read`, not to
 `agent-deploy`:
 
 ```json
@@ -2815,7 +2815,7 @@ An alert has one of three kinds:
 
 | `kind` | It starts | It is over |
 |---|---|---|
-| `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. Or the agent launched the yuno and it did not connect (`not_connected`, 7.44.6+). | The yuno connects again, for example because its watcher launched it. |
+| `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. Or the agent launched the yuno and it did not connect (`not_connected`, 7.45.0+). | The yuno connects again, for example because its watcher launched it. |
 | `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
 | `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`, `restart_not_confirmed`, `copy_not_shipped`, `copy_late`, `copy_damaged`, `copies_disk_low`. | It says that the alert is over. |
 
@@ -2832,8 +2832,8 @@ attributes of the service `agent` control it:
 | `alert_to` | empty | Destination of the emails. With no value there is no email, and `list-alerts` works. |
 | `alert_delay` | `30000` | Milliseconds from an alert to its email. What starts or ends in that time goes in the same email. |
 | `alert_min_period` | `600000` | Minimum milliseconds between two emails. |
-| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.44.6+). `0`: no alert. |
-| `alerts_to_controlcenter` | `false` | [The control center says the alerts of this node](#yuneta-agent-alerts-to-controlcenter) (7.44.6+). |
+| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.45.0+). `0`: no alert. |
+| `alerts_to_controlcenter` | `false` | [The control center says the alerts of this node](#yuneta-agent-alerts-to-controlcenter) (7.45.0+). |
 
 ```text
 Subject: web-01: 1 alerts started, 2 over
@@ -2899,7 +2899,7 @@ What to know:
 ### A node with no `emailsender` (`alerts_to_controlcenter`)
 
 The agent of a node with no `emailsender` cannot send an email. With `alerts_to_controlcenter`, it tells its alerts to its
-control center (7.44.6+). The control center says them, and the agent of the node of the control center lists them and
+control center (7.45.0+). The control center says them, and the agent of the node of the control center lists them and
 sends the email:
 
 ```bash
@@ -2914,7 +2914,7 @@ ycommand -c 'list-alerts'
 - It is off by default. A node does not start to tell its alerts because somebody deleted its `emailsender`.
 - The node says no address. The `alert_to` of the node of the control center decides who gets the email.
 - The control center takes the alerts only from [a node accepted by its key](#controlcenter-node-keys).
-- The control center must be 7.44.6 or later. An older one does not say that it takes the alerts, and the agent does not
+- The control center must be 7.45.0 or later. An older one does not say that it takes the alerts, and the agent does not
   send them to it. The agent logs one WARNING in each session.
 - The agent sends the whole list one second after a change, and again at each new session. It sends 20 alerts at most
   and how many it left out, and the control center says that number.
@@ -2928,7 +2928,7 @@ ycommand -c 'list-alerts'
 
 The `logcenter` of a node groups the warnings and errors of its yunos, and tells them to the agent
 ([`EV_LOG_ERRORS`](#logcenter-log-errors)). With `log_errors_to_controlcenter`, the agent sends them to its control center
-(7.44.6+), which gives them to who [subscribes to the errors of the nodes](#controlcenter-node-errors):
+(7.45.0+), which gives them to who [subscribes to the errors of the nodes](#controlcenter-node-errors):
 
 ```bash
 ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=log_errors_to_controlcenter value=1'
@@ -2938,7 +2938,7 @@ ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=log_errors_to_cont
 - The agent takes the errors only from the yuno with the role `logcenter`.
 - What happens with no session with the control center is not sent later. `logcenter` has it, see
   [`display-summary`](#logcenter-summary-details).
-- The control center must be 7.44.6 or later. An older one does not say that it takes the errors, and the agent does not
+- The control center must be 7.45.0 or later. An older one does not say that it takes the errors, and the agent does not
   send them to it. The agent logs one WARNING in each session.
 
 (yuneta-agent-link-lost)=

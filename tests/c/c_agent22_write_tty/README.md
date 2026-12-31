@@ -63,7 +63,7 @@ close-console name=c1
 Up to 7.32.4 `write-tty` asked no permission, and the key of that operator
 reached the console.
 
-Then an operator whose only role is `agent-console` (7.44.6+), with the child
+Then an operator whose only role is `agent-console` (7.45.0+), with the child
 role `agent-console-agent22` as the main agent seeds it, opens a console, types
 in it and closes it. `upgrade-agent` answers it *"No permission to
 'upgrade-agent'"*.

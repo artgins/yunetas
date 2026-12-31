@@ -647,7 +647,7 @@ the install, and again when fail2ban or nftables is installed later. In order:
    of the node names them. It tests the configuration again, and it removes the
    file when the test fails.
 4. Where firewalld applies the bans, it adds the action
-   `yuneta-cut-open-connections` to the jails (7.44.6+, see below).
+   `yuneta-cut-open-connections` to the jails (7.45.0+, see below).
 5. It makes sure that the command of the ban action is there (`nft`, `iptables`,
    `firewall-cmd`, `conntrack`).
 6. It starts fail2ban, or reloads it, and applies the bans that failed before.
@@ -704,7 +704,7 @@ established,related accept`. So the ban refuses only new connections, and an
 address that has a connection open goes on with it. A scanner made 242 more
 requests that way after its ban. The bans of nftables and iptables come before
 that rule, and cut the connection. So where a jail bans with an action
-`firewallcmd-*`, the program writes two files (7.44.6+):
+`firewallcmd-*`, the program writes two files (7.45.0+):
 
 - `action.d/yuneta-cut-open-connections.conf`: `ss -K` closes the connections
   of this machine with the address. Then `conntrack -D -s <ip>` deletes the

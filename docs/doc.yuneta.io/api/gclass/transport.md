@@ -129,7 +129,7 @@ says it too. `EV_TX_DATA` answers `-1`.
 peer can ask for a change of keys (TLS 1.3) or for a renegotiation (TLS 1.2).
 The TLS engine answers it, with no message of the host and before any login. If
 the peer repeats the request and does not read, its answers wait in `C_TCP`.
-When they hold more than 256 KB, `C_TCP` drops the connection (7.44.6+). The log
+When they hold more than 256 KB, `C_TCP` drops the connection (7.45.0+). The log
 has ONE warning, *"The peer does not read what TLS answers by itself, connection
 dropped"*. You do not configure this limit, and a peer that reads never gets to
 it.

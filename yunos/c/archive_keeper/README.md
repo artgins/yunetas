@@ -44,7 +44,7 @@ section "Configuration" below has a full example.
   without frames for stale_session_timeout is taken over by another
   channel"*).
 - If no other `begin` comes, a timer of the keeper drops that channel, one to three
-  seconds after its time (after 7.44.5). A channel with no batch and no copy on its way
+  seconds after its time (7.45.0+). A channel with no batch and no copy on its way
   is silent too, because its sender has nothing to send. The keeper does not drop it.
 - A name without the `.` is a whole batch. A reader of the backup (a tape
   job, an offsite copy) takes only those.
@@ -379,7 +379,7 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy cop
 ### `test-restore`: can the copy be restored?
 
 `check-copy` says that the files are the ones that arrived. A restore test says more: that the store of the copy opens, and that
-all its records can be read. After 7.44.5 the keeper can do it alone.
+all its records can be read. Since 7.45.0 the keeper can do it alone.
 
 ```json
 {
@@ -545,7 +545,7 @@ It gives one row for each replica, and one row for each one of `expected_replica
 | `encrypted`, `min_read_version` | The store has encrypted records, and the oldest SDK that can read it |
 | `expected_seconds`, `late` | The seconds of `expected_replicas`, and if `behind_s` is more than them |
 | `cause` | Why it is not `following` |
-| `cause_code` | The same cause in one word, for a program (after 7.44.5). See the table below |
+| `cause_code` | The same cause in one word, for a program (7.45.0+). See the table below |
 | `check`, `checked_t` | [The check of its bytes](#archive-keeper-check-replica): `ok`, `differs`, `checking`, `waits` or empty (none yet), and when the last one ended |
 | `different_files`, `different` | What the last check found: how many files and directories, and the first 20 names |
 | `changing_files` | The files that changed each time that the last check looked at them. They have no result |

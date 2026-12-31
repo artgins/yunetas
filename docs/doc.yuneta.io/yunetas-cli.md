@@ -19,7 +19,7 @@ yunetas version                 # print the installed CLI version
 > framework runtime. The runtime is the `.deb`, the `.rpm`, or a source build. The
 > CLI drives that build and talks to the local agent. The two version
 > independently. Source for the CLI lives in
-> [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.44.5/utils/python/tui_yunetas)
+> [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.45.0/utils/python/tui_yunetas)
 > (a git submodule). For development you can install it editable instead of
 > from PyPI.
 
@@ -641,7 +641,7 @@ package of that version and release with the builder's own name (one made
 by hand with `AMD64.sh`), the command refuses. Keep that package, or move it
 out of `dist/` to make a new one.
 
-The exit code says what failed (since the CLI after 1.8.2):
+The exit code says what failed (since the CLI 1.8.3):
 
 | Exit code | What failed |
 |---|---|

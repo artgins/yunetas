@@ -56,7 +56,7 @@ fails.
 
 ### 2.1 The `binaries` topic
 
-Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Composite key:
+Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Composite key:
 
 | Column     | Role                                                    |
 |------------|---------------------------------------------------------|
@@ -72,8 +72,8 @@ Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/b
 Multiple versions per role coexist. The yuno record decides which version is
 used (see §2.3).
 
-**On-disk path**, built by [`yuneta_repos_yuno_dir()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L18416) ([c_agent.c:7313](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L7313)) and
-[`yuneta_repos_yuno_file()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L18456) ([c_agent.c:7342](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L7342)):
+**On-disk path**, built by [`yuneta_repos_yuno_dir()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L19087) ([c_agent.c:7313](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L7313)) and
+[`yuneta_repos_yuno_file()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L19127) ([c_agent.c:7342](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L7342)):
 
 ```
 <yuneta_root_dir>/repos/<tags>/<role>/<version>/<role>
@@ -83,7 +83,7 @@ The file inside is the executable, and the filename is the role again.
 
 ### 2.2 The `configurations` topic
 
-Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Composite key:
+Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Composite key:
 
 | Column      | Role                                                                |
 |-------------|---------------------------------------------------------------------|
@@ -94,9 +94,9 @@ Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/b
 The blob lives in treedb. At start time the agent **materialises** it to a
 `.json` file under the yuno's `bin/` directory and hands that path to the binary
 via `--config-file='[<paths>]'` when it launches the process. Both steps run
-inside [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L21253):
+inside [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L22370):
 it writes the config through
-[`build_yuno_running_script()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L19449),
+[`build_yuno_running_script()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L20139),
 then exec's the binary with the materialised paths.
 
 A materialised config holds the yuno's secrets (a `client_secret`, a
@@ -138,7 +138,7 @@ runs: that file is not part of its configuration.
 (yuno-lifecycle-one-configuration)=
 ### 2.3 The `yunos` topic
 
-Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Per-yuno record. Important
+Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Per-yuno record. Important
 columns:
 
 | Column            | Meaning                                                            |
@@ -163,7 +163,7 @@ columns:
 A yuno runs one configuration. At each launch the agent writes the files of
 `--config-file`: the environment and the variables of the yuno, the client of
 the agent, the configuration `<role>.<name>` at the `name_version` of the yuno
-([`get_yuno_config()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L19165)),
+([`get_yuno_config()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L19858)),
 and the clients of its required services. Only the configuration is a
 versioned row, so `yuno_release` names the two versions that a release
 changes: the binary and the configuration. The agent makes the other files
@@ -173,7 +173,7 @@ change of the realm restarts the yuno at the next restart of the node.
 
 A yuno record without a matching `binaries` row or `configurations` row fails at
 create time, not at start time:
-[`cmd_create_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L7128)
+[`cmd_create_yuno()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L7390)
 rejects the request as soon as one of the two lookups returns empty.
 
 `start_priority`, `sched_priority` and `cpu_core` are node placement
@@ -186,7 +186,7 @@ therefore keep their data and read the defaults until you set them with
 
 ### 2.4 Realm and per-yuno layout
 
-Built by [`build_yuno_private_domain()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L18684) ([c_agent.c:7368](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L7368)):
+Built by [`build_yuno_private_domain()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L19373) ([c_agent.c:7368](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L7368)):
 
 ```
 <yuneta_root_dir>/realms/<realm_owner>/<realm_name>.<realm_role>.<realm_env>/<yuno_role>^<yuno_id>/
@@ -418,14 +418,14 @@ versions to *latest*. Writes the row with `yuno_running=false`,
 
 ### 4.3 Start: `run-yuno`
 
-Driven by [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L21253):
+Driven by [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L22370):
 
 1. Select yunos: `disabled=false ∧ running=false`.
-2. Resolve the binary via [`get_yuno_binary()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L19096):
+2. Resolve the binary via [`get_yuno_binary()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L19789):
    prefer the active snapshot ([`gobj_list_snaps()`](#gobj_list_snaps)), falling back to a direct
    `(role, role_version)` lookup.
 3. Materialise each `configurations.zcontent` blob to a JSON file under the
-   yuno's `bin/` directory ([`build_yuno_running_script()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L19449)).
+   yuno's `bin/` directory ([`build_yuno_running_script()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L20139)).
 4. Build a launcher shell script that runs the binary with:
    ```
    <binary> --config-file='["bin/1-role_name.json", "bin/2-role_name.json", …]' "$@"
@@ -440,7 +440,7 @@ Driven by [`run_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/
    hangs, a disk that does not answer) held the agent for as long as it ran.
 6. The yuno opens a channel back to the agent and emits **`EV_ON_OPEN`**
    carrying its `pid` and `watcher_pid` (handler
-   [`ac_on_open()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L25429)).
+   [`ac_on_open()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L26711)).
    Only after this handshake does the agent set `yuno_running` to `true` and
    store `yuno_pid` / `watcher_pid`.
 7. If `must_play=true`, the agent fires `play-yuno` automatically right after
@@ -557,7 +557,7 @@ gated.
 ### 4.5 Stop: `kill-yuno`
 
 An **orderly shutdown**, not a SIGKILL, performed by
-[`kill_yuno()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L21424):
+[`kill_yuno()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L22558):
 
 1. Read the `signal2kill` attribute (default `SIGQUIT`).
 2. `kill(yuno_pid, signal2kill)`, only when `yuno_pid` is one of the
@@ -608,7 +608,7 @@ An **orderly shutdown**, not a SIGKILL, performed by
    record of the agent keeps the yuno as "running" forever (see §5). With
    `timeout_orderly_stop`, the agent goes on to SIGKILL after that time (see
    below).
-5. When the channel closes, [`ac_on_close()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L25765)
+5. When the channel closes, [`ac_on_close()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L27083)
    flips `yuno_running=false`, `yuno_playing=false`, `yuno_pid=0`.
 
 A yuno that matches and is alive but **not connected** (it lost its channel,
@@ -692,7 +692,7 @@ not poll pids. It does not know "exited normally" from "segfaulted".
 
 **The restart, however, does not depend on the agent.** Every yuno
 started with `--start` runs under a per-yuno watcher process (the
-first-fork survivor in [`ydaemon.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/ydaemon.c)). When the yuno child dies abnormally
+first-fork survivor in [`ydaemon.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/ydaemon.c)). When the yuno child dies abnormally
 (any signal, `SIGKILL` included, or any non-zero exit code), the watcher
 waits and re-execs the same binary: 2 s the first time, doubling up to 60 s
 while each new child ends within 60 s of its start. During that wait the
@@ -709,10 +709,10 @@ What the agent contributes on top:
   new `run-yuno` is **not** necessary. The watcher already forked a new
   child with a new pid, and that child connects to the agent on its own
   through the normal `EV_ON_OPEN` handshake.
-- At agent boot the timer `ac_timeout()` ([c_agent.c:11393](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L11393)) runs:
-    1. [`run_util_yunos()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L22225) ([c_agent.c:22225](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L22225)) — yunos tagged `util`,
+- At agent boot the timer `ac_timeout()` ([c_agent.c:11393](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L11393)) runs:
+    1. [`run_util_yunos()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L23357) ([c_agent.c:23357](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L23357)) — yunos tagged `util`,
        ignoring `disabled`.
-    2. [`run_enabled_yunos()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L22141) ([c_agent.c:22141](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L22141)) — every row with
+    2. [`run_enabled_yunos()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L23272) ([c_agent.c:23272](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L23272)) — every row with
        `disabled=false ∧ running=false`.
 
    This reconciliation matters only for yunos that have **no** live
@@ -790,7 +790,7 @@ delete-yuno id=<id> yuno_release=<primary's release>   # refused when there are 
 delete-yuno id=<id> whole=1              # the yuno and every release behind it
 delete-yuno id=<id> yuno_release=<rel> whole=1   # refused: one or the other
 delete-yuno whole=1                      # refused: no id
-delete-yuno out_of_snap=<snap>           # every yuno created after the snap, each one whole (7.44.6+)
+delete-yuno out_of_snap=<snap>           # every yuno created after the snap, each one whole (7.45.0+)
 ```
 
 The release of the primary cannot be deleted alone: c_node's delete of the
@@ -815,7 +815,7 @@ record of the topic. Up to 7.29.3 `delete-yuno whole=1` deleted every yuno
 that was not running, and `yuno_release=<rel>` alone deleted that release of
 every yuno (a release is `<binary version>-<config version>`, shared by many).
 
-**The public services go with the yuno** (7.44.6+). When no release of the
+**The public services go with the yuno** (7.45.0+). When no release of the
 yuno is left, `delete-yuno` deletes its rows of the topic `public_services`,
 and their ports are free for another service of the realm. The answer counts
 them. A row that a snap holds stays, unless `force=1`, and the answer says it:
@@ -863,15 +863,15 @@ Three planes share the word "priority" — keep them apart:
 
 | Plane | Where | What it controls |
 |-------|-------|------------------|
-| OS scheduling | yuno attr `sched_priority` + `cpu_core` ([`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_yuno.c), [`boost_process_performance`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/c_yuno.c#L5560)) | `sched_setscheduler` + CPU affinity of the process |
-| Intra-yuno | each service's `priority` 0..9 ([`manage_services.c`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/root-linux/src/manage_services.c)) | order services start **within** a yuno |
+| OS scheduling | yuno attr `sched_priority` + `cpu_core` ([`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_yuno.c), [`boost_process_performance`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/c_yuno.c#L5576)) | `sched_setscheduler` + CPU affinity of the process |
+| Intra-yuno | each service's `priority` 0..9 ([`manage_services.c`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/root-linux/src/manage_services.c)) | order services start **within** a yuno |
 | Inter-yuno | agent col `start_priority` 0..9 (this section) | order yunos start **on this node** |
 
-**Launch order.** [`cmd_run_yuno`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L7735) sorts the matched yunos by `start_priority`
-**ascending** before spawning ([`sort_yunos_by_start_priority`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L19782), c_agent.c). Lower
+**Launch order.** [`cmd_run_yuno`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L8128) sorts the matched yunos by `start_priority`
+**ascending** before spawning ([`sort_yunos_by_start_priority`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L20472), c_agent.c). Lower
 goes first: utilities (logcenter, emailsender, auth_bff) → gates → dba. Use a
 low number for infrastructure that a node needs. The same ascending sort
-is applied by `run_enabled_yunos`, so a node bounce ([`restart_nodes`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L22731) /
+is applied by `run_enabled_yunos`, so a node bounce ([`restart_nodes`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L23892) /
 `deactivate-snap`) and the at-startup relaunch honour the tiers too. (The
 SIGKILL pass inside `restart_nodes` is left unordered on purpose: SIGKILL has no
 graceful drain to sequence. With `timeout_orderly_stop` it sorts
@@ -890,7 +890,7 @@ hard-coded in the agent. Assign the app tiers per node with
 [`yunetas set-start-priorities`](https://doc.yuneta.io/set-start-priorities).
 
 **Inherited across version bumps.** A version-bump deploy (`find-new-yunos
-create=1`) does NOT reset placement: [`cmd_find_new_yunos`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L7044) copies
+create=1`) does NOT reset placement: [`cmd_find_new_yunos`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L7306) copies
 `start_priority` / `sched_priority` / `cpu_core` from the prior primary row of
 the same id into the emitted `create-yuno`, so the operator-set tiers survive the
 bump. [`yunetas set-start-priorities`](https://doc.yuneta.io/set-start-priorities) is therefore a first-time-only step per node, not
@@ -1022,7 +1022,7 @@ down. To stop a yuno from the shell, send its watcher a SIGQUIT
 (`kill -QUIT <watcher_pid>`). `kill-yuno force=1` and `set-quick-kill` send
 the watcher a SIGQUIT, then SIGKILL to both pids. That is the only way for the
 agent to stop a yuno that does not cooperate
-([`c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c), and [`ENTRY_POINT.md §7`](ENTRY_POINT.md#entry-point-kill-yuno)).
+([`c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c), and [`ENTRY_POINT.md §7`](ENTRY_POINT.md#entry-point-kill-yuno)).
 
 ### 5.4 `pause` ≠ `SIGSTOP`, `play` ≠ `SIGCONT`
 
@@ -1227,7 +1227,7 @@ every log line read like routine progress.
 
 Two things changed, and both matter when reading this chapter:
 
-- The comparison is [`version_cmp()`](https://github.com/artgins/yunetas/blob/7.44.5/kernel/c/gobj-c/src/helpers.c#L4096)
+- The comparison is [`version_cmp()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L4144)
   in the SDK, comparing **segment by segment** with nothing accumulated into a
   number — the same shape the JS and Python sides always used. It is covered
   by `tests/c/helpers` against the real version chain of the node that hit
@@ -1363,7 +1363,7 @@ running", grep the agent log for `does NOT move forward` before anything else.
   With `all=1` the whole node goes, which on a realm with many citizen
   yunos is worth telling the team about before a busy window. (The
   version-promotion half of the old "force volatil" TODO is now handled by
-  [`promote_highest_release_yunos()`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c#L22058). The bounce per yuno instead
+  [`promote_highest_release_yunos()`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L23189). The bounce per yuno instead
   of node-wide came in 7.28.11.)
 
 - **No orderly shutdown by default.** The SIGKILL means yunos do NOT run
@@ -1503,7 +1503,7 @@ was not of its treedb. The overview counted every topic of the tranger.)
 
 `activate-snap` stops the yunos that were created after the snap, and does
 not delete them. A later `deactivate-snap` starts them again. To go back for
-good, list them, stop them and delete them (7.44.6+):
+good, list them, stop them and delete them (7.45.0+):
 
 ```bash
 ycommand -c 'list-yunos-out-of-snap name=before-new-gates'
@@ -1570,16 +1570,16 @@ yuno is restarted.
 
 | What                                  | Where                                                                 |
 |---------------------------------------|-----------------------------------------------------------------------|
-| Agent gclass                          | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                                       |
-| Treedb schema (yunos / binaries / configurations) | [`src/treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c)                          |
-| Command table                         | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                               |
-| Agent attributes                      | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                               |
-| FSM (`ST_IDLE`, event types)          | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                           |
-| Subscription model (SERVICE)          | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                             |
-| Per-yuno on-disk path                 | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c) (`build_yuno_private_domain`)                    |
-| Repos binary path                     | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                             |
-| Binary resolution at start            | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c) (`get_yuno_binary`)                         |
-| Launcher script + `--config-file`     | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c)                                             |
-| `EV_ON_OPEN` handshake                | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c) (`ac_on_open`)                                  |
-| `EV_ON_CLOSE` (death detection)       | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c) (`ac_on_close`)                                 |
-| Boot-time reconciliation              | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.44.5/yunos/c/yuno_agent/src/c_agent.c) (`run_enabled_yunos`, `ac_timeout`)  |
+| Agent gclass                          | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                                       |
+| Treedb schema (yunos / binaries / configurations) | [`src/treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c)                          |
+| Command table                         | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                               |
+| Agent attributes                      | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                               |
+| FSM (`ST_IDLE`, event types)          | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                           |
+| Subscription model (SERVICE)          | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                             |
+| Per-yuno on-disk path                 | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c) (`build_yuno_private_domain`)                    |
+| Repos binary path                     | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                             |
+| Binary resolution at start            | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c) (`get_yuno_binary`)                         |
+| Launcher script + `--config-file`     | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)                                             |
+| `EV_ON_OPEN` handshake                | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c) (`ac_on_open`)                                  |
+| `EV_ON_CLOSE` (death detection)       | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c) (`ac_on_close`)                                 |
+| Boot-time reconciliation              | [`src/c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c) (`run_enabled_yunos`, `ac_timeout`)  |

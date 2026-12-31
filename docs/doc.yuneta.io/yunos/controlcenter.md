@@ -243,7 +243,7 @@ it does not start the same, and the control center refuses it with a WARNING
 when the node presented none, and together with `spki_sha256`. Each decision
 is an INFO, *"Node key decided"*.
 
-**A uuid that knocks with another key (after 7.44.5).** The control center keeps
+**A uuid that knocks with another key (7.45.0+).** The control center keeps
 the first key that a uuid knocked with, so nobody can put another key in its
 place. A second key is one of two things: the node made a new pair, or another
 machine knocks with the uuid of the node. A WARNING says it with the two keys and
@@ -723,7 +723,7 @@ ycommand -c 'command-yuno id=<cc> service=__yuno__ command=write-attr gobj_name=
 ### The alerts that a node tells (`node_alert`)
 
 The agent of a node with no `emailsender` can tell its alerts to the control center
-([`alerts_to_controlcenter`](#yuneta-agent-alerts-to-controlcenter) in that node, 7.44.6+). The control center says each one
+([`alerts_to_controlcenter`](#yuneta-agent-alerts-to-controlcenter) in that node, 7.45.0+). The control center says each one
 as its own alert `node_alert`, and the agent of the node of the control center lists it and sends its email. The `detail`
 names the node, the yuno and the cause:
 
@@ -766,7 +766,7 @@ When the control center starts again, each node says its alerts again, so the ne
 ### The errors of the nodes (`EV_NODE_ERRORS`)
 
 A node can send the warnings and errors of its yunos to the control center
-([`log_errors_to_controlcenter`](#yuneta-agent-log-errors-to-controlcenter) in that node, 7.44.6+). The control center
+([`log_errors_to_controlcenter`](#yuneta-agent-log-errors-to-controlcenter) in that node, 7.45.0+). The control center
 publishes them with the event `EV_NODE_ERRORS`. A program that watches the nodes subscribes to it, and does not have to ask
 each node for its summary:
 
@@ -1188,7 +1188,7 @@ because a console's output is many small messages) or `client_max_tx_bytes` byte
 more (default 32 MB, and an answer of an agent is one message of any size, up to
 512 MB, the largest block of memory of this yuno), the client is dropped, with ONE WARNING, and
 nothing more is relayed to that connection. `0` turns either bound off. The same bound is for the events that the control
-center publishes to its clients (`EV_NODE_ERRORS`, 7.44.6+). The
+center publishes to its clients (`EV_NODE_ERRORS`, 7.45.0+). The
 bytes are what the client's `C_TCP` holds to send (`cur_tx_bytes`). With the
 default, a client that does not read holds at most 32 MB plus the answer that
 crossed the bound, a few slow clients fit in the 4 GB of the control center,

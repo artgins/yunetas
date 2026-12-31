@@ -1,6 +1,28 @@
 # **Changelog**
 
-## Unreleased
+## v7.45.0 (2026-12-31)
+
+This release closes the review of the C kernel. Almost all of it is corrections, found by reading the code of the SDK written since
+7.36.0. The new functions are few: roles for a closed leaf, the alerts and the errors of a node in its control center, a test
+restore of the copies, and a retention for the old logins.
+
+The speed is the one of 7.42.0, the last release that was measured: of 91 figures, 65 are the same, 13 are 1 to 5% faster and 13 are 1
+to 7% slower. See the [report](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.45.0/performance/reports/7.45.0.html) and
+[the figures that got slower, with their cause](https://doc.yuneta.io/performance).
+
+### Before you use it
+
+- **Build every yuno again.** The corrections of the kernel and `liburing` 2.16 are in each yuno, so a yuno takes them with its next build.
+- **On a node that builds from source**, run `./extrae.sh && ./configure-libs.sh` in `kernel/c/linux-ext-libs` first, and then
+  `yunetas clean` and `yunetas build`. A node of packages needs only the package.
+- **If a yuno has its file of keys inside the directory of its store, move it before you update.** The yuno refuses it now.
+  A good place is `/yuneta/agent/keys`.
+- **If a program deletes topics with `delete-topic` of `C_TREEDB`, it must give `force=1`** when the topic has records. `C_TRANGER` asked for
+  it already.
+- **If you have live replicas or archives, update the `archive_keeper` first**, and then the `archive_sender` of each node. An old one works with a
+  new one, as before.
+- **If you want the alerts or the errors of the nodes in the control center**, update the control center first. Then set
+  `alerts_to_controlcenter` or `log_errors_to_controlcenter` in the agent of each node. The two are off by default.
 
 ### Added
 
@@ -83,7 +105,7 @@
   See [the restore test](https://doc.yuneta.io/archive-keeper#archive-keeper-restore-test).
 - **`perf_replica`, a benchmark of the live replica**: a store, its sender and a keeper in three processes, joined by TCP. It gives how far behind
   its store the replica is, and the CPU and the memory of each process. With 10,000 keys and 10,000 records each second, the replica is 1.3
-  seconds behind at most, and 3.7 in a checkpoint of the keeper. The keeper can be in another machine:
+  seconds behind at most, and 3 to 4 in a checkpoint of the keeper. The keeper can be in another machine:
 
   ```bash
   performance/c/perf_replica/perf_replica.py --keys=10000 --rate=10000
@@ -128,8 +150,9 @@
 - **A key whose file ends in zeros after a power cut loads again.** ext4 can write the size of a file and not its last bytes. Then the last
   row of the md2 file is zeros, or its content is. A row of zeros counted as good, so each load of that key failed. Now the open of the master
   cuts such rows, with the ERROR *"Records lost in a power cut, ..."*, and a replica does not count them. The first open also repairs the files
-  that an earlier power cut left. In a file with a compressed content, only the late records can be cut. It costs nothing in the open of a
-  store. The exception is a file with no new record since the machine started: two reads more. Each yuno takes the fix with its next build. See
+  that an earlier power cut left. In a file with a compressed content, only the late records can be cut. The open of a store
+  asks it for each recent file, 0.25 microseconds for each one (5 ms more with 20,000 files), and a file with no new record since the machine
+  started costs two reads more. Each yuno takes the fix with its next build. See
   [Rows whose content never reached the disk](https://doc.yuneta.io/timeranger2#tranger2-open-iterator).
 - **The first copy of a live replica does not put a large file whole in the memory of `archive_sender`.** The keeper asks for a whole file. On a
   link slower than the disk, the file waited in the memory of the sender. With a file of some GB the yuno died, and the next try died in the same
@@ -225,7 +248,8 @@
   the records of both with one sequence. Now each handler has its own, so a yuno of an older SDK with two handlers shows records lost that are
   not. See [The lost records](https://doc.yuneta.io/logcenter#logcenter-lost-records).
 - **The counters of `logcenter` begin with each new log file, with the summary disabled too.** With `send_summary_disabled` they went on
-  adding up until a restart. And the record that begins a file was counted in the file before.
+  adding up until a restart. And the record that begins a file was counted in the file before, so
+  "Global Counters" had one less than the list.
 - **A record that a udp log handler cannot send gets to the other handlers.** The handlers after it in the list did not get it. Each yuno
   takes the fix with its next build.
 - **A test that is ended by `set_auto_kill_time()` fails.** The yuno ended in order, and `yuneta_entry_point()` returned 0, so a test that
@@ -632,7 +656,7 @@
 - **`build-package-status` says which half of the step `package` failed.** The step
   builds the SDK and then makes the package, and its status was the same for both.
   Now `failed_part` is `compile` or `package`, and `error_line` is the first error
-  of the log of the step. It needs the `yunetas` CLI after 1.8.2, which says it with
+  of the log of the step. It needs the `yunetas` CLI 1.8.3, which says it with
   its exit code (3 or 4). With an older one, `failed_part` is empty. Test:
   `c_agent22_build_package`.
 - **`logcenter`: `search` and `tail` answer also the last records.** They read the
@@ -746,7 +770,7 @@
   a schema that `apply-schema` had put in use was lost, with the saved draft of the operator. Now the treedb opens with the schema of the code, says an ERROR
   with the path of the file, and leaves the file and the draft. It opens also in a yuno that ends at a critical error (`exit_on_error`): such a file, for example
   one that a power cut left empty, stopped the agent at each start. With `impose_c_schema`, the schema of the code takes its place, as before. And the file
-  is written so that a power cut leaves the old one or the new one. The schema of a msg2db is always the one of the code, so it takes the place of a file that
+  is written so that a power cut leaves the old one or the new one: two syncs of the disk more, one time for each new schema (16 ms in our machine). The schema of a msg2db is always the one of the code, so it takes the place of a file that
   cannot be read. See
   [`treedb_open_db()`](https://doc.yuneta.io/treedb#treedb_open_db).
 - **C_NODE: `delete-node` of an instance that is not there deletes nothing.** In a topic with `pkey2s`, a record with a value that no instance has
@@ -768,17 +792,25 @@
   waited for the next scan.
 - **A live replica whose keeper says a wrong number of bytes does not stop with no message.** The sender waited for room that did not come. Now the try fails,
   the log says it, and it begins again.
+- **`gobj_find_child_by_tree()` and `gobj_state_find_by_name()` are out of `gobj.h` and of the documentation.** They were declared and had a
+  page, but no library had them, so a program that called them did not link. Use [`gobj_match_children_tree()`](https://doc.yuneta.io/op#gobj-match-children-tree)
+  and [`gclass_find_by_name()`](https://doc.yuneta.io/gclass#gclass-find-by-name).
+- **A replica does not log a WARNING each day for the old files that its master removes.** The master says it with a directory that it
+  makes and removes at once. When it was gone before the replica looked at it, the replica applied the change and logged *"Directory gone
+  before it could be watched"*. Now that line is an INFO.
 
 ### JavaScript
 
 - **gobj-js: a subscriber can change the subscriptions, or the link, inside an event.** A subscription removed during a publication gets nothing,
   as in C. A gobj that destroys itself in its own `mt_pause()` or `mt_stop()` is taken apart once. And a subscriber of the `EV_ON_CLOSE` of
-  `C_IEVENT_CLI` can stop, restart or destroy the link in that event, with no socket that stays open with no owner. It comes with the next
-  release of gobj-js.
+  `C_IEVENT_CLI` can stop, restart or destroy the link in that event, with no socket that stays open with no owner. It is in gobj-js 7.45.0.
+- **gobj-ui 7.45.0** needs gobj-js 7.45.0. Escape closes every overlay, a view knows when it leaves the screen (`EV_VIEW_HIDDEN`), a table
+  keeps the focus of the keyboard, and the schema editor writes the mark of a history. An app that mounts the schema editor needs two new
+  keys in its locales: `history topic` and `history with secondary keys`.
 - **gobj-ui 7.44.0**: on a phone, the title of a window is whole. It was one line that scrolled sideways, and the end of a long name
   was off the screen. gui_agent 1.9.5, gui_treedb 1.6.9 and the project templates take it.
 - **gui_agent: `exit` in a Terminal tab closes the tab with no error.** The view of the tab was destroyed inside its own action. And in
-  gui_treedb, nothing arrives at a Connections page that is gone, and its dialogs close with it. They come with the next release of the two.
+  gui_treedb, nothing arrives at a Connections page that is gone, and its dialogs close with it. They are in gui_agent 1.9.6 and gui_treedb 1.7.0.
 
 ## v7.44.5 (2026-12-29)
 
