@@ -59,6 +59,11 @@ saves them as persistent attrs (attributes that the yuno saves and loads at
 each start). The yuno loads the persistent attrs after the configuration at
 every start. From then on, they win over the blank values of the batch.
 
+The password is in clear in the file of the persistent attrs, which only the
+user of the yuno can read. With `persistent_attrs_keys_file` in the section
+`yuno` of the configuration, it is encrypted there (7.46.0+). See
+[The secrets that a yuno saves](https://doc.yuneta.io/encryption#encryption-secrets).
+
 A batch can also leave `url` and `from` blank (7.42.4+). While one of the four
 values is blank, the SMTP side does not start. The yuno plays, accepts and
 queues emails, and logs one ERROR (*"SMTP account not complete: emails are

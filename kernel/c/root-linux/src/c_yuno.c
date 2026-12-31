@@ -465,7 +465,7 @@ SDATACM2(DTP_SCHEMA,    "enable-gobj",              SDF_AUTHZ_X, 0,      pm_gobj
 SDATACM2(DTP_SCHEMA,    "disable-gobj",             SDF_AUTHZ_X, 0,      pm_gobj_def_name,cmd_disable_gobj,      "Disable named-gobj, exec own mt_disable() or gobj_stop_tree()"),
 
 SDATACM2(DTP_SCHEMA,    "list-persistent-attrs",    SDF_AUTHZ_X, a_pers_attrs,pm_list_persistent_attrs,cmd_list_persistent_attrs,  "List persistent attributes of yuno"),
-SDATACM2(DTP_SCHEMA,    "remove-persistent-attrs",  SDF_AUTHZ_X, 0,      pm_remove_persistent_attrs,cmd_remove_persistent_attrs,  "List persistent attributes of yuno"),
+SDATACM2(DTP_SCHEMA,    "remove-persistent-attrs",  SDF_AUTHZ_X, 0,      pm_remove_persistent_attrs,cmd_remove_persistent_attrs,  "Remove persistent attributes from the file of a gobj: the next start does not load them"),
 
 SDATACM2(DTP_SCHEMA,    "list-subscriptions",       SDF_AUTHZ_X, 0,      pm_list_subscriptions,cmd_list_subscriptions,          "List subscriptions [of __default_service__]"),
 
@@ -567,6 +567,8 @@ SDATA (DTP_INTEGER, "health_since",     SDF_RD|SDF_STATS,"0",           "Time (e
 SDATA (DTP_LIST,    "alerts",           SDF_RD,         "[]",           "What somebody has to look at in a yuno that works: [{gobj, why, id, detail, since}], said by its gobjs (EV_YUNO_ALERT)"),
 SDATA (DTP_STRING,  "min_sdk_version",  SDF_RD,         "",             "The oldest SDK whose binary of this yuno can open its stores, the highest one said by its gobjs (EV_YUNO_MIN_SDK). Empty: any"),
 SDATA (DTP_DICT,    "stores",           SDF_RD,         "{}",           "The stores of timeranger2 that this yuno opened as their master since it started: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, keys_file, groups_keys_dir, keys_fingerprint}}. An empty gobj: no C_TRANGER has it, so nothing can copy it, nor give it keys. keys_fingerprint: of the keys that the store has loaded, never a key; empty: none"),
+SDATA (DTP_STRING,  "persistent_attrs_keys_file", SDF_RD, "",           "Encryption at rest of the secrets that the services of this yuno save (their persistent attributes flagged SDF_SECRET: the password of the emailsender, the client secret of an IdP): the path of the file with the keys, never the keys (create-store-key of the agent makes it). The secrets saved in clear are encrypted at the next start. With this file configured no secret is written in clear. Empty: they are saved in clear, in a file that only the user of the yuno reads"),
+SDATA (DTP_DICT,    "saved_secrets",    SDF_RD,         "{}",           "The secrets that the services of this yuno have in the files of their persistent attributes, never one of them: {service: {attribute: state}}. The state: plain (in clear), encrypted, or locked (encrypted, and the keys of persistent_attrs_keys_file do not open it: the service goes on without it)"),
 SDATA (DTP_INTEGER, "disk_alert_percent",SDF_WR|SDF_PERSIST,"10",       "An alert disk_low while disk_min_free_percent is below it, until 2 points above it. 0: no alert"),
 
 SDATA (DTP_LIST,    "tags",             SDF_RD,         "[]",           "tags"),
@@ -678,7 +680,7 @@ typedef struct _PRIVATE_DATA {
     json_t *alert_gobjs;        // the same, of EV_YUNO_ALERT: {"gobj_full_name`pointer`why`id": ...}
     json_int_t disk_alert_percent;
     BOOL disk_alert_said;
-    BOOL status_to_tell;        // its alerts or its stores changed: EV_YUNO_STATUS in the next tick
+    BOOL status_to_tell;        // its alerts, stores or saved secrets changed: EV_YUNO_STATUS in the next tick
 } PRIVATE_DATA;
 
 
@@ -7091,6 +7093,8 @@ PRIVATE void update_yuno_status(hgobj gobj, BOOL tell)
     json_object_set_new(kw_status, "alerts", jn_alerts);
     json_object_set(kw_status, "min_sdk_version", gobj_read_attr(gobj, "min_sdk_version", gobj));
     json_object_set(kw_status, "stores", gobj_read_attr(gobj, "stores", gobj));
+    json_object_set(kw_status, "saved_secrets", gobj_read_attr(gobj, "saved_secrets", gobj));
+    json_object_set(kw_status, "persistent_attrs_keys_file", gobj_read_attr(gobj, "persistent_attrs_keys_file", gobj));
 
     BOOL changed = FALSE;
     const char *attr; json_t *jn_value;
@@ -7173,7 +7177,7 @@ PRIVATE void tell_yuno_status(hgobj gobj)
     const char *attrs[] = {
         "busy", "busy_why", "busy_detail", "busy_since",
         "health", "health_why", "health_detail", "health_since", "alerts",
-        "min_sdk_version", "stores", 0
+        "min_sdk_version", "stores", "saved_secrets", "persistent_attrs_keys_file", 0
     };
     json_t *kw_status = json_object();
     for(int i = 0; attrs[i]; i++) {
@@ -7564,6 +7568,33 @@ PRIVATE int ac_yuno_store(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A service says which secrets the file of its persistent attributes has,
+ *  and if they are encrypted (dbsimple.c)
+ ***************************************************************************/
+PRIVATE int ac_yuno_secrets(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *service = kw_get_str(gobj, kw, "service", "", KW_REQUIRED);
+    json_t *jn_secrets = kw_get_dict(gobj, kw, "secrets", 0, KW_REQUIRED);
+    json_t *jn_saved = json_copy(gobj_read_json_attr(gobj, "saved_secrets"));   // the old one can be in a status on its way
+    if(json_object_size(jn_secrets) > 0) {
+        json_object_set(jn_saved, service, jn_secrets);
+    } else {
+        json_object_del(jn_saved, service);
+    }
+    if(json_equal(jn_saved, gobj_read_json_attr(gobj, "saved_secrets"))) {
+        JSON_DECREF(jn_saved)
+    } else {
+        gobj_write_new_json_attr(gobj, "saved_secrets", jn_saved);
+        priv->status_to_tell = TRUE;
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  This event comes from timer0
  ***************************************************************************/
 PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -7636,6 +7667,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_ALERT,             ac_yuno_alert,          0},
         {EV_YUNO_MIN_SDK,           ac_yuno_min_sdk,        0},
         {EV_YUNO_STORE,             ac_yuno_store,          0},
+        {EV_YUNO_SECRETS,           ac_yuno_secrets,        0},
         {EV_STOPPED,                ac_stopped,             0},
         {0,0,0}
     };
@@ -7652,6 +7684,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_ALERT,             0},     // the same
         {EV_YUNO_MIN_SDK,           0},     // the same
         {EV_YUNO_STORE,             0},     // the same
+        {EV_YUNO_SECRETS,           0},     // the same
         {EV_STOPPED,                0},
         {0, 0}
     };

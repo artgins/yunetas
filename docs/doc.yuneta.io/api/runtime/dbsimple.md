@@ -53,9 +53,14 @@ int db_save_persistent_attrs(
 
 **Returns**
 
-`0` on success, `-1` (logged) when nothing was saved.
+`0` on success, `-1` (logged) when nothing was saved. It is `-1` too when a secret of `keys` was not saved because it cannot be encrypted.
 
 **Notes**
+
+With `persistent_attrs_keys_file` in the configuration of the yuno (7.46.0+), the attributes with [`SDF_SECRET`](#SDF_SECRET) are encrypted in the
+file, each one as `{"__sealed__": "<base64>"}` in the place of its value ([](#tranger2_seal_value)). The others stay in clear. A load encrypts the
+secrets that it finds in clear. A secret that does not open is not loaded, and it stays in the file. See
+[The secrets that a yuno saves](#encryption-secrets).
 
 The file is `<realm>/<yuno>/data/<GCLASS>-<name>-persistent-attrs.json`, 0600:
 a persistent attribute can be a secret (see

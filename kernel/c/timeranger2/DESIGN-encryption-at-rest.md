@@ -862,7 +862,7 @@ in memory, so you can compare the two.
 
 ```bash
 ycommand -c 'create-store-key name=mydb'
-# -> ... keys mydb created. Its path is the keys_file of the tranger ...
+# -> ... keys mydb created. Its path is the keys_file of the tranger, or the persistent_attrs_keys_file of a yuno ...
 #    {"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 1, "versions": [1], ...}
 ```
 
@@ -1675,3 +1675,41 @@ agent of the node                      control center              agent of the 
   closes it.
 - The agent does not send `reload-keys` after a rotation, and `export-held-key` gives one file each time.
 - A replica is not in the list: a yuno says only the stores that it opens to write.
+
+## 18. The secrets that a yuno saves
+
+Written on 2026-12-31, for 7.46.0. The persistent attributes of a yuno are not records: they are in a json file of its realm (`dbsimple.c`), of mode
+`0600`. Up to 7.45.0 the ones with `SDF_SECRET` were in clear there, for example the password of the SMTP account of `emailsender`. A backup of the
+realms carried them. How to use it is in `docs/doc.yuneta.io/encryption.md`. The tests are `test_encrypted_attrs`, `test_key_copies` (steps 11 and 12) and
+`test_c_agent_list_stores` (section S).
+
+```json
+{
+    "username": "no-reply@example.com",
+    "password": {"__sealed__": "<base64 of the frame>"}
+}
+```
+
+### Decisions taken
+
+- **Only the secrets are encrypted, not the file.** The other attributes stay readable, for a person who looks at the file of a yuno. The flag
+  `SDF_SECRET` says already which ones are secret, so there is no list to write.
+- **One file of keys for each yuno, in its configuration** (`persistent_attrs_keys_file` of `C_YUNO`). It is a file like the ones of the stores. So the
+  agent makes it, rotates it, and sends its safe copy to the holder, with no new command.
+- **The frame is the one of a record** (§6), with the class and the service as its place, and the attribute as its name. A value that is moved
+  to another attribute does not open. The text is filled with blanks to a multiple of 64 bytes, because the length of a password says something of it.
+- **The service encrypts what it finds in clear, at its load.** No command and no migration. A rotation works in the same way: a value with an old key
+  is encrypted with the new one at the next load.
+- **A secret is never written in clear when a file of keys is configured, or when the file has it encrypted.** A path with a mistake does not take the
+  password back to clear. The save fails, and the command that gave the secret says it.
+- **A secret that does not open does not stop the yuno.** The yuno goes on without it, says it (an ERROR, and `locked` in `encryption-status`), and
+  leaves the value in the file, because its keys can be there again later. A person can also give the secret again. A store is different: a new record
+  does not replace the lost ones.
+- **No key stays in memory.** The file is read for each value. There are few of them, and only at a start or at a command.
+
+### What it does not do
+
+- The bytes that the file had in clear can be in free blocks of the disk, and in the backups of before. Change the secret after the first encryption.
+- A secret in a configuration, in the agent or in the script that starts a yuno, stays in clear.
+- The user of the yuno reads the file of keys, so who has a shell of that user reads the secrets.
+- The ESP32 port is not touched.

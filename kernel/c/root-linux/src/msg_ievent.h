@@ -160,6 +160,12 @@ GOBJ_DECLARE_EVENT(EV_SUBSCRIPTION_REFUSED);
  *                      The keys that the store loaded (its keys_file), never
  *                      a key. The yuno knows by itself which stores it
  *                      has: timeranger2 says each one that opens as a master.
+ *      EV_YUNO_SECRETS {"service": "emailsender", "secrets": {"password": "encrypted"}}
+ *                      The secrets that the service has in the file of its
+ *                      persistent attributes, all of them, never one: each
+ *                      one "plain", "encrypted", or "locked" (encrypted, and
+ *                      the keys of the yuno do not open it). Said by the
+ *                      code of that file (dbsimple.c).
  *  and what the yuno then tells its agent (public in C_AGENT), when it changes:
  *      EV_YUNO_STATUS  {"busy", "busy_why", "busy_detail", "busy_since",
  *                       "health", "health_why", "health_detail", "health_since",
@@ -169,13 +175,16 @@ GOBJ_DECLARE_EVENT(EV_SUBSCRIPTION_REFUSED);
  *                                         "copy_at", "copies_kept", "last_try",
  *                                         "last_try_cause", "last_try_t",
  *                                         "keys_file", "groups_keys_dir",
- *                                         "keys_fingerprint"}}}
+ *                                         "keys_fingerprint"}},
+ *                       "saved_secrets": {service: {attribute: state}},
+ *                       "persistent_attrs_keys_file"}
  */
 GOBJ_DECLARE_EVENT(EV_YUNO_BUSY);
 GOBJ_DECLARE_EVENT(EV_YUNO_HEALTH);
 GOBJ_DECLARE_EVENT(EV_YUNO_ALERT);
 GOBJ_DECLARE_EVENT(EV_YUNO_MIN_SDK);
 GOBJ_DECLARE_EVENT(EV_YUNO_STORE);
+GOBJ_DECLARE_EVENT(EV_YUNO_SECRETS);
 GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
 /*
  *  The warnings and errors of a node, grouped, on their way to who has to

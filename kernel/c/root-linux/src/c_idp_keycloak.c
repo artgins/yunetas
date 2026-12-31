@@ -493,7 +493,7 @@ PRIVATE json_t *cmd_set_kc_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
             json_sprintf("%s: No kc_* parameter provided", gobj_yuno_role_plus_name()),
             0, 0, kw);
     }
-    gobj_save_persistent_attrs(gobj, jn_save);  // owned
+    BOOL saved = gobj_save_persistent_attrs(gobj, jn_save) == 0;    // jn_save owned
 
     /*  Drop the cached client + token so the new endpoint/credentials take
      *  effect on the next request (skip if a round-trip is live).
@@ -509,6 +509,12 @@ PRIVATE json_t *cmd_set_kc_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
     priv->kc_token[0] = 0;
     priv->kc_token_expiry = 0;
 
+    if(!saved) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: Keycloak admin config in use, and NOT saved (see the log): the next start does not have it",
+                gobj_yuno_role_plus_name()), 0,
+            kc_config_snapshot(gobj), kw);
+    }
     return msg_iev_build_response(gobj, 0,
         json_sprintf("%s: Keycloak admin config saved", gobj_yuno_role_plus_name()), 0,
         kc_config_snapshot(gobj), kw);

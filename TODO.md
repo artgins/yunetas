@@ -690,8 +690,8 @@ here.
 Today a person gives each `emailsender` its account by hand, with
 `set-email-user` in each node, and tests it with an email, for example the
 `send-summary` of `logcenter`. With hundreds of nodes this is too much work.
-And nobody keeps the password: `set-email-user` saves it with no encryption in
-the persistent attributes of the yuno, a file of its realm. The other way, the
+And nobody keeps the password: `set-email-user` saves it in
+the persistent attributes of the yuno, a file of its realm, with no encryption by default. The other way, the
 configuration file of the yuno, leaves it with no encryption in the
 configurations of the agent too. Two parts:
 
@@ -704,10 +704,9 @@ configurations of the agent too. Two parts:
 - **The custody of the password.** One place keeps it, encrypted. It is never in a
   configuration, a log, a command line, an answer or an audit record. It
   can be changed in all the nodes at once, for example when the mail
-  provider asks for a new one. In the node, the file of the persistent attributes
-  needs encryption at rest for the attributes with `SDF_SECRET`. The keys
-  of the stores (7.36.0, `keys_file`) are a base for it. A node can also have an account of
-  its own, so that a stolen password is of one node only.
+  provider asks for a new one. A node can also have an account of
+  its own, so that a stolen password is of one node only. In the node, it can be
+  encrypted since 7.46.0 (`persistent_attrs_keys_file` of the yuno).
 
 ### The closed system of the deploy center (decision 41, user 2026-12-19)
 

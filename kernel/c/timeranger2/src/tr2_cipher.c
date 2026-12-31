@@ -52,6 +52,7 @@
 #endif
 
 #include <gbmem.h>
+#include <gbuffer.h>
 #include <glogger.h>
 #include <helpers.h>
 
@@ -84,6 +85,12 @@
 #define KEYS_LABEL              "tr2-keys"
 #define KEY_LABEL               "tr2-key-fingerprint"
 #define KEY_VERSION_LABEL       "tr2-key-version"
+/*
+ *  A value out of any store (tranger2_seal_value()): its only field, and
+ *  the name that it has in the place of the topic of a record
+ */
+#define SEALED_FIELD            "__sealed__"
+#define SEALED_BLOCK            64      // bytes: its text is filled with blanks to a multiple of it
 /*
  *  The cache of the data keys: sets of DEK_WAYS cells, one cell for each
  *  file in use. A keyring starts with one set (the keyring of a group of
@@ -2309,6 +2316,169 @@ PRIVATE tr2_keyring_t *tr2_keyring_load(hgobj gobj, const char *path, const char
         keyring->of_group = TRUE;
     }
     return keyring;
+}
+
+/***************************************************************************
+ *  One value encrypted with a file of keys. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_seal_value(
+    hgobj gobj,
+    const char *keys_path,
+    const char *place,
+    const char *name,
+    json_t *jn_value    // NOT owned
+)
+{
+    /*
+     *  build_info() cuts a longer name: two values would have one place
+     */
+    if(empty_string(place) || strlen(place) > NAME_MAX || empty_string(name) || strlen(name) > NAME_MAX) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot encrypt a value: its place and its name have from 1 to NAME_MAX bytes",
+            "place",        "%s", place? place: "",
+            "name",         "%s", name? name: "",
+            NULL
+        );
+        return NULL;
+    }
+    char *text = jn_value? tr2_secret_json_dumps(jn_value, JSON_COMPACT|JSON_ENCODE_ANY): NULL;
+    if(!text) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_JSON,
+            "msg",          "%s", "Cannot encrypt a value: there is no text of it",
+            "place",        "%s", place,
+            "name",         "%s", name,
+            NULL
+        );
+        return NULL;
+    }
+    /*
+     *  An encrypted text has the length of its content: with no fill it
+     *  would say how long a password is. A json with blanks after it parses
+     */
+    size_t text_len = strlen(text);
+    size_t plain_len = (text_len/SEALED_BLOCK + 1)*SEALED_BLOCK;
+    char *plain = gbmem_malloc(plain_len);
+    if(plain) {
+        memset(plain, ' ', plain_len);
+        memcpy(plain, text, text_len);
+    }
+    tr2_wipe(text, text_len);
+    gbmem_free(text);
+    if(!plain) {
+        return NULL;    // Error already logged
+    }
+
+    json_t *jn_sealed = NULL;
+    tr2_keyring_t *keyring = tr2_keyring_load(gobj, keys_path, NULL);   // NULL: Error already logged
+    uint8_t *frame = keyring? gbmem_malloc(plain_len + TR2_FRAME_MAX_OVERHEAD): NULL;
+    if(frame) {
+        int len = tr2_cipher_seal(
+            gobj, keyring, SEALED_FIELD, place, name, 0, 0, 0, plain, plain_len, frame
+        );
+        tr2_secret_wipe_cipher_stack();
+        if(len < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "Cannot encrypt a value",
+                "cause",        "%s", tr2_cipher_strerror(len),
+                "place",        "%s", place,
+                "name",         "%s", name,
+                "keys_file",    "%s", keys_path,
+                NULL
+            );
+        } else {
+            gbuffer_t *gbuf = gbuffer_binary_to_base64((const char *)frame, (size_t)len);
+            if(gbuf) {
+                jn_sealed = json_pack("{s:s#}",
+                    SEALED_FIELD, gbuffer_cur_rd_pointer(gbuf), (int)gbuffer_leftbytes(gbuf)
+                );
+            }
+            GBUFFER_DECREF(gbuf)
+        }
+    }
+    GBMEM_FREE(frame)
+    tr2_keyring_destroy(keyring);
+    tr2_wipe(plain, plain_len);
+    gbmem_free(plain);
+    return jn_sealed;
+}
+
+/***************************************************************************
+ *  The value of a sealed one. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_open_value(
+    hgobj gobj,
+    const char *keys_path,
+    const char *place,
+    const char *name,
+    json_t *jn_sealed,  // NOT owned
+    BOOL *old_key,
+    const char **cause
+)
+{
+    const char *why = "";
+    if(old_key) {
+        *old_key = FALSE;
+    }
+
+    json_t *jn_value = NULL;
+    json_t *jn_text = json_object_get(jn_sealed, SEALED_FIELD);
+    gbuffer_t *gbuf = json_string_length(jn_text) > 0?
+        gbuffer_base64_to_binary(json_string_value(jn_text), json_string_length(jn_text)): NULL;
+    tr2_keyring_t *keyring = NULL;
+    if(!gbuf) {
+        why = "it is not the text of an encrypted value";
+    } else if(empty_string(keys_path)) {
+        why = "there is no file of keys";
+    } else if(!(keyring = tr2_keyring_load(gobj, keys_path, NULL))) {
+        why = "its file of keys does not load";     // Error already logged
+    } else {
+        const uint8_t *frame = (const uint8_t *)gbuffer_cur_rd_pointer(gbuf);
+        size_t frame_len = gbuffer_leftbytes(gbuf);
+        char *plain = gbmem_malloc(frame_len + 1);
+        int len = plain? tr2_cipher_open(
+            gobj, keyring, SEALED_FIELD, place, name, 0, 0, 0, frame, frame_len, plain
+        ): TR2_CIPHER_FAILED;
+        tr2_secret_wipe_cipher_stack();
+        if(len < 0) {
+            why = (len == TR2_CIPHER_NO_KEY)? "its file of keys has not the key that it was encrypted with":
+                (len == TR2_CIPHER_BAD_TAG)? "it was encrypted with other keys, or for another name, or its bytes changed":
+                (len == TR2_CIPHER_BAD_FRAME)? "it is not an encrypted value":
+                "the crypto library failed";
+        } else {
+            jn_value = tr2_secret_json_loadb(plain, (size_t)len, JSON_DECODE_ANY, NULL);
+            if(!jn_value) {
+                why = "what was encrypted is not a json";
+            } else if(old_key) {
+                *old_key = (tr2_cipher_frame_key_version(frame, frame_len) != tr2_keyring_current(keyring))?
+                    TRUE: FALSE;
+            }
+        }
+        if(plain) {
+            tr2_wipe(plain, frame_len + 1);
+            gbmem_free(plain);
+        }
+    }
+    tr2_keyring_destroy(keyring);
+    GBUFFER_DECREF(gbuf)
+    if(cause) {
+        *cause = why;
+    }
+    return jn_value;
+}
+
+/***************************************************************************
+ *  See timeranger2.h
+ ***************************************************************************/
+PUBLIC BOOL tranger2_is_sealed_value(json_t *jn_value)
+{
+    return (json_is_object(jn_value) && json_object_size(jn_value) == 1 &&
+        json_is_string(json_object_get(jn_value, SEALED_FIELD)))? TRUE: FALSE;
 }
 
 /***************************************************************************

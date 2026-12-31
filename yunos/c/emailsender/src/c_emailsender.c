@@ -515,7 +515,7 @@ PRIVATE json_t *cmd_set_email_user(hgobj gobj, const char *cmd, json_t *kw, hgob
 
     gobj_write_str_attr(gobj, "username", username);
     gobj_write_str_attr(gobj, "password", password);
-    gobj_save_persistent_attrs(gobj, json_pack("[s,s]", "username", "password"));
+    BOOL saved = gobj_save_persistent_attrs(gobj, json_pack("[s,s]", "username", "password")) == 0;
 
     /*
      *  The SMTP child reads its credentials at each AUTH: a session that is
@@ -526,6 +526,17 @@ PRIVATE json_t *cmd_set_email_user(hgobj gobj, const char *cmd, json_t *kw, hgob
 
     use_account(gobj, url_waits, note, sizeof(note));
 
+    if(!saved) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: email username set: %s%s. It is in use, and it is NOT saved (see the log): the next start does not have it",
+                gobj_yuno_role_plus_name(), username, note),
+            0,
+            0,
+            kw  // owned
+        );
+    }
     return msg_iev_build_response(
         gobj,
         0,

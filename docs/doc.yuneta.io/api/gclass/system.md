@@ -256,6 +256,34 @@ You do not have to write code for it. timeranger2 says each store that opens
 ([](#tranger2_set_store_opened_callback)), and `C_TRANGER` says each copy
 (`EV_YUNO_STORE`).
 
+(c_yuno_saved_secrets)=
+### The secrets that it saved (`saved_secrets`)
+
+A yuno saves some secrets in a file, for example the password that `set-email-user` gives to the `emailsender`. The attribute `saved_secrets` (7.46.0+) says which
+ones, by service, and the state of each one. It never has a secret:
+
+```bash
+ycommand -c 'command-yuno id=14 service=__yuno__ command=view-attrs gobj_name=main attribute=saved_secrets'
+# -> {"C_YUNO^main": {"emailsender": {"password": "encrypted"}}}
+```
+
+The state is `plain` (in clear in the file), `encrypted`, or `locked` (encrypted, and the keys of the yuno do not open it).
+
+`persistent_attrs_keys_file` is the path of the file with the keys that encrypt them. It is empty by default, and then they are in clear. It goes in the
+section `yuno` of the configuration:
+
+```json
+"yuno": {
+    "persistent_attrs_keys_file": "/yuneta/agent/keys/secrets.keys"
+}
+```
+
+The steps, and what to do when the keys are lost, are in [The secrets that a yuno saves](#encryption-secrets). The yuno tells its agent the two attributes, and
+[`encryption-status`](#encryption) shows them for all the node.
+
+You do not have to write code for it. An attribute with the flags `SDF_PERSIST` and `SDF_SECRET` is one of them, and the functions that
+[load and save the persistent attributes](#db_save_persistent_attrs) tell the yuno (`EV_YUNO_SECRETS`).
+
 (c_yuno_publish_stats)=
 ### Publishing its stats (`publish-stats`)
 

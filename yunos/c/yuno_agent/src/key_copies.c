@@ -1485,12 +1485,13 @@ PRIVATE void add_user_of_path(
     const char *key,
     const char *path,
     const char *user,
-    BOOL needed         // who has it opens its store with it
+    BOOL needed         // who has it opens its store, or its saved secrets, with it
 )
 {
     const char *dot = strrchr(key, '.');
     const char *attribute = dot? dot + 1 : key;
-    BOOL is_keys_file = strcmp(attribute, "keys_file") == 0;
+    BOOL is_keys_file = strcmp(attribute, "keys_file") == 0 ||
+        strcmp(attribute, "persistent_attrs_keys_file") == 0;
     BOOL is_path_of_keys = is_keys_file || strcmp(attribute, "groups_keys_dir") == 0;
     if(empty_string(path) || strlen(path) >= PATH_MAX ||
             (!is_path_of_keys && !strstr(path, ".keys") && !strstr(path, ".groups"))) {
@@ -1582,6 +1583,16 @@ PUBLIC void key_users_of_store(json_t *jn_users, json_t *jn_store, const char *u
             json_is_true(json_object_get(jn_store, "open"))
         );
     }
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC void key_users_of_secrets(json_t *jn_users, const char *keys_file, const char *user)
+{
+    add_user_of_path(
+        jn_users, text_of(jn_users, "keys_dir"), "persistent_attrs_keys_file", keys_file, user, TRUE
+    );
 }
 
 /***************************************************************************

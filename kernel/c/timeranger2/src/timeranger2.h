@@ -547,6 +547,49 @@ PUBLIC json_t *tranger2_wrapped_keys_rewrap(
 );
 
 /*
+   ONE VALUE encrypted with a file of keys, out of any store: a password
+   that a yuno saves in a file of its own (the persistent attributes of the
+   services do it, see persistent_attrs_keys_file of C_YUNO).
+
+   tranger2_seal_value(): `jn_value` (NOT owned, any json) encrypted with
+   the current key of the file `keys_path`. Return (yours), to save it in
+   the place of the value:
+       {"__sealed__": "<base64>"}
+   `place` and `name` say what the value is (whose it is, and its name
+   there), at most NAME_MAX bytes each: it opens with the same two only, so
+   a sealed value that is moved to another name does not open. NULL
+   (logged) when it cannot be encrypted: do not save the value then.
+
+   tranger2_open_value(): the value of `jn_sealed` (NOT owned), yours, or
+   NULL. `*cause` (may be NULL) says then why, a text that is not to be
+   freed: the caller logs it, with what it means for him (a file of keys
+   that does not load is logged here too). `*old_key` (may be NULL) is TRUE
+   when it was encrypted with a key that is not the current one of the
+   file: it opens the same, and sealing it again gives it the current one.
+
+   tranger2_is_sealed_value(): is it what tranger2_seal_value() returns?
+
+   The file is read at each call, and no key stays in memory.
+*/
+PUBLIC json_t *tranger2_seal_value(
+    hgobj gobj,
+    const char *keys_path,
+    const char *place,
+    const char *name,
+    json_t *jn_value    // NOT owned
+);
+PUBLIC json_t *tranger2_open_value(
+    hgobj gobj,
+    const char *keys_path,
+    const char *place,
+    const char *name,
+    json_t *jn_sealed,  // NOT owned
+    BOOL *old_key,
+    const char **cause
+);
+PUBLIC BOOL tranger2_is_sealed_value(json_t *jn_value);
+
+/*
    The key of a GROUP. A group is a set of keys (primary keys: devices,
    users, tenants) of the store whose records are encrypted with a keyring
    of their own, not with the keys of the store. Deleting the file of keys

@@ -38,6 +38,7 @@ PRIVATE json_t *cmd_tell_min_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_read_compressed_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_open_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_open_bare_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_save_secret(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_end_child(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_block_loop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -98,6 +99,12 @@ SDATAPM (DTP_STRING,    "store_keys",   0,              "",         "keys_file o
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_save_secret[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "word",         0,              "",         "The secret. Empty: none"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
@@ -111,6 +118,7 @@ SDATACM (DTP_SCHEMA,    "tell-min-sdk",     0,                  pm_tell_min_sdk,
 SDATACM (DTP_SCHEMA,    "read-compressed-store",0,              0,              cmd_read_compressed_store,"Read, through a C_TRANGER, a store that an SDK 7.37 compressed: it did not write which SDK can open it"),
 SDATACM (DTP_SCHEMA,    "open-store",       0,                  pm_open_store,  cmd_open_store, "Open a store of /yuneta/store/teller with a C_TRANGER"),
 SDATACM (DTP_SCHEMA,    "open-bare-store",  0,                  pm_open_store,  cmd_open_bare_store,"Open a store of /yuneta/store/teller with no C_TRANGER"),
+SDATACM (DTP_SCHEMA,    "save-secret",      0,                  pm_save_secret, cmd_save_secret,"Save the secret of this service in its persistent attributes"),
 SDATACM (DTP_SCHEMA,    "end-child",        0,                  0,              cmd_end_child,  "Destroy the child, whatever it said"),
 SDATACM (DTP_SCHEMA,    "block-loop",       0,                  pm_block_loop,  cmd_block_loop, "Block the event loop, after the answer"),
 SDATA_END()
@@ -125,6 +133,7 @@ SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscri
 SDATA (DTP_INTEGER, "timeout",          SDF_RD,             "1000",     "Timeout"),
 SDATA (DTP_INTEGER, "orders",           SDF_RD|SDF_STATS,   "0",        "Orders of tell-busy taken"),
 SDATA (DTP_STRING,  "needed_text",      SDF_WR|SDF_REQUIRED,"x",        "Empty: the service does not start"),
+SDATA (DTP_STRING,  "secret_word",      SDF_WR|SDF_PERSIST|SDF_SECRET,"", "A secret that the service saves"),
 SDATA (DTP_BOOLEAN, "refuse_play",      SDF_WR,             "0",        "The service does not play"),
 SDATA (DTP_STRING,  "end_at_start",     SDF_RD,             "",         "The yuno ends at its start with two ERRORs: 'zero' or 'negative' is its exit code"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
@@ -527,6 +536,23 @@ PRIVATE json_t *cmd_open_bare_store(hgobj gobj, const char *cmd, json_t *kw, hgo
         ), 0);
     }
     return msg_iev_build_response(gobj, priv->bare_store? 0 : -1, 0, 0, 0, kw);
+}
+
+/***************************************************************************
+ *  The answer says the one that it has now, so that the test knows if the
+ *  start of the yuno loaded it
+ ***************************************************************************/
+PRIVATE json_t *cmd_save_secret(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char before[64];
+    snprintf(before, sizeof(before), "%s", gobj_read_str_attr(gobj, "secret_word"));
+    int result = 0;
+    if(kw_has_key(kw, "word") && !empty_string(kw_get_str(gobj, kw, "word", "", 0))) {
+        gobj_write_str_attr(gobj, "secret_word", kw_get_str(gobj, kw, "word", "", 0));
+        result = gobj_save_persistent_attrs(gobj, json_string("secret_word"));
+    }
+    return msg_iev_build_response(gobj, result,
+        json_sprintf("%s: it had '%s'", gobj_yuno_role_plus_name(), before), 0, 0, kw);
 }
 
 /***************************************************************************

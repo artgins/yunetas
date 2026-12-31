@@ -66,6 +66,7 @@
 #define SDK_VERSION_MAX         32  // the text of a version of the SDK
 #define SDK_SAYS_STORES         "7.41.0"    // the first one whose yunos say their stores
 #define YUNO_STORES_MAX         1000    // the stores of a yuno, kept capped
+#define YUNO_SECRETS_MAX        1000    // the saved secrets of a yuno, the same
 #define YUNO_STATUS_TEXT_MAX    512 // a text of the status of a yuno (busy_detail, ...), kept capped
 #define ANSWER_NAME_SHOWN       129 // a requester's name of an answer, as a log shows it: masked, capped
 #define CERT_SYNC_EXIT_BUSY     75  // copy-certs.sh: another run holds its lock, nothing copied (EX_TEMPFAIL)
@@ -280,7 +281,7 @@ PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
 PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
 PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
 PRIVATE void keep_min_sdk(hgobj gobj, const char *yuno_id, const char *min_sdk_version);
-PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said);
+PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_status);
 PRIVATE json_t *refuse_snap_of_older_sdk(hgobj gobj, const char *cmd, json_t *kw);
 PRIVATE json_t *snap_too_old_for_stores(hgobj gobj, const char *name, json_t **pjn_old);
 PRIVATE BOOL restart_waits_confirm(hgobj gobj);
@@ -1578,13 +1579,13 @@ SDATACM2 (DTP_SCHEMA,   "info-certs",       SDF_AUTHZ_X,        0,              
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nStore keys\n----------"),
 SDATACM2 (DTP_SCHEMA,   "list-store-keys",  SDF_AUTHZ_X,        0,                  pm_list_store_keys, cmd_list_store_keys,"The keys of the encrypted stores of the node (store_keys_dir): for each file its name, its path (the keys_file of a C_TRANGER), its key versions and the current one, and how many groups of the store have keys (name=<store> lists them). For each file too: when it was made and changed, the yunos that use it (used_by), its copies and whether one of them is safe. Never a key"),
-SDATACM2 (DTP_SCHEMA,   "create-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_create_store_key,"Make the keys of an encrypted store: a new file <name>.keys with one random key, mode 0600. A name that exists is refused. Put its path in the keys_file of the tranger of the yuno. A lost file is lost data: keep a copy of it away from the backup of the store"),
+SDATACM2 (DTP_SCHEMA,   "create-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_create_store_key,"Make the keys of an encrypted store: a new file <name>.keys with one random key, mode 0600. A name that exists is refused. Put its path in the keys_file of the tranger of the yuno, or in the persistent_attrs_keys_file of the yuno for the secrets that it saves. A lost file is lost data: keep a copy of it away from the backup of the store"),
 SDATACM2 (DTP_SCHEMA,   "rotate-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_rotate_store_key,"Add a key version to the keys <name>, the new current one. The old versions stay, to read the old records. Then reload-keys in the yuno that writes the store. A replica takes the new keys by itself: only one built with an SDK before 7.46.0 needs its own reload-keys, before the master"),
 SDATACM2 (DTP_SCHEMA,   "delete-store-key", SDF_AUTHZ_X,        0,                  pm_delete_store_key, cmd_delete_store_key,"Delete the keys <name>. Every record encrypted with them is lost for good, in the store and in each copy of it. The keys of the groups of the store are not deleted: the answer says how many are left, delete each one with group=. force=1 is required"),
 SDATACM2 (DTP_SCHEMA,   "node-wrap-key",    SDF_AUTHZ_X,        0,                  0,              cmd_node_wrap_key,"The public key of this node for the wraps of keys (X25519MLKEM768, post-quantum) and its fingerprint, with the uuid and the hostname of the node, made at the first call. The public key is not a secret: give it to the node that exports keys for this one (export-store-key recipient=). Its fingerprint goes by a way you trust (read it here, on the console of this node): it is what says that the public key that arrived is this one"),
 SDATACM2 (DTP_SCHEMA,   "export-store-key", SDF_AUTHZ_X,        0,                  pm_export_store_key, cmd_export_store_key,"Wrap the keys <name> (or those of its group) for the public key of a recipient, checked against its fingerprint: only the private key of the recipient opens the answer, which has no key in clear. The answer says the fingerprint of the keys (keys_fingerprint): import-store-key must answer the same one. For a replica on another node, or a safe copy"),
 SDATACM2 (DTP_SCHEMA,   "import-store-key", SDF_AUTHZ_X,        0,                  pm_import_store_key, cmd_import_store_key,"Open keys that export-store-key of another node wrapped for the public key of THIS node (node-wrap-key), and make the keys <name> with them. A name that exists is refused. Anybody with the public key of this node can wrap keys for it: compare the fingerprint this command answers with the keys_fingerprint that export-store-key answered"),
-SDATACM2 (DTP_SCHEMA,   "encryption-status",SDF_AUTHZ_X,        0,                  pm_encryption_status, cmd_encryption_status,"All about the encryption of this node, never a key: the node, the holders of the copies of its keys, each file of keys (who uses it, when it changed, where its copies are, whether one of them is safe), each store (encrypted or plain, with which keys, whether its yuno has the last ones), the copies that this node keeps for others, and what is left to do, in words"),
+SDATACM2 (DTP_SCHEMA,   "encryption-status",SDF_AUTHZ_X,        0,                  pm_encryption_status, cmd_encryption_status,"All about the encryption of this node, never a key: the node, the holders of the copies of its keys, each file of keys (who uses it, when it changed, where its copies are, whether one of them is safe), each store (encrypted or plain, with which keys, whether its yuno has the last ones), each secret that a yuno saves (encrypted or in clear, never the secret), the copies that this node keeps for others, and what is left to do, in words"),
 SDATACM2 (DTP_SCHEMA,   "list-key-holders", SDF_AUTHZ_X,        0,                  0,              cmd_list_key_holders,"The nodes that keep a safe copy of the keys of this node, and why the copies of one are not made"),
 SDATACM2 (DTP_SCHEMA,   "add-key-holder",   SDF_AUTHZ_X,        0,                  pm_add_key_holder, cmd_add_key_holder,"Say which node keeps a safe copy of the keys of this node. Each file of keys, now and each time that it changes, goes to the holder through the control center, wrapped for its public key: only the holder opens it. The holder needs keep_store_keys on, and the same control center"),
 SDATACM2 (DTP_SCHEMA,   "delete-key-holder",SDF_AUTHZ_X,        0,                  pm_delete_key_holder, cmd_delete_key_holder,"No more copies to that holder. The ones that it has stay there: delete-held-key in it"),
@@ -1763,7 +1764,7 @@ SDATA (DTP_INTEGER,     "key_copies_retry", SDF_RD,             "60000",        
 SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended in the first minute, the alert comes then. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
-SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, says_keys, keys_file, groups_keys_dir, keys_fingerprint, open, seen_t}}}}"),
+SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores, and the secrets that it saved, for encryption-status, never one of them: {yuno_id: {yuneta_version, says, persistent_attrs_keys_file, saved_secrets: {service: {attribute: state}}, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, says_keys, keys_file, groups_keys_dir, keys_fingerprint, open, seen_t}}}}"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_run_yuno", SDF_RD,             "30000",        "Milliseconds that the start of a yuno has to end: the binary goes to the background and exits, in milliseconds. Over it it is killed, with an ERROR, and the yuno is taken as not launched (check-yunos says it). The agent waits for it and does nothing else meanwhile: each yuno of a run-yuno, or of the start of the agent, has this time. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs, or by restart-agent22, has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
@@ -15486,7 +15487,7 @@ PRIVATE json_t *cmd_create_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     look_at_store_keys(gobj);   // their copies
     return msg_iev_build_response(gobj, 0,
         empty_string(group)?
-            json_sprintf("%s: keys %s created. Its path is the keys_file of the tranger. A lost file is lost data: keep a copy away from the backup of the store",
+            json_sprintf("%s: keys %s created. Its path is the keys_file of the tranger, or the persistent_attrs_keys_file of a yuno for the secrets that it saves. A lost file is lost data: keep a copy away from the backup of the store",
                 gobj_yuno_role_plus_name(), name):
             json_sprintf("%s: keys of the group %s of %s created. Its directory is the groups_keys_dir of the tranger. A lost file is the lost data of the group",
                 gobj_yuno_role_plus_name(), group, name),
@@ -16768,6 +16769,8 @@ PRIVATE json_t *users_of_store_keys(hgobj gobj)
         json_object_foreach(json_object_get(json_object_get(jn_said, SDATA_GET_ID(yuno)), "stores"), path, jn_store) {
             key_users_of_store(jn_users, jn_store, user);
         }
+        key_users_of_secrets(jn_users,
+            json_text(json_object_get(jn_said, SDATA_GET_ID(yuno)), "persistent_attrs_keys_file"), user);
     }
     JSON_DECREF(iter)
     return jn_users;
@@ -16866,6 +16869,90 @@ PRIVATE void add_to_do(json_t *jn_to_do, json_t *text)
 }
 
 /***************************************************************************
+ *  The secrets that a yuno has saved, a row for each one, never a secret
+ ***************************************************************************/
+PRIVATE void add_secret_rows(
+    json_t *jn_rows,        // not owned
+    json_t *jn_to_do,       // not owned
+    const char *yuno,       // role^name
+    const char *yuno_id,
+    BOOL running,
+    const char *keys_file,
+    json_t *jn_services     // not owned, saved_secrets of the yuno
+)
+{
+    const char *service; json_t *jn_secrets;
+    json_object_foreach(jn_services, service, jn_secrets) {
+        const char *attribute; json_t *jn_state;
+        json_object_foreach(jn_secrets, attribute, jn_state) {
+            const char *state = json_string_value(jn_state)? json_string_value(jn_state) : "";
+            if(strcmp(state, "locked") == 0) {
+                add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s saved and encrypted, and its keys do not open it, so the yuno goes on without it. Bring its keys back to %s and start the yuno, or give the secret again",
+                    yuno, attribute, service, empty_string(keys_file)? "its persistent_attrs_keys_file" : keys_file));
+            } else if(strcmp(state, "encrypted") != 0 && !empty_string(keys_file)) {
+                add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s in clear, and it has a file of keys: it was not encrypted at its start (see its log)",
+                    yuno, attribute, service));
+            }
+            json_array_append_new(jn_rows, json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:b}",
+                "yuno", yuno,
+                "yuno_id", yuno_id,
+                "service", service,
+                "attribute", attribute,
+                "state", state,
+                "keys_file", keys_file,
+                "running", running
+            ));
+        }
+    }
+}
+
+/***************************************************************************
+ *  The secrets that the yunos of the node have saved, this agent too, as
+ *  each one said them. In `jn_not_said`, the yunos that did not. Yours.
+ ***************************************************************************/
+PRIVATE json_t *rows_of_secrets(
+    hgobj gobj,
+    json_t *jn_to_do,       // not owned
+    json_t *jn_not_said     // not owned
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_rows = json_array();
+    char user[NAME_MAX];
+    snprintf(user, sizeof(user), "%s^%s", gobj_yuno_role(), gobj_yuno_name());
+    add_secret_rows(jn_rows, jn_to_do, user, "", TRUE,
+        gobj_read_str_attr(gobj_yuno(), "persistent_attrs_keys_file"),
+        gobj_read_json_attr(gobj_yuno(), "saved_secrets")
+    );
+
+    json_t *jn_all = gobj_read_json_attr(gobj, "yunos_stores");     // not owned
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        json_object(),  // filter: every yuno
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    size_t idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        build_role_plus_name(gobj, user, sizeof(user), yuno);
+        json_t *jn_said = json_object_get(jn_all, SDATA_GET_ID(yuno));  // a key: the id is data
+        if(!json_is_object(json_object_get(jn_said, "saved_secrets"))) {
+            json_array_append_new(jn_not_said, json_string(user));
+            continue;
+        }
+        add_secret_rows(jn_rows, jn_to_do, user, SDATA_GET_ID(yuno),
+            kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED),
+            json_text(jn_said, "persistent_attrs_keys_file"),
+            json_object_get(jn_said, "saved_secrets")
+        );
+    }
+    JSON_DECREF(iter)
+    return jn_rows;
+}
+
+/***************************************************************************
  *  This node for the wraps of keys: who it is, and what it can do
  ***************************************************************************/
 PRIVATE json_t *node_of_encryption(hgobj gobj, json_t *jn_to_do)
@@ -16951,7 +17038,7 @@ PRIVATE json_t *rows_of_keys(
         JSON_DECREF(jn_record)
         if(!jn_used_by) {
             json_object_set_new(jn_row, "used_by", json_array());
-            add_to_do(jn_to_do, json_sprintf("no configuration of this node names the keys %s, and no yuno said that it uses them: put their path in the keys_file of their store. A yuno can have the path in its code, and not have run since: make sure of it before you delete them, because their data is lost with them", name));
+            add_to_do(jn_to_do, json_sprintf("no configuration of this node names the keys %s, and no yuno said that it uses them: put their path in the keys_file of their store, or in the persistent_attrs_keys_file of their yuno. A yuno can have the path in its code, and not have run since: make sure of it before you delete them, because their data is lost with them", name));
         }
         if(own) {
             char path[PATH_MAX];
@@ -16984,7 +17071,8 @@ PRIVATE json_t *rows_of_keys(
 }
 
 /***************************************************************************
- *  The keys that a store needs and are not here: it does not open without them
+ *  The keys that a store, or the saved secrets of a yuno, need and are not
+ *  here: they do not open without them
  ***************************************************************************/
 PRIVATE void keys_not_here(
     hgobj gobj,
@@ -17007,7 +17095,7 @@ PRIVATE void keys_not_here(
         JSON_DECREF(jn_row)
         if(!here) {
             char users[256];
-            add_to_do(jn_to_do, json_sprintf("the keys %s are not here, and a store of %s needs them to open. A new store: create-store-key name=%s. One that has its data encrypted: bring its keys back (export-held-key in its holder, import-store-key here)",
+            add_to_do(jn_to_do, json_sprintf("the keys %s are not here, and %s needs them to open its store or its saved secrets. With nothing encrypted yet: create-store-key name=%s. With data encrypted: bring its keys back (export-held-key in its holder, import-store-key here)",
                 name, join_texts(jn_list, users, sizeof(users)), name));
         }
     }
@@ -17101,12 +17189,27 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
     JSON_DECREF(jn_said)
     JSON_DECREF(jn_rows)
 
-    json_t *jn_data = json_pack("{s:o, s:o, s:o, s:o, s:o}",
+    /*
+     *  The secrets that the yunos have saved
+     */
+    json_t *jn_not_said = json_array();
+    json_t *jn_secrets = rows_of_secrets(gobj, jn_to_do, jn_not_said);
+    int secrets = (int)json_array_size(jn_secrets);
+    int in_clear = 0;
+    json_array_foreach(jn_secrets, idx, jn_row) {
+        if(strcmp(kw_get_str(gobj, jn_row, "state", "", KW_REQUIRED), "plain") == 0) {
+            in_clear++;
+        }
+    }
+
+    json_t *jn_data = json_pack("{s:o, s:o, s:o, s:o, s:o, s:o, s:o}",
         "node", jn_node,
         "holders", jn_holder_rows,
         "keys", jn_keys,
         "deleted_keys", key_copies_rows(priv->key_copies, jn_holders, name, TRUE),
-        "stores", jn_stores
+        "stores", jn_stores,
+        "secrets", jn_secrets,
+        "secrets_not_said", jn_not_said
     );
     if(!empty_string(name)) {
         json_object_set_new(jn_data, "groups", key_copies_rows(priv->key_copies, jn_holders, name, FALSE));
@@ -17117,8 +17220,8 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
     json_object_set_new(jn_data, "to_do", jn_to_do);
 
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: %d stores encrypted, %d not, %d yunos that do not say their stores; %d names of keys; %d things to do (to_do)",
-            gobj_yuno_role_plus_name(), encrypted, plain, unknown,
+        json_sprintf("%s: %d stores encrypted, %d not, %d yunos that do not say their stores; %d saved secrets encrypted, %d in clear; %d names of keys; %d things to do (to_do)",
+            gobj_yuno_role_plus_name(), encrypted, plain, unknown, secrets - in_clear, in_clear,
             (int)json_array_size(json_object_get(jn_data, "keys")), left),
         0, jn_data, kw);
 }
@@ -23171,14 +23274,57 @@ PRIVATE const char *said_path(const char *path)
 }
 
 /***************************************************************************
+ *  The secrets that a yuno says that it saved, capped, NULL when it does not
+ *  say them (its SDK is older than 7.46.0). Yours.
+ ***************************************************************************/
+PRIVATE json_t *said_secrets(hgobj gobj, const char *yuno_id, json_t *jn_said)
+{
+    if(!json_is_object(jn_said)) {
+        return NULL;
+    }
+    json_t *jn_services = json_object();
+    int secrets = 0;
+    const char *service; json_t *jn_secrets;
+    json_object_foreach(jn_said, service, jn_secrets) {
+        json_t *jn_kept = json_object();
+        const char *attribute; json_t *jn_state;
+        json_object_foreach(jn_secrets, attribute, jn_state) {
+            if(secrets++ < YUNO_SECRETS_MAX) {
+                json_object_set_new(jn_kept, attribute, status_text(jn_secrets, attribute));
+            }
+        }
+        if(json_object_size(jn_kept) > 0) {
+            json_object_set(jn_services, service, jn_kept);
+        }
+        JSON_DECREF(jn_kept)
+    }
+    if(secrets > YUNO_SECRETS_MAX) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "A yuno says too many saved secrets, the rest are left out",
+            "yuno_id",      "%s", yuno_id,
+            "secrets",      "%d", secrets,
+            "max",          "%d", YUNO_SECRETS_MAX,
+            NULL
+        );
+    }
+    return jn_services;
+}
+
+/***************************************************************************
  *  A yuno said its stores (EV_YUNO_STATUS): NULL, its SDK is older than
  *  7.41.0. They stay on disk, so that list-stores has also the ones of a
  *  yuno that does not run. One that it does not open any more stays while
  *  its directory is there: its data is still in the disk.
+ *  With them, the secrets that it saved, for encryption-status.
  ***************************************************************************/
-PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said)
+PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_status)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *jn_said = json_object_get(jn_status, "stores");
+    json_t *jn_secrets = said_secrets(gobj, yuno_id, json_object_get(jn_status, "saved_secrets"));
+    const char *secrets_keys_file = said_path(json_string_value(json_object_get(jn_status, "persistent_attrs_keys_file")));
 
     json_t *jn_all = gobj_read_json_attr(gobj, "yunos_stores");     // not owned
     json_t *jn_before = json_object_get(jn_all, yuno_id);           // a key: the id is data
@@ -23235,7 +23381,10 @@ PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said)
 
     BOOL changed = !jn_before ||
         json_is_true(json_object_get(jn_before, "says")) != (jn_said? TRUE:FALSE) ||
-        strcmp(kw_get_str(gobj, jn_before, "yuneta_version", "", 0), yuneta_version? yuneta_version : "") != 0;
+        strcmp(kw_get_str(gobj, jn_before, "yuneta_version", "", 0), yuneta_version? yuneta_version : "") != 0 ||
+        strcmp(json_text(jn_before, "persistent_attrs_keys_file"), secrets_keys_file) != 0 ||
+        (jn_secrets? !json_equal(json_object_get(jn_before, "saved_secrets"), jn_secrets) :
+            json_object_get(jn_before, "saved_secrets") != NULL);
     json_t *jn_stores_before = json_object_get(jn_before, "stores");
     json_object_foreach(jn_stores_before, path, jn_store) {
         json_t *jn_now = json_object_get(jn_stores, path);
@@ -23282,10 +23431,12 @@ PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said)
         }
         JSON_DECREF(yuno)
     }
-    json_object_set_new(jn_kept, yuno_id, json_pack("{s:s, s:b, s:o}",
+    json_object_set_new(jn_kept, yuno_id, json_pack("{s:s, s:b, s:o, s:s, s:o*}",
         "yuneta_version", yuneta_version? yuneta_version : "",
         "says", jn_said? 1:0,
-        "stores", jn_stores
+        "stores", jn_stores,
+        "persistent_attrs_keys_file", secrets_keys_file,
+        "saved_secrets", jn_secrets     // NULL: it does not say them
     ));
     gobj_write_new_json_attr(gobj, "yunos_stores", jn_kept);
     if(changed) {
@@ -27764,7 +27915,7 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     );
     json_object_set_new(priv->yunos_status, yuno_id, jn_status);
     keep_min_sdk(gobj, yuno_id, json_string_value(json_object_get(kw, "min_sdk_version")));
-    keep_stores(gobj, yuno_id, json_object_get(kw, "stores"));
+    keep_stores(gobj, yuno_id, kw);
 
     if(json_object_get(priv->stopped_yunos, yuno_id)) {
         KW_DECREF(kw)

@@ -5856,6 +5856,154 @@ The new wrap, yours, with the same fields as the one of [`tranger2_keys_file_wra
 
 ---
 
+(tranger2_seal_value)=
+## [`tranger2_seal_value()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
+
+Encrypt one value with a file of keys, out of any store. A yuno uses it for [the secrets that it saves](#encryption-secrets). Another program can use it for a
+password that it keeps in a file of its own.
+
+```C
+json_t *tranger2_seal_value(
+    hgobj gobj,
+    const char *keys_path,
+    const char *place,
+    const char *name,
+    json_t *jn_value    // NOT owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `keys_path` | `const char *` | The file of keys. `create-store-key` of the agent makes it. |
+| `place` | `const char *` | Whose the value is, for example a service. From 1 to `NAME_MAX` bytes. |
+| `name` | `const char *` | The name of the value there. From 1 to `NAME_MAX` bytes. |
+| `jn_value` | `json_t *` | The value, any json (not owned). |
+
+**Returns**
+
+`{"__sealed__": "<base64>"}`, yours, to save it in the place of the value. `NULL` (logged) when the value cannot be encrypted. Do not save the value in
+clear then.
+
+**Notes**
+
+- Since 7.46.0.
+- The value opens only with the same `place` and the same `name`. A value that somebody moves to another name does not open.
+- The text is filled up to a multiple of 64 bytes, so its size does not say how long a password is.
+- The function reads the file of keys at each call, and no key stays in memory. For many values, use a store with keys.
+- Example:
+
+  ```C
+  json_t *jn_password = json_string(password);
+  json_t *jn_sealed = tranger2_seal_value(
+      gobj, "/yuneta/agent/keys/secrets.keys", "my_service", "password", jn_password
+  );
+  JSON_DECREF(jn_password)
+  if(!jn_sealed) {
+      return -1;  // Error already logged
+  }
+  json_object_set_new(jn_file, "password", jn_sealed);
+  ```
+
+---
+
+(tranger2_open_value)=
+## [`tranger2_open_value()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
+
+Give the value that [`tranger2_seal_value()`](#tranger2_seal_value) encrypted.
+
+```C
+json_t *tranger2_open_value(
+    hgobj gobj,
+    const char *keys_path,
+    const char *place,
+    const char *name,
+    json_t *jn_sealed,  // NOT owned
+    BOOL *old_key,
+    const char **cause
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `keys_path` | `const char *` | The file of keys. Empty: the value does not open. |
+| `place`, `name` | `const char *` | The same two of [`tranger2_seal_value()`](#tranger2_seal_value). |
+| `jn_sealed` | `json_t *` | The encrypted value (not owned). |
+| `old_key` | `BOOL *` | Output, it can be `NULL`. `TRUE`: the value has a key that is not the current one of the file. Encrypt it again to give it the current one. |
+| `cause` | `const char **` | Output, it can be `NULL`. Why the value does not open. Do not free it. |
+
+**Returns**
+
+The value, yours. `NULL` when it does not open.
+
+**Notes**
+
+- Since 7.46.0.
+- The function does not log why the value does not open. The caller logs `cause`, with what it means for the caller. A file of keys that does not load is
+  logged here too.
+- Example:
+
+  ```C
+  BOOL old_key;
+  const char *cause;
+  json_t *jn_password = tranger2_open_value(
+      gobj, "/yuneta/agent/keys/secrets.keys", "my_service", "password",
+      json_object_get(jn_file, "password"), &old_key, &cause
+  );
+  if(!jn_password) {
+      gobj_log_error(gobj, 0,
+          "function",     "%s", __FUNCTION__,
+          "msgset",       "%s", MSGSET_CONFIGURATION,
+          "msg",          "%s", "The password does not open",
+          "cause",        "%s", cause,
+          NULL
+      );
+      return -1;
+  }
+  ```
+
+---
+
+(tranger2_is_sealed_value)=
+## [`tranger2_is_sealed_value()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
+
+Say if a json is what [`tranger2_seal_value()`](#tranger2_seal_value) returns.
+
+```C
+BOOL tranger2_is_sealed_value(
+    json_t *jn_value
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `jn_value` | `json_t *` | Any json, or `NULL` (not owned). |
+
+**Returns**
+
+`TRUE` when it is a dict with only the field `__sealed__`, and the field is a text. It does not say that the value opens.
+
+**Notes**
+
+- Since 7.46.0.
+- Example: a file that can have the value in clear, from before, or encrypted.
+
+  ```C
+  json_t *jn_saved = json_object_get(jn_file, "password");
+  if(!tranger2_is_sealed_value(jn_saved)) {
+      // in clear: encrypt it with tranger2_seal_value(), and save the file
+  }
+  ```
+
+---
+
 (tranger2_keys_info)=
 ## [`tranger2_keys_info()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c#L3660)
 

@@ -53,6 +53,7 @@ endif()
 set(SRCS
     test_secret_attrs
     test_secret_traffic
+    test_encrypted_attrs
 )
 
 ##############################################

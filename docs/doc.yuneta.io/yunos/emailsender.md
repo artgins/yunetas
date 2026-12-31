@@ -58,6 +58,18 @@ config values. This is the canonical way to provision the SMTP credentials: a
 batch config leaves `username` and `password` blank, and they are set once with
 `set-email-user`.
 
+The `password` is in clear in that file, which only the user of the yuno can read. To encrypt it, give the yuno a file of keys (7.46.0+), as in
+[The secrets that a yuno saves](#encryption-secrets):
+
+```json
+"yuno": {
+    "persistent_attrs_keys_file": "/yuneta/agent/keys/secrets.keys"
+}
+```
+
+If the password cannot be saved, `set-email-user` answers `-1` and says that the account is in use but not saved (7.46.0+). Up to 7.45.0 it answered `0`,
+and only the log had the error.
+
 (emailsender-account)=
 ### An account that is not complete
 
@@ -128,7 +140,8 @@ this setting.
   [`degraded`](#c_yuno_status) with the cause `queues_not_open`. Put the file back, then pause the yuno and play it.
   The queues do not open either when [another process has their store](#emailsender-other-process).
 - After a rotation, send `reload-keys` to the service `gobj_tranger_emailsender`.
-- `username` and `password` are persistent attributes, not records: `keys_file` does not encrypt them.
+- `username` and `password` are persistent attributes, not records, so `keys_file` does not encrypt them. The password has
+  [a setting of its own](#encryption-secrets).
 
 (emailsender-not-read)=
 ### An email that cannot be read

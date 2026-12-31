@@ -2286,7 +2286,7 @@ ycommand -c 'encryption-status'
 
 | Command | What it does |
 |---|---|
-| `encryption-status [name=<name>]` | Everything about the encryption of the node: its holders, its keys, its stores, the copies that it keeps for others, and `to_do`, what is left to do in words. With `name`, only those keys, and their groups |
+| `encryption-status [name=<name>]` | Everything about the encryption of the node: its holders, its keys, its stores, [the secrets that its yunos saved](#encryption-secrets) (never one of them), the copies that it keeps for others, and `to_do`, what is left to do in words. With `name`, only those keys, and their groups |
 | `list-key-holders` | The holders of this node: how many files of keys have their copy there (`copies`), how many do not (`missing`), and `why` |
 | `add-key-holder name=<holder> recipient=<answer of node-wrap-key> fingerprint=<fingerprint>` | Adds a holder. It refuses this node itself, a fingerprint that is not the one of the public key, and a node that is a holder already |
 | `delete-key-holder name=<holder>` | Sends no more copies there. The ones that the holder has stay in it |

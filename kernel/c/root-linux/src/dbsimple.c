@@ -3,6 +3,21 @@
  *
  *          Simple DB file for persistent attributes
  *
+ *          The secret ones (SDF_SECRET: a password, a token) are saved
+ *          encrypted when the yuno has a file of keys for them
+ *          (persistent_attrs_keys_file of C_YUNO), each one as a value of
+ *          tranger2_seal_value() in its place in the json. With no file of
+ *          keys, the default, they are saved in clear in the 0600 file, as
+ *          always. Three rules:
+ *              - the ones in clear in the file are encrypted when the
+ *                service loads them, at the start of the yuno;
+ *              - with a file of keys configured, or with an encrypted value
+ *                in the file, a secret is never written in clear: what
+ *                cannot be encrypted is not saved;
+ *              - a value that cannot be opened (its keys are lost, or not
+ *                there yet) is not loaded and is left in the file, until its
+ *                keys come back or the secret is given again.
+ *
  *          Copyright (c) 2015 Niyamaka.
  *          Copyright (c) 2024-2026, ArtGins.
  *          All Rights Reserved.
@@ -18,7 +33,9 @@
 #include <ctype.h>
 
 #include <kwid.h>
+#include <timeranger2.h>
 #include "yunetas_environment.h"
+#include "msg_ievent.h"
 #include "dbsimple.h"
 
 /***************************************************************
@@ -29,6 +46,13 @@
  *  and six letters of mkostemp(), a name nobody gives a backup
  */
 #define TMP_INFIX   ".tmp-"
+
+/*
+ *  The state of a saved secret (EV_YUNO_SECRETS)
+ */
+#define SECRET_PLAIN        "plain"         // in clear in the file
+#define SECRET_ENCRYPTED    "encrypted"
+#define SECRET_LOCKED       "locked"        // encrypted, and the keys of the yuno do not open it: not loaded
 
 /***************************************************************
  *              Structures
@@ -546,11 +570,15 @@ PRIVATE int open_persist_file(hgobj gobj, const char *filename, int flags)
  ***************************************************************************/
 PRIVATE json_t *load_json(
     hgobj gobj,
-    BOOL *failed    // out, may be NULL: TRUE when a file is there and cannot be read
+    BOOL *failed,   // out, may be NULL: TRUE when a file is there and cannot be read
+    BOOL *own       // out, may be NULL: TRUE when the file is of the user of the yuno
 )
 {
     if(failed) {
         *failed = FALSE;
+    }
+    if(own) {
+        *own = FALSE;
     }
     char filename[PATH_MAX];
     if(!get_persist_filename(gobj, filename, sizeof(filename), "persistent-attrs", FALSE)) {
@@ -615,6 +643,10 @@ PRIVATE json_t *load_json(
             *failed = TRUE;
         }
         return 0;
+    }
+    if(own) {
+        struct stat st_open;
+        *own = (fstat(fd, &st_open) == 0 && st_open.st_uid == geteuid())? TRUE : FALSE;
     }
 
     size_t flags = 0;
@@ -1017,17 +1049,288 @@ PRIVATE int save_json(
 }
 
 /***************************************************************************
+ *  The file of keys of the secrets of this yuno, "" when it has none
+ ***************************************************************************/
+PRIVATE const char *secrets_keys_file(void)
+{
+    hgobj yuno = gobj_yuno();
+    if(!yuno || !gobj_has_attr(yuno, "persistent_attrs_keys_file")) {
+        return "";
+    }
+    const char *keys_file = gobj_read_str_attr(yuno, "persistent_attrs_keys_file");
+    return keys_file? keys_file : "";
+}
+
+/***************************************************************************
+ *  Is it an attribute whose value goes encrypted?
+ ***************************************************************************/
+PRIVATE BOOL is_secret_attr(hgobj gobj, const char *attr)
+{
+    const sdata_desc_t *it = gobj_attr_desc(gobj, attr, FALSE);
+    return (it && (it->flag & SDF_SECRET))? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  A secret with no value has nothing to hide: "", null, {} and []
+ ***************************************************************************/
+PRIVATE BOOL has_value(json_t *jn_value)
+{
+    if(json_is_string(jn_value)) {
+        return json_string_length(jn_value) > 0? TRUE : FALSE;
+    }
+    if(json_is_object(jn_value) || json_is_array(jn_value)) {
+        return json_size(jn_value) > 0? TRUE : FALSE;
+    }
+    return json_absent(jn_value)? FALSE : TRUE;
+}
+
+/***************************************************************************
+ *  Whose the secret is: the name of its file with no suffix. An encrypted
+ *  value opens only in the attribute, and in the service, that it was
+ *  saved for.
+ ***************************************************************************/
+PRIVATE const char *place_of_secrets(hgobj gobj, char *bf, size_t bfsize)
+{
+    snprintf(bf, bfsize, "%s-%s", gobj_gclass_name(gobj), gobj_name(gobj));
+    return bf;
+}
+
+/***************************************************************************
+ *  The encrypted value of a secret (yours), or NULL (logged)
+ ***************************************************************************/
+PRIVATE json_t *seal_secret(hgobj gobj, const char *attr, json_t *jn_value)
+{
+    char place[NAME_MAX];
+    return tranger2_seal_value(
+        gobj, secrets_keys_file(), place_of_secrets(gobj, place, sizeof(place)), attr, jn_value
+    );
+}
+
+/***************************************************************************
+ *  The value of an encrypted secret (yours), or NULL with its cause
+ ***************************************************************************/
+PRIVATE json_t *open_secret(
+    hgobj gobj,
+    const char *attr,
+    json_t *jn_sealed,
+    BOOL *old_key,
+    const char **cause
+)
+{
+    char place[NAME_MAX];
+    return tranger2_open_value(
+        gobj, secrets_keys_file(), place_of_secrets(gobj, place, sizeof(place)), attr,
+        jn_sealed, old_key, cause
+    );
+}
+
+/***************************************************************************
+ *  The secrets of a load. In `attrs`, what goes to the attributes: each
+ *  encrypted value is opened, and taken away when it does not open. In
+ *  `jn_file`, what the file has: with a file of keys, the ones in clear are
+ *  encrypted, and the ones of an old key encrypted again with the current
+ *  one. In `jn_known`, {attr: state} for tell_secrets().
+ *  Return how many changed in `jn_file`: it must be saved.
+ ***************************************************************************/
+PRIVATE int load_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL own, json_t *jn_known)
+{
+    BOOL encrypts = !empty_string(secrets_keys_file());
+    int changed = 0;
+    const char *attr; json_t *jn_value;
+    void *n;
+    json_object_foreach_safe(attrs, n, attr, jn_value) {
+        if(!is_secret_attr(gobj, attr) || !has_value(jn_value)) {
+            continue;
+        }
+        BOOL seal_it = encrypts;
+        if(tranger2_is_sealed_value(jn_value)) {
+            const char *cause = "";
+            json_t *jn_plain = open_secret(gobj, attr, jn_value, &seal_it, &cause);
+            if(!jn_plain) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_CONFIGURATION,
+                    "msg",          "%s", "Encrypted secret of the persistent attrs NOT loaded, the yuno goes on without it: bring its file of keys back (persistent_attrs_keys_file of the yuno) and start the yuno, or give the secret again",
+                    "attr",         "%s", attr,
+                    "cause",        "%s", cause,
+                    "keys_file",    "%s", secrets_keys_file(),
+                    NULL
+                );
+                json_object_set_new(jn_known, attr, json_string(SECRET_LOCKED));
+                json_object_del(attrs, attr);
+                continue;
+            }
+            json_object_set_new(jn_known, attr, json_string(SECRET_ENCRYPTED));
+            json_object_set_new(attrs, attr, jn_plain);
+            jn_value = jn_plain;
+        }
+        if(!seal_it) {
+            continue;
+        }
+        if(!own) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONFIGURATION,
+                "msg",          "%s", "Secret of the persistent attrs in a file of another user: not encrypted with the current key until the next save",
+                "attr",         "%s", attr,
+                NULL
+            );
+            continue;
+        }
+        json_t *jn_sealed = seal_secret(gobj, attr, jn_value);
+        if(!jn_sealed) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONFIGURATION,
+                "msg",          "%s", "Secret of the persistent attrs loaded, and NOT encrypted: its file is left as it was",
+                "attr",         "%s", attr,
+                "keys_file",    "%s", secrets_keys_file(),
+                NULL
+            );
+            continue;
+        }
+        json_object_set_new(jn_file, attr, jn_sealed);
+        json_object_set_new(jn_known, attr, json_string(SECRET_ENCRYPTED));
+        changed++;
+    }
+    return changed;
+}
+
+/***************************************************************************
+ *  The secrets of a save: encrypted in `attrs`, what is saved now. -1 when
+ *  one cannot be written encrypted and must be (logged): nothing is saved.
+ *
+ *  An encrypted value of the file that does not open was not loaded: its
+ *  attribute has another one, of the configuration or none. A save of every
+ *  attribute (`by_name` FALSE) leaves it in the file, its keys can come
+ *  back. A save that names the secret replaces it: it was given again.
+ *  In `jn_known`, {attr: state} for tell_secrets().
+ ***************************************************************************/
+PRIVATE int save_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL by_name, json_t *jn_known)
+{
+    BOOL encrypts = !empty_string(secrets_keys_file());
+    const char *attr; json_t *jn_value;
+    void *n;
+    json_object_foreach_safe(attrs, n, attr, jn_value) {
+        if(!is_secret_attr(gobj, attr)) {
+            continue;
+        }
+        json_t *jn_saved = json_object_get(jn_file, attr);
+        BOOL was_sealed = tranger2_is_sealed_value(jn_saved);
+        if(was_sealed && !by_name) {
+            const char *cause = "";
+            json_t *jn_plain = open_secret(gobj, attr, jn_saved, NULL, &cause);
+            if(!jn_plain) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_CONFIGURATION,
+                    "msg",          "%s", "Encrypted secret of the persistent attrs that does not open, left as it is by a save of every attr",
+                    "attr",         "%s", attr,
+                    "cause",        "%s", cause,
+                    NULL
+                );
+                json_object_set_new(jn_known, attr, json_string(SECRET_LOCKED));
+                json_object_del(attrs, attr);
+                continue;
+            }
+            JSON_DECREF(jn_plain)
+        }
+        if(!has_value(jn_value) || (!encrypts && !was_sealed)) {
+            continue;   // nothing to hide, or in clear: the yuno has no file of keys
+        }
+        json_t *jn_sealed = encrypts? seal_secret(gobj, attr, jn_value) : NULL;
+        if(!jn_sealed) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONFIGURATION,
+                "msg",          "%s", encrypts?
+                    "Persistent attrs NOT saved: a secret cannot be encrypted, and it is never written in clear while the yuno has persistent_attrs_keys_file" :
+                    "Persistent attrs NOT saved: a secret is encrypted in the file and the yuno has no persistent_attrs_keys_file. To save it in clear, remove-persistent-attrs of it first",
+                "attr",         "%s", attr,
+                "keys_file",    "%s", secrets_keys_file(),
+                NULL
+            );
+            return -1;
+        }
+        json_object_set_new(attrs, attr, jn_sealed);
+        json_object_set_new(jn_known, attr, json_string(SECRET_ENCRYPTED));
+    }
+
+    /*
+     *  The ones that are in clear in the file and are not saved now: the
+     *  load could not encrypt them. They stay when it is not possible yet
+     */
+    if(encrypts) {
+        json_object_foreach_safe(jn_file, n, attr, jn_value) {
+            if(json_object_get(attrs, attr) || !is_secret_attr(gobj, attr) ||
+                    !has_value(jn_value) || tranger2_is_sealed_value(jn_value)) {
+                continue;
+            }
+            json_t *jn_sealed = seal_secret(gobj, attr, jn_value);  // NULL: Error already logged
+            if(jn_sealed) {
+                json_object_set_new(attrs, attr, jn_sealed);
+                json_object_set_new(jn_known, attr, json_string(SECRET_ENCRYPTED));
+            }
+        }
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Tell the yuno the secrets that the file of the service has now and
+ *  whether they are encrypted, never one of them: the agent shows them
+ *  (encryption-status). The state of an encrypted one that nobody looked at
+ *  now, `jn_known`, is the one that was said before.
+ ***************************************************************************/
+PRIVATE void tell_secrets(
+    hgobj gobj,
+    json_t *jn_file,    // not owned
+    json_t *jn_known    // owned, NULL: nothing was looked at
+)
+{
+    hgobj yuno = gobj_yuno();
+    if(!yuno || yuno == gobj || !gobj_has_event(yuno, EV_YUNO_SECRETS, 0)) {  // a yuno that is no C_YUNO has no agent
+        JSON_DECREF(jn_known)
+        return;
+    }
+    json_t *jn_before = json_object_get(gobj_read_json_attr(yuno, "saved_secrets"), gobj_name(gobj));
+    json_t *jn_secrets = json_object();
+    const char *attr; json_t *jn_value;
+    json_object_foreach(jn_file, attr, jn_value) {
+        if(!is_secret_attr(gobj, attr) || !has_value(jn_value)) {
+            continue;
+        }
+        const char *state = SECRET_PLAIN;
+        if(tranger2_is_sealed_value(jn_value)) {
+            const char *known = json_string_value(json_object_get(jn_known, attr));
+            const char *before = json_string_value(json_object_get(jn_before, attr));
+            state = known? known : (before && strcmp(before, SECRET_PLAIN) != 0)? before : SECRET_ENCRYPTED;
+        }
+        json_object_set_new(jn_secrets, attr, json_string(state));
+    }
+    if(json_object_size(jn_secrets) > 0 || jn_before) {
+        gobj_send_event(yuno, EV_YUNO_SECRETS, json_pack("{s:s, s:O}",
+            "service", gobj_name(gobj),
+            "secrets", jn_secrets
+        ), gobj);
+    }
+    JSON_DECREF(jn_secrets)
+    JSON_DECREF(jn_known)
+}
+
+/***************************************************************************
    Load writable persistent attributes from simple file db
  ***************************************************************************/
 PUBLIC int db_load_persistent_attrs(
     hgobj gobj,
     json_t *keys  // owned
 ) {
-    json_t *jn_file = load_json(gobj, NULL);
+    BOOL own = FALSE;
+    json_t *jn_file = load_json(gobj, NULL, &own);
     if(jn_file) {
         json_t *attrs = kw_clone_by_keys(
             gobj,
-            jn_file,    // owned
+            json_copy(jn_file),
             keys,       // owned
             FALSE
         );
@@ -1053,7 +1356,24 @@ PUBLIC int db_load_persistent_attrs(
             }
         }
 
+        json_t *jn_file_before = json_copy(jn_file);
+        json_t *jn_known = json_object();
+        int changed = load_secrets(gobj, attrs, jn_file, own, jn_known);
         gobj_write_attrs(gobj, attrs, SDF_PERSIST, 0);
+        BOOL saved = (changed > 0 && save_json(gobj, json_incref(jn_file)) == 0)? TRUE : FALSE; // Error logged if it fails
+        if(saved) {
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONFIGURATION,
+                "msg",          "%s", "Secrets of the persistent attrs encrypted in their file",
+                "secrets",      "%d", changed,
+                "keys_file",    "%s", secrets_keys_file(),
+                NULL
+            );
+        }
+        tell_secrets(gobj, saved? jn_file : jn_file_before, jn_known);
+        JSON_DECREF(jn_file_before)
+        JSON_DECREF(jn_file)
     } else {
         JSON_DECREF(keys)
     }
@@ -1068,6 +1388,7 @@ PUBLIC int db_save_persistent_attrs(
     hgobj gobj,
     json_t *keys  // owned
 ) {
+    BOOL by_name = has_value(keys);     // some attrs, not every one
     json_t *jn_attrs = gobj_read_attrs(gobj, SDF_PERSIST, 0);
     json_t *attrs = kw_clone_by_keys(
         gobj,
@@ -1082,7 +1403,7 @@ PUBLIC int db_save_persistent_attrs(
      *  lost (a file of root, left by a run of the yuno as root).
      */
     BOOL load_failed = FALSE;
-    json_t *jn_file = load_json(gobj, &load_failed);
+    json_t *jn_file = load_json(gobj, &load_failed, NULL);
     if(load_failed) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1093,15 +1414,28 @@ PUBLIC int db_save_persistent_attrs(
         JSON_DECREF(attrs)
         return -1;
     }
+    json_t *jn_known = json_object();
+    if(save_secrets(gobj, attrs, jn_file, by_name, jn_known) < 0) {
+        // Error already logged
+        JSON_DECREF(jn_known)
+        JSON_DECREF(jn_file)
+        JSON_DECREF(attrs)
+        return -1;
+    }
     if(jn_file) {
         json_object_update_missing(attrs, jn_file);
         JSON_DECREF(jn_file)
     }
 
-    return save_json(
-        gobj,
-        attrs  // owned
-    );
+    if(save_json(gobj, json_incref(attrs)) < 0) {
+        // Error already logged
+        JSON_DECREF(jn_known)
+        JSON_DECREF(attrs)
+        return -1;
+    }
+    tell_secrets(gobj, attrs, jn_known);
+    JSON_DECREF(attrs)
+    return 0;
 }
 
 /***************************************************************************
@@ -1112,7 +1446,7 @@ PUBLIC int db_remove_persistent_attrs(
     json_t *keys  // owned
 ) {
     BOOL load_failed = FALSE;
-    json_t *jn_file = load_json(gobj, &load_failed);
+    json_t *jn_file = load_json(gobj, &load_failed, NULL);
     if(load_failed) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1131,10 +1465,14 @@ PUBLIC int db_remove_persistent_attrs(
         FALSE
     );
 
-    return save_json(
-        gobj,
-        attrs  // owned
-    );
+    if(save_json(gobj, json_incref(attrs)) < 0) {
+        // Error already logged
+        JSON_DECREF(attrs)
+        return -1;
+    }
+    tell_secrets(gobj, attrs, NULL);
+    JSON_DECREF(attrs)
+    return 0;
 }
 
 /***************************************************************************
@@ -1144,7 +1482,7 @@ PUBLIC json_t *db_list_persistent_attrs(
     hgobj gobj,
     json_t *keys  // owned
 ) {
-    json_t *jn_file = load_json(gobj, NULL);
+    json_t *jn_file = load_json(gobj, NULL, NULL);
 
     json_t *attrs = kw_clone_by_keys(
         gobj,

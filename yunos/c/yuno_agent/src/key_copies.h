@@ -184,20 +184,24 @@ PUBLIC json_t *key_copies_groups_dirs(key_copies_t *kc);
 
 /*
  *  Who names the files of keys of a node. key_users_new() gives a list with
- *  nobody in it (yours), and the other two add a user to it:
+ *  nobody in it (yours), and the others add a user to it:
  *      names    {name: [user]}: the files of the directory of keys, whatever the
  *               attribute that has the path
- *      needs    {name: [user]}: the ones of a keys_file, that its store needs
- *      outside  {path: [user]}: a keys_file or a groups_keys_dir that is not
+ *      needs    {name: [user]}: the ones of a keys_file, that its store needs,
+ *               and of a persistent_attrs_keys_file, that the secrets that a
+ *               yuno saves need
+ *      outside  {path: [user]}: one of them, or a groups_keys_dir, that is not
  *               in the directory, and that nobody makes a copy of
  *  Two paths of one file (a link, a `..`, a `//`) are the same.
  *  key_users_of_config(): every text of a configuration. key_users_of_store():
  *  what a yuno said of one of its stores, {keys_file, groups_keys_dir, open}:
- *  one that it does not open any more needs no keys.
+ *  one that it does not open any more needs no keys. key_users_of_secrets():
+ *  the persistent_attrs_keys_file that a yuno said ("": it has none).
  */
 PUBLIC json_t *key_users_new(const char *keys_dir);
 PUBLIC void key_users_of_config(json_t *jn_users, json_t *jn_config, const char *user);
 PUBLIC void key_users_of_store(json_t *jn_users, json_t *jn_store, const char *user);
+PUBLIC void key_users_of_secrets(json_t *jn_users, const char *keys_file, const char *user);
 
 /*
  *  Why the copies of a holder are not made, "" when nothing is wrong

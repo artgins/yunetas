@@ -1172,7 +1172,7 @@ never goes into code or committed configuration.
 | `kc_base_url` | `string` | Keycloak base URL (persistent). |
 | `kc_realm` | `string` | Realm where the accounts live (persistent). |
 | `kc_admin_client_id` | `string` | Confidential admin client, `client_credentials`, role `manage-users` of `realm-management`, and the client scope `kc-admin-api` (Keycloak 26.8.2+, see below) (persistent). |
-| `kc_admin_client_secret` | `string` | Its secret (persistent, and `view-kc-config` masks it). |
+| `kc_admin_client_secret` | `string` | Its secret (persistent, and `view-kc-config` masks it). It is in clear in the file of the persistent attributes, or encrypted with [`persistent_attrs_keys_file`](#encryption-secrets) (7.46.0+). |
 | `kc_redirect_uri` | `string` | `redirect_uri` of the set-password email (persistent). |
 | `kc_email_client_id` | `string` | Client the email links to: the SPA's (persistent). |
 | `kc_crypto` | `json` | TLS of the calls to Keycloak. Verifies by default against the system CA. A private CA is `{"ssl_trusted_certificate": "/path/ca.pem"}`. mbedTLS has no system store: set `ssl_trusted_certificate` there. |
@@ -1182,7 +1182,7 @@ never goes into code or committed configuration.
 
 | Command | Permission | Description |
 |---------|------------|-------------|
-| `set-kc-config` | `configure-kc` | Set and save the connection. Only the parameters passed change. |
+| `set-kc-config` | `configure-kc` | Set and save the connection. Only the parameters passed change. If they cannot be saved, it answers `-1` and says that they are in use but not saved (7.46.0+, before it answered `0`). |
 | `view-kc-config` | `configure-kc` | Show it, secret masked. |
 | `register-idp-user` | `register-idp-user` | Create an account (`email` required, used as username, and `firstName`, `lastName`). The user gets the email to set the password. Publishes `EV_IDP_USER_CREATED`. If the email has a disabled record here, the record stays disabled (up to 7.44.5 the command enabled it). `role` is legacy: roles belong to the authorization plane, which applies its `default_role`. A `role` given by a peer needs, besides `register-idp-user`, the `update` of `treedb_authzs` that `create-user` asks to link one (else `-403`). |
 | `list-idp-users` | `manage-idp-users` | List the accounts: `search` (username, names, email), paging `first` / `max` (default 50, ceiling 500), `brief=0` for the full representation. |

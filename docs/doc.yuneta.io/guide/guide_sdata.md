@@ -186,7 +186,8 @@ SDATA (DTP_STRING, "password", SDF_PERSIST|SDF_SECRET, "", "email password"),
 
 The persistent-attrs file itself (`<realm>/<yuno>/data/*-persistent-attrs.json`)
 is written 0600 since 7.25.19: up to 7.25.18 it took the process umask,
-0666 on every node, and it holds these secrets in clear. A file of
+0666 on every node. It holds these secrets in clear, or encrypted when the yuno
+has [`persistent_attrs_keys_file`](#encryption-secrets) (7.46.0+). A file of
 the yuno's own that is not as a save writes it -- left wider by an
 older release, or a hard link -- is REPLACED when it is loaded, by a
 0600 one with the same content (logged as *"Persistent attrs file

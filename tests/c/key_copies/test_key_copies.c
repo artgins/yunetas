@@ -582,12 +582,13 @@ PRIVATE void test_users(void)
     }
     char bf[8*PATH_MAX];
     snprintf(bf, sizeof(bf), "{"
+        "\"yuno\": {\"persistent_attrs_keys_file\": \"%s/secrets.keys\"},"
         "\"global\": {\"C_A.keys_file\": \"%s//users.keys\", \"b.groups_keys_dir\": \"%s/../keys/users.groups/\"},"
         "\"services\": [{\"kw\": {\"keys_file\": \"%s/linked/users.keys\"}},"
         " {\"kw\": {\"keys_file\": \"%s\"}}, {\"kw\": {\"tracks_keys_path\": \"%s/tracks.keys\"}},"
         " {\"kw\": {\"keys_file\": \"%s\"}}, {\"kw\": {\"other\": \"%s\"}}, {\"kw\": {\"keys_file\": \"relative.keys\"}}]"
         "}",
-        s_keys_dir, s_keys_dir, s_root, at("away.keys"), s_keys_dir, at("elsewhere.keys"), at("nobody.keys")
+        s_keys_dir, s_keys_dir, s_keys_dir, s_root, at("away.keys"), s_keys_dir, at("elsewhere.keys"), at("nobody.keys")
     );
     json_t *jn_config = json_loads(bf, 0, 0);
     char with_slashes[PATH_MAX];
@@ -597,12 +598,14 @@ PRIVATE void test_users(void)
         json_t *jn_users = key_users_new(dirs[i]);
         key_users_of_config(jn_users, jn_config, "app^main");
         json_t *jn_names = json_object_get(jn_users, "names");
-        check(json_object_size(jn_names) == 2 && used(jn_users, "names", "users", "app^main") &&
+        check(json_object_size(jn_names) == 3 && used(jn_users, "names", "users", "app^main") &&
             used(jn_users, "names", "tracks", "app^main") &&
             json_array_size(json_object_get(jn_names, "users")) == 1,
             "11. the same file by five paths, and one of an attribute with another name");
-        check(json_object_size(json_object_get(jn_users, "needs")) == 1 && used(jn_users, "needs", "users", "app^main"),
+        check(json_object_size(json_object_get(jn_users, "needs")) == 2 && used(jn_users, "needs", "users", "app^main"),
             "11. a keys_file is needed by its store");
+        check(used(jn_users, "names", "secrets", "app^main") && used(jn_users, "needs", "secrets", "app^main"),
+            "11. and a persistent_attrs_keys_file by the secrets that its yuno saves");
         check(used(jn_users, "outside", at("elsewhere.keys"), "app^main") &&
             used(jn_users, "outside", "relative.keys", "app^main") &&
             json_object_size(json_object_get(jn_users, "outside")) == 2,
@@ -625,6 +628,10 @@ PRIVATE void test_users(void)
     check(used(jn_users, "needs", "first", "app^main") && used(jn_users, "names", "last", "app^main") &&
         !used(jn_users, "needs", "last", "app^main") && json_object_size(json_object_get(jn_users, "outside")) == 0,
         "12. the stores that a yuno said, with a directory that is not there yet: a closed one needs no keys");
+    key_users_of_secrets(jn_users, at("no/such/dir/words.keys"), "app^main");
+    key_users_of_secrets(jn_users, "", "app^other");
+    check(used(jn_users, "needs", "words", "app^main") && json_object_size(json_object_get(jn_users, "needs")) == 2,
+        "12. and the file of keys of its saved secrets");
     JSON_DECREF(jn_store)
     JSON_DECREF(jn_users)
     check_messages("12. nothing was wrong", NULL);

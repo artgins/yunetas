@@ -9,8 +9,9 @@ The encryption is off by default. No node, no control center and no name is
 special for Yuneta. Each installation decides which stores it encrypts, and which
 node keeps the copies of the keys. The copies of the keys and
 `encryption-status` need SDK 7.46.0 or later in the agents and in the control
-center. The encrypted stores need 7.36.1 or later, and the ones of the
-[classes with a store of their own](#encryption-own-store) need 7.46.0 or later.
+center. The encrypted stores need 7.36.1 or later. The ones of the
+[classes with a store of their own](#encryption-own-store), and
+[the secrets that a yuno saves](#encryption-secrets), need 7.46.0 or later.
 
 The examples use these names. Replace them with yours:
 
@@ -61,6 +62,11 @@ ycommand -c 'encryption-status'
         {"path": "/yuneta/store/myapp/mydb", "yuno": "myapp^main", "yuno_id": "12", "state": "encrypted",
          "keys_file": "/yuneta/agent/keys/mydb.keys", "groups_keys_dir": "", "keys": "current", "why": "", "running": true}
     ],
+    "secrets": [
+        {"yuno": "emailsender^main", "yuno_id": "14", "service": "emailsender", "attribute": "password",
+         "state": "plain", "keys_file": "", "running": true}
+    ],
+    "secrets_not_said": [],
     "held": [],
     "to_do": []
 }
@@ -83,20 +89,26 @@ that nothing is. For example:
 | `keys` | A row for each file of keys: when somebody made it and changed it, the yunos that use it, its copies, and `safe` |
 | `deleted_keys` | The keys that this node deleted and that have a copy yet. Who opens that copy reads their old records |
 | `stores` | A row for each store: its `state`, its file of keys, and `keys`: whether its yuno has the last ones in memory |
+| `secrets` | A row for each [secret that a yuno saved](#encryption-secrets), for example a password. It says where the secret is and its `state`, never the secret |
+| `secrets_not_said` | The yunos that do not say their secrets: their SDK is older than 7.46.0, or they did not run since the agent has this version |
 | `held` | The nodes whose keys this node keeps, when it is a holder |
 | `to_do` | What is left to do |
 
-`state` is `encrypted`, `plain`, `cannot` (its class takes no keys) or `unknown` (its
+The `state` of a store is `encrypted`, `plain`, `cannot` (its class takes no keys) or `unknown` (its
 yuno does not say its stores). `keys` is `current`, `changed` (the file changed after the yuno loaded it: send
 `reload-keys`), `none` (its records are not read), `not said` or `not known`. When
 the word is not enough, `why` has the cause.
+
+The `state` of a secret is `encrypted`, `plain`, or `locked`: it is encrypted, and the keys of the yuno do not open it.
 
 `to_do` also says what the agent cannot see or cannot copy:
 
 | `to_do` | What to do |
 |---|---|
-| *"the keys mydb are not here, and a store of myapp^main needs them to open"* | Make them for a new store (`create-store-key`). For a store with encrypted data, [bring them back](#encryption-lost-node) |
-| *"no configuration of this node names the keys mydb, and no yuno said that it uses them"* | Put their path in the `keys_file` of their store. Do not delete them until you are sure that no store needs them |
+| *"the keys mydb are not here, and myapp^main needs them to open its store or its saved secrets"* | When nothing is encrypted yet, make them (`create-store-key`). When there is encrypted data, [bring them back](#encryption-lost-node) |
+| *"no configuration of this node names the keys mydb, and no yuno said that it uses them"* | Put their path in the `keys_file` of their store, or in the `persistent_attrs_keys_file` of their yuno. Do not delete them until you are sure that no store needs them |
+| *"emailsender^main has the secret password of its service emailsender saved and encrypted, and its keys do not open it"* | The keys of the secret are lost, or they are other ones. [Bring them back, or give the secret again](#encryption-secrets) |
+| *"emailsender^main has the secret password of its service emailsender in clear, and it has a file of keys"* | The yuno did not encrypt it at its start. The log of the yuno says why |
 | *"keys out of the directory of the keys, nobody makes a copy of them"* | Move the file to `/yuneta/agent/keys`, and change its path in the configuration |
 | *"my keys.keys has a name that no command takes, and nobody makes a copy of it"* | Rename the file, and its path in the configuration |
 | *"the directory of the keys cannot be read, and what is said here of the keys is of before"* | Look at the owner and the permissions of the directory. The agent makes no copy until it can read it, and it looks again each 5 minutes |
@@ -106,9 +118,10 @@ With `name=mydb` the answer has only those keys, and a list `groups` with a row 
 
 ## Every setting
 
-### In the configuration of a yuno: which stores are encrypted
+### In the configuration of a yuno: what is encrypted
 
-A store is encrypted when its class has the path of a file of keys. The path goes in the
+A store is encrypted when its class has the path of a file of keys. The secrets that a yuno saves are encrypted when the yuno has
+one. The path goes in the
 configuration of the yuno (`yunetas sync-configs`, or `create-config`). The key
 never goes in a configuration.
 
@@ -121,6 +134,7 @@ never goes in a configuration.
 | `groups_keys_dir` | `C_TRANGER`, `C_QIOGATE` | The directory of the keys of the [groups](#c-tranger-groups): one device or one customer with its own key |
 | `topic_groups` | `C_TRANGER`, `C_QIOGATE` | Which group each topic belongs to |
 | `groups_autocreate` | `C_TRANGER`, `C_QIOGATE` | The yuno makes the keys of a new group by itself |
+| `persistent_attrs_keys_file` | The yuno (`C_YUNO`) | Encrypts [the secrets that the yuno saves](#encryption-secrets) |
 
 ```json
 "global": {
@@ -209,6 +223,82 @@ with a WARNING, and read the records that they can.
 The three do it too when `keys_file` is empty and the store has encrypted records of before, for example after
 [the way back to a plain store](#guide-encrypt-store). Keep the setting while the store has such records.
 
+(encryption-secrets)=
+#### The secrets that a yuno saves
+
+Some secrets are given to a yuno with a command, and the yuno saves them to have them at its next start. They are not in a store. They are in a file of
+the yuno, in the directory of its realm. Only the user `yuneta` can read the file, and the secrets are in clear in it by default. These are the ones of the SDK:
+
+| Secret | Class | The command that gives it |
+|---|---|---|
+| `password`, of the account of the SMTP server | [`emailsender`](#emailsender-account) | `set-email-user` |
+| `kc_admin_client_secret`, of the administration of Keycloak | [`C_IDP_KEYCLOAK`](#gclass-c-idp-keycloak) | `set-kc-config` |
+
+An application can have others: each attribute with the flags [`SDF_SECRET`](#SDF_SECRET) and `SDF_PERSIST`.
+
+With `persistent_attrs_keys_file` (7.46.0+) the yuno encrypts all of them in that file. It is one setting for each yuno, and it goes in the section
+`yuno` of its configuration, not in `global`:
+
+```json
+"yuno": {
+    "persistent_attrs_keys_file": "/yuneta/agent/keys/secrets.keys"
+}
+```
+
+The steps, for example with the `emailsender`:
+
+1. Make the keys, and wait until their copy is safe:
+
+   ```bash
+   ycommand -c 'create-store-key name=secrets'
+   ycommand -c 'encryption-status name=secrets'       # "safe": true
+   ```
+
+2. Put the path in the configuration of the yuno, as above, and restart the yuno. It encrypts the secrets that it had in clear. Its log says
+   *"Secrets of the persistent attrs encrypted in their file"*.
+
+3. Look at the result:
+
+   ```bash
+   ycommand -c 'encryption-status'
+   # "secrets": [{"yuno": "emailsender^main", "yuno_id": "14", "service": "emailsender", "attribute": "password",
+   #              "state": "encrypted", "keys_file": "/yuneta/agent/keys/secrets.keys", "running": true}]
+   ```
+
+4. Change the password in its server, and give the new one to the yuno. The old one was in clear in the disk, and it can be in a backup:
+
+   ```bash
+   ycommand -c 'command-yuno id=<id> service=emailsender command=set-email-user username=no-reply@example.com password=<password>'
+   ```
+
+How it works:
+
+- With this setting the yuno never writes a secret in clear. If it cannot encrypt one, it does not save it. The command that gives the
+  secret answers `-1` then, and says that the secret is in use but is not saved.
+- All the yunos of a node can use the same file of keys, or each one its own.
+- After `rotate-store-key` there is no `reload-keys` to send: the yuno reads the file of keys each time that it needs it. At its next start it
+  encrypts the secrets again with the new key.
+- An encrypted secret opens only in its place: the same class, the same service and the same attribute. It also opens only with its keys.
+- The field [`encrypt`](#encryption-keys-file-fields) of the file of keys is of the stores. It does not change what this setting does.
+- A secret that is written in a configuration stays in clear there. Leave it blank in the configuration, and give it with its command.
+
+If the keys are lost, or their file is not there, the yuno starts and goes on without the secret, with an ERROR in its log: *"Encrypted secret of the
+persistent attrs NOT loaded"*. Its `state` is `locked`. The `emailsender` without its password takes the emails, keeps them in its queue, sends
+none, and is [`degraded`](#emailsender-account). There are two ways out:
+
+- Bring the keys back ([from the holder](#encryption-lost-node), or [from the copy by hand](#encryption-by-hand)), and start the yuno.
+- Make new keys with the same name, and give the secret again with its command. The other secret is not necessary any more, and nobody can read it.
+
+To go back to secrets in clear, remove the setting and restart the yuno. Then delete the encrypted secret and give it again:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=remove-persistent-attrs gobj_name=emailsender attribute=password'
+ycommand -c 'command-yuno id=<id> service=emailsender command=set-email-user username=no-reply@example.com password=<password>'
+```
+
+While the encrypted secret is in the file, the yuno does not replace it with one in clear, also with no setting.
+
+(encryption-keys-file-fields)=
 ### In the file of keys
 
 The agent makes the file, and nobody writes a key by hand. One field is yours:
@@ -355,7 +445,8 @@ ycommand -c 'encryption-status name=mydb'       # "safe": true
 ycommand -c 'command-yuno id=<master> service=tranger command=reload-keys'
 ```
 
-Only the yuno that writes the store needs `reload-keys`.
+Only the yuno that writes the store needs `reload-keys`. The [saved secrets](#encryption-secrets) do not need it: they take the new key at the next start
+of their yuno.
 
 (encryption-replica)=
 ### A store with replicas
@@ -522,7 +613,8 @@ These stay in clear:
 - The size, the type and the sha256 of each file of a `file` column. They are the name and the length of its file on the disk.
 - The records and the files that were written before the store had keys.
 - The unpacked tools of `program_runner`, and the output of its runs.
-- The persistent attributes of a yuno, which are files too: for example, the password of the SMTP account of `emailsender`.
+- The persistent attributes of a yuno, which are in files of its realm. The secret ones have [a setting of their own](#encryption-secrets), and the others
+  are always in clear.
 - The queues of [`mqtt_tui`](utilities/mqtt_tui.md), which takes no keys.
 - The logs and the configurations.
 

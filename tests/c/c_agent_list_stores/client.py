@@ -18,7 +18,7 @@
 #      the keys that the file has now, with older ones (rotate-store-key and
 #      no reload-keys), with none (its yuno is stopped), the plain ones and
 #      the ones that take no keys, who uses each file of keys, and what is
-#      left to do.
+#      left to do. No secret is saved.
 #   6. A yuno of an SDK before 7.41.0, played by this client: `unknown`, and
 #      it says why. A store that is not an absolute path is not taken.
 #   7. The yuno does not run: its stores stay, and none is open. The copies
@@ -26,8 +26,12 @@
 #      whose directory was removed leaves the list.
 #   Then the agent is started again (--after-restart), with the yunos
 #   disabled: the list is the same. The yuno runs and opens nothing: its
-#   stores are not open, and the last copy is still known. With the yuno
-#   deleted, they leave the list.
+#   stores are not open, and the last copy is still known.
+#   S. The secret that the yuno saves, in encryption-status: in clear, then
+#      encrypted once the yuno has persistent_attrs_keys_file, then with other
+#      keys in that file (it is not loaded, and it is said), and with its own
+#      again. Never the secret.
+#   With the yuno deleted, all of it leaves.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -98,6 +102,8 @@ async def encryption(ws, yid):
     data, by_path = await encryption_until(ws, "K. nothing is encrypted", lambda d, s: len(s) >= 6)
     check("K. no keys: %s" % data["keys"], data["keys"] == [] and data["holders"] == [] and data["held"] == [])
     check("K. nothing to do: %s" % data["to_do"], data["to_do"] == [])
+    check("K. no secret is saved: %s %s" % (data["secrets"], data["secrets_not_said"]),
+        data["secrets"] == [] and data["secrets_not_said"] == ["status_teller^y"])
     states = {p: (row["state"], row["keys"], row["why"]) for p, row in by_path.items()}
     check("K. its stores: %s" % states, states[TELLER + "a"][:2] == ("plain", "")
         and states[TELLER + "c"][0] == "cannot" and "no C_TRANGER" in states[TELLER + "c"][2]
@@ -160,6 +166,63 @@ async def encryption(ws, yid):
         any("/yuneta/agent/away.keys" in text and "status_teller^x" in text for text in data["to_do"]))
     r = await ask(ws, "encryption-status", {"name": "../x"})
     check("K. a bad name: %s" % r.get("comment"), r.get("result") == -1)
+
+
+async def restart(ws, yid, what):
+    r = await ask(ws, "list-yunos", {"id": yid})
+    await sandbox.kill_and_wait(ws, yid, r["data"][0])
+    check("S. %s: and runs" % what, await sandbox.run_and_wait(ws, yid) is not None)
+
+
+async def secrets(ws, yid):
+    path, word = "/yuneta/agent/keys/words.keys", "xyzzy-plugh"
+
+    async def state_is(what, state, keys_file):
+        data, by_path = await encryption_until(ws, "S. %s: %s" % (what, state),
+            lambda d, s: [row["state"] for row in d["secrets"]] == [state])
+        row = data["secrets"][0]
+        check("S. %s: %s" % (what, row), row == {"yuno": "status_teller^x", "yuno_id": yid, "service": "status_teller",
+            "attribute": "secret_word", "state": state, "keys_file": keys_file, "running": True})
+        check("S. %s: never the secret" % what, word not in json.dumps(data))
+        return data
+
+    r = await teller(ws, yid, "save-secret", word=word)
+    check("S. save-secret: %s" % r.get("comment"), r.get("result") == 0)
+    data = await state_is("with no file of keys", "plain", "")
+    check("S. nothing to do with it: %s" % data["to_do"], not any("secret" in t for t in data["to_do"]))
+    r = await ask(ws, "encryption-status", {})
+    check("S. the comment: %s" % r["comment"], "0 saved secrets encrypted, 1 in clear" in r["comment"])
+
+    config = {"__version__": "1", "__description__": "sandbox", "global": {}, "yuno": {"persistent_attrs_keys_file": path}}
+    r = await ask(ws, "update-config", {"id": "status_teller.x",
+        "content64": base64.b64encode(json.dumps(config).encode()).decode()})
+    check("S. update-config: %s" % r.get("comment"), r.get("result") == 0)
+    data = (await ask(ws, "encryption-status", {}))["data"]
+    check("S. keys that are not made yet: %s" % data["to_do"],
+        any("the keys words are not here" in t and "status_teller^x" in t for t in data["to_do"]))
+    r = await ask(ws, "create-store-key", {"name": "words"})
+    check("S. create-store-key: %s" % r.get("comment"), r.get("result") == 0)
+    await restart(ws, yid, "with a file of keys")
+    data = await state_is("with a file of keys", "encrypted", path)
+    check("S. who uses the keys: %s" % data["keys"],
+        [k["used_by"] for k in data["keys"] if k["name"] == "words"] == [["status_teller^x"]])
+    check("S. nothing to do: %s" % data["to_do"], not any("secret_word" in t or "not here" in t for t in data["to_do"]))
+    r = await teller(ws, yid, "save-secret")
+    check("S. it was loaded: %s" % r.get("comment"), word in r["comment"])
+
+    shutil.copy(path, "/yuneta/agent/words.away")
+    shutil.copy("/yuneta/agent/keys/teller.keys", path)
+    await restart(ws, yid, "with other keys")
+    data = await state_is("with other keys", "locked", path)
+    check("S. it is said: %s" % data["to_do"], any("status_teller^x has the secret secret_word" in t and path in t for t in data["to_do"]))
+    r = await teller(ws, yid, "save-secret")
+    check("S. it was not loaded: %s" % r.get("comment"), "it had ''" in r["comment"])
+
+    shutil.copy("/yuneta/agent/words.away", path)
+    await restart(ws, yid, "with its keys again")
+    await state_is("with its keys again", "encrypted", path)
+    r = await teller(ws, yid, "save-secret")
+    check("S. it is loaded again: %s" % r.get("comment"), word in r["comment"])
 
 
 async def own_store(ws):
@@ -344,6 +407,7 @@ async def after_restart():
     own = await own_store(ws)
     check("again: the copy of the treedb of the agent: %s" % own, own["state"] == "copied"
         and own["copy_directory"] == COPIES)
+    await secrets(ws, yid)
     r = await ask(ws, "disable-yuno", {"id": yid}, secs=30)
     check("again: disable-yuno: %s" % r.get("comment"), r.get("result") == 0)
     for i in range(50):
@@ -354,6 +418,8 @@ async def after_restart():
     check("again: delete-yuno: %s" % r.get("comment"), r.get("result") == 0)
     rows = await stores(ws, id=yid)
     check("again: a yuno that is deleted has no stores: %s" % rows, rows == {})
+    data = (await ask(ws, "encryption-status", {}))["data"]
+    check("again: nor saved secrets: %s" % data["secrets"], data["secrets"] == [])
 
 
 asyncio.run(after_restart() if sandbox.AFTER_RESTART else main())

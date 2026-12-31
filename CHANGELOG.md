@@ -59,9 +59,28 @@ treedb. The page
   path of `treedb_blob_path()` by itself has to use them if its store has keys.
 - **timeranger2: `tranger2_keys_info()` answers `reads_all`**: whether the keys open every record of the store. It is false with a version that is lacking, and
   with no keys in a store that has encrypted records, even if it writes plain again.
+- **A yuno can encrypt the secrets that it saves**, for example the password that `set-email-user` gives to `emailsender`, or the client secret that
+  `set-kc-config` gives to `C_IDP_KEYCLOAK`. Up to 7.45.0 they were in clear in a file that only the user of the yuno reads. The new attribute of the yuno
+  `persistent_attrs_keys_file` is the path of a file of keys that the agent made. It is empty by default, and then nothing changes:
+
+  ```json
+  "yuno": {
+      "persistent_attrs_keys_file": "/yuneta/agent/keys/secrets.keys"
+  }
+  ```
+
+  The secrets in clear are encrypted at the next start of the yuno. Then it never writes one in clear. If the keys are lost, the yuno goes on without
+  the secret and says it, until its keys are there again or somebody gives the secret again. See
+  [The secrets that a yuno saves](https://doc.yuneta.io/encryption#encryption-secrets).
+- **The agent: `encryption-status` answers `secrets` and `secrets_not_said`**: which secrets each yuno saved, and if each one is in clear, encrypted or
+  locked (its keys do not open it). It never has a secret. The attribute `saved_secrets` of `C_YUNO` says the same for one yuno.
+- **timeranger2: `tranger2_seal_value()`, `tranger2_open_value()` and `tranger2_is_sealed_value()`**, one value encrypted with a file of keys, out of any
+  store.
 
 ### Changed behavior
 
+- **`emailsender` and `C_IDP_KEYCLOAK`: `set-email-user` and `set-kc-config` answer `-1` when they cannot save.** The values are in use, but the
+  next start does not have them, and the answer says it. Up to 7.45.0 they answered `0`, and only the log had the error, for example with a full disk.
 - **`archive_keeper`: the command `list-sessions` needs a permission.** It was the only command of the yuno that did not ask for one. With
   `enable_command_authz` in the yuno, every user with a login read the names of the nodes, the batches and the files that arrive.
   Now it needs `__execute_command__`, as the other commands of the keeper do. With no `enable_command_authz` (the default), nothing changes.
@@ -136,6 +155,7 @@ treedb. The page
 ### Tests
 
 - **New: `test_cipher_replica` and `test_authz_replica_keys`**, a replica of an encrypted store whose keys change.
+- **New: `test_encrypted_attrs`**, the secrets that a yuno saves encrypted, and section S of `test_c_agent_list_stores`, the same with a real agent.
 - **New: `test_key_copies`**, the records of the safe copies of the keys, and case 64 of `test_c_controlcenter`, the copies through the control center.
 - **More cases**: a stored file whose bytes changed (`tr_treedb_files`, `program_runner`), an email that is good again
   (`emailsender/unreadable`), a store that does not say its versions (`c_stores_keys_file`), `c_mqtt/broker_db_not_open`, a store open in another
