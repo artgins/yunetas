@@ -587,6 +587,12 @@ PRIVATE void prepare(hgobj gobj)
     json_t *jn_data = command(priv->sender_archive, "rescan", json_object(), &result);
     JSON_DECREF(jn_data)
     check(result == -1, "1. a scan of no archive");
+    const sdata_desc_t *desc = gobj_command_desc(priv->sender_archive, NULL, TRUE);
+    for(; desc && desc->name; desc++) {
+        if(strcmp(desc->name, "help") != 0 && strcmp(desc->name, "authzs") != 0) {
+            check((desc->flag & SDF_AUTHZ_X)? TRUE: FALSE, desc->name);
+        }
+    }
     priv->cutting = TRUE;
     command_ok(priv->store, "copy-store", json_object());
 }

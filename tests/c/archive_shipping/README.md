@@ -138,7 +138,8 @@ the one of the node.
   before that time (`--wrap=time_in_seconds`), and a new version goes with no command.
 - A keeper with no room: it refuses the copy, nothing of it stays, and the two sides have
   their alert.
-- An `archive_sender` with no `archive_directory` runs, and sends only copies.
+- An `archive_sender` with no `archive_directory` runs, and sends only copies. Each of its commands asks for a permission, except
+  `help` and `authzs`.
 - Two raw links to the port 7786, with frames written by hand: a node that is not
   allowed, names that are not good, data that nobody asked for, a second channel with the same source,
   and a silent channel that loses it.

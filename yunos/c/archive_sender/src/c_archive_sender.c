@@ -142,8 +142,8 @@ PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
-SDATACM2 (DTP_SCHEMA,   "list-pending",     0,                  0,              pm_list_pending,cmd_list_pending,"Batches waiting to be shipped, the oldest first"),
-SDATACM2 (DTP_SCHEMA,   "rescan",           0,                  0,              0,              cmd_rescan,     "Scan the archive tree again, and ship what it finds"),
+SDATACM2 (DTP_SCHEMA,   "list-pending",     SDF_AUTHZ_X,        0,              pm_list_pending,cmd_list_pending,"Batches waiting to be shipped, the oldest first"),
+SDATACM2 (DTP_SCHEMA,   "rescan",           SDF_AUTHZ_X,        0,              0,              cmd_rescan,     "Scan the archive tree again, and ship what it finds"),
 SDATA_END()
 };
 
