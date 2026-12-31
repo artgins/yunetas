@@ -411,6 +411,19 @@ PRIVATE void post_step(hgobj gobj)
     if(st->forget_token) {
         json_t *jn_set = gobj_command(priv->gobj_idp, "set-kc-config",
             json_pack("{s:s}", "kc_realm", "test"), gobj);
+        /*  This yuno has no store: the command answers that nothing is saved  */
+        const char *comment = json_string_value(json_object_get(jn_set, "comment"));
+        if(json_integer_value(json_object_get(jn_set, "result")) != -1 ||
+                !comment || !strstr(comment, "NOT saved")) {
+            gobj_log_error(gobj, 0,
+                "function", "%s", __FUNCTION__,
+                "msgset",   "%s", MSGSET_APP,
+                "msg",      "%s", TEST_NAME ": set-kc-config does not say that nothing is saved",
+                "step",     "%d", priv->step + 1,
+                "comment",  "%s", comment? comment : "",
+                NULL
+            );
+        }
         JSON_DECREF(jn_set)
     }
 

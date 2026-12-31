@@ -3025,7 +3025,8 @@ PUBLIC int tranger2_set_lost_record_callback(
 /***************************************************************************
  *  A record of the master was not read, whatever the cause: no feed was
  *  given it. Not told of a file that the master deleted since (its key, or
- *  a purge of its period): that is said by a notice of its own.
+ *  a purge of its period): that is said by a notice of its own. `file_id`
+ *  NULL: the file is not known.
  ***************************************************************************/
 PRIVATE void tell_lost_record(json_t *tranger, json_t *topic, const char *key, const char *file_id)
 {
@@ -3037,8 +3038,8 @@ PRIVATE void tell_lost_record(json_t *tranger, json_t *topic, const char *key, c
     }
     char filename[NAME_MAX + 8];
     char path[PATH_MAX];
-    snprintf(filename, sizeof(filename), "%s.md2", file_id);
-    if(build_path(path, sizeof(path),
+    snprintf(filename, sizeof(filename), "%s.md2", file_id? file_id: "");
+    if(file_id && build_path(path, sizeof(path),
             json_string_value(json_object_get(topic, "directory")), "keys", key, filename, NULL) &&
             access(path, F_OK) < 0 && errno == ENOENT) {
         return;
@@ -15608,6 +15609,7 @@ PRIVATE int consume_link_by_fd(
                 "serrno",       "%s", strerror(err),
                 NULL
             );
+            tell_lost_record(tranger, watched_topic, key, file_id);
             errno = err;
             return -1;
         }
@@ -15659,6 +15661,7 @@ PRIVATE int consume_link_by_fd(
             NULL
         );
         close(link_fd);
+        tell_lost_record(tranger, watched_topic, key, file_id);
         errno = err;
         return -1;
     }
@@ -17354,6 +17357,7 @@ PRIVATE json_int_t update_new_records_from_disk(
             "filename",     "%s", filename,
             NULL
         );
+        tell_lost_record(tranger, topic, key, NULL);
         return -1;
     }
     char *ext = strrchr(file_id_, '.');
@@ -17770,12 +17774,16 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
 
     for(int pass = 0; ; pass++) {
         BOOL need_body = (pass == 0 && fired_disk && !fired_only_md)? TRUE : FALSE;
-        if(!need_body) {
+        BOOL wanted = (pass == 0 && fired_wants)? TRUE : FALSE;    // by a feed: lost if it is not read
+        if(!need_body || !wanted) {
             int i; json_t *l;
             json_array_foreach(mem_lists, i, l) {
-                if(list_wants_key(l, key) && !feed_wants_only_md(l)) {
-                    need_body = TRUE;
-                    break;
+                if(list_wants_key(l, key)) {
+                    wanted = TRUE;
+                    if(!feed_wants_only_md(l)) {
+                        need_body = TRUE;
+                        break;
+                    }
                 }
             }
         }
@@ -17796,7 +17804,9 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
                 &md_record_ex
             )<0) {
                 // Error already logged; md_record_ex is uninitialized on failure, skip it
-                tell_lost_record(tranger, topic, key, file_id);
+                if(wanted) {
+                    tell_lost_record(tranger, topic, key, file_id);
+                }
                 continue;
             }
             if(is_deleted_instance(&md_record_ex)) {
@@ -17832,7 +17842,9 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
                      *  metadata only is fed: up to 7.25.21 it lost the record too
                      */
                     body_lost = TRUE;
-                    tell_lost_record(tranger, topic, key, file_id);
+                    if(wanted) {
+                        tell_lost_record(tranger, topic, key, file_id);
+                    }
                 } else {
                     json_object_set_new(record, "__md_tranger__", md2json(&md_record_ex));
                 }

@@ -329,6 +329,21 @@ PRIVATE int test_clear_store(void)
         drain();
         result += expect("9. the callback is not told", lost, "");
         result += test_json(NULL);
+
+        /*
+         *  In the middle of a delete: the files of the key are gone, and the
+         *  link to its new record is still there for the follower
+         */
+        set_expected_results("9. a record of a key that is being deleted", NULL, NULL, NULL, 1);
+        result += append(tm, TOPIC_STORE, "E", 1);
+        drain();
+        result += append(tm, TOPIC_STORE, "E", 2);
+        build_path(path, sizeof(path), path_root, DATABASE_CLEAR, TOPIC_STORE, "keys", "E", NULL);
+        result += rmrdir(path);
+        drain();
+        result += expect("9. the callback is not told of it", lost, "");
+        result += test_json(NULL);
+        build_path(path, sizeof(path), path_root, DATABASE_CLEAR, NULL);
         tranger2_close_rt_disk(tf, rt);
     }
     if(tf) {

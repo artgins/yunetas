@@ -71,5 +71,11 @@ foreach(test ${TESTS})
         ${DEBUG_LIBS}
     )
 
+    if("${test}" STREQUAL "test_tr_treedb_files_encrypted")
+        # The test sees each sync that the store asks, and fails one, and
+        # each file that it deletes
+        target_link_options(${test} PRIVATE "-Wl,--wrap=fsync,--wrap=unlink")
+    endif()
+
     add_test(NAME ${test} COMMAND ${test})
 endforeach()

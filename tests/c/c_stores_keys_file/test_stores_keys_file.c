@@ -119,7 +119,7 @@ typedef enum {
 #define BROKER_CLOSED   "The database of the broker is encrypted, and its keys do not read all of it (keys_file): the broker does not play"
 #define NOT_CREATED     "Cannot create node, its id has records on disk that could not be loaded"
 #define NO_ACCOUNT      "SMTP account not complete: emails are queued, NOT sent. Set it with the set-email-user command"
-#define EMAIL_NO_QUEUE  "trq_msgs NULL"
+#define EMAIL_NO_QUEUE  "Email NOT queued: the queues are not open"
 #define NOT_DECRYPTED   "Cannot read the record, it is encrypted and it cannot be decrypted"
 #define NO_MESSAGE      "jn_msg NULL"
 #define NOT_WHOLE_LIST  "Cannot load the whole history of a key of the list: the records read before the failure were handed, the list goes on with the next key"

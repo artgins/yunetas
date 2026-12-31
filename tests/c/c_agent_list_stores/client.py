@@ -191,7 +191,7 @@ async def secrets(ws, yid):
     data = await state_is("with no file of keys", "plain", "")
     check("S. nothing to do with it: %s" % data["to_do"], not any("secret" in t for t in data["to_do"]))
     r = await ask(ws, "encryption-status", {})
-    check("S. the comment: %s" % r["comment"], "0 saved secrets encrypted, 1 in clear" in r["comment"])
+    check("S. the comment: %s" % r["comment"], "0 saved secrets encrypted, 0 of them locked, 1 in clear" in r["comment"])
 
     config = {"__version__": "1", "__description__": "sandbox", "global": {}, "yuno": {"persistent_attrs_keys_file": path}}
     r = await ask(ws, "update-config", {"id": "status_teller.x",

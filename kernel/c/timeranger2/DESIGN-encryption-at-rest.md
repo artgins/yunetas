@@ -1700,11 +1700,17 @@ realms carried them. How to use it is in `docs/doc.yuneta.io/encryption.md`. The
   to another attribute does not open. The text is filled with blanks to a multiple of 64 bytes, because the length of a password says something of it.
 - **The service encrypts what it finds in clear, at its load.** No command and no migration. A rotation works in the same way: a value with an old key
   is encrypted with the new one at the next load.
-- **A secret is never written in clear when a file of keys is configured, or when the file has it encrypted.** A path with a mistake does not take the
-  password back to clear. The save fails, and the command that gave the secret says it.
+- **A secret that is given or saved is never written in clear when a file of keys is configured, or when the file has it encrypted.** A path with a mistake does not take the
+  password back to clear. The save fails, and the command that gave the secret says it. One that was in clear before stays in clear until it can be
+  encrypted, also when a save of another attribute writes the file again: `encryption-status` says it.
 - **A secret that does not open does not stop the yuno.** The yuno goes on without it, says it (an ERROR, and `locked` in `encryption-status`), and
   leaves the value in the file, because its keys can be there again later. A person can also give the secret again. A store is different: a new record
   does not replace the lost ones.
+- **A secret that did not open at the start stays `locked` until the next one.** Its attribute has another value, the one of the configuration or none.
+  If the keys are there again while the yuno runs, a save of every attribute must not put that other value over the secret. So such a save
+  does not touch it, and only a save that names it does.
+- **An encrypted value in an attribute that is not a secret is not loaded.** The attribute was one in another version of its class. As a text, the
+  value goes to a server as if it were the password.
 - **No key stays in memory.** The file is read for each value. There are few of them, and only at a start or at a command.
 
 ### What it does not do

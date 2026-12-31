@@ -6211,7 +6211,7 @@ Always `0`.
 **Notes**
 
 The feed does not get that record, now or later. So what a replica has in memory is not what its master has. If your code
-decides a permission with it, load the store again, or stop. A record of a key or of a file that the master deleted
+decides a permission with it, load the store again, or stop. Only a record that a feed or a list of this tranger wants is told. A record of a key or of a file that the master deleted
 since is not told: the delete has its own notice. A tranger has one callback. The feed calls it, so the
 callback must not close the topic or shut the tranger. Post an event to yourself and do it there, as `C_AUTHZ` does:
 

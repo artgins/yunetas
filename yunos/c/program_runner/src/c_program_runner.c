@@ -1139,9 +1139,11 @@ PRIVATE json_t *cmd_install_tool(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  is left to the gc). When the treedb refuses it, the tool stays as it is
      */
     json_t *jn_old = treedb_get_node(priv->tranger, TREEDB_NAME, TOOLS_TOPIC, tool);
+    json_incref(kw_node);   // the treedb takes the gbuffer, or leaves it when it refuses
     json_t *jn_node = jn_old?
         treedb_update_node(priv->tranger, jn_old, kw_node, TRUE):
         treedb_create_node(priv->tranger, TREEDB_NAME, TOOLS_TOPIC, kw_node);
+    KW_DECREF(kw_node)
     if(!jn_node) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: the treedb refused the archive of '%s': %s",

@@ -129,6 +129,10 @@ still reported and fails the test.
     publishes nothing, with ONE warning (*"event of the users store not sent
     by the store, ignored"*). Up to 7.30.26 each told every client to ask
     `my-permissions` again. Mutant killed: the check of the source removed.
+    Then the store is destroyed and made again, as a `C_AUTHZ` that only reads
+    its store does when it cannot read a change. Two clients open, and the
+    same changes of the new store are told, once each. Mutant killed:
+    `watch_users_store()` removed from the open of a client.
 
 21. The operator assertion (7.30.9). The agent's identity card says
     `knows_operator_assertion`, and the control center has an

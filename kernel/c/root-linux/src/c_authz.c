@@ -133,6 +133,7 @@ GOBJ_DECLARE_EVENT(EV_REOPEN_STORE);     // posted to itself: not for others
 PRIVATE void free_validations(hgobj gobj, json_t **jn_validations, jwk_set_t **jwks);
 PRIVATE void close_store(hgobj gobj);
 PRIVATE void open_store_later(hgobj gobj);
+PRIVATE BOOL is_new_cause(hgobj gobj, const char *cause);
 PRIVATE void say_store_not_readable(hgobj gobj, const char *cause);
 PRIVATE void record_of_master_lost(json_t *tranger, json_t *topic, const char *key, void *user_data);
 PRIVATE void save_user_access(hgobj gobj, json_t *access);
@@ -618,7 +619,9 @@ typedef struct _PRIVATE_DATA {
     hgobj gobj_tranger;
     hgobj gobj_treedb;
     json_t *tranger;
-    BOOL master;
+    BOOL master;                    // the attribute, and once the store opens, what its tranger got
+    BOOL store_found;               // the directory of the store was there once
+    const char *closed_cause;       // the last cause said of a store not used; NULL: it is used
 
     json_t *jn_validations; // Set of keys with their checker
     jwk_set_t *jwks;        // Set of jwk
@@ -674,9 +677,14 @@ PRIVATE const char *why_store_is_not_used(hgobj gobj)
     if(!reads_all) {
         return "it is encrypted, and its keys do not read all of it (keys_file)";
     }
-    if(priv->gobj_treedb && gobj_is_running(priv->gobj_treedb) &&
-            !treedb_topic_has_its_nodes(priv->tranger, gobj_name(priv->gobj_treedb), "roles")) {
-        return "the last record of a role is not read, and what it denies is not known";
+    if(priv->gobj_treedb && gobj_is_running(priv->gobj_treedb)) {
+        const char *treedb_name = gobj_name(priv->gobj_treedb);
+        if(!treedb_is_treedbs_topic(priv->tranger, treedb_name, "roles")) {
+            return "its treedb does not open";
+        }
+        if(!treedb_topic_has_its_nodes(priv->tranger, treedb_name, "roles")) {
+            return "the last record of a role is not read, and what it denies is not known";
+        }
     }
     return NULL;
 }
@@ -690,22 +698,24 @@ PRIVATE void open_store(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     const char *path = gobj_read_str_attr(gobj, "tranger_path");
-    BOOL master = gobj_read_bool_attr(gobj, "master");
 
     /*--------------------------------------------------------*
      *  If path not exist check then authz only local access
      *--------------------------------------------------------*/
     if(!is_directory(path)) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INFO,
-            "msg",          "%s", "No authz db, authz only to local access",
-            "path",         "%s", path,
-            "master",       "%d", master?1:0,
-            NULL
-        );
+        if(is_new_cause(gobj, "its directory is not there")) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INFO,
+                "msg",          "%s", "No authz db, authz only to local access",
+                "path",         "%s", path,
+                "master",       "%d", priv->master?1:0,
+                NULL
+            );
+        }
         return;
     }
+    priv->store_found = TRUE;
 
     /*
      *  Check schema, exit if fails
@@ -731,7 +741,7 @@ PRIVATE void open_store(hgobj gobj)
     json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:O, s:s, s:s}",
         "path", path,
         "filename_mask", "%Y",
-        "master", master,
+        "master", priv->master,
         "on_critical_error", (int)on_critical_error,
         "keep_periods", gobj_read_json_attr(gobj, "keep_periods"),
         "archive_directory", gobj_read_str_attr(gobj, "archive_directory"),
@@ -744,6 +754,13 @@ PRIVATE void open_store(hgobj gobj)
         gobj
     );
     priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger, "tranger");
+    if(priv->tranger) {
+        /*
+         *  A master whose store another process has open got a replica: it is
+         *  one until the yuno ends
+         */
+        priv->master = json_is_true(json_object_get(priv->tranger, "master"));
+    }
 
     const char *cause = why_store_is_not_used(gobj);
     if(cause) {
@@ -798,7 +815,7 @@ PRIVATE void open_store(hgobj gobj)
          *  The sessions of here are of this process, and nobody else can
          *  drop them: its treedb follows the master, and says it.
          */
-        if(!json_is_true(json_object_get(priv->tranger, "master"))) {
+        if(!priv->master) {
             tranger2_set_lost_record_callback(priv->tranger, record_of_master_lost, gobj);
             gobj_subscribe_event(
                 priv->gobj_treedb,
@@ -838,20 +855,23 @@ PRIVATE void start_store(hgobj gobj)
     }
     if(!priv->gobj_treedb) {
         open_store_later(gobj);
+    } else {
+        priv->closed_cause = NULL;
     }
 }
 
 /***************************************************************************
- *  Only on a replica: its store is there and it is closed. What closed it
- *  can end by itself (the good file of keys comes, the master writes the
- *  role again), so it is tried again. A master is not: who takes a store is
+ *  Only on a replica: its store is closed. What closed it can end by itself
+ *  (the good file of keys comes, the master writes the role again, a disk is
+ *  mounted again), so it is tried again. A yuno whose directory was never
+ *  there has no store. A master is not tried again: who takes a store is
  *  decided at the start of the yuno.
  ***************************************************************************/
 PRIVATE void open_store_later(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(gobj_read_bool_attr(gobj, "master") || !is_directory(gobj_read_str_attr(gobj, "tranger_path"))) {
+    if(priv->master || !priv->store_found) {
         return;
     }
     priv->reopen_wait_ms = priv->reopen_wait_ms? priv->reopen_wait_ms * 2: REOPEN_FIRST_MS;
@@ -887,18 +907,36 @@ PRIVATE void close_store(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A replica tries again a store that it does not use, and the cause is said
+ *  once: at the first try that finds it
+ ***************************************************************************/
+PRIVATE BOOL is_new_cause(hgobj gobj, const char *cause)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL is_new = (!priv->closed_cause || strcmp(priv->closed_cause, cause) != 0)? TRUE: FALSE;
+    priv->closed_cause = cause;
+    return is_new;
+}
+
+/***************************************************************************
  *  The store is there and it is not used: with an exit in on_critical_error
  *  the yuno ends here
  ***************************************************************************/
 PRIVATE void say_store_not_readable(hgobj gobj, const char *cause)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!is_new_cause(gobj, cause)) {
+        return;
+    }
     gobj_log_error(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_TRANGER,
         "msg",          "%s", "The authz db cannot be opened, authz only to local access",
         "cause",        "%s", cause,
         "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
-        "master",       "%d", gobj_read_bool_attr(gobj, "master")? 1: 0,
+        "master",       "%d", priv->master? 1: 0,
         NULL
     );
 }
@@ -907,12 +945,17 @@ PRIVATE void say_store_not_readable(hgobj gobj, const char *cause)
  *  Callback of tranger2_set_lost_record_callback(), only on a replica: the
  *  master wrote something that is not read here (a permission taken away, a
  *  user disabled). Posted: it comes from inside the feed of the store.
+ *  The login history gives no permission: a record of it that is not read,
+ *  one at each login if its file is damaged, drops nobody.
  ***************************************************************************/
 PRIVATE void record_of_master_lost(json_t *tranger, json_t *topic, const char *key, void *user_data)
 {
     hgobj gobj = user_data;
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(strcmp(tranger2_topic_name(topic), "users_accesses") == 0) {
+        return; // Error already logged
+    }
     if(!priv->reopen_posted) {
         int posted = gobj_post_event(gobj, EV_REOPEN_STORE, json_pack("{s:s, s:s}",
             "topic_name", tranger2_topic_name(topic),
@@ -1029,6 +1072,7 @@ PRIVATE void mt_create(hgobj gobj)
     create_assertion_validations(gobj);
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    priv->master = master;
     open_store(gobj);
 
     /*
@@ -1057,7 +1101,6 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     IF_EQ_SET_PRIV(max_sessions_per_user,       gobj_read_integer_attr)
-    ELIF_EQ_SET_PRIV(master,                    gobj_read_bool_attr)
     END_EQ_SET_PRIV()
 }
 

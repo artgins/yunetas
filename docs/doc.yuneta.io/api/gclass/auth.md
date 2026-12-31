@@ -265,8 +265,18 @@ encrypted. That change can be a permission taken away, or a user disabled. So th
 3. It loads the store again, as at its start. A user whose last record is not read is not there, and cannot log in.
 4. If the keys still do not read all of the store, or [the last record of a role is not read](#authz-role-not-read), it does what
    `on_critical_error` says. The yuno exits, or it goes on in [the local access only mode](#authz-local-access).
-5. In that mode it tries to open the store again after 5 seconds. Each wait is twice the last one, up to one hour. When the store
-   opens, it logs the INFO *"The authz db is open again: the users of the master can log in"*.
+5. In that mode it tries to open the store again after 5 seconds. Each wait is twice the last one, up to one hour. The log says each cause one
+   time, not at each try. When the store opens, it logs the INFO *"The authz db is open again: the users of the master can log in"*.
+
+It tries again also when the directory of the store is not there any more, for example with a disk that is not mounted. A yuno whose directory was
+never there has no store, and does not look for it.
+
+The login history (`users_accesses`) gives no permission. If a record of it cannot be read, the ERROR of the record is in the log and nobody is
+dropped.
+
+A yuno with `Authz.master` `true` whose store another process has open gets it only to read, with the WARNING *"Open as not master,
+__timeranger2__.json locked"*. Then it does all of this too, until its next start. A master does not try again. When its store is good, start the
+yuno again.
 
 For example, an agent22 with another file of keys than its main agent goes on with the commands of `yuneta` only. Give it the
 good file. It opens the store by itself, or at once with a restart:
@@ -278,7 +288,7 @@ sudo systemctl restart yuneta_agent22
 
 Up to 7.45.0 such a yuno did not say more than the CRITICAL of the record, and the user kept its sessions and its roles in it.
 
-`tests/c/authz_sessions` (`test_authz_replica`, `test_authz_replica_keys`).
+`tests/c/authz_sessions` (`test_authz_replica`, `test_authz_replica_keys`, `test_authz_replica_taken`).
 
 (authz-role-not-read)=
 #### A role that cannot be read
@@ -289,6 +299,8 @@ yuno that only reads. The ERROR is *"The authz db cannot be opened, authz only t
 is not read, and what it denies is not known"*. Up to 7.45.0 the role was not there, and its users had what it denied.
 
 A user whose last record is damaged does not close the store. That user is not there, and cannot log in.
+
+`tests/c/authz_sessions` (`test_authz_master_role`, `test_authz_master_role_deleted`).
 
 (authz-store-closed)=
 #### How to open a store that is closed

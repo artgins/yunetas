@@ -1125,6 +1125,22 @@ PRIVATE json_t *open_secret(
 }
 
 /***************************************************************************
+ *  Was this encrypted secret not loaded? Its attribute has then another
+ *  value, also when the keys came back since: the service has it at the next
+ *  start. What tell_secrets() told the yuno is what remembers it.
+ ***************************************************************************/
+PRIVATE BOOL was_not_loaded(hgobj gobj, const char *attr)
+{
+    hgobj yuno = gobj_yuno();
+    if(!yuno || !gobj_has_attr(yuno, "saved_secrets")) {
+        return FALSE;
+    }
+    json_t *jn_states = json_object_get(gobj_read_json_attr(yuno, "saved_secrets"), gobj_name(gobj));
+    const char *state = json_string_value(json_object_get(jn_states, attr));
+    return (state && strcmp(state, SECRET_LOCKED) == 0)? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  The secrets of a load. In `attrs`, what goes to the attributes: each
  *  encrypted value is opened, and taken away when it does not open. In
  *  `jn_file`, what the file has: with a file of keys, the ones in clear are
@@ -1139,7 +1155,24 @@ PRIVATE int load_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL own, j
     const char *attr; json_t *jn_value;
     void *n;
     json_object_foreach_safe(attrs, n, attr, jn_value) {
-        if(!is_secret_attr(gobj, attr) || !has_value(jn_value)) {
+        if(!is_secret_attr(gobj, attr)) {
+            if(tranger2_is_sealed_value(jn_value)) {
+                /*
+                 *  A secret of another version of the gclass: a text attribute
+                 *  would take the encrypted value as its text
+                 */
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_CONFIGURATION,
+                    "msg",          "%s", "Encrypted value of a persistent attr that is not a secret, NOT loaded",
+                    "attr",         "%s", attr,
+                    NULL
+                );
+                json_object_del(attrs, attr);
+            }
+            continue;
+        }
+        if(!has_value(jn_value)) {
             continue;
         }
         BOOL seal_it = encrypts;
@@ -1150,7 +1183,9 @@ PRIVATE int load_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL own, j
                 gobj_log_error(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_CONFIGURATION,
-                    "msg",          "%s", "Encrypted secret of the persistent attrs NOT loaded, the yuno goes on without it: bring its file of keys back (persistent_attrs_keys_file of the yuno) and start the yuno, or give the secret again",
+                    "msg",          "%s", encrypts?
+                        "Encrypted secret of the persistent attrs NOT loaded, the yuno goes on without it: bring its file of keys back (persistent_attrs_keys_file of the yuno) and start the yuno, or give the secret again" :
+                        "Encrypted secret of the persistent attrs NOT loaded, the yuno goes on without it: set its persistent_attrs_keys_file again and start the yuno. To save it in clear, remove-persistent-attrs of it and give it again",
                     "attr",         "%s", attr,
                     "cause",        "%s", cause,
                     "keys_file",    "%s", secrets_keys_file(),
@@ -1200,10 +1235,11 @@ PRIVATE int load_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL own, j
  *  The secrets of a save: encrypted in `attrs`, what is saved now. -1 when
  *  one cannot be written encrypted and must be (logged): nothing is saved.
  *
- *  An encrypted value of the file that does not open was not loaded: its
- *  attribute has another one, of the configuration or none. A save of every
- *  attribute (`by_name` FALSE) leaves it in the file, its keys can come
- *  back. A save that names the secret replaces it: it was given again.
+ *  An encrypted value of the file that was not loaded, or that does not
+ *  open now, is not the one of its attribute, that has another one, of the
+ *  configuration or none. A save of every attribute (`by_name` FALSE) leaves
+ *  it in the file, for the next start with its keys. A save that names the
+ *  secret replaces it: it was given again.
  *  In `jn_known`, {attr: state} for tell_secrets().
  ***************************************************************************/
 PRIVATE int save_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL by_name, json_t *jn_known)
@@ -1212,19 +1248,23 @@ PRIVATE int save_secrets(hgobj gobj, json_t *attrs, json_t *jn_file, BOOL by_nam
     const char *attr; json_t *jn_value;
     void *n;
     json_object_foreach_safe(attrs, n, attr, jn_value) {
-        if(!is_secret_attr(gobj, attr)) {
-            continue;
-        }
         json_t *jn_saved = json_object_get(jn_file, attr);
         BOOL was_sealed = tranger2_is_sealed_value(jn_saved);
+        if(!is_secret_attr(gobj, attr)) {
+            if(was_sealed && !by_name) {
+                json_object_del(attrs, attr);   // not loaded, it stays in the file
+            }
+            continue;
+        }
         if(was_sealed && !by_name) {
-            const char *cause = "";
-            json_t *jn_plain = open_secret(gobj, attr, jn_saved, NULL, &cause);
+            const char *cause = "it was not loaded: the next start with its keys loads it";
+            json_t *jn_plain = was_not_loaded(gobj, attr)?
+                NULL : open_secret(gobj, attr, jn_saved, NULL, &cause);
             if(!jn_plain) {
                 gobj_log_warning(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_CONFIGURATION,
-                    "msg",          "%s", "Encrypted secret of the persistent attrs that does not open, left as it is by a save of every attr",
+                    "msg",          "%s", "Encrypted secret of the persistent attrs left as it is by a save of every attr",
                     "attr",         "%s", attr,
                     "cause",        "%s", cause,
                     NULL

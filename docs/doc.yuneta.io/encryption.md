@@ -99,7 +99,16 @@ yuno does not say its stores). `keys` is `current`, `changed` (the file changed 
 `reload-keys`), `none` (its records are not read), `not said` or `not known`. When
 the word is not enough, `why` has the cause.
 
-The `state` of a secret is `encrypted`, `plain`, or `locked`: it is encrypted, and the keys of the yuno do not open it.
+The `state` of a secret is `encrypted`, `plain`, or `locked`: it is encrypted, and the yuno goes on without it, because its keys did not
+open it. For example, a password whose file of keys is lost, and a yuno with an older SDK:
+
+```json
+"secrets": [
+    {"yuno": "emailsender^main", "yuno_id": "14", "service": "emailsender", "attribute": "password",
+     "state": "locked", "keys_file": "/yuneta/agent/keys/secrets.keys", "running": true}
+],
+"secrets_not_said": ["myapp^main"]
+```
 
 `to_do` also says what the agent cannot see or cannot copy:
 
@@ -114,7 +123,8 @@ The `state` of a secret is `encrypted`, `plain`, or `locked`: it is encrypted, a
 | *"the directory of the keys cannot be read, and what is said here of the keys is of before"* | Look at the owner and the permissions of the directory. The agent makes no copy until it can read it, and it looks again each 5 minutes |
 | *"the directory ... is not watched, and a new file of keys is seen some minutes later"* | The system has no more watches. Raise `fs.inotify.max_user_watches`. The copies are made all the same, some minutes later |
 
-With `name=mydb` the answer has only those keys, and a list `groups` with a row for each group of keys.
+With `name=mydb` the answer has only those keys, and a list `groups` with a row for each group of keys. The stores and the secrets are all
+there too.
 
 ## Every setting
 
@@ -234,7 +244,8 @@ the yuno, in the directory of its realm. Only the user `yuneta` can read the fil
 | `password`, of the account of the SMTP server | [`emailsender`](#emailsender-account) | `set-email-user` |
 | `kc_admin_client_secret`, of the administration of Keycloak | [`C_IDP_KEYCLOAK`](#gclass-c-idp-keycloak) | `set-kc-config` |
 
-An application can have others: each attribute with the flags [`SDF_SECRET`](#SDF_SECRET) and `SDF_PERSIST`.
+An application can have others: each attribute with the flags [`SDF_SECRET`](#SDF_SECRET) and `SDF_PERSIST`. The attribute `jwt` of
+`C_IEVENT_CLI` has the two flags too, but the SDK never saves it.
 
 With `persistent_attrs_keys_file` (7.46.0+) the yuno encrypts all of them in that file. It is one setting for each yuno, and it goes in the section
 `yuno` of its configuration, not in `global`:
@@ -273,8 +284,18 @@ The steps, for example with the `emailsender`:
 
 How it works:
 
-- With this setting the yuno never writes a secret in clear. If it cannot encrypt one, it does not save it. The command that gives the
-  secret answers `-1` then, and says that the secret is in use but is not saved.
+- With this setting the yuno never writes in clear a secret that it saves. If it cannot encrypt one, it does not save it. The command that gives the
+  secret answers `-1` then, and says that the secret is in use but is not saved:
+
+  ```json
+  {"result": -1, "comment": "emailsender^main: email username set: no-reply@example.com. It is in use, and it is NOT saved (see the log): the next start does not have it"}
+  ```
+
+- A save of all the attributes of a service saves nothing when it cannot encrypt one of its secrets. A save that names other attributes works.
+- A secret that was in clear in the file before this setting, and that the yuno cannot encrypt, stays in clear until it can. Its
+  `state` is `plain`, and `to_do` says it.
+- A file that another user owns (for example, made by `root`) is not written again at the start. Its secrets are encrypted the next time that the
+  yuno saves something.
 - All the yunos of a node can use the same file of keys, or each one its own.
 - After `rotate-store-key` there is no `reload-keys` to send: the yuno reads the file of keys each time that it needs it. At its next start it
   encrypts the secrets again with the new key.
@@ -284,10 +305,14 @@ How it works:
 
 If the keys are lost, or their file is not there, the yuno starts and goes on without the secret, with an ERROR in its log: *"Encrypted secret of the
 persistent attrs NOT loaded"*. Its `state` is `locked`. The `emailsender` without its password takes the emails, keeps them in its queue, sends
-none, and is [`degraded`](#emailsender-account). There are two ways out:
+none, and is [`degraded`](#emailsender-account). The encrypted secret stays in the file until one of these two things:
 
-- Bring the keys back ([from the holder](#encryption-lost-node), or [from the copy by hand](#encryption-by-hand)), and start the yuno.
+- Bring the keys back ([from the holder](#encryption-lost-node), or [from the copy by hand](#encryption-by-hand)), and start the yuno again. A yuno that
+  runs does not take the secret when its keys are back: it takes it at its next start.
 - Make new keys with the same name, and give the secret again with its command. The other secret is not necessary any more, and nobody can read it.
+
+If the secret is `locked` because somebody took the setting away, put the setting back and start the yuno. A new secret is not saved while the
+encrypted one is there and the yuno has no file of keys.
 
 To go back to secrets in clear, remove the setting and restart the yuno. Then delete the encrypted secret and give it again:
 
@@ -471,7 +496,7 @@ keys of the groups:
   record that the replica cannot read is lost for it until it starts again.
 - If a replica of `C_AUTHZ` cannot read a change of its master, it closes its sessions and loads the store again
   ([`C_AUTHZ`](#authz-replica-keys)). So a permission that the master took away does not stay in the replica. If the store does not
-  open, the replica tries again by itself.
+  open, the replica tries again by itself. A record of the login history that it cannot read closes nothing: it gives no permission.
 - A copy of a store in another node (`archive_sender`) is not a replica of this type. It is of bytes, and it needs no
   keys. To read it there, take the keys to that node with [`export-store-key`](#yuneta-agent-export-store-key).
 
@@ -691,6 +716,9 @@ of an export has the fingerprint of its receiver too. An export or a delete of t
 - A file of keys that the agent cannot read now (a link to a disk that is not mounted, a permission) stays as it was in the list: it is not
   a file that was deleted. No copy of it goes until the agent reads it. The copies of the other files go as always. The log says it one time, *"Cannot read files of keys of
   the stores: no copy of them goes until they are read"*, with the first path and how many they are. `to_do` says it too.
+- If the directory of the keys is where a disk is mounted, and the disk is not mounted, the agent sees an empty directory. It takes the keys as
+  deleted, and lists them in `deleted_keys`. Mount the disk before you follow what `to_do` says of a deleted key. With the files back, the agent
+  takes the keys as before.
 - The holder keeps the copies of every node that its control center accepted, 20000 for each node at most. Each rotation of a
   key adds one. A copy of a few versions of a key takes some 2 KB of disk, and none takes more than 64 KB.
 - The name of the keys of a store is of `[A-Za-z0-9._-]`, 100 characters at most, and it does not start with a dot. A file with another name has no

@@ -25,6 +25,8 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
 12. The stores that a yuno said, when the directory of keys is not there yet. A store that is not open needs no keys. The file of keys of the
     secrets that the yuno saves counts too.
 13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This step does not run as root, and the test says it.
+14. A file that was deleted and is there again, but cannot be read, is not a deleted one: nobody must delete its copies. A file that changed and cannot
+    be read is not `safe` with the copy of before. A fingerprint that a person writes in capitals is the same one.
 
 ## Run
 

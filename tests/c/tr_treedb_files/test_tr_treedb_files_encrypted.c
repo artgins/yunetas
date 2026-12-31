@@ -18,7 +18,9 @@
  *         the bytes are refused and the file stays as it is.
  *         With the two files of an asset on disk, the encrypted one is the
  *         one that is read. The same bytes again, when it is not good,
- *         write it and take the one in clear away.
+ *         write it and take the one in clear away, once the new file and
+ *         its directory are in the disk. If they cannot be synced, the file
+ *         is refused and the one in clear stays.
  *      5. after a rotation of the keys the old file is read, and a new one
  *         has the new version of the key.
  *      6. with no keys nothing is stored, encrypted or in clear, and an
@@ -41,6 +43,7 @@
  ****************************************************************************/
 #include <string.h>
 #include <signal.h>
+#include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -97,6 +100,15 @@ PRIVATE char path_keys[PATH_MAX];
 PRIVATE char path_groups[PATH_MAX];
 PRIVATE int s_result;
 
+/*
+ *  The syncs that the store asks (--wrap=fsync), and the files that it
+ *  deletes (--wrap=unlink)
+ */
+PRIVATE int s_fsyncs = 0;
+PRIVATE int s_fsync_that_fails = 0;     // 1: the next one, 2: the one after it, 0: none
+PRIVATE char s_unlinked[PATH_MAX];      // the last file deleted
+PRIVATE int s_fsyncs_at_unlink = 0;     // and the syncs that there were before
+
 /***************************************************************************
  *
  ***************************************************************************/
@@ -106,6 +118,30 @@ PRIVATE void check(BOOL ok, const char *what)
         printf("%s  FAIL: %s%s\n", On_Red BWhite, what, Color_Off);
         s_result += -1;
     }
+}
+
+/***************************************************************************
+ *  The syncs and the deletes of the store
+ ***************************************************************************/
+int __real_fsync(int fd);
+int __wrap_fsync(int fd);
+int __wrap_fsync(int fd)
+{
+    s_fsyncs++;
+    if(s_fsync_that_fails && --s_fsync_that_fails == 0) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
+int __real_unlink(const char *path);
+int __wrap_unlink(const char *path);
+int __wrap_unlink(const char *path)
+{
+    snprintf(s_unlinked, sizeof(s_unlinked), "%s", path);
+    s_fsyncs_at_unlink = s_fsyncs;
+    return __real_unlink(path);
 }
 
 /***************************************************************************
@@ -487,9 +523,35 @@ PRIVATE int do_test(void)
     write_file(plain_path(tranger, id_1), PNG_1, LEN(PNG_1));
     change_byte(encrypted_path(tranger, id_1), -20);
     check(!reads(tranger, PNG_1, LEN(PNG_1)), "4. also when it is not good");
+    s_fsyncs = 0;
+    s_unlinked[0] = 0;
     check(create_item(tranger, "one-2", PNG_1, LEN(PNG_1)) != NULL && reads(tranger, PNG_1, LEN(PNG_1)),
         "4. the bytes arrive again, and the encrypted one is good");
     check(!is_regular_file(plain_path(tranger, id_1)), "4. the one in clear is gone");
+    check(strcmp(s_unlinked, plain_path(tranger, id_1)) == 0 && s_fsyncs_at_unlink == 2,
+        "4. it went after the sync of the new file and of its directory");
+    expect_end();
+
+    const char *sync_errors[] = {
+        "Cannot write blob file, fsync() FAILED",
+        "Cannot fsync() the directory of a blob file"
+    };
+    for(int i = 0; i < 2; i++) {
+        expect("4. the new file cannot be synced", json_pack("[{s:s},{s:s}]", "msg", NOT_READ, "msg", sync_errors[i]));
+        write_file(plain_path(tranger, id_1), PNG_1, LEN(PNG_1));
+        if(i == 0) {
+            change_byte(encrypted_path(tranger, id_1), -20);    // the refused write leaves it as it is
+        }
+        s_fsync_that_fails = i + 1;
+        check(create_item(tranger, i == 0? "one-3s": "one-4s", PNG_1, LEN(PNG_1)) == NULL, "4. the bytes arrive again: refused");
+        check(is_regular_file(plain_path(tranger, id_1)), "4. the one in clear stays");
+        s_fsync_that_fails = 0;
+        expect_end();
+    }
+    expect("4. the new file is good, and the one in clear is there", NULL);
+    check(create_item(tranger, "one-5s", PNG_1, LEN(PNG_1)) != NULL && reads(tranger, PNG_1, LEN(PNG_1)),
+        "4. the bytes arrive again, and the file is good");
+    unlink(plain_path(tranger, id_1));
     expect_end();
     close_store(tranger);
 

@@ -99,6 +99,7 @@ SET(SRCS
     unreadable
     failed_queue_closed
     store_locked
+    not_saved
 )
 
 ##############################################

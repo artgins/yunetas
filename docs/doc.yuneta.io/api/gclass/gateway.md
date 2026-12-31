@@ -517,7 +517,7 @@ A store that another process has open is a queue that cannot be opened too
 opened"*. For example, the process of before did not end yet. When it ends, the
 gate opens the queue. Up to 7.45.0 the queue opened, and the gate sent its
 messages. It did not take them out of the store, nor save the new ones, so
-they were sent again at the next start.
+they were sent again at the next start. The log says it at the first try only.
 
 A log watcher alerts on the ERROR, or on `queue_ready` false:
 

@@ -26,13 +26,20 @@
  *               publishes his logout and is no error
  *            9. the master deletes the role: alice is refused
  *               Up to here no error is logged
- *            14. the record of a role is damaged: what the role denies is not
+ *            14. a record of the login history is damaged: it gives no
+ *                permission, and nobody is dropped
+ *            15. the record of a role is damaged: what the role denies is not
  *                known. The sessions are dropped, the db is closed, and
  *                nobody logs in with a token
- *            15. the master writes the role again: the replica opens the db
- *                by itself, 5 seconds after it closed it
- *            16. alice logs in
- *          and no memory is left.
+ *            16. the directory of the store is not there at the next try, 5
+ *                seconds later: it goes on closed, and it is tried again
+ *            17. the directory is there again and the master writes the
+ *                role: the replica opens the db by itself, at its second
+ *                try, 10 seconds after the first one
+ *            18. alice logs in
+ *            19. a role is damaged again, and the yuno ends with a try armed
+ *          and no memory is left. Each closed db is said once, whatever the
+ *          tries that fail.
  *
  *          test_authz_replica_keys.c is this same test with the store
  *          encrypted (WITH_KEYS), and these steps after the 9:
@@ -47,15 +54,22 @@
  *                only, and the master disables alice: the replica cannot
  *                know what it was. Her session is dropped, the db is
  *                closed, and nobody logs in with a token
+ *            12. (and) the next try, with no key yet: the db goes on closed
  *            13. the new key comes to the file of the replica: it opens the
  *                db by itself, and alice is disabled. The master enables her
  *          Up to 7.45.0 bob and alice kept their sessions and their roles.
+ *          It has no step 16.
+ *
+ *          test_authz_replica_taken.c is this same test with a C_AUTHZ that
+ *          is configured as the master (AUTHZ_MASTER): the driver has its
+ *          store taken, so what it gets is a replica, and it follows the
+ *          master, and tries again, as one.
  *
  *          The master is a tranger with its treedb, opened by the driver
  *          before C_AUTHZ over the same store, and written with the calls
  *          of the treedb, as the C_AUTHZ of the agent does. Each step is a
  *          write and what the replica must answer, asked from a timer until
- *          it does (15 seconds at most).
+ *          it does (20 seconds at most).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -64,6 +78,7 @@
 #include <string.h>
 #include <time.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <jwt.h>
 #include <yunetas.h>
@@ -77,12 +92,26 @@
     #define MASTER_KEYS     KEYS_DIR "/master.keys"
     #define REPLICA_KEYS    KEYS_DIR "/replica.keys"    // a copy of the other one
     #define CONFIG_KEYS     "'keys_file': '" REPLICA_KEYS "',"
-    #define EXPECTED_ERRORS 24
+    #define TIMES_RELOADED  4       // steps 11, 12, 15 and 19
+    #define TIMES_CLOSED    3       // steps 12, 15 and 19
+    #define TIMES_OPEN      2       // steps 13 and 17
 #else
-    #define APP             "test_authz_replica"
-    #define STORE           "/tmp/test_authz_replica_store"
+    #ifdef AUTHZ_MASTER
+        #define APP         "test_authz_replica_taken"
+        #define STORE       "/tmp/test_authz_replica_taken_store"
+        #define ERRORS_AT_START 1   // its store is taken
+    #else
+        #define APP         "test_authz_replica"
+        #define STORE       "/tmp/test_authz_replica_store"
+        #define ERRORS_AT_START 0
+    #endif
     #define CONFIG_KEYS     ""
-    #define EXPECTED_ERRORS 7
+    #define TIMES_RELOADED  2       // steps 15 and 19
+    #define TIMES_CLOSED    2
+    #define TIMES_OPEN      1       // step 17
+#endif
+#ifndef AUTHZ_MASTER
+    #define AUTHZ_MASTER    "false"
 #endif
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
@@ -97,7 +126,8 @@
 #define BOB             "bob@example.com"
 #define MAX_TOKENS      2
 #define DB              "treedb_authzs"
-#define STEP_MS         15000   // for the replica to answer as the master
+#define STEP_MS         20000   // for the replica to answer as the master
+#define FIRST_TRY_MS    7000    // a closed db is tried again at 5 seconds, and at 15
 #define STEP_FAILED_MS  500     // the same, once a step failed
 
 /*
@@ -114,7 +144,12 @@ PRIVATE const char *LOGIN_JWK =
 PRIVATE int s_result = 0;       /* accumulated check result, read after entry_point */
 PRIVATE int s_warnings = 0;     /* logs of priority WARNING and up */
 PRIVATE int s_errors = 0;       /* logs of priority ERROR and up */
+PRIVATE int s_times_reloaded = 0;   /* what C_AUTHZ says of its db */
+PRIVATE int s_times_closed = 0;
+PRIVATE int s_times_open = 0;
 PRIVATE int s_logouts_of_bob = 0;   /* his EV_AUTHZ_USER_LOGOUT */
+PRIVATE uint64_t s_wait = 0;        /* msectimer: a step that is only a wait */
+PRIVATE uint64_t s_second_try = 0;  /* msectimer: no try of a closed db is good before it */
 PRIVATE char *s_tokens[MAX_TOKENS] = {0};
 PRIVATE json_t *s_master = NULL;    /* the tranger of the master */
 PRIVATE hgobj s_peer_a = NULL;      /* closes when the check says */
@@ -172,7 +207,7 @@ PRIVATE char variable_config[]= "\
             'autoplay': true,                                       \n\
             'kw': {                                                 \n\
                 'tranger_path': '" STORE "',                        \n\
-                'master': false,                                    \n\
+                'master': " AUTHZ_MASTER ",                         \n\
                 'on_critical_error': 0,                             \n\
                 " CONFIG_KEYS "                                     \n\
                 'jwks': [                                           \n\
@@ -208,10 +243,15 @@ PRIVATE void check_int(const char *name, int got, int expected)
  */
 PRIVATE int count_logs(void *h, int priority, const char *bf, size_t len)
 {
-    s_warnings++;
+    if(priority <= LOG_WARNING) {
+        s_warnings++;
+    }
     if(priority <= LOG_ERR) {
         s_errors++;
     }
+    s_times_reloaded += strstr(bf, "A change of the master of the authz db cannot be read")? 1: 0;
+    s_times_closed += strstr(bf, "The authz db cannot be opened, authz only to local access")? 1: 0;
+    s_times_open += strstr(bf, "The authz db is open again")? 1: 0;
     return 0;
 }
 
@@ -439,16 +479,24 @@ PRIVATE void rotate_keys_of_master(void)
 #endif
 
 /*
- *  The last byte of the last record of a node in the disk is another one
+ *  The last byte of the last record of a node in the disk is another one.
+ *  Its file is the last one of the node: the year of its last write
  */
 PRIVATE void damage_last_record(const char *topic_name, const char *id)
 {
     char path[PATH_MAX];
-    char file[NAME_MAX];
-    time_t now = time(NULL);
-    struct tm tm;
-    gmtime_r(&now, &tm);
-    strftime(file, sizeof(file), "%Y.json", &tm);
+    char file[NAME_MAX + 1] = "";
+    build_path(path, sizeof(path), STORE, topic_name, "keys", id, NULL);
+    DIR *dir = opendir(path);
+    struct dirent *entry;
+    while(dir && (entry = readdir(dir))) {
+        if(strstr(entry->d_name, ".json") && strcmp(entry->d_name, file) > 0) {
+            snprintf(file, sizeof(file), "%s", entry->d_name);
+        }
+    }
+    if(dir) {
+        closedir(dir);
+    }
     build_path(path, sizeof(path), STORE, topic_name, "keys", id, file, NULL);
     unsigned char last = 0;
     int fd = open(path, O_RDWR|O_CLOEXEC);
@@ -704,58 +752,149 @@ PRIVATE BOOL the_db_is_closed(hgobj gobj)
 {
     return drops_of(s_peer_a) && !gobj_find_service(DB, FALSE);
 }
+PRIVATE void nobody_logs_in_yet(hgobj gobj)
+{
+    check_int("alice, with the db closed: refused", login(s_peer_a, s_tokens[0]), -1);
+}
 PRIVATE BOOL the_db_is_open(hgobj gobj)
 {
     return gobj_find_service(DB, FALSE)? TRUE: FALSE;
 }
+PRIVATE BOOL the_wait_ends(hgobj gobj)
+{
+    return test_msectimer(s_wait)? TRUE: FALSE;
+}
+
+/*
+ *  The db is closed: its first try, in FIRST_TRY_MS, fails
+ */
+PRIVATE void wait_the_first_try(void)
+{
+    s_wait = start_msectimer(FIRST_TRY_MS);
+    s_second_try = start_msectimer(2*FIRST_TRY_MS);
+}
+PRIVATE void check_the_first_try(void)
+{
+    check_int("after a try that fails: the db is closed", gobj_find_service(DB, FALSE) == NULL, 1);
+}
+PRIVATE void check_the_second_try(void)
+{
+    check_int("opened at the second try, that waits more", test_msectimer(s_second_try)? 1: 0, 1);
+}
+
 PRIVATE void nobody_logs_in(hgobj gobj)
 {
     check_int("alice's peer dropped, once", drops_of(s_peer_a), 1);
     close_peer(s_peer_a);
     s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
-    check_int("alice, with the db closed: refused", login(s_peer_a, s_tokens[0]), -1);
+    nobody_logs_in_yet(gobj);
 }
 
 #ifdef WITH_KEYS
-PRIVATE void give_the_new_key(hgobj gobj)
+PRIVATE void wait_with_no_key(hgobj gobj)
 {
     nobody_logs_in(gobj);
+    wait_the_first_try();
+}
+PRIVATE void give_the_new_key(hgobj gobj)
+{
+    check_the_first_try();
+    nobody_logs_in_yet(gobj);
     give_keys_to_replica();
 }
 
 PRIVATE void enable_alice_again(hgobj gobj)
 {
+    check_the_second_try();
     check_int("13. alice, disabled: refused", login(s_peer_a, s_tokens[0]), -1);
     master_update_user(ALICE, json_pack("{s:b}", "disabled", 0));
 }
 #endif
 
-PRIVATE void damage_a_role(hgobj gobj)
+PRIVATE int s_errors_before = 0;
+PRIVATE void damage_the_login_history(hgobj gobj)
 {
 #ifdef WITH_KEYS
     check_int("13. alice, enabled: result", login(s_peer_a, s_tokens[0]), 0);
 #else
-    check_int("9. no error", s_errors, 0);
+    check_int("9. no error since the start", s_errors, ERRORS_AT_START);
 #endif
+    s_errors_before = s_errors;
+    treedb_create_node(s_master, DB, "users_accesses", json_pack("{s:s, s:s, s:I, s:s}",
+        "id", ALICE,
+        "ev", "login",
+        "tm", (json_int_t)time(NULL),
+        "ip", "10.1.2.3:40001"
+    ));
+    damage_last_record("users_accesses", ALICE);
+}
+PRIVATE BOOL is_not_read(hgobj gobj)
+{
+    return s_errors > s_errors_before;
+}
+PRIVATE void write_one_more_thing(hgobj gobj)
+{
+    master_update_user(ALICE, json_pack("{s:{s:s}}", "properties", "full_name", "Alice B"));
+}
+PRIVATE BOOL has_one_more_thing(hgobj gobj)
+{
+    json_t *user = gobj_get_node(gobj_find_service(DB, TRUE), "users",
+        json_pack("{s:s}", "id", ALICE), 0, 0);
+    BOOL has = strcmp(kw_get_str(0, user, "properties`full_name", "", 0), "Alice B") == 0;
+    JSON_DECREF(user)
+    return has;
+}
+
+PRIVATE void damage_the_login_role(const char *description)
+{
     treedb_update_node(s_master, master_node("roles", "login"),
-        json_pack("{s:s}", "description", "To log in, in every service"), TRUE);
+        json_pack("{s:s}", "description", description), TRUE);
     damage_last_record("roles", "login");
 }
+PRIVATE void damage_a_role(hgobj gobj)
+{
+    check_int("14. alice's peer not dropped", drops_of(s_peer_a), 0);
+    check_int("14. alice in session", sessions_of(ALICE), 1);
+    damage_the_login_role("To log in, in every service");
+}
+
+#ifndef WITH_KEYS
+PRIVATE void take_the_directory_away(hgobj gobj)
+{
+    nobody_logs_in(gobj);
+    check_int("16. the store away", rename(STORE, STORE ".away"), 0);
+    wait_the_first_try();
+}
+#endif
 
 PRIVATE void write_the_role_again(hgobj gobj)
 {
+#ifdef WITH_KEYS
     nobody_logs_in(gobj);
+#else
+    check_the_first_try();
+    nobody_logs_in_yet(gobj);
+    check_int("17. the store again", rename(STORE ".away", STORE), 0);
+#endif
     treedb_update_node(s_master, master_node("roles", "login"),
         json_pack("{s:s}", "description", "To log in"), TRUE);
 }
 
 PRIVATE void alice_logs_in(hgobj gobj)
 {
-    check_int("16. alice: result", login(s_peer_a, s_tokens[0]), 0);
+#ifndef WITH_KEYS
+    check_the_second_try();
+#endif
+    check_int("18. alice: result", login(s_peer_a, s_tokens[0]), 0);
 }
 PRIVATE BOOL no_answer(hgobj gobj)
 {
     return TRUE;
+}
+
+PRIVATE void damage_the_role_again(hgobj gobj)
+{
+    damage_the_login_role("To log in, for the last time");
 }
 
 typedef struct {
@@ -778,12 +917,19 @@ PRIVATE const step_t steps[] = {
     {"10. a new key, written: read",            rotate_and_create_bob,  bob_is_read},
     {"11. a record damaged: the db again",      disable_bob_and_damage_it, bob_is_not_there},
     {"12. a key it has not: the db closed",     rotate_only_the_master, the_db_is_closed},
+    {"12. a try with no key",                   wait_with_no_key,       the_wait_ends},
     {"13. the key comes: the db is open",       give_the_new_key,       the_db_is_open},
     {"13. alice enabled: heard",                enable_alice_again,     alice_is_enabled},
 #endif
-    {"14. a role damaged: the db closed",       damage_a_role,          the_db_is_closed},
-    {"15. written again: the db is open",       write_the_role_again,   the_db_is_open},
-    {"16. alice logs in",                       alice_logs_in,          no_answer},
+    {"14. a login damaged: not read",           damage_the_login_history, is_not_read},
+    {"14. and the db follows its master",       write_one_more_thing,   has_one_more_thing},
+    {"15. a role damaged: the db closed",       damage_a_role,          the_db_is_closed},
+#ifndef WITH_KEYS
+    {"16. a try with no directory",             take_the_directory_away, the_wait_ends},
+#endif
+    {"17. written again: the db is open",       write_the_role_again,   the_db_is_open},
+    {"18. alice logs in",                       alice_logs_in,          no_answer},
+    {"19. a role damaged, for the end",         damage_the_role_again,  the_db_is_closed},
     {0, 0, 0}
 };
 
@@ -1010,7 +1156,7 @@ int main(int argc, char *argv[])
     glog_init();
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
     gobj_log_register_handler("count_logs", 0, count_logs, 0);
-    gobj_log_add_handler("count_logs", "count_logs", LOG_OPT_UP_WARNING, 0);
+    gobj_log_add_handler("count_logs", "count_logs", LOG_OPT_ALL, 0);
 
     unsigned long memory_check_list[] = {0, 0};
     set_memory_check_list(memory_check_list);
@@ -1051,7 +1197,9 @@ int main(int argc, char *argv[])
     rmrdir(KEYS_DIR);
 #endif
 
-    check_int("the errors logged", s_errors, EXPECTED_ERRORS);
+    check_int("times that the db was loaded again", s_times_reloaded, TIMES_RELOADED);
+    check_int("times that it says that the db is closed", s_times_closed, TIMES_CLOSED);
+    check_int("times that it says that the db is open again", s_times_open, TIMES_OPEN);
     size_t leaked = get_cur_system_memory();
     check_int("no memory leak", (int)leaked, 0);
 

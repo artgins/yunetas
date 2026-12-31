@@ -2183,14 +2183,15 @@ PRIVATE int test_sent_to(hgobj gobj, hgobj client)
  *      as C_NODE publishes them. The same event sent by anybody else (a
  *      peer's frame past the frontier) is ignored, with ONE warning for
  *      three: no EV_PERMISSIONS_CHANGED.
+ *      A C_AUTHZ that only reads its store and cannot read a change loads
+ *      it again: the store is another gobj, and its clients were dropped.
+ *      The control center watches the new one from the next client that
+ *      opens, once however many open.
  ***************************************************************************/
-PRIVATE int test_permissions_changed(hgobj gobj)
+PRIVATE int check_permissions_told(hgobj gobj, hgobj store, const char *of)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
-
-    gobj_subscribe_event(priv->cc, EV_PERMISSIONS_CHANGED, 0, gobj);
-    priv->permissions_changed = 0;
 
     struct {
         gobj_event_t event;
@@ -2207,7 +2208,6 @@ PRIVATE int test_permissions_changed(hgobj gobj)
         {EV_TREEDB_NODE_LINKED,   "parent_topic_name", "users", 0},
         {0}
     };
-    hgobj store = gobj_find_service("treedb_authzs", TRUE);
     for(int i=0; cases[i].event; i++) {
         int before = priv->permissions_changed;
         gobj_publish_event(store, cases[i].event,
@@ -2215,10 +2215,24 @@ PRIVATE int test_permissions_changed(hgobj gobj)
         );
         if(priv->permissions_changed - before != cases[i].told) {
             char what[NAME_MAX];
-            snprintf(what, sizeof(what), "%s of %s", cases[i].event, cases[i].topic);
+            snprintf(what, sizeof(what), "%s of %s, %s, told %d", cases[i].event, cases[i].topic,
+                of, priv->permissions_changed - before);
             ret += fail(gobj, "EV_PERMISSIONS_CHANGED told for a change of the users store", what);
         }
     }
+    return ret;
+}
+
+PRIVATE int test_permissions_changed(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    gobj_subscribe_event(priv->cc, EV_PERMISSIONS_CHANGED, 0, gobj);
+    priv->permissions_changed = 0;
+
+    hgobj store = gobj_find_service("treedb_authzs", TRUE);
+    ret += check_permissions_told(gobj, store, "the store");
 
     int before = priv->permissions_changed;
     for(int i=0; i<3; i++) {
@@ -2230,6 +2244,24 @@ PRIVATE int test_permissions_changed(hgobj gobj)
     if(priv->permissions_changed != before) {
         ret += fail(gobj, "a store event not from the store tells EV_PERMISSIONS_CHANGED", "");
     }
+
+    gobj_stop(store);
+    gobj_destroy(store);
+    store = gobj_create_service("treedb_authzs", C_TEST_CC_PEER, 0, gobj_yuno());
+    gobj_start(store);
+    const char *names[] = {"client-15a", "client-15b"};
+    hgobj channels[ARRAY_SIZE(names)];
+    for(size_t i=0; i<ARRAY_SIZE(names); i++) {
+        channels[i] = create_peer(names[i], priv->top_side);
+        client_opens(gobj, channels[i]);
+    }
+    ret += check_permissions_told(gobj, store, "the store loaded again");
+    for(size_t i=0; i<ARRAY_SIZE(names); i++) {
+        client_closes(gobj, channels[i]);
+        gobj_stop(channels[i]);
+        gobj_destroy(channels[i]);
+    }
+
     gobj_unsubscribe_event(priv->cc, EV_PERMISSIONS_CHANGED, 0, gobj);
     return ret;
 }

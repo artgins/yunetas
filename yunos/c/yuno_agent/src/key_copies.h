@@ -149,10 +149,13 @@ PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *nam
 /*
  *  The names of the keys: {name: {files, not_safe, not_loaded, not_read,
  *  deleted, not_safe_ids, deleted_ids}}, the store's and its groups' together.
- *  `not_safe`: files with no safe copy; `not_loaded`: files that do not load,
- *  and nobody can make a copy of; `not_read`: files that the last look could
- *  not read; `deleted`: files that are no more, and somebody has a copy
- *  of. The ids are the first ones of each, in words. Yours.
+ *  `not_safe`: files with no safe copy, and of them, `not_loaded`: files that
+ *  do not load, and nobody can make a copy of; `not_read`: files that the last
+ *  look could not read; `deleted`: files that are no more, and somebody has a
+ *  copy of. The ids are the first ones of each, in words. A directory that was
+ *  never read counts as one that is not safe, and it adds nothing to `files`:
+ *  the one of the groups with the name of its store, and the one of the keys
+ *  with a name that no keys can have. Yours.
  */
 PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders);
 

@@ -43,6 +43,7 @@ external JSON. Inspect it at runtime with
 | `timeout_response` | `30000` | ms the server has to answer each command |
 | `timeout_inactivity` | `30000` | ms of silence after which the idle SMTP connection is closed. The next email opens it again |
 | `disable_alarm_emails` | `false` | Drop "ALERT Queuing" alarm emails |
+| `on_critical_error` | `0` | What the yuno does when the store of its queues does not open. `0`: it goes on, `degraded`. `2`: it exits with code 0 |
 | `attachments_dir` | `""` | Directory the `attachment` of an email must be in, or below it. Empty: any file the yuno can read. See [Attachments](#emailsender-attachments) |
 | `auth_requires_tls` | `false` | `true`: the credentials are sent only over TLS (`smtps://`). See [Credentials and TLS](#emailsender-auth-tls) |
 | `tranger_path` / `tranger_database` | | TimeRanger2 store location |
@@ -193,6 +194,9 @@ open (7.46.0+). For example, the process before this one did not end yet. The yu
 }
 ```
 
+Each email that it refuses is an ERROR too, *"Email NOT queued: the queues are not open"*. With `on_critical_error` `2` the yuno exits
+instead.
+
 Stop the other process, then pause the yuno and play it:
 
 ```bash
@@ -213,8 +217,8 @@ Up to 7.45.0 the queues opened. The yuno sent the emails that waited, but it did
 | `skip-email` | — | Move the email at the head of `emails_queue` (the one being tried, which every other waits behind) to `emails_failed` at once, with a WARNING. It answers with its `to` and `subject`. Works while paused, and while the email is in its mail transaction: the SMTP session is stopped and the next email goes on a new connection. Example: `ycommand -c 'command-yuno id=<id> service=emailsender command=skip-email'` |
 | `set-email-user` | `username`, `password`, `url`, `from` | Set the AUTH PLAIN credentials (required) and optionally the SMTP url / default From. All saved as persistent attrs. When the account is [complete](#emailsender-account), the queue is sent at once. |
 | `set-url-from` | `url`, `from` | Set the SMTP url, the default From, or both, and save them as persistent attrs (at least one required). When the account is [complete](#emailsender-account), the queue is sent at once. |
-| `enable-alarm-emails` | — | Re-enable alarm emails |
-| `disable-alarm-emails` | — | Suppress "ALERT Queuing" alarm emails |
+| `enable-alarm-emails` | — | Re-enable alarm emails, and save it. It answers `-1` when it is not saved (7.46.0+) |
+| `disable-alarm-emails` | — | Suppress "ALERT Queuing" alarm emails, and save it. It answers `-1` when it is not saved (7.46.0+) |
 | `help` | `cmd`, `level` | Command help |
 
 `set-email-user`, `set-url-from`, `skip-email`, `remove-emails-failed`,

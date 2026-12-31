@@ -54,6 +54,9 @@ set(SRCS
     test_authz_sessions
     test_authz_replica
     test_authz_replica_keys
+    test_authz_replica_taken
+    test_authz_master_role
+    test_authz_master_role_deleted
 )
 
 ##############################################
@@ -81,6 +84,6 @@ foreach(test ${SRCS})
     )
 
     add_test("${current_directory_name}/${test}" ${binary})
-    set_tests_properties("${current_directory_name}/${test}" PROPERTIES TIMEOUT 60)
+    set_tests_properties("${current_directory_name}/${test}" PROPERTIES TIMEOUT 120)
 
 endforeach()

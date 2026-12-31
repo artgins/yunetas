@@ -1116,13 +1116,23 @@ json_t *treedb_create_node(
 | `tranger` | `json_t *` | Pointer to the [`tranger`](<#treedb_create_node>) database instance. |
 | `treedb_name` | `const char *` | Name of the TreeDB where the node will be created. |
 | `topic_name` | `const char *` | Name of the topic under which the node will be stored. |
-| `kw` | `json_t *` | JSON object containing the attributes of the new node. This parameter is owned by the function. |
+| `kw` | `json_t *` | JSON object containing the attributes of the new node. This parameter is owned by the function. With a `gbuffer` in it, see the notes. |
 
 **Returns**
 
 Returns a JSON object representing the newly created node. WARNING: The returned object is NOT owned by the caller and must not be modified or freed.
 
 **Notes**
+
+A `kw` with a file has the bytes of the file in its `gbuffer`. The treedb takes the `gbuffer` when it stores the file, and leaves it when it
+refuses the node before that. So give the treedb a reference of the JSON, and release your `kw` after the call. The same is true for
+[`treedb_update_node()`](#treedb_update_node):
+
+```C
+json_incref(kw);
+json_t *node = treedb_create_node(tranger, "treedb_myapp", "photos", kw);
+KW_DECREF(kw)       // frees the gbuffer that the treedb left
+```
 
 This function creates a 'pure node' without loading hook links. The primary key (`pkey`) of all topics must be 'id', and it must be a string.
 

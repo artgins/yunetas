@@ -1911,11 +1911,14 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
         } else if(strcasecmp(suite_name, "chacha20-poly1305") == 0) {
             suite = TR2_SUITE_CHACHA20_POLY1305;
         } else {
+            /*
+             *  Not said: in a file written by hand it can be a key
+             */
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
                 "msg",          "%s", "Bad keyring: unknown 'suite' (aes-256-gcm, chacha20-poly1305)",
-                "suite",        "%s", suite_name,
+                "suite_len",    "%d", (int)strlen(suite_name),
                 NULL
             );
             return NULL;
@@ -2014,7 +2017,7 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
                 "msg",          "%s", "Bad keyring: a key is {\"<version 1..65535>\": \"<64 hex digits>\"}",
-                "version",      "%s", name_len <= 8? name: "(not a version)",
+                "version",      "%s", name_len <= 5? name: "(not a version)",
                 "version_len",  "%d", (int)name_len,
                 NULL
             );
@@ -2445,7 +2448,9 @@ PUBLIC json_t *tranger2_open_value(
             gobj, keyring, SEALED_FIELD, place, name, 0, 0, 0, frame, frame_len, plain
         ): TR2_CIPHER_FAILED;
         tr2_secret_wipe_cipher_stack();
-        if(len < 0) {
+        if(!plain) {
+            why = "no memory";                      // Error already logged
+        } else if(len < 0) {
             why = (len == TR2_CIPHER_NO_KEY)? "its file of keys has not the key that it was encrypted with":
                 (len == TR2_CIPHER_BAD_TAG)? "it was encrypted with other keys, or for another name, or its bytes changed":
                 (len == TR2_CIPHER_BAD_FRAME)? "it is not an encrypted value":

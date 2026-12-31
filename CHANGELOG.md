@@ -81,6 +81,7 @@ treedb. The page
 
 - **`emailsender` and `C_IDP_KEYCLOAK`: `set-email-user` and `set-kc-config` answer `-1` when they cannot save.** The values are in use, but the
   next start does not have them, and the answer says it. Up to 7.45.0 they answered `0`, and only the log had the error, for example with a full disk.
+  `disable-alarm-emails` and `enable-alarm-emails` of `emailsender` do the same, and they save only what they change.
 - **`archive_keeper`: the command `list-sessions` needs a permission.** It was the only command of the yuno that did not ask for one. With
   `enable_command_authz` in the yuno, every user with a login read the names of the nodes, the batches and the files that arrive.
   Now it needs `__execute_command__`, as the other commands of the keeper do. With no `enable_command_authz` (the default), nothing changes.
@@ -107,7 +108,8 @@ treedb. The page
   record is damaged, a read of the disk fails, or the keys of an encrypted store rotated and the master was the first to get the new one. The master disabled a user or took
   a role away, and the user kept its sessions and its roles in the other yuno until the next restart. Now the replica takes a new
   key by itself. If it cannot read a change even so, it drops all its sessions and loads the store again. If the store does not open, the replica tries
-  again by itself, from 5 seconds up to each hour. See
+  again by itself, from 5 seconds up to each hour, also when its directory is not there any more. A yuno with `master` true whose store another process has
+  open does the same. See
   [A yuno that only reads, and cannot read a change](https://doc.yuneta.io/auth#authz-replica-keys).
 - **timeranger2: a replica lost each record that its master wrote with a key that the replica did not have yet.** A rotation needed
   `reload-keys` in each replica before the master. Now a replica looks at the file of keys, and at the directory of the keys of the groups, at each write of
@@ -117,6 +119,8 @@ treedb. The page
 - **emailsender: the queues opened with their store open in another process.** The yuno sent the emails that waited, and it did not take them out of the
   store: each play sent them again. Now the queues do not open, and the yuno is `degraded` with `queues_not_open`. See
   [The store of the queues is open in another process](https://doc.yuneta.io/emailsender#emailsender-other-process).
+- **emailsender: with its queues closed because another process has them, `on_critical_error` says what the yuno does.** By default it goes on, `degraded`.
+  Each email that it refuses is in the log.
 - **`C_QIOGATE`: the same with its queue.** The gate sent its messages again at each start, and saved no new one. Now it is a queue that cannot be
   opened: `exitOnError` says what the yuno does, and the gate tries again.
 - **emailsender: `skip-email` with an email on its way took another one**, when the one on its way was not readable any more. And the retries of an email counted for the
@@ -137,6 +141,7 @@ treedb. The page
   be read, the upload is refused and nothing changes.
 - **`program_runner`: the archive of a tool was unpacked with no look at its bytes.** The configuration gives the sha256 of each tool, and only
   `install-tool` compared it. Now each unpack does too, and a run whose tool changed in the disk fails. Send `install-tool` again to repair it.
+- **`program_runner`: `install-tool` did not free the memory of an archive that the treedb refused before it stored the file.**
 - **`program_runner`: `install-tool` lost the tool when the treedb refused the new archive.** It deleted the old one first. Now the tool stays as it was.
 - **`C_TASK_MANAGER`: the manager took tasks with a store that it had not read whole.** Only with `keys_file`, an old copy of the keys, and a
   store that did not say which versions of the key it has. It looks again after it reads the tasks.
@@ -159,7 +164,8 @@ treedb. The page
 - **New: `test_key_copies`**, the records of the safe copies of the keys, and case 64 of `test_c_controlcenter`, the copies through the control center.
 - **More cases**: a stored file whose bytes changed (`tr_treedb_files`, `program_runner`), an email that is good again
   (`emailsender/unreadable`), a store that does not say its versions (`c_stores_keys_file`), `c_mqtt/broker_db_not_open`, a store open in another
-  process (`emailsender/store_locked`, `test_c_qiogate_stats`), and a role that cannot be read (`test_authz_replica`).
+  process (`emailsender/store_locked`, `test_c_qiogate_stats`), a role that cannot be read (`test_authz_replica`, and `test_authz_master_role` in a
+  master), an account that cannot be saved (`emailsender/not_saved`), and a users store that is loaded again (case 15 of `test_c_controlcenter`).
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
 
 ## v7.45.0 (2026-12-31)

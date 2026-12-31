@@ -28,6 +28,8 @@
  */
 #define MARK_LEFT_ASIDE   0x01
 
+#define ALARMS_NOT_SAVED    ". It is in use, and it is NOT saved (see the log): the next start does not have it"
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -699,15 +701,15 @@ PRIVATE json_t *cmd_send_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 PRIVATE json_t *cmd_disable_alarm_emails(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     gobj_write_bool_attr(gobj, "disable_alarm_emails", TRUE);
-    gobj_save_persistent_attrs(gobj, 0);
+    BOOL saved = gobj_save_persistent_attrs(gobj, json_string("disable_alarm_emails")) == 0;
 
     /*
      *  Inform
      */
     return msg_iev_build_response(
         gobj,
-        0,
-        json_sprintf("%s: Alarm emails disabled", gobj_yuno_role_plus_name()),
+        saved? 0 : -1,
+        json_sprintf("%s: Alarm emails disabled%s", gobj_yuno_role_plus_name(), saved? "" : ALARMS_NOT_SAVED),
         0,
         0,
         kw  // owned
@@ -943,15 +945,15 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 PRIVATE json_t *cmd_enable_alarm_emails(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     gobj_write_bool_attr(gobj, "disable_alarm_emails", FALSE);
-    gobj_save_persistent_attrs(gobj, 0);
+    BOOL saved = gobj_save_persistent_attrs(gobj, json_string("disable_alarm_emails")) == 0;
 
     /*
      *  Inform
      */
     return msg_iev_build_response(
         gobj,
-        0,
-        json_sprintf("%s: Alarm emails enabled", gobj_yuno_role_plus_name()),
+        saved? 0 : -1,
+        json_sprintf("%s: Alarm emails enabled%s", gobj_yuno_role_plus_name(), saved? "" : ALARMS_NOT_SAVED),
         0,
         0,
         kw  // owned
@@ -1246,7 +1248,7 @@ PRIVATE int open_queues(hgobj gobj)
      *  and one sent from here stays pending in the disk
      */
     if(!gobj_read_bool_attr(priv->gobj_tranger_queues, "master")) {
-        gobj_log_error(gobj, 0,
+        gobj_log_error(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_QUEUE,
             "msg",          "%s", "Another process has the store of the emails open: the queues are not opened",
@@ -1346,10 +1348,10 @@ PRIVATE q_msg_t *enqueue_message(
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     if(!priv->trq_emails_queue) {
-        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+        gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "trq_msgs NULL",
+            "msgset",       "%s", MSGSET_QUEUE,
+            "msg",          "%s", "Email NOT queued: the queues are not open",
             NULL
         );
         return 0;

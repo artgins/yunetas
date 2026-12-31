@@ -431,6 +431,10 @@ PUBLIC BOOL decode_child_ref( // child_topic_name^child_id
     TRANGER2_MAX_TIME, as tranger2_record_tkey_time() computes it) is
     refused before anything is appended: a WARNING in a peer's window, an
     ERROR for a C caller (return NULL).
+    The kw is released with the json pair: the `gbuffer` of a kw with a file
+    is taken when its files are stored, and a refusal before that leaves it.
+    Give json_incref(kw), and release yours with KW_DECREF. The same for
+    treedb_update_node().
 **rst**/
 PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
     json_t *tranger,

@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <ctype.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -638,6 +639,111 @@ PRIVATE void test_users(void)
 }
 
 /***************************************************************************
+ *  A file that is back, or changed, and that nobody can read, and the
+ *  directory of the keys as a link to a disk that is not there
+ ***************************************************************************/
+PRIVATE void test_back(void)
+{
+    json_t *holders = holders_with("a.private");
+    create_keys("back", "");
+    create_keys("swap", "");
+    create_keys("swap", "group-1");
+    key_copies_t *kc = key_copies_open(0, s_keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    json_t *jn_copy;
+    while((jn_copy = key_copies_next(kc, holders, ANSWER_MS))) {
+        give_answer(kc, holders, jn_copy, json_integer(0));
+        JSON_DECREF(jn_copy)
+    }
+    check(is_safe(kc, holders, "back") && is_safe(kc, holders, "swap"), "14. two keys with their copy");
+    s_n_msgs = 0;
+
+    rename(at("keys/back.keys"), at("back.away"));
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "back", "deleted") == 1, "14. one is deleted, and its holder has a copy");
+    check_messages("14. with its ERROR", "A file of keys is not there", NULL);
+    check(symlink(at("nodisk/back.keys"), at("keys/back.keys")) == 0, "14. a link");
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "back", "deleted") == 0 && count_of(kc, holders, "back", "files") == 1 &&
+        count_of(kc, holders, "back", "not_read") == 1 && !is_safe(kc, holders, "back"),
+        "14. it is back and cannot be read: its copies are not to be deleted, and nobody knows if they are of it");
+    json_t *jn_rows = key_copies_rows(kc, holders, "back", TRUE);
+    check(json_array_size(jn_rows) == 0, "14. it is not in the keys deleted");
+    JSON_DECREF(jn_rows)
+    unlink(at("keys/back.keys"));
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "back", "deleted") == 1, "14. deleted again");
+    rename(at("back.away"), at("keys/back.keys"));
+    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "back", "deleted") == 0 && is_safe(kc, holders, "back"),
+        "14. back with the same keys: its copy is good");
+    s_n_msgs = 0;
+
+    /*
+     *  Other keys in the place of the ones of the copy
+     */
+    if(geteuid() != 0) {
+        check(key_copies_by_hand(kc, "swap", "", FALSE, "usb-1", FALSE) == 1, "14. a copy by hand");
+        json_t *jn_info = tranger2_keys_file_create(0, at("other.keys"));
+        JSON_DECREF(jn_info)
+        rename(at("keys/swap.keys"), at("swap.away"));
+        chmod(at("other.keys"), 0);
+        rename(at("other.keys"), at("keys/swap.keys"));
+        key_copies_look(kc, holders);
+        check(!is_safe(kc, holders, "swap") && count_of(kc, holders, "swap", "not_safe") == 1 &&
+            count_of(kc, holders, "swap", "not_read") == 1,
+            "14. a file that changed and cannot be read is not safe, with a copy in its holder and one by hand");
+        check(key_copies_by_hand(kc, "swap", "", FALSE, "usb-2", FALSE) == 0, "14. nor can a person say that there is a copy of it");
+        check_messages("14. in the log once", "Cannot read files of keys of the stores", NULL);
+        chmod(at("keys/swap.keys"), 0600);
+        rename(at("swap.away"), at("keys/swap.keys"));
+        check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "swap"), "14. with its keys again it is");
+    } else {
+        printf("skip 14. a file that changed and cannot be read: root reads it\n");
+    }
+
+    /*
+     *  The directory
+     */
+    int files = count_of(kc, holders, "swap", "files");
+    rename(at("keys"), at("keys.moved"));
+    check(symlink(at("nodisk"), at("keys")) == 0, "14. the directory of the keys is a link to nothing");
+    check(key_copies_look(kc, holders) == -1 && is_safe(kc, holders, "swap") &&
+        count_of(kc, holders, "swap", "files") == files && count_of(kc, holders, "back", "deleted") == 0,
+        "14. its files are not files deleted");
+    check_messages("14. in the log once too", "Cannot read files of keys of the stores", NULL);
+    key_copies_close(kc);
+
+    kc = key_copies_open(0, s_keys_dir, RETRY_MS);      // an agent that starts then
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "the directory of the keys", "not_safe") == 1 &&
+        count_of(kc, holders, "the directory of the keys", "files") == 0, "14. with no record, the directory is what is not safe");
+    s_n_msgs = 0;
+    key_copies_close(kc);
+    unlink(at("keys"));
+    rename(at("keys.moved"), at("keys"));
+
+    /*
+     *  A file that did not load is looked at again at the next start
+     */
+    write_file(at("keys/halfway.keys"), "{}");
+    kc = key_copies_open(0, s_keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    check(count_of(kc, holders, "halfway", "not_loaded") == 1, "14. a file that does not load");
+    s_n_msgs = 0;
+    key_copies_look(kc, holders);
+    check_messages("14. it is not said at each look", NULL);
+    key_copies_close(kc);
+    kc = key_copies_open(0, s_keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    check(s_n_msgs > 0, "14. it is, at each start");
+    unlink(at("keys/halfway.keys"));
+    key_copies_look(kc, holders);
+    s_n_msgs = 0;
+    key_copies_close(kc);
+    JSON_DECREF(holders)
+}
+
+/***************************************************************************
  *  In the holder: a delete that cannot delete everything says it
  ***************************************************************************/
 PRIVATE void test_held(void)
@@ -657,6 +763,12 @@ PRIVATE void test_held(void)
         char why[256] = "";
         check(held_key_keep(kc, at("a.private"), jn_held, fingerprint, sizeof(fingerprint), why, sizeof(why)) == 0,
             "13. a copy kept for another node");
+        JSON_DECREF(jn_held)
+        for(char *p = fingerprint; *p; p++) {
+            *p = (char)toupper((unsigned char)*p);
+        }
+        jn_held = held_key_load(kc, NODE_ID, "aged", files[i][0], fingerprint);
+        check(jn_held != NULL, "13. a fingerprint in capitals is the same");
         JSON_DECREF(jn_held)
     }
     JSON_DECREF(jn_public)
@@ -751,6 +863,7 @@ int main(int argc, char *argv[])
         test_not_seen();
         test_users();
         test_held();
+        test_back();
     }
     rmrdir(s_root);
 

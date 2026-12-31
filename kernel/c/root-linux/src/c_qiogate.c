@@ -990,14 +990,16 @@ PRIVATE int open_queue(hgobj gobj)
          *  a new one, nor take out of the queue one that it sends
          */
         if(!gobj_read_bool_attr(priv->gobj_tranger_queues, "master")) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_QUEUE,
-                "msg",          "%s", "Another process has the store of the queue open: the queue is not opened",
-                "path",         "%s", path,
-                "queue",        "%s", database,
-                NULL
-            );
+            if(priv->queue_retry_ms == 0) {     // said at the first try
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_QUEUE,
+                    "msg",          "%s", "Another process has the store of the queue open: the queue is not opened",
+                    "path",         "%s", path,
+                    "queue",        "%s", database,
+                    NULL
+                );
+            }
             return 0;   // trq_msgs stays NULL
         }
     }

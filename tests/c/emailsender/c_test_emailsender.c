@@ -175,6 +175,8 @@ PRIVATE void write_first_email(hgobj gobj, char first_byte);
 PRIVATE void check_health(hgobj gobj, const char *missing);
 PRIVATE void check_why(hgobj gobj, const char *expected_health, const char *expected_why);
 PRIVATE void set_account(hgobj gobj, const char *command, const char *expected);
+PRIVATE BOOL ask(hgobj gobj, const char *command, int expected_result, const char *expected);
+PRIVATE void check_saved(hgobj gobj, json_t *expected);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -381,6 +383,18 @@ PRIVATE int start_scenario(hgobj gobj)
             gobj_read_str_attr(gobj, "smtp_url"), TEST_FROM);
         set_account(gobj, command, NULL);
         check_health(gobj, NULL);
+        return 0;
+    }
+
+    if(strcmp(scenario, "not_saved") == 0) {
+        send_one_email(gobj);
+        ask(gobj, "set-email-user username=user password=secret", -1,
+            "It is in use, and it is NOT saved (see the log): the next start does not have it");
+        check_saved(gobj, json_object());
+        ask(gobj, "disable-alarm-emails", 0, NULL);
+        check_saved(gobj, json_pack("{s:{s:b}}", "C_EMAILSENDER^emailsender", "disable_alarm_emails", 1));
+        ask(gobj, "enable-alarm-emails", 0, NULL);
+        check_saved(gobj, json_pack("{s:{s:b}}", "C_EMAILSENDER^emailsender", "disable_alarm_emails", 0));
         return 0;
     }
 
@@ -719,22 +733,31 @@ PRIVATE void check_skip_refused(hgobj gobj)
  ***************************************************************************/
 PRIVATE void set_account(hgobj gobj, const char *command, const char *expected)
 {
-    json_t *jn_resp = gobj_command(
-        gobj_find_service("emailsender", TRUE), command, json_object(), gobj
-    );
-    int result = (int)kw_get_int(gobj, jn_resp, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
-    BOOL as_expected = expected?
-        strstr(comment, expected)? TRUE : FALSE :
-        strstr(comment, ". The ")? FALSE : TRUE;
-
-    if(result == 0 && as_expected) {
+    if(ask(gobj, command, 0, expected)) {
         gobj_log_info(gobj, 0,
             "msgset",       "%s", MSGSET_INFO,
             "msg",          "%s", "The account is set, and the answer is what is expected",
             NULL
         );
-    } else {
+    }
+}
+
+/***************************************************************************
+ *  A command to the emailsender service: its result, and what it says
+ ***************************************************************************/
+PRIVATE BOOL ask(hgobj gobj, const char *command, int expected_result, const char *expected)
+{
+    json_t *jn_resp = gobj_command(
+        gobj_find_service("emailsender", TRUE), command, json_object(), gobj
+    );
+    int result = (int)kw_get_int(gobj, jn_resp, "result", -99, 0);
+    const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+    BOOL as_expected = expected?
+        strstr(comment, expected)? TRUE : FALSE :
+        strstr(comment, ". The ")? FALSE : TRUE;
+
+    BOOL good = result == expected_result && as_expected;
+    if(!good) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -746,6 +769,36 @@ PRIVATE void set_account(hgobj gobj, const char *command, const char *expected)
         );
     }
     JSON_DECREF(jn_resp)
+    return good;
+}
+
+/***************************************************************************
+ *  What the emailsender service has in the file of its persistent attributes
+ ***************************************************************************/
+PRIVATE void check_saved(
+    hgobj gobj,
+    json_t *expected    // owned
+)
+{
+    json_t *jn_saved = gobj_list_persistent_attrs(gobj_find_service("emailsender", TRUE), NULL);
+    if(json_equal(jn_saved, expected)) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "The attributes saved are what is expected",
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The attributes saved are NOT what is expected",
+            "saved",        "%j", jn_saved,
+            "expected",     "%j", expected,
+            NULL
+        );
+    }
+    JSON_DECREF(jn_saved)
+    JSON_DECREF(expected)
 }
 
 /***************************************************************************

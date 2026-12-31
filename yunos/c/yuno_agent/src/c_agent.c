@@ -16003,7 +16003,10 @@ PRIVATE void turn_keys_watches(hgobj gobj)
         hgobj next = gobj_next_child(child);
         char name[NAME_MAX + 1];
         snprintf(name, sizeof(name), "%s", gobj_name(child));
-        char *suffix = strstr(name, ".groups");
+        size_t len = strlen(name);
+        size_t suffix_len = strlen(".groups");
+        char *suffix = (len > suffix_len && strcmp(name + len - suffix_len, ".groups") == 0)?
+            name + len - suffix_len : NULL;     // at its end: the name of a store can have it too
         if(suffix) {
             *suffix = 0;
         }
@@ -16306,21 +16309,24 @@ PRIVATE json_t *rows_of_holders(hgobj gobj)
         int not_read = 0;
         size_t idx; json_t *jn_file;
         json_array_foreach(jn_files, idx, jn_file) {
-            if(key_copies_unread(priv->key_copies,
-                    kw_get_str(gobj, jn_file, "name", "", KW_REQUIRED),
-                    kw_get_str(gobj, jn_file, "group", "", KW_REQUIRED))) {
-                not_read++;
-            } else if(empty_string(kw_get_str(gobj, jn_file, "fingerprint", "", KW_REQUIRED))) {
-                not_loaded++;
-            }
+            BOOL there = FALSE;
             size_t i; json_t *jn_copy;
             json_array_foreach(json_object_get(jn_file, "copies"), i, jn_copy) {
                 if(kw_get_bool(gobj, jn_copy, "current", 0, KW_REQUIRED) &&
                         kw_get_bool(gobj, jn_copy, "confirmed", 0, KW_REQUIRED) &&
                         kw_get_bool(gobj, jn_copy, "holder", 0, KW_REQUIRED) &&
                         strcmp(kw_get_str(gobj, jn_copy, "where", "", KW_REQUIRED), name) == 0) {
-                    copies++;
+                    there = TRUE;
                 }
+            }
+            if(there) {
+                copies++;
+            } else if(key_copies_unread(priv->key_copies,
+                    kw_get_str(gobj, jn_file, "name", "", KW_REQUIRED),
+                    kw_get_str(gobj, jn_file, "group", "", KW_REQUIRED))) {
+                not_read++;
+            } else if(empty_string(kw_get_str(gobj, jn_file, "fingerprint", "", KW_REQUIRED))) {
+                not_loaded++;
             }
         }
         int missing = (int)json_array_size(jn_files) - copies;
@@ -16528,7 +16534,7 @@ PRIVATE json_t *cmd_confirm_store_key_copy(hgobj gobj, const char *cmd, json_t *
             gone?
                 json_sprintf("%s: no copy of the keys %s in %s (encryption-status name=%s)",
                     gobj_yuno_role_plus_name(), name, where, name):
-                json_sprintf("%s: no such keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name),
+                json_sprintf("%s: no such keys %s, or their file cannot be read (list-store-keys)", gobj_yuno_role_plus_name(), name),
             0, 0, kw);
     }
     gobj_log_info(gobj, 0,
@@ -16886,9 +16892,12 @@ PRIVATE void add_secret_rows(
         const char *attribute; json_t *jn_state;
         json_object_foreach(jn_secrets, attribute, jn_state) {
             const char *state = json_string_value(jn_state)? json_string_value(jn_state) : "";
-            if(strcmp(state, "locked") == 0) {
+            if(strcmp(state, "locked") == 0 && empty_string(keys_file)) {
+                add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s saved and encrypted, and the yuno has no persistent_attrs_keys_file, so it goes on without the secret. Set the file of its keys again and start the yuno. To save the secret in clear, remove-persistent-attrs of it and give it again",
+                    yuno, attribute, service));
+            } else if(strcmp(state, "locked") == 0) {
                 add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s saved and encrypted, and its keys do not open it, so the yuno goes on without it. Bring its keys back to %s and start the yuno, or give the secret again",
-                    yuno, attribute, service, empty_string(keys_file)? "its persistent_attrs_keys_file" : keys_file));
+                    yuno, attribute, service, keys_file));
             } else if(strcmp(state, "encrypted") != 0 && !empty_string(keys_file)) {
                 add_to_do(jn_to_do, json_sprintf("%s has the secret %s of its service %s in clear, and it has a file of keys: it was not encrypted at its start (see its log)",
                     yuno, attribute, service));
@@ -17196,9 +17205,13 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
     json_t *jn_secrets = rows_of_secrets(gobj, jn_to_do, jn_not_said);
     int secrets = (int)json_array_size(jn_secrets);
     int in_clear = 0;
+    int locked = 0;
     json_array_foreach(jn_secrets, idx, jn_row) {
-        if(strcmp(kw_get_str(gobj, jn_row, "state", "", KW_REQUIRED), "plain") == 0) {
+        const char *state = kw_get_str(gobj, jn_row, "state", "", KW_REQUIRED);
+        if(strcmp(state, "plain") == 0) {
             in_clear++;
+        } else if(strcmp(state, "locked") == 0) {
+            locked++;
         }
     }
 
@@ -17220,8 +17233,8 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
     json_object_set_new(jn_data, "to_do", jn_to_do);
 
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: %d stores encrypted, %d not, %d yunos that do not say their stores; %d saved secrets encrypted, %d in clear; %d names of keys; %d things to do (to_do)",
-            gobj_yuno_role_plus_name(), encrypted, plain, unknown, secrets - in_clear, in_clear,
+        json_sprintf("%s: %d stores encrypted, %d not, %d yunos that do not say their stores; %d saved secrets encrypted, %d of them locked, %d in clear; %d names of keys; %d things to do (to_do)",
+            gobj_yuno_role_plus_name(), encrypted, plain, unknown, secrets - in_clear, locked, in_clear,
             (int)json_array_size(json_object_get(jn_data, "keys")), left),
         0, jn_data, kw);
 }
@@ -23274,6 +23287,24 @@ PRIVATE const char *said_path(const char *path)
 }
 
 /***************************************************************************
+ *  Is it the name of a service or of an attribute? It is kept on disk and
+ *  shown in the answers
+ ***************************************************************************/
+PRIVATE BOOL said_name_ok(const char *name)
+{
+    size_t len = strnlen(name, NAME_MAX + 1);
+    if(len == 0 || len > NAME_MAX) {
+        return FALSE;
+    }
+    for(size_t i = 0; i < len; i++) {
+        if((unsigned char)name[i] < 0x20 || name[i] == 0x7F) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  The secrets that a yuno says that it saved, capped, NULL when it does not
  *  say them (its SDK is older than 7.46.0). Yours.
  ***************************************************************************/
@@ -23284,12 +23315,15 @@ PRIVATE json_t *said_secrets(hgobj gobj, const char *yuno_id, json_t *jn_said)
     }
     json_t *jn_services = json_object();
     int secrets = 0;
+    int bad_names = 0;
     const char *service; json_t *jn_secrets;
     json_object_foreach(jn_said, service, jn_secrets) {
         json_t *jn_kept = json_object();
         const char *attribute; json_t *jn_state;
         json_object_foreach(jn_secrets, attribute, jn_state) {
-            if(secrets++ < YUNO_SECRETS_MAX) {
+            if(!said_name_ok(service) || !said_name_ok(attribute)) {
+                bad_names++;
+            } else if(secrets++ < YUNO_SECRETS_MAX) {
                 json_object_set_new(jn_kept, attribute, status_text(jn_secrets, attribute));
             }
         }
@@ -23297,6 +23331,16 @@ PRIVATE json_t *said_secrets(hgobj gobj, const char *yuno_id, json_t *jn_said)
             json_object_set(jn_services, service, jn_kept);
         }
         JSON_DECREF(jn_kept)
+    }
+    if(bad_names > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "A yuno says saved secrets of a service, or of an attribute, whose name is not one: left out",
+            "yuno_id",      "%s", yuno_id,
+            "secrets",      "%d", bad_names,
+            NULL
+        );
     }
     if(secrets > YUNO_SECRETS_MAX) {
         gobj_log_warning(gobj, 0,
@@ -23324,7 +23368,18 @@ PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_status)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     json_t *jn_said = json_object_get(jn_status, "stores");
     json_t *jn_secrets = said_secrets(gobj, yuno_id, json_object_get(jn_status, "saved_secrets"));
-    const char *secrets_keys_file = said_path(json_string_value(json_object_get(jn_status, "persistent_attrs_keys_file")));
+    const char *said_keys_file = json_text(jn_status, "persistent_attrs_keys_file");
+    const char *secrets_keys_file = said_path(said_keys_file);
+    if(!empty_string(said_keys_file) && empty_string(secrets_keys_file)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "The persistent_attrs_keys_file of a yuno is not an absolute path: nobody knows here which keys it uses, write the whole path",
+            "yuno_id",      "%s", yuno_id,
+            "path",         "%.*s", YUNO_STATUS_TEXT_MAX, said_keys_file,
+            NULL
+        );
+    }
 
     json_t *jn_all = gobj_read_json_attr(gobj, "yunos_stores");     // not owned
     json_t *jn_before = json_object_get(jn_all, yuno_id);           // a key: the id is data

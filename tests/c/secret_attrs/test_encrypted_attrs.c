@@ -222,6 +222,17 @@ PRIVATE void write_attrs_file(const char *text)
     }
 }
 
+/*
+ *  What the yuno says of a saved secret (EV_YUNO_SECRETS), "" when it says
+ *  nothing: the agent shows it
+ */
+PRIVATE BOOL state_is(const char *attr, const char *state)
+{
+    json_t *jn_states = json_object_get(gobj_read_json_attr(gobj_yuno(), "saved_secrets"), HOLDER);
+    const char *said = json_string_value(json_object_get(jn_states, attr));
+    return strcmp(said? said : "", state) == 0;
+}
+
 PRIVATE hgobj holder(void)
 {
     return gobj_find_service(HOLDER, TRUE);
@@ -366,14 +377,25 @@ PRIVATE void run_steps(hgobj gobj)
     start_again("of the configuration");
     check("6. no file: not loaded", password_is("of the configuration"));
     check("6. no file: it stays in the file", is_sealed("password"));
+    check("6. no file: the yuno says it", state_is("password", "locked"));
     check_logs("6. no file", 2);        // the file of keys too
 
-    expect("that does not open, left as it is by a save of every attr");
+    expect("left as it is by a save of every attr");
     gobj_write_str_attr(holder(), "note", "another note");
     check("6. a save of every attribute: done", gobj_save_persistent_attrs(holder(), 0) == 0);
     check("6. a save of every attribute: the secret stays", key_version_of("password") == 2);
     check("6. a save of every attribute: the rest is saved", file_has("another note"));
-    check_logs("6. a save of every attribute", 1);
+    check_logs("6. a save of every attribute", 0);
+
+    gobj_write_str_attr(holder(), "note", "a third note");
+    check("6. a save of another attribute: done",
+        gobj_save_persistent_attrs(holder(), json_string("note")) == 0 && file_has("a third note"));
+    check("6. a save of another attribute: the secret stays", key_version_of("password") == 2);
+    check("6. another attribute removed: done",
+        gobj_remove_persistent_attrs(holder(), json_string("note")) == 0 && !file_has("a third note"));
+    check("6. another attribute removed: the secret stays", key_version_of("password") == 2);
+    check("6. and it is locked yet", state_is("password", "locked"));
+    check_logs("6. another attribute", 0);
 
     expect("never written in clear while the yuno has persistent_attrs_keys_file");
     gobj_write_str_attr(holder(), "password", "third-3");
@@ -381,18 +403,35 @@ PRIVATE void run_steps(hgobj gobj)
     check("6. a save of the secret: nothing in clear", !file_has("third-3") && key_version_of("password") == 2);
     check_logs("6. a save of the secret", 2);
 
+    /*
+     *  The keys are back and the yuno did not start again: its attribute is
+     *  not the secret of the file
+     */
     rename(KEYS_AWAY, KEYS_FILE);
+    const char *in_memory[] = {"", "of the configuration", 0};
+    for(int i = 0; in_memory[i]; i++) {
+        expect("left as it is by a save of every attr");
+        gobj_write_str_attr(holder(), "password", in_memory[i]);
+        check("6. the keys come back, a save of every attribute: done", gobj_save_persistent_attrs(holder(), 0) == 0);
+        check("6. the keys come back, a save of every attribute: the secret stays", key_version_of("password") == 2);
+        check("6. the keys come back, a save of every attribute: locked yet", state_is("password", "locked"));
+        check_logs("6. the keys come back, a save of every attribute", 0);
+    }
     start_again("of the configuration");
-    check("6. the keys come back: loaded", password_is("second-2"));
+    check("6. the keys come back: loaded", password_is("second-2") && state_is("password", "encrypted"));
+    check("6. the keys come back: and a save of every attribute saves it",
+        gobj_save_persistent_attrs(holder(), 0) == 0 && is_sealed("password"));
+    start_again("");
+    check("6. the keys come back: loaded again", password_is("second-2"));
     check_logs("6. the keys come back", 0);
 
     /*-------------------------------*
      *  7. No file of keys configured
      *-------------------------------*/
     use_keys("");
-    expect("Encrypted secret of the persistent attrs NOT loaded");
+    expect("set its persistent_attrs_keys_file again and start the yuno");
     start_again("");
-    check("7. keys taken away: not loaded", password_is(""));
+    check("7. keys taken away: not loaded", password_is("") && state_is("password", "locked"));
     check_logs("7. keys taken away", 1);
     expect("To save it in clear, remove-persistent-attrs of it first");
     gobj_write_str_attr(holder(), "password", "fourth-4");
@@ -400,8 +439,10 @@ PRIVATE void run_steps(hgobj gobj)
     check("7. a save of the secret: not in clear", !file_has("fourth-4") && is_sealed("password"));
     check_logs("7. a save of the secret", 1);
     check("7. remove-persistent-attrs", gobj_remove_persistent_attrs(holder(), json_string("password")) == 0);
+    check("7. and nothing is said of it", state_is("password", ""));
     check("7. and the save is in clear",
-        gobj_save_persistent_attrs(holder(), json_string("password")) == 0 && file_has("fourth-4"));
+        gobj_save_persistent_attrs(holder(), json_string("password")) == 0 && file_has("fourth-4") &&
+        state_is("password", "plain"));
     check_logs("7. the way back", 0);
 
     /*-------------------------------*
@@ -416,10 +457,11 @@ PRIVATE void run_steps(hgobj gobj)
     JSON_DECREF(jn_info)
     expect("Encrypted secret of the persistent attrs NOT loaded");
     start_again("");
-    check("8. other keys: not loaded", password_is(""));
+    check("8. other keys: not loaded", password_is("") && state_is("password", "locked"));
     check_logs("8. other keys", 1);
     gobj_write_str_attr(holder(), "password", "fifth-5");
-    check("8. the secret given again: saved", gobj_save_persistent_attrs(holder(), json_string("password")) == 0);
+    check("8. the secret given again: saved",
+        gobj_save_persistent_attrs(holder(), json_string("password")) == 0 && state_is("password", "encrypted"));
     start_again("");
     check("8. the secret given again: loaded", password_is("fifth-5") && key_version_of("password") == 1);
     check_logs("8. the secret given again", 0);
@@ -440,6 +482,33 @@ PRIVATE void run_steps(hgobj gobj)
     start_again("");
     check("9. and it loads", password_is("clear-6"));
     check_logs("9. the next save", 0);
+
+    /*-------------------------------*
+     *  10. A file of keys that is not one
+     *-------------------------------*/
+    rename(KEYS_FILE, KEYS_AWAY);
+    FILE *file = fopen(KEYS_FILE, "w");
+    if(file) {
+        fputs("{\"keys\": 1}", file);
+        fclose(file);
+        chmod(KEYS_FILE, 0600);
+    }
+    expect("Encrypted secret of the persistent attrs NOT loaded");
+    start_again("");
+    check("10. not a file of keys: not loaded", password_is("") && state_is("password", "locked"));
+    check_logs("10. not a file of keys", 2);
+    rename(KEYS_AWAY, KEYS_FILE);
+
+    /*-------------------------------*
+     *  11. An encrypted value in an attribute that is no secret
+     *-------------------------------*/
+    write_attrs_file("{\"note\": {\"__sealed__\": \"AAAA\"}}");
+    expect("Encrypted value of a persistent attr that is not a secret, NOT loaded");
+    start_again("");
+    check("11. not loaded as a text", empty_string(gobj_read_str_attr(holder(), "note")));
+    check("11. a save of every attribute: done", gobj_save_persistent_attrs(holder(), 0) == 0);
+    check("11. a save of every attribute: it stays", is_sealed("note"));
+    check_logs("11. an encrypted value that is no secret", 1);
 }
 
 /***************************************************************
@@ -575,6 +644,9 @@ int main(int argc, char *argv[])
     );
 
     check("no memory leak", get_cur_system_memory() == 0);
+    if(s_result == 0 && result == 0) {
+        rmrdir(WORK_DIR);   // a failed run leaves its files to look at
+    }
     printf("\n%s: %s\n", APP, (s_result == 0 && result == 0) ? "PASS" : "FAIL");
     return (s_result != 0 || result != 0)? -1 : 0;
 }

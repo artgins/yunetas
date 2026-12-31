@@ -10,6 +10,7 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <sys/stat.h>
 #include <strings.h>
 #include <stdio.h>
 #include <limits.h>
@@ -19271,6 +19272,28 @@ PRIVATE void say_not_its_bytes(hgobj gobj, const char *id, const char *path)
 }
 
 /***************************************************************************
+ *  The size of the file of an asset; -1 (logged) when it cannot be asked:
+ *  it is not an empty one
+ ***************************************************************************/
+PRIVATE off_t size_of_blob(hgobj gobj, const char *path)
+{
+    struct stat st;
+    if(stat(path, &st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot ask the size of the file of an asset",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    return st.st_size;
+}
+
+/***************************************************************************
  *  treedb_read_blob(). With NULL, `*pno_use` (optional) is TRUE when the
  *  store has no good bytes of the asset, and FALSE when nobody knows: the
  *  file was not read, or there is no memory.
@@ -19308,7 +19331,7 @@ PRIVATE gbuffer_t *read_blob(
     }
     gbuffer_t *gbuf = read_whole_file(gobj, path, gbmem_get_maximum_block());
     if(!gbuf) {
-        *pno_use = filesize(path) == 0? TRUE: FALSE;    // empty: what a power cut leaves
+        *pno_use = size_of_blob(gobj, path) == 0? TRUE: FALSE;  // empty: what a power cut leaves
         return NULL;    // Error already logged
     }
     if(found == TREEDB_BLOB_PLAIN) {
@@ -19390,9 +19413,15 @@ PRIVATE int blob_is_there(
     if(found == TREEDB_BLOB_NONE) {
         return 0;
     }
-    if(found == TREEDB_BLOB_PLAIN && filesize(path) != (off_t)size) {
-        say_not_its_bytes(gobj, id, path);
-        return 0;
+    if(found == TREEDB_BLOB_PLAIN) {
+        off_t file_size = size_of_blob(gobj, path);
+        if(file_size < 0) {
+            return -1;  // Error already logged
+        }
+        if(file_size != (off_t)size) {
+            say_not_its_bytes(gobj, id, path);
+            return 0;
+        }
     }
     BOOL no_use = FALSE;
     gbuffer_t *gbuf = found == TREEDB_BLOB_PLAIN?
@@ -19896,7 +19925,7 @@ PRIVATE json_t *store_file_bytes(
     const char *stored_type = node? kw_get_str(gobj, node, "content_type", "", 0): "";
     int there = node? blob_is_there(gobj, tranger, id, stored_type, data, size): 0;
     if(there < 0) {
-        snprintf(reason, reason_len, "cannot read the file that the asset has (see the log)");
+        snprintf(reason, reason_len, "cannot read the file that the asset has (see the log): if it is never read again, remove it by hand and give it once more");
         return NULL;    // Error already logged
     }
     BOOL row_without_bytes = node && !there;
@@ -19938,7 +19967,7 @@ PRIVATE json_t *store_file_bytes(
     if(!looked_at) {
         there = blob_is_there(gobj, tranger, id, declared_type, data, size);
         if(there < 0) {
-            snprintf(reason, reason_len, "cannot read the file that the asset has (see the log)");
+            snprintf(reason, reason_len, "cannot read the file that the asset has (see the log): if it is never read again, remove it by hand and give it once more");
             return NULL;    // Error already logged
         }
     }
