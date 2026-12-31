@@ -115,6 +115,13 @@
  *                      must hold nothing pending and `bad_count` failed
  *                      (list-queues), and the yuno ends.
  *
+ *          "store_locked"  an email that waits (no account), and a pause.
+ *                      Another process takes the store (`locked_store`), the
+ *                      account is set, and the service plays: the yuno is
+ *                      degraded (queues_not_open) and sends nothing.
+ *                      `action_delay` ms later that process ends, and the
+ *                      service plays again: the email is delivered, and no
+ *                      email is in the queues.
  *          "failed_closed"  the queue of the failed emails cannot be
  *                      opened: `blocked_topic`, a file, is in the place of
  *                      its directory. Two emails, and the server refuses
@@ -136,6 +143,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/file.h>
 
 #include <c_smtp_session.h>
 #include "c_fake_smtp.h"
@@ -193,6 +201,7 @@ SDATA (DTP_INTEGER,     "act_on_connect_n", SDF_RD,             "1",        "sce
 SDATA (DTP_STRING,      "email_from",       SDF_RD,             "",         "from of the emails sent (not foreign_from's first); empty: the default of the emailsender"),
 SDATA (DTP_INTEGER,     "email_count",      SDF_RD,             "1",        "scenario send_check: emails sent at once"),
 SDATA (DTP_INTEGER,     "expect_queued",    SDF_RD,             "0",        "scenario send_check: pending emails expected. -1: the queues are not checked"),
+SDATA (DTP_STRING,      "locked_store",     SDF_RD,             "",         "scenario store_locked: the directory of the store of the queues"),
 SDATA (DTP_STRING,      "blocked_topic",    SDF_RD,             "",         "scenario failed_closed: the file that is in the place of the directory of the failed queue"),
 SDATA (DTP_INTEGER,     "expect_failed",    SDF_RD,             "0",        "scenario send_check: failed emails expected"),
 SDATA (DTP_INTEGER,     "max_wait",         SDF_RD,             "0",        "scenario set_url_stash: ms the session may take to connect after the play. 0: no check"),
@@ -218,6 +227,7 @@ typedef struct _PRIVATE_DATA {
     BOOL sent_on_connect;
     BOOL acted_on_connect;  // scenarios "pause" and "shutdown": done once
     BOOL made_good;         // scenario "unreadable": the damaged email is good again
+    int lock_fd;            // scenario "store_locked": the lock of the other process, -1: it ended
     int connects_seen;      // EV_FAKE_CLIENT_CONNECTED received
     hgobj smtp;             // scenario "session": the session under test
     hgobj input_side;       // the fake server, when the driver starts it
@@ -397,6 +407,33 @@ PRIVATE int start_scenario(hgobj gobj)
         for(int i = 0; i < count; i++) {
             send_one_email(gobj);
         }
+        return 0;
+    }
+
+    if(strcmp(scenario, "store_locked") == 0) {
+        send_one_email(gobj);
+        hgobj emailsender = gobj_find_service("emailsender", TRUE);
+        gobj_pause(emailsender);
+        /*
+         *  The lock is of an open file: of another one in this process too
+         */
+        char path[PATH_MAX];
+        build_path(path, sizeof(path),
+            gobj_read_str_attr(gobj, "locked_store"), "__timeranger2__.json", NULL);
+        priv->lock_fd = open(path, O_RDONLY|O_CLOEXEC);
+        if(priv->lock_fd < 0 || flock(priv->lock_fd, LOCK_EX|LOCK_NB) < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot lock the store",
+                "path",         "%s", path,
+                "errno",        "%s", strerror(errno),
+                NULL
+            );
+        }
+        set_account(gobj, "set-email-user username=user password=secret",
+            "the account is used at its next play");
+        set_timeout(priv->timer, 500);  // the server is stopped
         return 0;
     }
 
@@ -1058,6 +1095,26 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             (int)gobj_read_integer_attr(gobj, "expect_failed")
         );
         set_yuno_must_die();
+
+    } else if(strcmp(scenario, "store_locked") == 0) {
+        hgobj emailsender = gobj_find_service("emailsender", TRUE);
+        if(!gobj_is_playing(emailsender)) {
+            gobj_play(emailsender);
+            if(priv->lock_fd >= 0) {
+                check_why(gobj, "degraded", "queues_not_open");
+            } else {
+                check_why(gobj, "ok", "");
+            }
+            set_timeout(priv->timer, gobj_read_integer_attr(gobj, "action_delay"));
+        } else if(priv->lock_fd >= 0) {
+            close(priv->lock_fd);
+            priv->lock_fd = -1;
+            gobj_pause(emailsender);
+            set_timeout(priv->timer, 500);  // the server is stopped
+        } else {
+            check_queues(gobj, 0, 0);
+            set_yuno_must_die();
+        }
 
     } else if(strcmp(scenario, "failed_closed") == 0) {
         hgobj emailsender = gobj_find_service("emailsender", TRUE);

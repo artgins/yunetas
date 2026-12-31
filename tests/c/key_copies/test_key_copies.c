@@ -317,6 +317,23 @@ PRIVATE void test_answers(void)
     JSON_DECREF(jn_copy)
     check_messages("5. nothing else was wrong", NULL);
 
+    /*
+     *  A holder that was added with its fingerprint in capital letters
+     */
+    json_t *in_capitals = holders_with("a.private");
+    json_t *jn_box = json_object_get(in_capitals, "box");
+    char fingerprint[64];
+    snprintf(fingerprint, sizeof(fingerprint), "%s", json_string_value(json_object_get(jn_box, "fingerprint")));
+    strntoupper(fingerprint, strlen(fingerprint));
+    json_object_set_new(jn_box, "fingerprint", json_string(fingerprint));
+    key_copies_look(kc, in_capitals);
+    jn_copy = key_copies_next(kc, in_capitals, ANSWER_MS);
+    check(jn_copy && give_answer(kc, in_capitals, jn_copy, json_integer(0)) == 0 && is_safe(kc, in_capitals, "one") &&
+        !key_copies_pending(kc), "5. a holder with its fingerprint in capital letters");
+    JSON_DECREF(jn_copy)
+    JSON_DECREF(in_capitals)
+    check_messages("5. and nothing is wrong", NULL);
+
     key_copies_close(kc);
     tranger2_keys_file_delete(0, at("keys/one.keys"));
     JSON_DECREF(holders)
@@ -446,7 +463,8 @@ PRIVATE void test_not_seen(void)
     check_messages("9. nothing is wrong yet", NULL);
     rename(at("keys"), at("keys.moved"));
     write_file(at("keys"), "");
-    check(key_copies_look(kc, holders) == -1 && key_copies_look(kc, holders) == -1 && key_copies_unread(kc),
+    check(key_copies_look(kc, holders) == -1 && key_copies_look(kc, holders) == -1 &&
+        key_copies_unread(kc, "aged", "") && key_copies_unread(kc, "aged", NULL) && key_copies_unread(kc, "aged", "group-1"),
         "9. a directory that cannot be read");
     check(is_safe(kc, holders, "aged") && count_of(kc, holders, "aged", "files") == 2, "9. the keys are the ones of before");
     check(!key_copies_groups_dirs(kc), "9. nobody knows what there is to watch");
@@ -454,7 +472,7 @@ PRIVATE void test_not_seen(void)
     jn_texts = key_copies_not_seen(kc);
     check(has_text(jn_texts, "cannot be read"), "9. it is said");
     JSON_DECREF(jn_texts)
-    check_messages("9. in the log once", "Cannot read a directory of the keys", NULL);
+    check_messages("9. in the log once", "Cannot read files of keys of the stores", NULL);
     unlink(at("keys"));
     rename(at("keys.moved"), at("keys"));
     check(key_copies_look(kc, holders) == 0 && key_copies_pending(kc), "9. it is read again, and the copy that waited goes");
@@ -469,14 +487,68 @@ PRIVATE void test_not_seen(void)
             continue;
         }
         chmod(at(dirs[i]), 0600);
-        check(key_copies_look(kc, holders) == -1 && key_copies_look(kc, holders) == -1 && key_copies_unread(kc), dirs[i]);
+        check(key_copies_look(kc, holders) == -1 && key_copies_look(kc, holders) == -1 &&
+            key_copies_unread(kc, "aged", "group-1") && key_copies_unread(kc, "aged", "") == (i == 0), dirs[i]);
         json_t *jn_deleted = key_copies_rows(kc, holders, "aged", TRUE);
         check(json_array_size(jn_deleted) == 0 && is_safe(kc, holders, "aged") &&
             count_of(kc, holders, "aged", "files") == 2, "9. its files are not files deleted");
         JSON_DECREF(jn_deleted)
         chmod(at(dirs[i]), 0700);
         check(key_copies_look(kc, holders) == 0, "9. and they are read again");
-        check_messages("9. in the log once too", "Cannot read a directory of the keys", NULL);
+        check_messages("9. in the log once too", "Cannot read files of keys of the stores", NULL);
+    }
+
+    /*
+     *  One file that cannot be read: the copies of the others go
+     */
+    for(int i = 0; i < 2; i++) {
+        const char *what = i == 0? "9. a link to a disk that is not there" : "9. a file with no permission to read it";
+        const char *name = i == 0? "linked" : "closed";
+        char file[NAME_MAX];
+        snprintf(file, sizeof(file), "keys/%s.keys", name);
+        if(i == 1 && geteuid() == 0) {
+            printf("skip %s: root reads it\n", what);
+            continue;
+        }
+        create_keys(i == 0? "other-1" : "other-2", "");
+        if(i == 0) {
+            check(symlink(at("disk/linked.keys"), at(file)) == 0, what);
+        } else {
+            create_keys(name, "");
+            chmod(at(file), 0);
+        }
+        check(key_copies_look(kc, holders) == -1 && key_copies_look(kc, holders) == -1 && key_copies_unread(kc, name, "") &&
+            !key_copies_unread(kc, "aged", ""), what);
+        check(count_of(kc, holders, name, "not_safe") == 1 && count_of(kc, holders, name, "not_read") == 1 &&
+            count_of(kc, holders, name, "not_loaded") == 0 && count_of(kc, holders, name, "deleted") == 0,
+            "9. it has no safe copy, and the cause is that it is not read");
+        json_t *jn_copy;
+        int copies = 0;
+        while((jn_copy = key_copies_next(kc, holders, ANSWER_MS)) != NULL) {
+            check(strcmp(json_string_value(json_object_get(jn_copy, "name")), name) != 0, "9. a copy of another file goes");
+            give_answer(kc, holders, jn_copy, json_integer(0));
+            JSON_DECREF(jn_copy)
+            copies++;
+        }
+        check(copies > 0 && !key_copies_pending(kc), "9. the copies of the others go");
+        jn_texts = key_copies_not_seen(kc);
+        check(json_array_size(jn_texts) == 1 && has_text(jn_texts, file), "9. it is said, with its path");
+        JSON_DECREF(jn_texts)
+        check_messages("9. and in the log once", "Cannot read files of keys of the stores", NULL);
+
+        if(i == 0) {
+            mkrdir(at("disk"), 0700);
+            json_t *jn_info = tranger2_keys_file_create(0, at("disk/linked.keys"));
+            JSON_DECREF(jn_info)
+        } else {
+            chmod(at(file), 0600);
+        }
+        check(key_copies_look(kc, holders) == 0 && !key_copies_unread(kc, name, "") && key_copies_pending(kc),
+            "9. it can be read: its copy goes");
+        jn_copy = key_copies_next(kc, holders, ANSWER_MS);
+        check(jn_copy && give_answer(kc, holders, jn_copy, json_integer(0)) == 0 && is_safe(kc, holders, name), "9. and it is safe");
+        JSON_DECREF(jn_copy)
+        check_messages("9. nothing else was wrong", NULL);
     }
 
     write_file(at("keys/broken.keys"), "{}");

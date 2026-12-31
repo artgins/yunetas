@@ -247,7 +247,7 @@ ycommand -c 'create-store-key name=users'
   read is not there, and nobody knows what it was denied. The same happens with an empty `keys_file` when the store has encrypted records of before. By default the yuno exits with code 0. With
   `on_critical_error` `0` it goes on in [the local access only mode](#authz-local-access). The ERROR is
   *"The authz db cannot be opened, authz only to local access"*, with the `cause` *"it is encrypted, and its keys do not read
-  all of it (keys_file)"*.
+  all of it (keys_file)"*. See [how to open it again](#authz-store-closed).
 - The `id` of each user (its name or its email) stays in clear, because it is the key of its record.
 
 `tests/c/c_stores_keys_file` (`authz`).
@@ -255,19 +255,21 @@ ycommand -c 'create-store-key name=users'
 (authz-replica-keys)=
 #### A yuno that only reads, and cannot read a change
 
-A yuno with `Authz.master` `false` follows the store of its master. If it cannot decrypt a change (its file of keys does not have the
-version of that record, or the record is damaged), its memory is not what the master has. That change can be a permission
-taken away, or a user disabled. So the yuno does this:
+A yuno with `Authz.master` `false` follows the store of its master. If it cannot read a change, its memory is not what the master has. The
+record can be damaged, a read of the disk can fail, or its file of keys does not have the version of that record. The store can be plain or
+encrypted. That change can be a permission taken away, or a user disabled. So the yuno does this:
 
 1. It logs the ERROR *"A change of the master of the authz db cannot be read: its sessions are dropped and the db is loaded again"*, with the
    `topic_name` and the `key`.
 2. It drops all its sessions.
 3. It loads the store again, as at its start. A user whose last record is not read is not there, and cannot log in.
-4. If the keys still do not read all of the store, it does what `on_critical_error` says: the yuno exits, or it goes on in
-   [the local access only mode](#authz-local-access) until its next start.
+4. If the keys still do not read all of the store, or [the last record of a role is not read](#authz-role-not-read), it does what
+   `on_critical_error` says. The yuno exits, or it goes on in [the local access only mode](#authz-local-access).
+5. In that mode it tries to open the store again after 5 seconds. Each wait is twice the last one, up to one hour. When the store
+   opens, it logs the INFO *"The authz db is open again: the users of the master can log in"*.
 
 For example, an agent22 with another file of keys than its main agent goes on with the commands of `yuneta` only. Give it the
-good file and restart it:
+good file. It opens the store by itself, or at once with a restart:
 
 ```bash
 ycommand -c 'command-agent service=tranger_authz command=cipher-info'      # "fingerprint" of the main agent
@@ -276,7 +278,37 @@ sudo systemctl restart yuneta_agent22
 
 Up to 7.45.0 such a yuno did not say more than the CRITICAL of the record, and the user kept its sessions and its roles in it.
 
-`tests/c/authz_sessions` (`test_authz_replica_keys`).
+`tests/c/authz_sessions` (`test_authz_replica`, `test_authz_replica_keys`).
+
+(authz-role-not-read)=
+#### A role that cannot be read
+
+A role can deny permissions, with a `deny` in its record. If the last record of a role is damaged, the yuno does not know what
+the role denies. It does not know who has it as a child of another role either. So the store does not open (7.46.0+), in a master and in a
+yuno that only reads. The ERROR is *"The authz db cannot be opened, authz only to local access"*, with the `cause` *"the last record of a role
+is not read, and what it denies is not known"*. Up to 7.45.0 the role was not there, and its users had what it denied.
+
+A user whose last record is damaged does not close the store. That user is not there, and cannot log in.
+
+(authz-store-closed)=
+#### How to open a store that is closed
+
+1. Look at the log. The CRITICAL before the ERROR names the `topic` and the `key` of the record, and the `cause`.
+2. If the `cause` is a key that is lacking, put back the file of `keys_file`. `cipher-info` says which versions of the key the store needs
+   and has not, in `versions_lacking`.
+3. If the record is damaged, stop the yuno. Then take the directory of that key out of the store, or put the one of a backup in its place. The
+   store is the `path` of the ERROR. This example is for the role `operator` of the main agent:
+
+   ```bash
+   sudo systemctl stop yuneta_agent
+   mv /yuneta/store/yuneta_agent/agent/agent.example.com/authzs/roles/keys/operator /yuneta/operator.damaged
+   sudo systemctl start yuneta_agent
+   ```
+
+4. With the directory out, the role does not exist. Make it again with its permissions, and give it to its users again.
+
+A record that is damaged in the number of its key looks like one of a version that is lacking. If the version in `versions_lacking` never
+existed, use step 3.
 
 (authz-store-full)=
 ### A store that refuses the login history (`on_critical_error`)
@@ -345,7 +377,7 @@ No OAuth2 Issuer found"*). `tests/c/authz_login`
 ### Local access only
 
 A `C_AUTHZ` without its users treedb runs in the *local access only* mode.
-It has no treedb in three cases:
+It has no treedb in four cases:
 
 - its store directory does not exist: ONE WARNING, *"No authz db, authz only
   to local access"*. For example `emailsender`: it creates a `C_AUTHZ`, is
@@ -354,6 +386,12 @@ It has no treedb in three cases:
   above).
 - its store is encrypted and its keys do not read all of it, with
   `on_critical_error` `0` (see [`keys_file`](#authz-keys-file)).
+- the last record of a role cannot be read, with `on_critical_error` `0`
+  (see [A role that cannot be read](#authz-role-not-read)).
+
+A yuno that only reads the store (`Authz.master` `false`) tries to open it
+again, in the last three cases, after 5 seconds and up to each hour (7.46.0+). A
+master does not: restart it.
 
 What the mode does:
 

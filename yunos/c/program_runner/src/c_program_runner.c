@@ -1135,19 +1135,13 @@ PRIVATE json_t *cmd_install_tool(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             "original_name", kw_get_str(gobj, kw, "original_name", "", 0)
     );
     /*
-     *  A new archive of a tool already installed replaces it: the node goes
-     *  and comes back (its old asset is left to the gc)
+     *  A new archive of a tool already installed replaces it (its old asset
+     *  is left to the gc). When the treedb refuses it, the tool stays as it is
      */
     json_t *jn_old = treedb_get_node(priv->tranger, TREEDB_NAME, TOOLS_TOPIC, tool);
-    if(jn_old && treedb_delete_node(priv->tranger, jn_old, json_pack("{s:b}", "force", 1)) < 0) {
-        KW_DECREF(kw_node)
-        return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: the treedb did not take out the old '%s': %s",
-                gobj_yuno_role_plus_name(), tool, gobj_log_last_message()),
-            0, json_pack("{s:s}", "reason", "refused"), kw
-        );
-    }
-    json_t *jn_node = treedb_create_node(priv->tranger, TREEDB_NAME, TOOLS_TOPIC, kw_node);
+    json_t *jn_node = jn_old?
+        treedb_update_node(priv->tranger, jn_old, kw_node, TRUE):
+        treedb_create_node(priv->tranger, TREEDB_NAME, TOOLS_TOPIC, kw_node);
     if(!jn_node) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: the treedb refused the archive of '%s': %s",

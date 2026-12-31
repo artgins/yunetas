@@ -245,7 +245,8 @@ type.
 sha256 is not the one of the configuration, nothing is stored. So the
 configuration decides which bytes run, as the configurations of the agent
 decide which binaries run. A new archive of a tool that is already installed
-replaces it, and the old archive goes with the next gc.
+replaces it, and the old archive goes with the next gc. If the treedb refuses
+the new archive, the tool stays as it was (7.46.0+).
 
 The first run that needs a tool unpacks its archive. The yuno computes the
 sha256 of the archive again before it unpacks it (7.46.0+). If the bytes in the

@@ -2352,6 +2352,12 @@ three quarters of `MEM_MAX_BLOCK`. When the file cannot be decrypted, the
 answer is `-1` with *"asset '...' is encrypted and cannot be read"*, and the log
 says the cause.
 
+An inline answer has the bytes that the asset had when it came: the yuno
+computes their sha256 again at each read, and gives nothing if it is another one
+(7.46.0+). A URL has no such check, because the web server reads the file by
+itself. A client that must be sure computes the sha256 of what it gets. It is
+the `id` of the asset.
+
 The signed form reproduces, byte for byte, what this nginx block hashes.
 **Do not use `/assets/`**: a Vite SPA on the same vhost already owns that
 prefix for its content-hashed bundles, and if you use it, the two locations fight

@@ -88,10 +88,12 @@ fi
 #   What the test does on purpose is an error of the node: the wrong
 #   fingerprint of a holder (1), the directory with no watch (4), the file of keys
 #   that is lost, the one with a bad name, and the directory of the keys that
-#   cannot be read (6: each part of encryption-status that looks there)
+#   cannot be read (6: each part of encryption-status that looks there, and the
+#   one ERROR of the files that the agent does not read now)
 cat > "$WORK/node.expected" <<END
 A file of keys is not there, and delete-store-key did not delete it: its records are not read until it is back
 Cannot read a directory of the keys of the stores
+Cannot read files of keys of the stores: no copy of them goes until they are read
 Cannot read the file of keys of the store
 No command takes the name of this file of keys: no copy of it is made. Rename it
 The public key is not the one of its fingerprint: the keys are not wrapped for it

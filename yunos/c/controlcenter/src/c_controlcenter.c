@@ -533,6 +533,8 @@ PRIVATE void save_last_seen_of_connected(hgobj gobj);
 PRIVATE void review_lost_node(hgobj gobj, json_t *node);
 PRIVATE void restart_time_of_lost_nodes(hgobj gobj);
 PRIVATE void note_nodes_not_connected(hgobj gobj);
+PRIVATE BOOL watches_users_store(hgobj gobj, hgobj gobj_treedb_authzs);
+PRIVATE void watch_users_store(hgobj gobj);
 PRIVATE void forget_lost_node(hgobj gobj, const char *node_id);
 PRIVATE void forget_lost_nodes(hgobj gobj);
 PRIVATE int set_node_alerts(hgobj gobj, const char *node_id, const char *hostname, json_t *jn_alerts, json_int_t more);
@@ -774,7 +776,6 @@ typedef struct _PRIVATE_DATA {
 
     hgobj gobj_treedbs;
     hgobj gobj_treedb_controlcenter;
-    hgobj gobj_treedb_authzs;       // the users store of C_AUTHZ: watched for permission changes
     uint64_t t_store_forged_log;    // msectimer: no warning of a store event not from the store before it
     json_int_t store_forged_suppressed; // those not said since the last one
     hgobj gobj_authz;
@@ -1398,13 +1399,7 @@ PRIVATE int mt_play(hgobj gobj)
      *  What a user may do lives in the users store of C_AUTHZ. A control
      *  center with no store (a test yuno) has no permissions to announce.
      */
-    priv->gobj_treedb_authzs = gobj_find_service("treedb_authzs", FALSE);
-    if(priv->gobj_treedb_authzs) {
-        gobj_event_t authz_store_events[] = AUTHZ_STORE_EVENTS;
-        for(int i=0; authz_store_events[i]; i++) {
-            gobj_subscribe_event(priv->gobj_treedb_authzs, authz_store_events[i], 0, gobj);
-        }
-    }
+    watch_users_store(gobj);
 
     note_nodes_not_connected(gobj);
     start_rates_tick(gobj);
@@ -1418,12 +1413,12 @@ PRIVATE int mt_pause(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->gobj_treedb_authzs) {
+    hgobj gobj_treedb_authzs = gobj_find_service("treedb_authzs", FALSE);
+    if(watches_users_store(gobj, gobj_treedb_authzs)) {
         gobj_event_t authz_store_events[] = AUTHZ_STORE_EVENTS;
         for(int i=0; authz_store_events[i]; i++) {
-            gobj_unsubscribe_event(priv->gobj_treedb_authzs, authz_store_events[i], 0, gobj);
+            gobj_unsubscribe_event(gobj_treedb_authzs, authz_store_events[i], 0, gobj);
         }
-        priv->gobj_treedb_authzs = 0;
     }
 
     if(priv->enrollment) {
@@ -6792,6 +6787,37 @@ PRIVATE void review_lost_node(
 }
 
 /***************************************************************************
+ *  Is this yuno told what changes in the users store of C_AUTHZ?
+ ***************************************************************************/
+PRIVATE BOOL watches_users_store(hgobj gobj, hgobj gobj_treedb_authzs)
+{
+    if(!gobj_treedb_authzs) {
+        return FALSE;
+    }
+    json_t *dl_subs = gobj_find_subscriptions(gobj_treedb_authzs, EV_TREEDB_NODE_UPDATED, 0, gobj);
+    BOOL watches = json_array_size(dl_subs) > 0? TRUE: FALSE;
+    JSON_DECREF(dl_subs)
+    return watches;
+}
+
+/***************************************************************************
+ *  Be told of what changes in the users store. Asked at the play and again
+ *  when a client opens: a C_AUTHZ that only reads its store loads it again
+ *  when it cannot read a change (EV_REOPEN_STORE), and then the store is
+ *  another gobj and every client was dropped.
+ ***************************************************************************/
+PRIVATE void watch_users_store(hgobj gobj)
+{
+    hgobj gobj_treedb_authzs = gobj_find_service("treedb_authzs", FALSE);
+    if(gobj_treedb_authzs && !watches_users_store(gobj, gobj_treedb_authzs)) {
+        gobj_event_t authz_store_events[] = AUTHZ_STORE_EVENTS;
+        for(int i=0; authz_store_events[i]; i++) {
+            gobj_subscribe_event(gobj_treedb_authzs, authz_store_events[i], 0, gobj);
+        }
+    }
+}
+
+/***************************************************************************
  *  At the start no agent is connected: a node that connected some day and
  *  does not come back is lost too
  ***************************************************************************/
@@ -7214,6 +7240,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     if(src == priv->gobj_top_side) {
+        watch_users_store(gobj);
         hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
         if(channel_gobj) {
             gobj_write_user_data(channel_gobj, "cc_connection", json_integer(++priv->connections));
@@ -7625,7 +7652,7 @@ PRIVATE int ac_authz_store_changed(hgobj gobj, gobj_event_t event, json_t *kw, h
      *  else (a peer's frame that got past the frontier) would make every
      *  client ask my-permissions again
      */
-    if(!src || src != priv->gobj_treedb_authzs) {
+    if(!src || src != gobj_find_service("treedb_authzs", FALSE)) {
         if(priv->t_store_forged_log && !test_msectimer(priv->t_store_forged_log)) {
             priv->store_forged_suppressed++;
         } else {

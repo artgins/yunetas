@@ -152,6 +152,18 @@ static int register_yuno_and_more(void)
         "msg", "Yuno stopped, gobj end"
     );
 
+    if(geteuid() != 0) {
+        /*  0. its archive again, and the one of the store cannot be read  */
+        size_t idx; json_t *jn_log;
+        json_array_foreach(errors_list, idx, jn_log) {
+            if(strcmp(json_string_value(json_object_get(jn_log, "msg")), "tool installed") == 0) {
+                json_array_insert_new(errors_list, idx + 1,
+                    json_pack("{s:s}", "msg", "Cannot open file")
+                );
+                break;
+            }
+        }
+    }
     if(test_with_keys) {
         /*  the store is new, and it gets its keys as it starts  */
         json_array_insert_new(errors_list, 3,

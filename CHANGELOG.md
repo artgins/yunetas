@@ -75,18 +75,33 @@ treedb. The page
   such a client had every topic when its other groups had no patterns. The WARNING *"ACL: client references unknown client_group"* names the client and
   the group. Make the group again, or unlink the client from it.
 
+### Changed behavior of the agents
+
+- **`C_AUTHZ`: a store with a role that cannot be read does not open.** This is for every yuno with `C_AUTHZ`, the agents too. The last record of the
+  role is damaged in the disk, so nobody knows what the role denies. Up to 7.45.0 the role was not there, and its users had what it denied. Now the yuno goes on
+  with [local access only](https://doc.yuneta.io/auth#authz-local-access) with `on_critical_error` `0`, as the agents do. With the default, it exits with code 0.
+  See [how to open it again](https://doc.yuneta.io/auth#authz-store-closed).
+
 ### Fixed
 
-- **C_AUTHZ: a yuno that only reads the users of its master did not obey a change that it cannot decrypt.** Only with `keys_file` in the store
-  of the users, for example in an agent22. The keys rotated, the master was the first to get the new key, and it disabled a user or took a role away. The other yuno
-  did not read that record, and the user kept its sessions and its roles there until the next restart. Now the replica takes the new
-  key by itself. If it cannot read a change even so, it drops all its sessions and loads the store again. See
+- **C_AUTHZ: a yuno that only reads the users of its master did not obey a change that it cannot read.** For example, an agent22. The
+  record is damaged, a read of the disk fails, or the keys of an encrypted store rotated and the master was the first to get the new one. The master disabled a user or took
+  a role away, and the user kept its sessions and its roles in the other yuno until the next restart. Now the replica takes a new
+  key by itself. If it cannot read a change even so, it drops all its sessions and loads the store again. If the store does not open, the replica tries
+  again by itself, from 5 seconds up to each hour. See
   [A yuno that only reads, and cannot read a change](https://doc.yuneta.io/auth#authz-replica-keys).
 - **timeranger2: a replica lost each record that its master wrote with a key that the replica did not have yet.** A rotation needed
   `reload-keys` in each replica before the master. Now a replica looks at the file of keys, and at the directory of the keys of the groups, at each write of
-  its master, and reads them again when they changed. Only the master needs `reload-keys`. The new function
-  `tranger2_set_lost_record_callback()` tells the owner of a replica about a record that cannot be decrypted, and `reads_all` of `tranger2_keys_info()`
-  is false after a read of a record whose key is not there.
+  its master, and reads them again when they changed. A replica with no feed does it when it reads a record whose key it does not have. Only the master needs
+  `reload-keys`. The new function `tranger2_set_lost_record_callback()` tells the owner of a replica about a record that cannot be read, whatever the cause is, and
+  `reads_all` of `tranger2_keys_info()` is false after a read of a record whose key is not there.
+- **emailsender: the queues opened with their store open in another process.** The yuno sent the emails that waited, and it did not take them out of the
+  store: each play sent them again. Now the queues do not open, and the yuno is `degraded` with `queues_not_open`. See
+  [The store of the queues is open in another process](https://doc.yuneta.io/emailsender#emailsender-other-process).
+- **`C_QIOGATE`: the same with its queue.** The gate sent its messages again at each start, and saved no new one. Now it is a queue that cannot be
+  opened: `exitOnError` says what the yuno does, and the gate tries again.
+- **emailsender: `skip-email` with an email on its way took another one**, when the one on its way was not readable any more. And the retries of an email counted for the
+  next one after a pause.
 - **emailsender: an email that the yuno cannot read was lost.** When the bytes of an email in the queue were damaged, the yuno moved it to the
   failed queue, which cannot read it either. Now it stays in the queue, the log says it one time in each play, and the next emails go.
   `list-queues` shows it with an `error`. Before, it was not in the list.
@@ -99,13 +114,15 @@ treedb. The page
   `remove-emails-failed` answer `-1` then. Before, they said that there were no emails.
 - **treedb: a file in clear of a `file` column whose bytes changed in the disk was given as good.** The id of an asset is the sha256 of its bytes, and
   nobody computed it again. Now `treedb_read_blob()` does, and answers nothing: the log says *"The bytes of the file are not the ones of its asset"*.
-  Store the same file again to repair it. Up to now the treedb saw a file with that name, and did not write the good bytes.
+  Store the same file again to repair it. Up to now the treedb saw a file with that name, and did not write the good bytes. If the file that is there cannot
+  be read, the upload is refused and nothing changes.
 - **`program_runner`: the archive of a tool was unpacked with no look at its bytes.** The configuration gives the sha256 of each tool, and only
   `install-tool` compared it. Now each unpack does too, and a run whose tool changed in the disk fails. Send `install-tool` again to repair it.
+- **`program_runner`: `install-tool` lost the tool when the treedb refused the new archive.** It deleted the old one first. Now the tool stays as it was.
 - **`C_TASK_MANAGER`: the manager took tasks with a store that it had not read whole.** Only with `keys_file`, an old copy of the keys, and a
   store that did not say which versions of the key it has. It looks again after it reads the tasks.
 - **The MQTT broker: a broker whose database does not open played without it.** Now it does not play, and it ends as `on_critical_error`
-  says. By default, it exits with code 0.
+  says. By default, it exits with code 0. The same when `open-treedb` answers an error and leaves its service there.
 - **emailsender: an email with no `to` was written in the log, whole.** It went to the failed queue, as now. An email with only a `cc` or a `bcc` is sent.
 - **timeranger2: a reader in another process missed a key deleted some milliseconds after the change before it.** Only in 7.45.0. When a reader
   opens a feed (`tranger2_open_rt_disk()`), it looks for the keys that the master deleted before the feed was there. It does not look when the
@@ -121,7 +138,8 @@ treedb. The page
 - **New: `test_cipher_replica` and `test_authz_replica_keys`**, a replica of an encrypted store whose keys change.
 - **New: `test_key_copies`**, the records of the safe copies of the keys, and case 64 of `test_c_controlcenter`, the copies through the control center.
 - **More cases**: a stored file whose bytes changed (`tr_treedb_files`, `program_runner`), an email that is good again
-  (`emailsender/unreadable`), a store that does not say its versions (`c_stores_keys_file`), and `c_mqtt/broker_db_not_open`.
+  (`emailsender/unreadable`), a store that does not say its versions (`c_stores_keys_file`), `c_mqtt/broker_db_not_open`, a store open in another
+  process (`emailsender/store_locked`, `test_c_qiogate_stats`), and a role that cannot be read (`test_authz_replica`).
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
 
 ## v7.45.0 (2026-12-31)

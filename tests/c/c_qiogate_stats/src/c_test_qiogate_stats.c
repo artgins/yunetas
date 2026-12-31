@@ -59,6 +59,11 @@
  *            channel it came in by, a pointer of this process) is not
  *            queued, its other metadata is. Up to 7.30.26 it was queued and
  *            sent to the peer
+ *          - A gate whose store is open in another process does not open its
+ *            queue: queue_ready false, and the open tried again on its
+ *            timer. The lock released, the next try opens it. Up to 7.45.0
+ *            the queue opened, the gate sent its messages, and it could not
+ *            take them out of the queue nor save a new one
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -66,6 +71,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/file.h>
 
 #include "c_test_qiogate_stats.h"
 
@@ -117,6 +123,7 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj gobj_output_side;
     hgobj gobj_q3;
+    int lock_fd;    // the lock of the other process, in the store of output-q3
     int phase;
 } PRIVATE_DATA;
 
@@ -641,12 +648,54 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        default:
+        case 4:
             check(gobj, "the try of output-q3 opens the queue",
                 gobj_read_bool_attr(priv->gobj_q3, "queue_ready")
             );
             check(gobj, "and the yuno is degraded, because the gate refuses messages",
                 strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "queue_refuses_messages")==0
+            );
+            gobj_stop(priv->gobj_q3);
+
+            /*
+             *  Another process has the store: the lock is of an open file,
+             *  of another one in this process too
+             */
+            gobj_write_integer_attr(priv->gobj_q3, "min_free_disk_percentage", 0);
+            priv->lock_fd = open(
+                QUEUES_PATH "/blocked/q3/q3/__timeranger2__.json", O_RDONLY|O_CLOEXEC);
+            check(gobj, "the store of output-q3 locked by another process",
+                priv->lock_fd >= 0 && flock(priv->lock_fd, LOCK_EX|LOCK_NB) == 0
+            );
+            gobj_start(priv->gobj_q3);
+            check(gobj, "output-q3 does not open the queue of a store that is not its own",
+                !gobj_read_bool_attr(priv->gobj_q3, "queue_ready") &&
+                strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "queue_not_open")==0
+            );
+            check(gobj, "and it refuses the messages", gobj_send_event(
+                priv->gobj_q3,
+                EV_SEND_MESSAGE,
+                json_pack("{s:s, s:i}", "id", "1", "n", N_HELD + 5),
+                gobj
+            ) == -1);
+            if(priv->lock_fd >= 0) {
+                close(priv->lock_fd);
+            }
+            set_timeout(priv->timer, 2000);     // its try at 1 s
+            break;
+
+        default:
+            check(gobj, "the other process ended: the try of output-q3 opens the queue",
+                gobj_read_bool_attr(priv->gobj_q3, "queue_ready")
+            );
+            check(gobj, "and it takes the next message", gobj_send_event(
+                priv->gobj_q3,
+                EV_SEND_MESSAGE,
+                json_pack("{s:s, s:i}", "id", "1", "n", N_HELD + 6),
+                gobj
+            ) == 0);
+            check(gobj, "and the yuno is not degraded any more",
+                strcmp(gobj_read_str_attr(gobj_yuno(), "health"), "ok")==0
             );
             gobj_stop(priv->gobj_q3);
             set_yuno_must_die();

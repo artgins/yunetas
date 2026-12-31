@@ -956,7 +956,7 @@ gbuffer_t *treedb_read_blob(
 
 A `gbuffer` with the whole file, which is yours, or `NULL` when there are no bytes or they cannot be read. The log says the cause. An encrypted file that this tranger cannot decrypt logs *"Cannot read the file, it is encrypted and it cannot be decrypted"*, and counts in `not_read` of [`tranger2_keys_info()`](#tranger2_keys_info).
 
-The id of an asset is the sha256 of its bytes, so each read computes it again. A file with other bytes is not given: the log says *"The bytes of the file are not the ones of its asset"*, with the id and the path. To repair it, store the same file again: the good bytes take the place of the damaged ones.
+The id of an asset is the sha256 of its bytes, so each read computes it again. A file with other bytes is not given: the log says *"The bytes of the file are not the ones of its asset"*, with the id and the path. To repair it, store the same file again: the good bytes take the place of the damaged ones. If the file that is there cannot be read, the store of the file is refused, and nothing changes.
 
 **Example**
 
@@ -4524,6 +4524,49 @@ Returns the number of nodes in the specified topic.
 **Notes**
 
 If the topic does not exist, the function can return `0`.
+
+---
+
+(treedb_topic_has_its_nodes)=
+## [`treedb_topic_has_its_nodes()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr_treedb.c)
+
+Know if a topic has in memory the node of every id that has records in the disk (7.46.0+).
+
+```C
+BOOL treedb_topic_has_its_nodes(
+    json_t      *tranger,
+    const char  *treedb_name,
+    const char  *topic_name
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger of the treedb. |
+| `treedb_name` | `const char *` | The name of the treedb. |
+| `topic_name` | `const char *` | The name of the topic. |
+
+**Returns**
+
+`TRUE` if every id has its node. `FALSE` if the topic is not open, or if the newest record of an id was not read. A record is not read when it is
+damaged, or when its key is not in the file of keys.
+
+**Notes**
+
+A treedb opens without the nodes that it cannot read, and the log says which ones: *"treedb topic loaded WITHOUT the whole history of keys that
+cannot be read"*. A node that is not there because it was not read is not the same as one that never was. If your code decides something with that
+difference, ask it after the open. `C_AUTHZ` does not open its store without all its roles, because a role can deny
+permissions ([A role that cannot be read](#authz-role-not-read)).
+
+**Example**
+
+```C
+if(!treedb_topic_has_its_nodes(tranger, "treedb_myapp", "limits")) {
+    // a limit is not known: do not start the machines
+}
+```
 
 ---
 

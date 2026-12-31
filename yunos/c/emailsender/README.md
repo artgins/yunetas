@@ -35,6 +35,10 @@ An email leaves its queue only when it is sent, or when its copy is in the
 failed queue. If the copy fails, the email waits in its queue until the next
 play, `skip-email` answers `-1`, and an ERROR has the cause.
 
+Only one process opens the queues. If another one has their store open, the
+yuno takes no email and sends none, and it is `degraded` (`queues_not_open`).
+Stop the other one, then pause the yuno and play it.
+
 The sections below explain what each command does and how the yuno handles
 failures.
 

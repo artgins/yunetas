@@ -126,6 +126,7 @@ this setting.
 
 - When the file is not there, the queues do not open. The yuno takes no email and sends none, and it is
   [`degraded`](#c_yuno_status) with the cause `queues_not_open`. Put the file back, then pause the yuno and play it.
+  The queues do not open either when [another process has their store](#emailsender-other-process).
 - After a rotation, send `reload-keys` to the service `gobj_tranger_emailsender`.
 - `username` and `password` are persistent attributes, not records: `keys_file` does not encrypt them.
 
@@ -134,7 +135,7 @@ this setting.
 
 The bytes of an email in the queue can be damaged, or its key can be one that the file of keys does not have. The yuno leaves that email aside and sends the
 next one. It says it one time in each play, in the log. The email stays in the queue: when its keys are back, the next play
-sends it. `skip-email` does not move it. `list-queues` shows it too:
+sends it. `skip-email` does not move it: it takes the next email that can be read. `list-queues` shows it too:
 
 ```json
 {"error": "This email cannot be read", "rowid": 1}
@@ -156,12 +157,38 @@ disk is full, or `emails_failed` is not open. Then the email stays in `emails_qu
 }
 ```
 
-The yuno sends the next emails, and it does not try that one again until the next play. `skip-email` answers `-1` for it.
+The yuno sends the next emails, and it does not try that one again until the next play. While the yuno plays, `skip-email` takes the next email, and not
+this one. In a pause, `skip-email` takes this one, and it answers `-1` if the copy fails again.
 
 When `emails_queue` opens and `emails_failed` does not, the yuno sends its emails, and it is [`degraded`](#c_yuno_status) with
 the cause `failed_queue_not_open`. Repair what the log says, then pause the yuno and play it.
 
 Up to 7.45.0 that email left `emails_queue` without its copy, and it was lost.
+
+(emailsender-other-process)=
+### The store of the queues is open in another process
+
+Only one process writes in a store. If another `emailsender` with the same `tranger_path` has it open when the yuno plays, the queues do not
+open (7.46.0+). For example, the process before this one did not end yet. The yuno takes no email and sends none. It is
+[`degraded`](#c_yuno_status) with the cause `queues_not_open`, and the log has this ERROR:
+
+```json
+{
+    "msg": "Another process has the store of the emails open: the queues are not opened",
+    "path": "/yuneta/store/queues/emailsender",
+    "database": "emailsender"
+}
+```
+
+Stop the other process, then pause the yuno and play it:
+
+```bash
+ps aux | grep emailsender
+ycommand -c 'pause-yuno id=<id>'
+ycommand -c 'play-yuno id=<id>'
+```
+
+Up to 7.45.0 the queues opened. The yuno sent the emails that waited, but it did not take them out of the store. Each play sent them again.
 
 ## Commands
 

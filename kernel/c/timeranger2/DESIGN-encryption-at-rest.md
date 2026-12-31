@@ -706,7 +706,9 @@ setting of their own.
   the name, with no look inside, and a web server in front of the directory
   answers "not found" and not bytes that say nothing.
 - **The files of before stay in clear**, as the records do. When the same bytes
-  arrive again, a good file is not written again. An encrypted file is good when it
+  arrive again, a good file is not written again. A damaged one is, and it comes
+  back as a new file: encrypted. If the file that is there cannot be read, nobody
+  knows if it is good, and the upload is refused. An encrypted file is good when it
   opens, not when it has its size: with its key deleted, the bytes that arrive
   again are written again.
 - **A web server cannot decrypt**, so `C_ASSETS` answers inline for an
@@ -897,16 +899,26 @@ ycommand -c 'command-yuno id=<master> service=<tranger> command=cipher-info'
 A replica takes the new key by itself (7.46.0+). At each notice of its master,
 before it reads the new records, it looks at the file of keys and at the directory
 of the keys of the groups (`replica_looks_at_keys()`), with one `stat()` of each.
+A replica with no feed (it reads with lists and iterators) has no notices. It looks
+when it reads a record whose key it does not have, and then reads the record again.
 The key is in the file before the master writes with it, so the replica has it in
 time. A file that does not load is said once, and the replica goes on with the keys
 that it has. With an older SDK the order matters: `reload-keys` in each replica
 first, and in the master last.
 
-If the record does not decrypt even so, the feed is not given it, now or later. What
+If the record is not read even so, the feed is not given it, now or later. What
 the replica has in memory is then not what the master has.
-`tranger2_set_lost_record_callback()` tells the owner of the tranger. `C_AUTHZ` drops
-its sessions and loads the store again, because the lost record can be a permission
-that the master took away.
+`tranger2_set_lost_record_callback()` tells the owner of the tranger, whatever the
+cause is: a key that is not there, a damaged record, or a read of the disk that
+fails, in an encrypted store and in a plain one. `C_AUTHZ` drops its sessions and
+loads the store again, because the lost record can be a permission that the master
+took away. If the store does not open, the replica tries again later.
+
+A record that is damaged in the two bytes of its version says a version that never
+existed, and it counts as one that is lacking. A class that needs all its records
+does not open its store then. The way out is in the page of `C_AUTHZ` (*How to open
+a store that is closed*). To guess which version is a true one was not done: a guess
+that is wrong opens the store without a record that denies.
 
 A yuno that starts reads the file, so a restart does the same as `reload-keys`. Copy
 the rotated file to the safe place again: it has a key that the old copy has not.
@@ -1615,7 +1627,9 @@ agent of the node                      control center              agent of the 
    wrapped}                          EV_STORE_KEY_COPY  --------->  opens it, compares, keeps it wrapped
                                      {node_id, hostname, ...}
   notes the copy  <---------------  EV_STORE_KEY_KEPT  <----------  EV_STORE_KEY_KEPT
-  sends the next one                 (to the node that waits)       {keys_fingerprint, result, comment}
+  sends the next one                 (to the node that waits)       {keys_fingerprint,
+                                                                     recipient_fingerprint,
+                                                                     result, comment}
 ```
 
 ### Decisions taken
@@ -1636,7 +1650,8 @@ agent of the node                      control center              agent of the 
 - **Who uses some keys is said by the file, not by the text of its path.** A path with `//` or `..`, or one through a link, names the same file. The answer
   joins two sources: the configurations of the node, and the stores that each yuno said when it ran.
 - **What cannot be read or watched is said once, and looked at again.** An unreadable directory of keys changes nothing in the records: a file that is
-  not seen is not a file that went. No copy goes until it is read. A directory with no watch (the system has no more) is looked at each 5 minutes.
+  not seen is not a file that went. No copy goes until it is read. The same is true of one file that cannot be read, for example a link to a disk that
+  is not mounted: only its copy waits. A directory with no watch (the system has no more) is looked at each 5 minutes.
 - **The holder opens the copy before it says that it has it**, and again each day. A copy that nobody opened is not a copy. One
   that was not confirmed in three days is not safe, so a holder that is gone is seen. Three days let a holder be off for a
   weekend. A copy counts only in the node, and for the public key, of the holder of now, not for its name.

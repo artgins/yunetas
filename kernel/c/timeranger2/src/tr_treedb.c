@@ -637,6 +637,43 @@ PRIVATE BOOL topic_loaded_whole(json_t *tranger, const char *treedb_name, const 
 }
 
 /***************************************************************************
+ *  An id of the topic with records on disk and no node in memory, or NULL.
+ *  Not yours. A key that failed in an OLDER record has its node, with its
+ *  newest one: it is not of these. Ask before if the topic opened.
+ ***************************************************************************/
+PRIVATE const char *id_without_node(json_t *tranger, const char *treedb_name, const char *topic_name)
+{
+    json_t *indexx = treedb_get_id_index(tranger, treedb_name, topic_name);
+    json_t *not_loaded = keys_not_loaded(tranger, treedb_name, topic_name);
+    const char *key; json_t *jn_value;
+    json_object_foreach(not_loaded, key, jn_value) {
+        if(!json_object_get(indexx, key)) {
+            return key;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC BOOL treedb_topic_has_its_nodes(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name
+)
+{
+    json_t *not_loaded = keys_not_loaded(tranger, treedb_name, topic_name);
+    if(json_is_true(not_loaded)) {
+        return FALSE;
+    }
+    if(json_object_size(not_loaded) == 0) {
+        return TRUE;
+    }
+    return id_without_node(tranger, treedb_name, topic_name)? FALSE: TRUE;
+}
+
+/***************************************************************************
  *  A topic of the treedb that did not open at all, or NULL. Not yours.
  ***************************************************************************/
 PRIVATE const char *topic_not_opened(json_t *tranger, const char *treedb_name)
@@ -19234,15 +19271,23 @@ PRIVATE void say_not_its_bytes(hgobj gobj, const char *id, const char *path)
 }
 
 /***************************************************************************
- *  See the header
+ *  treedb_read_blob(). With NULL, `*pno_use` (optional) is TRUE when the
+ *  store has no good bytes of the asset, and FALSE when nobody knows: the
+ *  file was not read, or there is no memory.
  ***************************************************************************/
-PUBLIC gbuffer_t *treedb_read_blob(
+PRIVATE gbuffer_t *read_blob(
+    hgobj gobj,
     json_t *tranger,
     const char *id,
-    const char *content_type
+    const char *content_type,
+    BOOL *pno_use
 )
 {
-    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    BOOL no_use;
+    if(!pno_use) {
+        pno_use = &no_use;
+    }
+    *pno_use = FALSE;
 
     char path[PATH_MAX];
     treedb_blob_t found = treedb_find_blob(tranger, id, content_type, path, sizeof(path));
@@ -19258,10 +19303,12 @@ PUBLIC gbuffer_t *treedb_read_blob(
             "path",         "%s", path,
             NULL
         );
+        *pno_use = TRUE;
         return NULL;
     }
     gbuffer_t *gbuf = read_whole_file(gobj, path, gbmem_get_maximum_block());
     if(!gbuf) {
+        *pno_use = filesize(path) == 0? TRUE: FALSE;    // empty: what a power cut leaves
         return NULL;    // Error already logged
     }
     if(found == TREEDB_BLOB_PLAIN) {
@@ -19269,6 +19316,7 @@ PUBLIC gbuffer_t *treedb_read_blob(
         sha256_hex(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), sha256, sizeof(sha256));
         if(strcmp(sha256, id) != 0) {
             say_not_its_bytes(gobj, id, path);
+            *pno_use = TRUE;
             GBUFFER_DECREF(gbuf)
         }
         return gbuf;
@@ -19295,6 +19343,7 @@ PUBLIC gbuffer_t *treedb_read_blob(
             "key_version",  "%d", tr2_cipher_frame_key_version(gbuffer_cur_rd_pointer(gbuf), frame_len),
             NULL
         );
+        *pno_use = opened != TR2_CIPHER_FAILED? TRUE: FALSE;
         GBUFFER_DECREF(gbuf)
         GBUFFER_DECREF(gbuf_plain)
         return NULL;
@@ -19305,11 +19354,26 @@ PUBLIC gbuffer_t *treedb_read_blob(
 }
 
 /***************************************************************************
- *  Has the store the bytes of an asset, `data`? The size of the file is not
- *  enough: with its key deleted, or with changed bytes, it has nothing, and
- *  who brings the bytes again makes it good.
+ *  See the header
  ***************************************************************************/
-PRIVATE BOOL blob_is_there(
+PUBLIC gbuffer_t *treedb_read_blob(
+    json_t *tranger,
+    const char *id,
+    const char *content_type
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    return read_blob(gobj, tranger, id, content_type, NULL);
+}
+
+/***************************************************************************
+ *  Has the store the bytes of an asset, `data`? 1 yes, 0 no, -1 nobody knows
+ *  (logged): the file was not read, and it can be good. The size of the file
+ *  is not enough: with its key deleted, or with changed bytes, it has
+ *  nothing, and who brings the bytes again makes it good.
+ ***************************************************************************/
+PRIVATE int blob_is_there(
     hgobj gobj,
     json_t *tranger,
     const char *id,
@@ -19320,22 +19384,30 @@ PRIVATE BOOL blob_is_there(
 {
     char path[PATH_MAX];
     treedb_blob_t found = treedb_find_blob(tranger, id, content_type, path, sizeof(path));
-    if(found != TREEDB_BLOB_PLAIN && found != TREEDB_BLOB_ENCRYPTED) {
-        return FALSE;
+    if(found == TREEDB_BLOB_ERROR) {
+        return -1;  // Error already logged
+    }
+    if(found == TREEDB_BLOB_NONE) {
+        return 0;
     }
     if(found == TREEDB_BLOB_PLAIN && filesize(path) != (off_t)size) {
-        return FALSE;
+        say_not_its_bytes(gobj, id, path);
+        return 0;
     }
+    BOOL no_use = FALSE;
     gbuffer_t *gbuf = found == TREEDB_BLOB_PLAIN?
         read_whole_file(gobj, path, gbmem_get_maximum_block()):
-        treedb_read_blob(tranger, id, content_type);
-    BOOL there = gbuf && gbuffer_leftbytes(gbuf) == size &&
+        read_blob(gobj, tranger, id, content_type, &no_use);
+    if(!gbuf) {
+        return no_use? 0: -1;   // Error already logged
+    }
+    BOOL there = gbuffer_leftbytes(gbuf) == size &&
         memcmp(gbuffer_cur_rd_pointer(gbuf), data, size) == 0;
-    if(gbuf && !there) {
+    if(!there) {
         say_not_its_bytes(gobj, id, path);
     }
     GBUFFER_DECREF(gbuf)
-    return there;
+    return there? 1: 0;
 }
 
 /***************************************************************************
@@ -19474,13 +19546,16 @@ PRIVATE void touch_blob_dirs(json_t *tranger, const char *path)
 /***************************************************************************
  *  Write the blob: to a temporary name first, renamed when complete, so
  *  an interrupted write never leaves a half file under the final name.
+ *  With `sync` it is in the disk at the return: another file with the same
+ *  bytes goes after it.
  ***************************************************************************/
 PRIVATE int write_blob(
     hgobj gobj,
     json_t *tranger,
     const char *path,
     const char *data,
-    size_t size
+    size_t size,
+    BOOL sync
 )
 {
     char dir[PATH_MAX];
@@ -19538,6 +19613,19 @@ PRIVATE int write_blob(
         }
         written += (size_t)ln;
     }
+    if(sync && fsync(fd) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot write blob file, fsync() FAILED",
+            "path",         "%s", tmp,
+            "errno",        "%s", strerror(errno),
+            NULL
+        );
+        close(fd);
+        unlink(tmp);
+        return -1;
+    }
     close(fd);
 
     if(rename(tmp, path) < 0) {
@@ -19554,6 +19642,25 @@ PRIVATE int write_blob(
     }
     tr2_touch_path(tranger, path);
     tr2_touch_path(tranger, dir);
+
+    if(sync) {
+        int dir_fd = open(dir, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+        BOOL synced = dir_fd >= 0 && fsync(dir_fd) == 0;
+        if(!synced) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot fsync() the directory of a blob file",
+                "path",         "%s", dir,
+                "errno",        "%s", strerror(errno),
+                NULL
+            );
+        }
+        if(dir_fd >= 0) {
+            close(dir_fd);
+        }
+        return synced? 0: -1;
+    }
     return 0;
 }
 
@@ -19602,7 +19709,8 @@ PRIVATE int store_blob(
         return -1;  // Error already logged
     }
 
-    const char *other = plain;
+    const char *other = encrypts? plain: encrypted;
+    BOOL replaces = is_regular_file(other);
     int ret;
     if(encrypts) {
         size_t frame_len = 0;
@@ -19610,13 +19718,12 @@ PRIVATE int store_blob(
         if(!frame) {
             return -1;  // Error already logged
         }
-        ret = write_blob(gobj, tranger, encrypted, (const char *)frame, frame_len);
+        ret = write_blob(gobj, tranger, encrypted, (const char *)frame, frame_len, replaces);
         gbmem_free(frame);
     } else {
-        ret = write_blob(gobj, tranger, plain, data, size);
-        other = encrypted;
+        ret = write_blob(gobj, tranger, plain, data, size, replaces);
     }
-    if(ret == 0 && is_regular_file(other)) {
+    if(ret == 0 && replaces) {
         ret = unlink_blob(gobj, tranger, other);
     }
     return ret;     // Error already logged
@@ -19787,10 +19894,12 @@ PRIVATE json_t *store_file_bytes(
      *--------------------------------------------*/
     json_t *node = treedb_get_node(tranger, treedb_name, TREEDB_ASSETS_TOPIC, id);
     const char *stored_type = node? kw_get_str(gobj, node, "content_type", "", 0): "";
-    BOOL row_without_bytes = FALSE;
-    if(node && !blob_is_there(gobj, tranger, id, stored_type, data, size)) {
-        row_without_bytes = TRUE;
+    int there = node? blob_is_there(gobj, tranger, id, stored_type, data, size): 0;
+    if(there < 0) {
+        snprintf(reason, reason_len, "cannot read the file that the asset has (see the log)");
+        return NULL;    // Error already logged
     }
+    BOOL row_without_bytes = node && !there;
     if(row_without_bytes && !empty_string(stored_type) &&
             (!content_type_compatible(stored_type, sniffed) ||
             !files_type_allowed(gobj, tranger, treedb_name, col, stored_type))) {
@@ -19826,9 +19935,13 @@ PRIVATE json_t *store_file_bytes(
      *  an orphan blob is what the gc is for.
      *--------------------------------------------*/
     BOOL looked_at = node && strcmp(kw_get_str(gobj, node, "content_type", "", 0), declared_type)==0;
-    BOOL there = looked_at?
-        !row_without_bytes:
-        blob_is_there(gobj, tranger, id, declared_type, data, size);
+    if(!looked_at) {
+        there = blob_is_there(gobj, tranger, id, declared_type, data, size);
+        if(there < 0) {
+            snprintf(reason, reason_len, "cannot read the file that the asset has (see the log)");
+            return NULL;    // Error already logged
+        }
+    }
     if(!there && store_blob(gobj, tranger, id, declared_type, data, size)<0) {
         snprintf(reason, reason_len, "cannot write the blob");
         return NULL;    // Error already logged
@@ -23060,9 +23173,7 @@ PRIVATE BOOL topic_is_in_the_snaps(const char *topic_name)
 }
 
 /***************************************************************************
- *  Is every node that a shot tags in memory? A key that failed in an OLDER
- *  record has its node, with its newest one: it counts as whole.
- *  Logged when not.
+ *  Is every node that a shot tags in memory? Logged when not.
  ***************************************************************************/
 PRIVATE BOOL snap_would_be_whole(
     hgobj gobj,
@@ -23083,15 +23194,7 @@ PRIVATE BOOL snap_would_be_whole(
             topic_name = any_topic;
             break;
         }
-        json_t *indexx = treedb_get_id_index(tranger, treedb_name, any_topic);
-        json_t *not_loaded = keys_not_loaded(tranger, treedb_name, any_topic);
-        const char *key; json_t *jn_value;
-        json_object_foreach(not_loaded, key, jn_value) {
-            if(!json_object_get(indexx, key)) {
-                missing = key;
-                break;
-            }
-        }
+        missing = id_without_node(tranger, treedb_name, any_topic);
         if(missing) {
             topic_name = any_topic;
             break;

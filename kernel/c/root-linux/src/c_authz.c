@@ -78,6 +78,7 @@
 #include <tr_treedb.h>
 #include "msg_ievent.h"
 #include "yunetas_environment.h"
+#include "c_timer.h"
 #include "c_yuno.h"
 #include "c_tranger.h"
 #include "c_node.h"
@@ -113,6 +114,14 @@
  */
 #define SHADOWED_DENY_LOG_MS            60000
 
+/*
+ *  A replica whose store is closed (its keys do not read all of it, a role
+ *  that is not read) tries to open it again after REOPEN_FIRST_MS, and after
+ *  twice the last wait each time, up to REOPEN_MAX_MS (open_store_later())
+ */
+#define REOPEN_FIRST_MS                 5000
+#define REOPEN_MAX_MS                   3600000
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -123,7 +132,8 @@
 GOBJ_DECLARE_EVENT(EV_REOPEN_STORE);     // posted to itself: not for others
 PRIVATE void free_validations(hgobj gobj, json_t **jn_validations, jwk_set_t **jwks);
 PRIVATE void close_store(hgobj gobj);
-PRIVATE void say_store_not_readable(hgobj gobj);
+PRIVATE void open_store_later(hgobj gobj);
+PRIVATE void say_store_not_readable(hgobj gobj, const char *cause);
 PRIVATE void record_of_master_lost(json_t *tranger, json_t *topic, const char *key, void *user_data);
 PRIVATE void save_user_access(hgobj gobj, json_t *access);
 PRIVATE int add_user_login(
@@ -460,11 +470,13 @@ PRIVATE sdata_desc_t attrs_table[] = {
  *  exists (another yuno is its master), it is opened as a READ-ONLY replica,
  *  and every write command answers READ-ONLY. When it exists and does not
  *  open (a corrupt __timeranger2__.json, an empty or missing one in a
- *  replica; it is encrypted and its keys are not here, `keys_file`), the yuno
+ *  replica; it is encrypted and its keys are not here, `keys_file`; the last
+ *  record of a role is not read), the yuno
  *  exits with code 0 at the default `on_critical_error`;
  *  with `on_critical_error` 0 it goes on with local access only, as without
  *  the directory ("The authz db cannot be opened, authz only to local
- *  access"). With local access only, yuneta and the yuno itself have every
+ *  access"), and a replica tries again (open_store_later()). With local
+ *  access only, yuneta and the yuno itself have every
  *  permission and nobody else has any (local_access_authz_checker()), no
  *  login token is validated, and the operator assertions are, with
  *  `assertion_jwks`.
@@ -624,6 +636,8 @@ typedef struct _PRIVATE_DATA {
 
     uint64_t t_shadowed_deny;       // msectimer: no log of a deny not applied before it
     BOOL reopen_posted;             // a replica: EV_REOPEN_STORE is on its way
+    hgobj timer;                    // a replica: the next try to open its closed store
+    json_int_t reopen_wait_ms;      // the wait of that try; 0: the store is not closed
     json_int_t shadowed_denies;     // checks allowed over a deny since its last log
 
 } PRIVATE_DATA;
@@ -640,16 +654,31 @@ typedef struct _PRIVATE_DATA {
 
 
 /***************************************************************************
- *  Can the store read all its records? One that has encrypted records and
- *  no keys, or keys that lack a version, cannot, and what it reads is not
- *  what the users are now.
+ *  Why the store cannot be used, or NULL. One that has encrypted records and
+ *  no keys, or keys that lack a version, does not read what the users are
+ *  now. And with a role whose last record is not read (it is damaged), what
+ *  that role denies is not known, nor who has it as a child of another
+ *  role. A user whose last record is not read is not a cause: it is not
+ *  there, and it cannot log in.
  ***************************************************************************/
-PRIVATE BOOL store_is_readable(hgobj gobj, json_t *tranger)
+PRIVATE const char *why_store_is_not_used(hgobj gobj)
 {
-    json_t *jn_keys_info = tranger2_keys_info(tranger);
-    BOOL readable = kw_get_bool(gobj, jn_keys_info, "reads_all", 0, KW_REQUIRED);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->tranger) {
+        return "the store does not open";
+    }
+    json_t *jn_keys_info = tranger2_keys_info(priv->tranger);
+    BOOL reads_all = kw_get_bool(gobj, jn_keys_info, "reads_all", 0, KW_REQUIRED);
     JSON_DECREF(jn_keys_info)
-    return readable;
+    if(!reads_all) {
+        return "it is encrypted, and its keys do not read all of it (keys_file)";
+    }
+    if(priv->gobj_treedb && gobj_is_running(priv->gobj_treedb) &&
+            !treedb_topic_has_its_nodes(priv->tranger, gobj_name(priv->gobj_treedb), "roles")) {
+        return "the last record of a role is not read, and what it denies is not known";
+    }
+    return NULL;
 }
 
 /***************************************************************************
@@ -716,7 +745,8 @@ PRIVATE void open_store(hgobj gobj)
     );
     priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger, "tranger");
 
-    if(!priv->tranger || !store_is_readable(gobj, priv->tranger)) {
+    const char *cause = why_store_is_not_used(gobj);
+    if(cause) {
         /*
          *  The store is there and does not open (its __timeranger2__.json
          *  corrupt, or empty in a replica), or it opens and its keys do not
@@ -725,7 +755,7 @@ PRIVATE void open_store(hgobj gobj)
          *  without the directory. Up to 7.30.19 its C_NODE ended the yuno
          *  with code 0 whatever on_critical_error said.
          */
-        say_store_not_readable(gobj);
+        say_store_not_readable(gobj, cause);
         JSON_DECREF(jn_treedb_schema)
         close_store(gobj);
 
@@ -788,8 +818,8 @@ PRIVATE void open_store(hgobj gobj)
 
 /***************************************************************************
  *  Start the store: its treedb loads here. One that does not read all of it
- *  is closed: a record with a key that it lacks was found in the load, and
- *  the marker of the store did not say it.
+ *  is closed: the load found a record with a key that it lacks and that the
+ *  marker of the store did not say, or a role that is not read.
  ***************************************************************************/
 PRIVATE void start_store(hgobj gobj)
 {
@@ -801,10 +831,34 @@ PRIVATE void start_store(hgobj gobj)
     if(priv->gobj_treedb && !gobj_is_running(priv->gobj_treedb)) {
         gobj_start(priv->gobj_treedb);
     }
-    if(priv->tranger && !store_is_readable(gobj, priv->tranger)) {
-        say_store_not_readable(gobj);
+    const char *cause = priv->tranger? why_store_is_not_used(gobj): NULL;
+    if(cause) {
+        say_store_not_readable(gobj, cause);
         close_store(gobj);
     }
+    if(!priv->gobj_treedb) {
+        open_store_later(gobj);
+    }
+}
+
+/***************************************************************************
+ *  Only on a replica: its store is there and it is closed. What closed it
+ *  can end by itself (the good file of keys comes, the master writes the
+ *  role again), so it is tried again. A master is not: who takes a store is
+ *  decided at the start of the yuno.
+ ***************************************************************************/
+PRIVATE void open_store_later(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(gobj_read_bool_attr(gobj, "master") || !is_directory(gobj_read_str_attr(gobj, "tranger_path"))) {
+        return;
+    }
+    priv->reopen_wait_ms = priv->reopen_wait_ms? priv->reopen_wait_ms * 2: REOPEN_FIRST_MS;
+    if(priv->reopen_wait_ms > REOPEN_MAX_MS) {
+        priv->reopen_wait_ms = REOPEN_MAX_MS;
+    }
+    set_timeout(priv->timer, priv->reopen_wait_ms);
 }
 
 /***************************************************************************
@@ -836,15 +890,13 @@ PRIVATE void close_store(hgobj gobj)
  *  The store is there and it is not used: with an exit in on_critical_error
  *  the yuno ends here
  ***************************************************************************/
-PRIVATE void say_store_not_readable(hgobj gobj)
+PRIVATE void say_store_not_readable(hgobj gobj, const char *cause)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     gobj_log_error(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_TRANGER,
         "msg",          "%s", "The authz db cannot be opened, authz only to local access",
-        "cause",        "%s", priv->tranger? "it is encrypted, and its keys do not read all of it (keys_file)" : "the store does not open",
+        "cause",        "%s", cause,
         "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
         "master",       "%d", gobj_read_bool_attr(gobj, "master")? 1: 0,
         NULL
@@ -862,11 +914,11 @@ PRIVATE void record_of_master_lost(json_t *tranger, json_t *topic, const char *k
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(!priv->reopen_posted) {
-        priv->reopen_posted = TRUE;
-        gobj_post_event(gobj, EV_REOPEN_STORE, json_pack("{s:s, s:s}",
+        int posted = gobj_post_event(gobj, EV_REOPEN_STORE, json_pack("{s:s, s:s}",
             "topic_name", tranger2_topic_name(topic),
             "key", key
         ), gobj);
+        priv->reopen_posted = posted == 0? TRUE: FALSE;     // Error already logged
     }
 }
 
@@ -976,6 +1028,7 @@ PRIVATE void mt_create(hgobj gobj)
      */
     create_assertion_validations(gobj);
 
+    priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     open_store(gobj);
 
     /*
@@ -1055,6 +1108,7 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    clear_timeout(priv->timer);
     if(priv->gobj_treedb) {
         gobj_stop(priv->gobj_treedb);
     }
@@ -6502,15 +6556,16 @@ PRIVATE int ac_user_deleted(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  Only on a replica: a record of the master cannot be decrypted (the file
- *  of keys lacks its version, or the record is damaged), so what is in
- *  memory is not what the master has. Up to 7.45.0 the replica went on with
- *  it: a user disabled in the master kept its sessions and its roles.
+ *  Only on a replica: a record of the master is not read (the file of keys
+ *  lacks its version, the record is damaged, a read that fails), so what is
+ *  in memory is not what the master has. Up to 7.45.0 the replica went on
+ *  with it: a user disabled in the master kept its sessions and its roles.
  *
  *  The store is loaded again, as at the start: a user whose last record is
- *  not read is not there, and a store that its keys do not read whole is
- *  local access only, or the end of the yuno (on_critical_error). The
- *  sessions are in the nodes of the users: they are dropped first.
+ *  not read is not there, and a store that its keys do not read whole, or
+ *  with a role that is not read, is local access only (and is tried again
+ *  later), or the end of the yuno (on_critical_error). The sessions are in
+ *  the nodes of the users: they are dropped first.
  ***************************************************************************/
 PRIVATE int ac_reopen_store(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -6543,6 +6598,32 @@ PRIVATE int ac_reopen_store(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     open_store(gobj);
     if(gobj_is_running(gobj)) {
         start_store(gobj);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  Only on a replica: its store is closed (open_store_later())
+ ***************************************************************************/
+PRIVATE int ac_open_store_again(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_treedb && !gobj_is_shutdowning()) {
+        open_store(gobj);
+        start_store(gobj);
+        if(priv->gobj_treedb) {
+            priv->reopen_wait_ms = 0;
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "The authz db is open again: the users of the master can log in",
+                "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
+                NULL
+            );
+        }
     }
 
     KW_DECREF(kw)
@@ -7011,6 +7092,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TREEDB_NODE_UPDATED,  ac_user_updated,          0},
         {EV_TREEDB_NODE_DELETED,  ac_user_deleted,          0},
         {EV_REOPEN_STORE,         ac_reopen_store,          0},
+        {EV_TIMEOUT,              ac_open_store_again,      0},
         {0,0,0}
     };
     states_t states[] = {
@@ -7034,6 +7116,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TREEDB_NODE_UPDATED, 0},
         {EV_TREEDB_NODE_DELETED, 0},
         {EV_REOPEN_STORE,       0},
+        {EV_TIMEOUT,            0},
         {0, 0}
     };
 

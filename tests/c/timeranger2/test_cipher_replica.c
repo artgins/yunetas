@@ -24,6 +24,12 @@
  *         tells nothing.
  *      7. the key comes to the file: the next record is read, and
  *         `reads_all` is true again.
+ *      8. a replica with no feed has no notices: a record with a key made
+ *         after it was opened makes it look at the file, and it reads the
+ *         record.
+ *      9. a store in clear: a record that cannot be read, because its bytes
+ *         are not there, is told too. One of a key that the master deleted
+ *         meanwhile is not: its delete is told.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -46,6 +52,7 @@
 
 #define APP         "test_cipher_replica"
 #define DATABASE    "tr_cipher_replica"
+#define DATABASE_CLEAR  "tr_cipher_replica_clear"
 #define TOPIC_STORE "topic_store"
 #define TOPIC_GROUP "topic_group"
 #define DAY1        946684800   // 2000-01-01
@@ -53,6 +60,7 @@
 #define MSG_READ_AGAIN  "The file of keys changed: the replica of the store reads it again"
 #define MSG_NOT_JSON    "The file of keys of the store is not json"
 #define MSG_NOT_READ    "Cannot read the record, it is encrypted and it cannot be decrypted"
+#define MSG_CUT         "Bad on-disk record: __offset__/__size__ out of range"
 
 /***************************************************************
  *              Data
@@ -110,15 +118,20 @@ PRIVATE void on_lost_record(json_t *tranger, json_t *topic, const char *key, voi
         tranger2_topic_name(topic), key, user_data == lost? "": "(another user_data)");
 }
 
-PRIVATE json_t *startup(BOOL master)
+PRIVATE json_t *startup_clear(const char *database, BOOL master)
 {
-    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
+    return tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
         "path", path_root,
-        "database", DATABASE,
+        "database", database,
         "master", master?1:0,
         "on_critical_error", LOG_OPT_TRACE_STACK,
         "filename_mask", "%Y-%m-%d"
     ), yev_loop);
+}
+
+PRIVATE json_t *startup(BOOL master)
+{
+    json_t *tranger = startup_clear(DATABASE, master);
     if(tranger) {
         if(tranger2_set_keys_from_file(tranger, file_keys) < 0 ||
                 tranger2_set_groups_dir(tranger, path_groups, FALSE) < 0) {
@@ -228,6 +241,105 @@ PRIVATE json_t *create_topic(json_t *tranger, const char *topic_name)
         json_pack("{s:s, s:I, s:I}", "id", "", "tm", (json_int_t)0, "v", (json_int_t)0),
         0
     );
+}
+
+/*  The records of a key, read by a replica with no feed: "<v> <v>"  */
+PRIVATE int expect_records(json_t *tranger, const char *what, const char *key, const char *expected)
+{
+    char text[256] = {0};
+    json_t *jn_data = json_array();
+    json_t *iterator = tranger2_open_iterator(
+        tranger, TOPIC_STORE, key, NULL, NULL, "all", "", jn_data, NULL
+    );
+    int idx; json_t *jn_record;
+    json_array_foreach(jn_data, idx, jn_record) {
+        size_t ln = strlen(text);
+        snprintf(text + ln, sizeof(text) - ln, "%s%d", ln? " ": "",
+            (int)kw_get_int(0, jn_record, "v", -1, 0));
+    }
+    if(iterator) {
+        tranger2_close_iterator(tranger, iterator);
+    }
+    JSON_DECREF(jn_data)
+    return expect(what, text, expected);
+}
+
+/*  The last record of a key loses its end  */
+PRIVATE int cut_content(const char *key)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    build_path(path, sizeof(path), path_root, DATABASE_CLEAR, TOPIC_STORE, "keys", key, "2000-01-01.json", NULL);
+    if(stat(path, &st) < 0 || truncate(path, st.st_size - 5) < 0) {
+        printf("%sERROR%s --> cannot cut %s\n", On_Red BWhite, Color_Off, path);
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  A replica of a store in clear
+ ***************************************************************************/
+PRIVATE int test_clear_store(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_root, DATABASE_CLEAR, NULL);
+    rmrdir(path);
+
+    set_expected_results("9. a store in clear", NULL, NULL, NULL, 0);
+    json_t *tm = startup_clear(DATABASE_CLEAR, TRUE);
+    if(tm) {
+        create_topic(tm, TOPIC_STORE);
+    }
+    json_t *tf = tm? startup_clear(DATABASE_CLEAR, FALSE): NULL;
+    json_t *rt = NULL;
+    if(tf && tranger2_open_topic(tf, TOPIC_STORE, TRUE)) {
+        tranger2_set_lost_record_callback(tf, on_lost_record, lost);
+        rt = tranger2_open_rt_disk(tf, TOPIC_STORE, "", NULL, on_record, "store", "", NULL);
+    }
+    if(!rt) {
+        printf("%sERROR%s --> cannot open the store in clear\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    discard_expected_results();
+
+    if(rt) {
+        set_expected_results("9. a record of a store in clear that cannot be read",
+            json_pack("[{s:s}]", "msg", MSG_CUT), NULL, NULL, 1
+        );
+        got[0] = 0;
+        lost[0] = 0;
+        drain();
+        result += append(tm, TOPIC_STORE, "C", 1);
+        drain();
+        result += append(tm, TOPIC_STORE, "C", 2);
+        result += cut_content("C");
+        drain();
+        result += expect("9. only the good record", got, "C@1");
+        result += expect("9. the callback is told", lost, TOPIC_STORE "/C");
+        result += test_json(NULL);
+
+        set_expected_results("9. a record of a key deleted since", NULL, NULL, NULL, 1);
+        lost[0] = 0;
+        result += append(tm, TOPIC_STORE, "D", 1);
+        drain();
+        result += append(tm, TOPIC_STORE, "D", 2);
+        result += tranger2_delete_key(tm, TOPIC_STORE, "D");
+        drain();
+        result += expect("9. the callback is not told", lost, "");
+        result += test_json(NULL);
+        tranger2_close_rt_disk(tf, rt);
+    }
+    if(tf) {
+        tranger2_shutdown(tf);
+    }
+    if(tm) {
+        tranger2_shutdown(tm);
+    }
+    drain();
+    rmrdir(path);
+    return result;
 }
 
 /***************************************************************************
@@ -400,6 +512,29 @@ PRIVATE int do_test(void)
     result += test_json(NULL);
 
     /*-------------------------------------*
+     *  8. A replica with no feed
+     *-------------------------------------*/
+    set_expected_results("8. a new key, in a replica with no feed",
+        json_pack("[{s:s}]", "msg", MSG_READ_AGAIN), NULL, NULL, 1
+    );
+    json_t *tn = startup(FALSE);
+    result += keys_made(tranger2_keys_file_rotate(0, file_ahead));
+    result += tranger2_set_keys_from_file(tm, file_ahead);
+    result += append(tm, TOPIC_STORE, "N", 9);
+    result += copy_file_of_keys(file_ahead, file_keys);
+    if(!tn || !tranger2_open_topic(tn, TOPIC_STORE, TRUE)) {
+        printf("%sERROR%s --> cannot open the replica with no feed\n", On_Red BWhite, Color_Off);
+        result += -1;
+    } else {
+        result += expect_records(tn, "8. the record with the new key", "N", "9");
+        result += expect_keys(tn, "8. the keys of the replica", "true none");
+    }
+    if(tn) {
+        tranger2_shutdown(tn);
+    }
+    result += test_json(NULL);
+
+    /*-------------------------------------*
      *  Shutdown
      *-------------------------------------*/
     set_expected_results("shutdown", NULL, NULL, NULL, 1);
@@ -412,6 +547,8 @@ PRIVATE int do_test(void)
     result += test_json(NULL);
     rmrdir(path_database);
     rmrdir(path_keys);
+
+    result += test_clear_store();
     return result;
 }
 

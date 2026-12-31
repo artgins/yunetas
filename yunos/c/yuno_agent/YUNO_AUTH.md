@@ -1908,9 +1908,11 @@ start. A permission taken away in the master was still valid in the replica
 until its next restart, and a user disabled or deleted kept its sessions there.
 
 In an encrypted store the replica takes a rotation of the keys by itself. If it
-cannot decrypt a change of its master, it drops all its sessions and loads the
-store again (7.46.0+). The detail is in the page of the gclass (`C_AUTHZ`, *A yuno
-that only reads, and cannot read a change*).
+cannot read a change of its master, it drops all its sessions and loads the
+store again (7.46.0+). A store with a role that cannot be read does not open: a
+replica tries again by itself, and a master does not. The detail is in the page of
+the gclass (`C_AUTHZ`, *A yuno that only reads, and cannot read a change* and
+*How to open a store that is closed*).
 
 Agent-side: [`cmd_authzs_yuno`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L11192) ([`c_agent.c:11192`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L11192), registered as
 `authzs-yuno` at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)) is the agent's wrapper to broadcast

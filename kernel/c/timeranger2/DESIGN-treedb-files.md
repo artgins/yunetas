@@ -153,7 +153,9 @@ from, if it matters, is a column of the node that links it.
     items/  sites/  ...
 ```
 
-In a store with keys the content is `<id>.<ext>.enc`, encrypted (7.46.0+). See
+A file whose bytes are not the ones of its id is written again when the same bytes
+arrive, and the log says it. In a store with keys the content is `<id>.<ext>.enc`,
+encrypted (7.46.0+), also when it takes the place of a damaged one in clear. See
 "The files of a treedb" in [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §13.
 
 Two levels of fanout, not one: a flat directory of ten thousand files is a

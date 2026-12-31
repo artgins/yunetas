@@ -983,6 +983,23 @@ PRIVATE int open_queue(hgobj gobj)
         if(without_keys) {
             return 0;   // Error already logged by C_TRANGER; trq_msgs stays NULL
         }
+
+        /*
+         *  Another process has the store (the instance before this one, that
+         *  still ends): its messages are not of this gate, which cannot save
+         *  a new one, nor take out of the queue one that it sends
+         */
+        if(!gobj_read_bool_attr(priv->gobj_tranger_queues, "master")) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_QUEUE,
+                "msg",          "%s", "Another process has the store of the queue open: the queue is not opened",
+                "path",         "%s", path,
+                "queue",        "%s", database,
+                NULL
+            );
+            return 0;   // trq_msgs stays NULL
+        }
     }
 
     priv->trq_msgs = trq_open(

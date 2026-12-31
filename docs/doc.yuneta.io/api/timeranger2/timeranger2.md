@@ -6030,8 +6030,8 @@ tranger2_set_min_sdk_callback(tranger, on_min_sdk, NULL);
 (tranger2_set_lost_record_callback)=
 ## [`tranger2_set_lost_record_callback()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)
 
-Know when a record of the master comes to a feed of this tranger and cannot be decrypted (7.46.0+): the keys do not have its version, or
-its tag did not verify.
+Know when a record of the master comes to this tranger and cannot be read (7.46.0+). The store can be plain or encrypted. Some causes are a damaged
+record, a read of the disk that fails, and keys that do not have its version.
 
 ```C
 typedef void (*tranger2_lost_record_callback_t)(
@@ -6063,7 +6063,8 @@ Always `0`.
 **Notes**
 
 The feed does not get that record, now or later. So what a replica has in memory is not what its master has. If your code
-decides a permission with it, load the store again, or stop. A tranger has one callback. The feed calls it, so the
+decides a permission with it, load the store again, or stop. A record of a key or of a file that the master deleted
+since is not told: the delete has its own notice. A tranger has one callback. The feed calls it, so the
 callback must not close the topic or shut the tranger. Post an event to yourself and do it there, as `C_AUTHZ` does:
 
 ```C

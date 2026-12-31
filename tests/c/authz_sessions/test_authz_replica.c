@@ -25,10 +25,17 @@
  *               log in. The close of his channel, after he is gone,
  *               publishes his logout and is no error
  *            9. the master deletes the role: alice is refused
- *          and no error is logged, and no memory is left.
+ *               Up to here no error is logged
+ *            14. the record of a role is damaged: what the role denies is not
+ *                known. The sessions are dropped, the db is closed, and
+ *                nobody logs in with a token
+ *            15. the master writes the role again: the replica opens the db
+ *                by itself, 5 seconds after it closed it
+ *            16. alice logs in
+ *          and no memory is left.
  *
  *          test_authz_replica_keys.c is this same test with the store
- *          encrypted (WITH_KEYS), and these steps after the others:
+ *          encrypted (WITH_KEYS), and these steps after the 9:
  *
  *            10. a rotation, with the new key in the file of the replica and
  *                nobody that tells it: what the master writes with the new
@@ -40,13 +47,15 @@
  *                only, and the master disables alice: the replica cannot
  *                know what it was. Her session is dropped, the db is
  *                closed, and nobody logs in with a token
+ *            13. the new key comes to the file of the replica: it opens the
+ *                db by itself, and alice is disabled. The master enables her
  *          Up to 7.45.0 bob and alice kept their sessions and their roles.
  *
  *          The master is a tranger with its treedb, opened by the driver
  *          before C_AUTHZ over the same store, and written with the calls
  *          of the treedb, as the C_AUTHZ of the agent does. Each step is a
  *          write and what the replica must answer, asked from a timer until
- *          it does (5 seconds at most).
+ *          it does (15 seconds at most).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -67,13 +76,13 @@
     #define KEYS_DIR        "/tmp/test_authz_replica_keys_files"
     #define MASTER_KEYS     KEYS_DIR "/master.keys"
     #define REPLICA_KEYS    KEYS_DIR "/replica.keys"    // a copy of the other one
-    #define CONFIG_KEYS     "'keys_file': '" REPLICA_KEYS "', 'on_critical_error': 0,"
-    #define EXPECTED_ERRORS 8   // 5 of the step 11 (the record is read again in the load), 3 of the 12
+    #define CONFIG_KEYS     "'keys_file': '" REPLICA_KEYS "',"
+    #define EXPECTED_ERRORS 24
 #else
     #define APP             "test_authz_replica"
     #define STORE           "/tmp/test_authz_replica_store"
     #define CONFIG_KEYS     ""
-    #define EXPECTED_ERRORS 0
+    #define EXPECTED_ERRORS 7
 #endif
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
@@ -88,7 +97,7 @@
 #define BOB             "bob@example.com"
 #define MAX_TOKENS      2
 #define DB              "treedb_authzs"
-#define STEP_MS         5000    // for the replica to answer as the master
+#define STEP_MS         15000   // for the replica to answer as the master
 #define STEP_FAILED_MS  500     // the same, once a step failed
 
 /*
@@ -164,6 +173,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'tranger_path': '" STORE "',                        \n\
                 'master': false,                                    \n\
+                'on_critical_error': 0,                             \n\
                 " CONFIG_KEYS "                                     \n\
                 'jwks': [                                           \n\
                     {                                               \n\
@@ -426,10 +436,12 @@ PRIVATE void rotate_keys_of_master(void)
     JSON_DECREF(jn_info)
 }
 
+#endif
+
 /*
- *  The last byte of the last record of the user in the disk is another one
+ *  The last byte of the last record of a node in the disk is another one
  */
-PRIVATE void damage_last_record(const char *username)
+PRIVATE void damage_last_record(const char *topic_name, const char *id)
 {
     char path[PATH_MAX];
     char file[NAME_MAX];
@@ -437,7 +449,7 @@ PRIVATE void damage_last_record(const char *username)
     struct tm tm;
     gmtime_r(&now, &tm);
     strftime(file, sizeof(file), "%Y.json", &tm);
-    build_path(path, sizeof(path), STORE, "users", "keys", username, file, NULL);
+    build_path(path, sizeof(path), STORE, topic_name, "keys", id, file, NULL);
     unsigned char last = 0;
     int fd = open(path, O_RDWR|O_CLOEXEC);
     off_t size = fd >= 0? lseek(fd, 0, SEEK_END): 0;
@@ -447,9 +459,8 @@ PRIVATE void damage_last_record(const char *username)
     if(fd >= 0) {
         close(fd);
     }
-    check_int("the last record of the user damaged", damaged, 1);
+    check_int("the last record damaged", damaged, 1);
 }
-#endif
 
 PRIVATE void open_master(void)
 {
@@ -664,7 +675,7 @@ PRIVATE void disable_bob_and_damage_it(hgobj gobj)
     s_peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002", FALSE);
     check_int("10. bob: result", login(s_peer_b, s_tokens[1]), 0);
     master_update_user(BOB, json_pack("{s:b}", "disabled", 1));
-    damage_last_record(BOB);
+    damage_last_record("users", BOB);
 }
 PRIVATE BOOL bob_is_not_there(hgobj gobj)
 {
@@ -687,23 +698,65 @@ PRIVATE void rotate_only_the_master(hgobj gobj)
     tranger2_set_keys_from_file(s_master, MASTER_KEYS);
     master_update_user(ALICE, json_pack("{s:b}", "disabled", 1));
 }
+#endif
+
 PRIVATE BOOL the_db_is_closed(hgobj gobj)
 {
     return drops_of(s_peer_a) && !gobj_find_service(DB, FALSE);
 }
-
+PRIVATE BOOL the_db_is_open(hgobj gobj)
+{
+    return gobj_find_service(DB, FALSE)? TRUE: FALSE;
+}
 PRIVATE void nobody_logs_in(hgobj gobj)
 {
-    check_int("12. alice's peer dropped, once", drops_of(s_peer_a), 1);
+    check_int("alice's peer dropped, once", drops_of(s_peer_a), 1);
     close_peer(s_peer_a);
     s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
-    check_int("12. alice: refused", login(s_peer_a, s_tokens[0]), -1);
+    check_int("alice, with the db closed: refused", login(s_peer_a, s_tokens[0]), -1);
+}
+
+#ifdef WITH_KEYS
+PRIVATE void give_the_new_key(hgobj gobj)
+{
+    nobody_logs_in(gobj);
+    give_keys_to_replica();
+}
+
+PRIVATE void enable_alice_again(hgobj gobj)
+{
+    check_int("13. alice, disabled: refused", login(s_peer_a, s_tokens[0]), -1);
+    master_update_user(ALICE, json_pack("{s:b}", "disabled", 0));
+}
+#endif
+
+PRIVATE void damage_a_role(hgobj gobj)
+{
+#ifdef WITH_KEYS
+    check_int("13. alice, enabled: result", login(s_peer_a, s_tokens[0]), 0);
+#else
+    check_int("9. no error", s_errors, 0);
+#endif
+    treedb_update_node(s_master, master_node("roles", "login"),
+        json_pack("{s:s}", "description", "To log in, in every service"), TRUE);
+    damage_last_record("roles", "login");
+}
+
+PRIVATE void write_the_role_again(hgobj gobj)
+{
+    nobody_logs_in(gobj);
+    treedb_update_node(s_master, master_node("roles", "login"),
+        json_pack("{s:s}", "description", "To log in"), TRUE);
+}
+
+PRIVATE void alice_logs_in(hgobj gobj)
+{
+    check_int("16. alice: result", login(s_peer_a, s_tokens[0]), 0);
 }
 PRIVATE BOOL no_answer(hgobj gobj)
 {
     return TRUE;
 }
-#endif
 
 typedef struct {
     const char *name;
@@ -725,8 +778,12 @@ PRIVATE const step_t steps[] = {
     {"10. a new key, written: read",            rotate_and_create_bob,  bob_is_read},
     {"11. a record damaged: the db again",      disable_bob_and_damage_it, bob_is_not_there},
     {"12. a key it has not: the db closed",     rotate_only_the_master, the_db_is_closed},
-    {"12. and nobody logs in",                  nobody_logs_in,         no_answer},
+    {"13. the key comes: the db is open",       give_the_new_key,       the_db_is_open},
+    {"13. alice enabled: heard",                enable_alice_again,     alice_is_enabled},
 #endif
+    {"14. a role damaged: the db closed",       damage_a_role,          the_db_is_closed},
+    {"15. written again: the db is open",       write_the_role_again,   the_db_is_open},
+    {"16. alice logs in",                       alice_logs_in,          no_answer},
     {0, 0, 0}
 };
 
@@ -957,7 +1014,7 @@ int main(int argc, char *argv[])
 
     unsigned long memory_check_list[] = {0, 0};
     set_memory_check_list(memory_check_list);
-    set_auto_kill_time(20);    // a hang must not hang the suite
+    set_auto_kill_time(90);    // a hang must not hang the suite
 
     helper_quote2doublequote(fixed_config);
     helper_quote2doublequote(variable_config);

@@ -1276,8 +1276,12 @@ PRIVATE int open_database(hgobj gobj)
     }
     json_decref(jn_resp);
 
-    // Get timeranger of treedb_mqtt_broker, it'll be used for alarms too
-    priv->gobj_treedb_mqtt_broker = gobj_find_service(priv->treedb_mqtt_broker_name, FALSE);
+    /*
+     *  Get timeranger of treedb_mqtt_broker, it'll be used for alarms too.
+     *  An open that failed can leave its service: it is not a database.
+     */
+    priv->gobj_treedb_mqtt_broker = result < 0?
+        NULL: gobj_find_service(priv->treedb_mqtt_broker_name, FALSE);
     if(priv->gobj_treedb_mqtt_broker) {
         priv->tranger_treedb_mqtt_broker = gobj_read_pointer_attr(priv->gobj_treedb_mqtt_broker, "tranger");
     }
@@ -1417,21 +1421,21 @@ PRIVATE void close_treedb_mqtt_broker(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    /*---------------------------------------*
-     *      Close treedb
-     *---------------------------------------*/
-    json_decref(gobj_command(priv->gobj_treedbs,
-        "close-treedb",
-        json_pack("{s:s}",
-            "treedb_name", priv->treedb_mqtt_broker_name
-        ),
-        gobj
-    ));
-
-    /*-------------------------*
-     *      Stop treedbs
-     *-------------------------*/
     if(priv->gobj_treedbs) {
+        /*---------------------------------------*
+         *      Close treedb
+         *---------------------------------------*/
+        json_decref(gobj_command(priv->gobj_treedbs,
+            "close-treedb",
+            json_pack("{s:s}",
+                "treedb_name", priv->treedb_mqtt_broker_name
+            ),
+            gobj
+        ));
+
+        /*-------------------------*
+         *      Stop treedbs
+         *-------------------------*/
         gobj_unsubscribe_event(priv->gobj_treedbs, 0, 0, gobj);
         gobj_stop_tree(priv->gobj_treedbs);
         EXEC_AND_RESET(gobj_destroy, priv->gobj_treedbs)

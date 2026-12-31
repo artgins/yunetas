@@ -665,13 +665,15 @@ PUBLIC json_t *tranger2_keys_info(json_t *tranger);
 
 /*
    `callback` is called when a record that the master wrote comes to a feed
-   of this tranger and it cannot be decrypted (7.46.0): the keys lack its
-   version, or its tag does not verify. The feed is not given the record, now
-   or later: what a replica has in memory is not what its master has any
-   more. Who takes a permission from it must load the store again, or stop.
-   It is called from inside the feed, so it must not close the topic nor shut
-   the tranger: post an event to yourself. One per tranger; NULL takes it
-   away. Always returns 0.
+   of this tranger and it is not read (7.46.0): its metadata or its content
+   cannot be read, the keys lack its version, its tag does not verify, it is
+   not a json. The feed is not given the record, now or later: what a replica
+   has in memory is not what its master has any more. Who takes a permission
+   from it must load the store again, or stop. It is not called for a record
+   whose file the master deleted since (its key, or a purge).
+   It is called once for each record not read, from inside the feed, so it
+   must not close the topic nor shut the tranger: post an event to yourself.
+   One per tranger; NULL takes it away. Always returns 0.
 */
 typedef void (*tranger2_lost_record_callback_t)(
     json_t *tranger,

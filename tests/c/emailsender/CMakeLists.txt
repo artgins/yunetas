@@ -98,6 +98,7 @@ SET(SRCS
     account_in_pause
     unreadable
     failed_queue_closed
+    store_locked
 )
 
 ##############################################

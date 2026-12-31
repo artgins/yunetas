@@ -13,6 +13,9 @@
  *         asset in its place are not read, and count in "not_read". The
  *         same bytes again make it good. The same for a file in clear with
  *         a changed byte, which is encrypted then.
+ *         An empty file (a power cut leaves one) is made good too. A file
+ *         that cannot be read now is not: nobody knows if it is good, so
+ *         the bytes are refused and the file stays as it is.
  *         With the two files of an asset on disk, the encrypted one is the
  *         one that is read. The same bytes again, when it is not good,
  *         write it and take the one in clear away.
@@ -446,6 +449,36 @@ PRIVATE int do_test(void)
     check(is_regular_file(encrypted_path(tranger, bf_old_2)) && !is_regular_file(plain_path(tranger, bf_old_2)),
         "4. it is encrypted, and the one in clear is gone");
     expect_end();
+
+    expect("4. an empty file", json_pack("[{s:s}]", "msg", "File is empty or cannot be stat'ed"));
+    check(truncate(encrypted_path(tranger, id_1), 0) == 0, "4. the file is empty");
+    check(create_item(tranger, "one-empty", PNG_1, LEN(PNG_1)) != NULL && reads(tranger, PNG_1, LEN(PNG_1)),
+        "4. the bytes arrive again, and the file is good");
+    expect_end();
+
+    /*
+     *  Nobody knows if a file that is not read is good: it stays
+     */
+    if(geteuid() == 0) {
+        printf("skip 4. a file with no permission to read it: root reads it\n");
+    } else {
+        for(int i = 0; i < 2; i++) {
+            snprintf(path, sizeof(path), "%s",
+                i == 0? encrypted_path(tranger, id_1): plain_path(tranger, sha(PNG_OLD, LEN(PNG_OLD))));
+            expect("4. a file that cannot be read now", json_pack("[{s:s}]", "msg", "Cannot open file"));
+            stat(path, &before);
+            chmod(path, 0);
+            check((i == 0? create_item(tranger, "one-f", PNG_1, LEN(PNG_1)):
+                create_item(tranger, "old-1b", PNG_OLD, LEN(PNG_OLD))) == NULL,
+                "4. the bytes arrive again: refused");
+            chmod(path, 0660);
+            stat(path, &after);
+            check(before.st_ino == after.st_ino && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec,
+                "4. the file is the one of before");
+            check(i == 0? reads(tranger, PNG_1, LEN(PNG_1)): reads(tranger, PNG_OLD, LEN(PNG_OLD)), "4. and it is good");
+            expect_end();
+        }
+    }
 
     expect("4. the two files of an asset", json_pack("[{s:s},{s:s}]", "msg", NOT_READ, "msg", NOT_READ));
     write_file(plain_path(tranger, id_1), PNG_2, LEN(PNG_2));

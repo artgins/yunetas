@@ -373,12 +373,14 @@ keys of the groups:
 }
 ```
 
-- **From SDK 7.46.0 a replica takes a rotation by itself.** It looks at the file at each write of its master, and
-  it reads the file again when it changed. It says *"The file of keys changed: the replica of the store reads it again"*.
+- **From SDK 7.46.0 a replica takes a rotation by itself.** It looks at the file at each write of its master, and at each record
+  whose key it does not have. It reads the file again when it changed, and says *"The file of keys changed: the replica of the store
+  reads it again"*.
 - With an older SDK in the replica, send `reload-keys` to the replica first and to the master last. A
   record that the replica cannot read is lost for it until it starts again.
 - If a replica of `C_AUTHZ` cannot read a change of its master, it closes its sessions and loads the store again
-  ([`C_AUTHZ`](#authz-replica-keys)). So a permission that the master took away does not stay in the replica.
+  ([`C_AUTHZ`](#authz-replica-keys)). So a permission that the master took away does not stay in the replica. If the store does not
+  open, the replica tries again by itself.
 - A copy of a store in another node (`archive_sender`) is not a replica of this type. It is of bytes, and it needs no
   keys. To read it there, take the keys to that node with [`export-store-key`](#yuneta-agent-export-store-key).
 
@@ -542,8 +544,11 @@ file is encrypted (7.46.0+), with the keys of its store, and its name ends in `.
   ```
 
 - To encrypt one of them, delete its asset and upload the file again. The same bytes over a good file do not write it again.
-- A file whose bytes changed in the disk is not given, encrypted or in clear (7.46.0+). The log says *"The bytes of the file are not the ones of
-  its asset"*, or that it cannot be decrypted. Upload the same file again to repair it.
+- The yuno does not give a file whose bytes changed in the disk, encrypted or in clear (7.46.0+). A web server that reads a file in clear by
+  itself does not see it. The log says *"The bytes of the file are not the ones of
+  its asset"*, or that it cannot be decrypted. Upload the same file again to repair it. The good file has the name of a new one, so
+  the repair of a file in clear is encrypted. A client that looks for the asset first, and sends no bytes because it is there, repairs nothing.
+- If the yuno cannot read the file that is there (an error of the disk, too many open files), it refuses the upload and changes nothing.
 - A web server cannot decrypt a file. So [`get-asset`](#gclass-c-assets) answers the bytes of an encrypted file, also when
   `public_url` and `sign_secret` are set. A large file then takes memory in the yuno, and it is slower than an URL.
 - The name of a file is the sha256 of its bytes. Who has a copy of a document can see that it is in the store.
@@ -591,6 +596,9 @@ of an export has the fingerprint of its receiver too. An export or a delete of t
 - The agent reads each file of keys one time, and then only the ones that change. On the same machine, 30000 files took 2.4 seconds at the start
   of the agent, 0.2 seconds in each look after it, and 93 MB of memory.
 - The agent watches the directory of the keys. If it cannot, it looks at the directory each 5 minutes.
+- A file of keys that the agent cannot read now (a link to a disk that is not mounted, a permission) stays as it was in the list: it is not
+  a file that was deleted. No copy of it goes until the agent reads it. The copies of the other files go as always. The log says it one time, *"Cannot read files of keys of
+  the stores: no copy of them goes until they are read"*, with the first path and how many they are. `to_do` says it too.
 - The holder keeps the copies of every node that its control center accepted, 20000 for each node at most. Each rotation of a
   key adds one. A copy of a few versions of a key takes some 2 KB of disk, and none takes more than 64 KB.
 - The name of the keys of a store is of `[A-Za-z0-9._-]`, 100 characters at most, and it does not start with a dot. A file with another name has no

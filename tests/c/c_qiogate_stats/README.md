@@ -82,6 +82,13 @@ yuno is degraded by `queue_not_open`. When the try of the gate opens the queue, 
 yuno is degraded by `queue_refuses_messages`, because the disk is still too full
 (red: the yuno says `ok` while its gate refuses messages).
 
+Then `output-q3` starts with its store open in another process: the test has the
+`flock()` of its `__timeranger2__.json`. The gate does not open the queue (one ERROR,
+*"Another process has the store of the queue open: the queue is not opened"*),
+the yuno is degraded by `queue_not_open`, and a message is refused. With the
+lock released, the try of the gate opens the queue. Up to 7.45.0 the queue
+opened, and a message that the gate sent stayed in it (red).
+
 ## Run
 
 ```bash

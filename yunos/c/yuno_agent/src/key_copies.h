@@ -68,9 +68,9 @@ PUBLIC void key_copies_close(key_copies_t *kc);
 /*
  *  Look at the files of keys: their records are up to date, and the copies to
  *  make are known. With no directory of keys there are none. Return -1
- *  (logged, the first time) when a directory cannot be read: what is known of
- *  the keys is of before, and no copy goes until a look reads it. The caller
- *  looks again.
+ *  (logged, the first time) when a file or a directory cannot be read: what is
+ *  known of its keys is of before, and no copy of them goes until a look reads
+ *  it. The others go on. The caller looks again.
  */
 PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders);
 
@@ -147,10 +147,11 @@ PUBLIC int key_copies_by_hand(
 PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *name, const char *group);
 
 /*
- *  The names of the keys: {name: {files, not_safe, not_loaded, deleted,
- *  not_safe_ids, deleted_ids}}, the store's and its groups' together.
+ *  The names of the keys: {name: {files, not_safe, not_loaded, not_read,
+ *  deleted, not_safe_ids, deleted_ids}}, the store's and its groups' together.
  *  `not_safe`: files with no safe copy; `not_loaded`: files that do not load,
- *  and nobody can make a copy of; `deleted`: files that are no more, and somebody has a copy
+ *  and nobody can make a copy of; `not_read`: files that the last look could
+ *  not read; `deleted`: files that are no more, and somebody has a copy
  *  of. The ids are the first ones of each, in words. Yours.
  */
 PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders);
@@ -162,9 +163,10 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders);
 PUBLIC json_t *key_copies_not_seen(key_copies_t *kc);
 
 /*
- *  Could the last look not read a directory of keys?
+ *  Could the last look not read this file of keys, or its directory? With
+ *  `group` NULL, the directory of the groups of that store.
  */
-PUBLIC BOOL key_copies_unread(key_copies_t *kc);
+PUBLIC BOOL key_copies_unread(key_copies_t *kc, const char *name, const char *group);
 
 /*
  *  The rows of the files of keys of a store: its groups, or (`deleted`) what
@@ -174,8 +176,9 @@ PUBLIC json_t *key_copies_rows(key_copies_t *kc, json_t *holders, const char *na
 
 /*
  *  The directories of the groups that have a file of keys, a list of paths:
- *  what there is to watch besides the directory of the keys. Yours, NULL when
- *  the last look could not read a directory: they are the ones of before.
+ *  what there is to watch besides the directory of the keys. The ones that the
+ *  last look could not read are not in it: they are as before. Yours, NULL when
+ *  it could not read the directory of the keys: all of them are.
  */
 PUBLIC json_t *key_copies_groups_dirs(key_copies_t *kc);
 

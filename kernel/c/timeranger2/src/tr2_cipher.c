@@ -14,9 +14,11 @@
  *          The cipher is an AEAD with a key of 256 bits (AES-256-GCM or
  *          ChaCha20-Poly1305) and a random nonce of 96 bits. The associated
  *          data are the same bytes as the HKDF info, the offset of the
- *          frame, the two times of its md2 row (__t__ and __tm__) and the
- *          header of the frame: a frame moved to another key, file or
- *          offset, or whose row says another time, does not verify.
+ *          frame and the two times of its md2 row (__t__ and __tm__): a frame
+ *          moved to another key, file or offset, or whose row says another
+ *          time, does not verify. The frame of a group has its header there
+ *          too. The header of the others is not, and its version of the key
+ *          needs no tag: with another version the frame does not open.
  *
  *          Both TLS backends give the primitives: OpenSSL (EVP) and mbedTLS
  *          (PSA). With the two built, OpenSSL is used.
@@ -357,19 +359,27 @@ PRIVATE const tr2_cipher_ops_t cipher_ops = {
 
 
 /***************************************************************************
- *  Zero the text of the keys of a keyring json before it is freed
+ *  Zero every text of a keyring json before it is freed, wherever it is: a
+ *  file written by hand can have its keys out of their place. The name of
+ *  an item is not wiped: jansson has it as a constant
  ***************************************************************************/
 PRIVATE void wipe_json_keys(json_t *jn_keys)
 {
-    const char *name;
-    json_t *jn_key;
-    json_object_foreach(json_object_get(jn_keys, "keys"), name, jn_key) {
-        if(json_is_string(jn_key)) {
-            volatile char *v = (volatile char *)json_string_value(jn_key);
-            size_t len = json_string_length(jn_key);
-            while(len--) {
-                *v++ = 0;
-            }
+    if(json_is_string(jn_keys)) {
+        volatile char *v = (volatile char *)json_string_value(jn_keys);
+        size_t len = json_string_length(jn_keys);
+        while(len--) {
+            *v++ = 0;
+        }
+    } else if(json_is_object(jn_keys)) {
+        const char *name; json_t *jn_value;
+        json_object_foreach(jn_keys, name, jn_value) {
+            wipe_json_keys(jn_value);
+        }
+    } else if(json_is_array(jn_keys)) {
+        int idx; json_t *jn_value;
+        json_array_foreach(jn_keys, idx, jn_value) {
+            wipe_json_keys(jn_value);
         }
     }
 }
@@ -541,9 +551,11 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
         len += (size_t)n;
         if(len == size) {
             n = -1;
+            errno = 0;
             break;
         }
     }
+    int read_errno = (n < 0 && text)? errno: 0;     // 0: it is too large, or it grew
     close(fd);
     if(n < 0) {
         gobj_log_error(gobj, 0,
@@ -552,6 +564,8 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
             "msg",          "%s", "Cannot read the whole file of keys of the store: too large, it changed while it was read, or read() FAILED",
             "path",         "%s", path,
             "size",         "%ld", (long)st.st_size,
+            "errno",        "%d", read_errno,
+            "serrno",       "%s", read_errno? strerror(read_errno): "",
             NULL
         );
         tr2_secret_text_free(text, size);
@@ -580,6 +594,7 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
             NULL
         );
         tr2_wipe(&error, sizeof(error));
+        wipe_json_keys(jn_keys);
         JSON_DECREF(jn_keys)
         return NULL;
     }
@@ -1063,10 +1078,20 @@ PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path)
         );
     } else if(tranger2_generate_key(gobj, hex, sizeof(hex)) == 0) {
         snprintf(name, sizeof(name), "%d", highest + 1);
-        json_object_set_new(json_object_get(jn_keys, "keys"), name, json_string(hex));
-        json_object_set_new(jn_keys, "current", json_integer(highest + 1));
+        int set = json_object_set_new(json_object_get(jn_keys, "keys"), name, json_string(hex));
+        if(set == 0) {
+            set = json_object_set_new(jn_keys, "current", json_integer(highest + 1));
+        }
         tr2_wipe(hex, sizeof(hex));
-        if(save_keys_file(gobj, path, jn_keys, FALSE) == 0) {
+        if(set < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_JSON,
+                "msg",          "%s", "Cannot add a key to the file of keys: no memory",
+                "path",         "%s", path,
+                NULL
+            );
+        } else if(save_keys_file(gobj, path, jn_keys, FALSE) == 0) {
             jn_info = keys_file_summary(gobj, jn_keys);
         }   // else Error already logged
     }   // else Error already logged
@@ -1975,13 +2000,15 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
         }
         if(!good) {
             /*
-             *  The name is said, never the value
+             *  The name is said, never the value. A long name is not said:
+             *  written by hand, the two can be changed
              */
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
                 "msg",          "%s", "Bad keyring: a key is {\"<version 1..65535>\": \"<64 hex digits>\"}",
-                "version",      "%s", name,
+                "version",      "%s", name_len <= 8? name: "(not a version)",
+                "version_len",  "%d", (int)name_len,
                 NULL
             );
             tr2_wipe(raw, sizeof(raw));
@@ -2008,7 +2035,8 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
 
     json_t *jn_current = json_object_get(jn_keys, "current");
     if(jn_current) {
-        keyring->current = (int)json_integer_value(jn_current);
+        json_int_t current = json_integer_value(jn_current);
+        keyring->current = (current >= 1 && current <= 65535)? (int)current: 0;
         if(!json_is_integer(jn_current) || !find_store_key(keyring, keyring->current)) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,

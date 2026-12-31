@@ -204,11 +204,14 @@ GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
  *                          clear. `group`: "" for the keys of the store.
  *      EV_STORE_KEY_KEPT   the agent of the holder to the control center:
  *                              {"node_id", "name", "group", "keys_fingerprint",
- *                               "result", "comment"}
+ *                               "recipient_fingerprint", "result", "comment"}
  *                          the control center to the agent of the node:
  *                              {"holder_id", "holder_hostname", "name", "group",
- *                               "keys_fingerprint", "result", "comment",
- *                               "delivered"}
+ *                               "keys_fingerprint", "recipient_fingerprint",
+ *                               "result", "comment", "delivered"}
+ *                          `recipient_fingerprint`: the public key that the
+ *                          copy is wrapped for. An answer without it, or with
+ *                          the one of another key, is not taken.
  *                          `delivered` false: the control center could not
  *                          give the copy to the holder, and says why.
  */

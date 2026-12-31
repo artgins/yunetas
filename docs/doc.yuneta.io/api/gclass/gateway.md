@@ -512,6 +512,13 @@ loaded, and sent if the bottom side is open. An empty `tranger_path`,
 *"Queue cannot be opened, its config is bad: the gate refuses messages"*. A
 stop takes the tries back.
 
+A store that another process has open is a queue that cannot be opened too
+(7.46.0+): *"Another process has the store of the queue open: the queue is not
+opened"*. For example, the process of before did not end yet. When it ends, the
+gate opens the queue. Up to 7.45.0 the queue opened, and the gate sent its
+messages. It did not take them out of the store, nor save the new ones, so
+they were sent again at the next start.
+
 A log watcher alerts on the ERROR, or on `queue_ready` false:
 
 ```bash

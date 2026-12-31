@@ -215,7 +215,8 @@ static int register_yuno_and_more(void)
      */
     json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, "
         "{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, "
-        "{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        "{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, "
+        "{s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "timeout_poll 0 or less never polls, the floor is used",
         "msg", "timeout_poll 0 or less never polls, the floor is used",
         "msg", "timeout_poll 0 or less never polls, the floor is used",
@@ -238,6 +239,10 @@ static int register_yuno_and_more(void)
         "msg", "kw must be list or dict",
         "msg", "path NOT FOUND, default value returned",
         "msg", "Cannot open TimeRanger topic. Not found and no master",
+        "msg", "Queue cannot be opened: the gate refuses messages, trying again",
+        "msg", "Cannot open an exclusive json file",    // the store open in another process
+        "msg", "Open as not master, __timeranger2__.json locked",
+        "msg", "Another process has the store of the queue open: the queue is not opened",
         "msg", "Queue cannot be opened: the gate refuses messages, trying again"
     );
 

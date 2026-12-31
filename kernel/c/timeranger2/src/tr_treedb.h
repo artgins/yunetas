@@ -357,6 +357,20 @@ PUBLIC BOOL treedb_is_treedbs_topic(
     const char *treedb_name,
     const char *topic_name
 );
+/*
+ *  Does the topic have in memory the node of every id with records on disk?
+ *  FALSE: the topic did not open, or the newest record of an id was not read
+ *  (damaged, or its key is not here), and the treedb goes on without that
+ *  node. Its load said which ones ("treedb topic loaded WITHOUT the whole
+ *  history of keys..."). For the caller that decides with what a node says,
+ *  and to whom one that is absent and one that never was are not the same:
+ *  C_AUTHZ, and what a role denies.
+ */
+PUBLIC BOOL treedb_topic_has_its_nodes(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name
+);
 PUBLIC json_t *treedb_get_id_index( // WARNING Return is NOT YOURS
     json_t *tranger,
     const char *treedb_name,

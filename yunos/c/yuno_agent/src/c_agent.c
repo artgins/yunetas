@@ -15976,8 +15976,8 @@ PRIVATE BOOL turn_keys_watch(hgobj gobj, const char *watch_name, const char *pat
 
 /***************************************************************************
  *  The watches of the directory of the keys and of the ones of the groups.
- *  When the last look could not read a directory, the ones of the groups stay
- *  as they are.
+ *  The ones of a directory of groups that the last look could not read stay as
+ *  they are.
  ***************************************************************************/
 PRIVATE void turn_keys_watches(hgobj gobj)
 {
@@ -16000,7 +16000,14 @@ PRIVATE void turn_keys_watches(hgobj gobj)
     hgobj child = jn_dirs? gobj_first_child(gobj) : NULL;
     while(child) {
         hgobj next = gobj_next_child(child);
-        if(gobj_typeof_gclass(child, C_FS) && !json_object_get(jn_watches, gobj_name(child))) {
+        char name[NAME_MAX + 1];
+        snprintf(name, sizeof(name), "%s", gobj_name(child));
+        char *suffix = strstr(name, ".groups");
+        if(suffix) {
+            *suffix = 0;
+        }
+        if(gobj_typeof_gclass(child, C_FS) && !json_object_get(jn_watches, gobj_name(child)) &&
+                !(suffix && key_copies_unread(priv->key_copies, name, NULL))) {
             if(gobj_is_running(child)) {
                 gobj_stop(child);
             }
@@ -16104,12 +16111,14 @@ PRIVATE const char *why_no_safe_copy(hgobj gobj)
 
 /***************************************************************************
  *  The same for some files of keys: nobody can make a copy of the ones that do
- *  not load. The counts are of key_copies_names().
+ *  not load, or cannot be read. The counts are of key_copies_names().
  ***************************************************************************/
-PRIVATE const char *why_not_safe(hgobj gobj, int not_safe, int not_loaded)
+PRIVATE const char *why_not_safe(hgobj gobj, int not_safe, int not_loaded, int not_read)
 {
-    if(not_safe > 0 && not_safe <= not_loaded) {
-        return "the file does not load, and nobody can make a copy of it (see the log)";
+    if(not_safe > 0 && not_safe <= not_loaded + not_read) {
+        return not_read > 0?
+            "the file cannot be read, and nobody can make a copy of it (see the log)" :
+            "the file does not load, and nobody can make a copy of it (see the log)";
     }
     return why_no_safe_copy(gobj);
 }
@@ -16189,7 +16198,9 @@ PRIVATE void review_key_alerts(hgobj gobj)
         snprintf(detail, sizeof(detail), "keys with no safe copy (%d): %s. Why: %s",
             not_safe,
             join_texts(json_object_get(jn_name, "not_safe_ids"), ids, sizeof(ids)),
-            why_not_safe(gobj, not_safe, (int)json_integer_value(json_object_get(jn_name, "not_loaded")))
+            why_not_safe(gobj, not_safe,
+                (int)json_integer_value(json_object_get(jn_name, "not_loaded")),
+                (int)json_integer_value(json_object_get(jn_name, "not_read")))
         );
         say_key_alert(gobj, name, TRUE, detail);
     }
@@ -16291,9 +16302,14 @@ PRIVATE json_t *rows_of_holders(hgobj gobj)
     json_object_foreach(jn_holders, name, jn_holder) {
         int copies = 0;
         int not_loaded = 0;
+        int not_read = 0;
         size_t idx; json_t *jn_file;
         json_array_foreach(jn_files, idx, jn_file) {
-            if(empty_string(kw_get_str(gobj, jn_file, "fingerprint", "", KW_REQUIRED))) {
+            if(key_copies_unread(priv->key_copies,
+                    kw_get_str(gobj, jn_file, "name", "", KW_REQUIRED),
+                    kw_get_str(gobj, jn_file, "group", "", KW_REQUIRED))) {
+                not_read++;
+            } else if(empty_string(kw_get_str(gobj, jn_file, "fingerprint", "", KW_REQUIRED))) {
                 not_loaded++;
             }
             size_t i; json_t *jn_copy;
@@ -16309,7 +16325,7 @@ PRIVATE json_t *rows_of_holders(hgobj gobj)
         int missing = (int)json_array_size(jn_files) - copies;
         const char *why = key_copies_why(priv->key_copies, name);
         if(empty_string(why) && missing > 0) {
-            why = why_not_safe(gobj, missing, not_loaded);
+            why = why_not_safe(gobj, missing, not_loaded, not_read);
         }
         json_array_append_new(jn_rows, json_pack("{s:s, s:s, s:s, s:s, s:I, s:i, s:i, s:s}",
             "name", name,
@@ -16388,12 +16404,15 @@ PRIVATE json_t *cmd_add_key_holder(hgobj gobj, const char *cmd, json_t *kw, hgob
         }
     }
 
+    char fingerprint_[NAME_MAX + 1];    // as node-wrap-key says it, and a person can write it in upper case
+    snprintf(fingerprint_, sizeof(fingerprint_), "%s", fingerprint);
+    strntolower(fingerprint_, strlen(fingerprint_));
     json_t *jn_holder = json_pack("{s:s, s:s, s:s, s:s, s:s, s:I}",
         "node_id", node_id,
         "hostname", json_text(jn_recipient, "hostname"),
         "alg", json_text(jn_recipient, "alg"),
         "public", json_text(jn_recipient, "public"),
-        "fingerprint", fingerprint,
+        "fingerprint", fingerprint_,
         "added_t", (json_int_t)time_in_seconds()
     );
     if(!jn_holder || tranger2_check_wrap_public_key(gobj, jn_holder) < 0) {
@@ -16415,7 +16434,7 @@ PRIVATE json_t *cmd_add_key_holder(hgobj gobj, const char *cmd, json_t *kw, hgob
         "msg",          "%s", "Holder of the keys of the node added",
         "name",         "%s", name,
         "node_id",      "%s", node_id,
-        "fingerprint",  "%s", fingerprint,
+        "fingerprint",  "%s", fingerprint_,
         NULL
     );
     look_at_store_keys(gobj);
@@ -16954,7 +16973,9 @@ PRIVATE json_t *rows_of_keys(
         if(not_safe > 0) {
             add_to_do(jn_to_do, json_sprintf("keys with no safe copy (%d): %s. Why: %s",
                 not_safe, join_texts(json_object_get(jn_name, "not_safe_ids"), ids, sizeof(ids)),
-                why_not_safe(gobj, not_safe, (int)json_integer_value(json_object_get(jn_name, "not_loaded")))));
+                why_not_safe(gobj, not_safe,
+                    (int)json_integer_value(json_object_get(jn_name, "not_loaded")),
+                    (int)json_integer_value(json_object_get(jn_name, "not_read")))));
         }
         json_array_append_new(jn_rows, jn_row);
     }
@@ -16974,13 +16995,11 @@ PRIVATE void keys_not_here(
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(key_copies_unread(priv->key_copies)) {
-        return;     // nobody knows
-    }
     json_t *jn_holders = gobj_read_json_attr(gobj, "key_holders");
     const char *name; json_t *jn_list;
     json_object_foreach(json_object_get(jn_users, "needs"), name, jn_list) {
-        if(!empty_string(only) && strcmp(only, name) != 0) {
+        if((!empty_string(only) && strcmp(only, name) != 0) ||
+                key_copies_unread(priv->key_copies, name, "")) {    // nobody knows
             continue;
         }
         json_t *jn_row = key_copies_row(priv->key_copies, jn_holders, name, "");

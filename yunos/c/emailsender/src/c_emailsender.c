@@ -395,6 +395,7 @@ PRIVATE int mt_pause(hgobj gobj)
      *  found a message "in flight" that was gone.
      */
     priv->qmsg_cur_email = NULL;
+    priv->cur_retries = 0;  // they were of this one, and the next play can start with another
     gobj_change_state(gobj, ST_IDLE);
 
     /*--------------------------------*
@@ -837,8 +838,17 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         open_queues(gobj);  // In pause the queues are closed
     }
 
+    /*
+     *  The one in flight is the one that the others wait for, also when it
+     *  cannot be read any more
+     */
     json_t *jn_email = NULL;
-    q_msg_t *head = priv->trq_emails_queue? first_readable_email(gobj, &jn_email) : NULL;
+    q_msg_t *head = priv->qmsg_cur_email;
+    if(head) {
+        jn_email = trq_msg_json(head);  // NULL: Error already logged
+    } else if(priv->trq_emails_queue) {
+        head = first_readable_email(gobj, &jn_email);
+    }
     if(!head) {
         BOOL not_open = !priv->trq_emails_queue;
         if(!playing) {
@@ -1218,6 +1228,22 @@ PRIVATE int open_queues(hgobj gobj)
     JSON_DECREF(jn_keys_info)
     if(without_keys) {
         return -1;  // Error already logged by C_TRANGER
+    }
+
+    /*
+     *  Another process has the store: the emails that wait are its emails,
+     *  and one sent from here stays pending in the disk
+     */
+    if(!gobj_read_bool_attr(priv->gobj_tranger_queues, "master")) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_QUEUE,
+            "msg",          "%s", "Another process has the store of the emails open: the queues are not opened",
+            "path",         "%s", path,
+            "database",     "%s", database,
+            NULL
+        );
+        return -1;
     }
 
     priv->trq_emails_queue = trq_open(

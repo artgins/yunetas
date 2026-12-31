@@ -434,6 +434,24 @@ PRIVATE int prepare(hgobj gobj)
     }
 
     /*
+     *  The treedb refuses the archive (it cannot read the one that it has):
+     *  the tool stays installed
+     */
+    if(geteuid() != 0) {
+        char archive[PATH_MAX];
+        treedb_find_blob(tranger, priv->sha256, "application/gzip", archive, sizeof(archive));
+        chmod(archive, 0);
+        if(command(gobj, "install-tool", json_pack("{s:s, s:s, s:O}",
+                "tool", "gen", "tool_version", "2.0", "content64", priv->jn_content64), &resp) != -1 ||
+                strcmp(kw_get_str(gobj, resp, "data`reason", "", 0), "refused") != 0) {
+            fail("An archive that the treedb refuses was installed", NULL);
+        }
+        JSON_DECREF(resp)
+        chmod(archive, 0660);
+        tool_state_is(gobj, "installed");
+    }
+
+    /*
      *  The parameters: as text, as json, refused
      */
     if(command(gobj, "set-params count=4", 0, NULL) != 0) {
