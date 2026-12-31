@@ -232,6 +232,48 @@ PRIVATE int test_delete_instance_immutable(json_t *tranger, const char *treedb_n
 }
 
 /***************************************************************************
+ *  A delete of the key takes every instance of it: an immutable one that is
+ *  not the primary refuses it.
+ ***************************************************************************/
+PRIVATE int test_delete_key_with_immutable_instance(json_t *tranger, const char *treedb_name)
+{
+    int result = 0;
+    const char *test = "immutable instance refuses the delete of its key";
+    time_measure_t time_measure;
+    set_expected_results(
+        test,
+        json_pack("[{s:s}]", "msg", "Cannot delete node: immutable record"),
+        NULL, NULL, 1
+    );
+    MT_START_TIME(time_measure)
+
+    treedb_create_node(tranger, treedb_name, "items",
+        json_pack("{s:s, s:s, s:s}", "id", "item-5", "version", "v1", "payload", "x"));
+    treedb_create_node(tranger, treedb_name, "items",
+        json_pack("{s:s, s:s, s:s}", "id", "item-5", "version", "v2", "payload", "y"));
+    json_t *node = treedb_get_node(tranger, treedb_name, "items", "item-5");
+    const char *other = strcmp(kw_get_str(0, node, "version", "", 0), "v1")==0? "v2": "v1";
+    json_t *instance = treedb_get_instance(tranger, treedb_name, "items", "version", "item-5", other);
+    if(!instance || instance == node || treedb_set_node_immutable(tranger, instance, TRUE) != 0) {
+        printf("%s  FAIL: no immutable instance beside the primary%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(treedb_delete_node(tranger, node, json_pack("{s:b}", "force", 1)) == 0) {
+        printf("%s  FAIL: delete_node took an immutable instance%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(!treedb_get_instance(tranger, treedb_name, "items", "version", "item-5", other)) {
+        printf("%s  FAIL: the immutable instance vanished after a refused delete%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    MT_INCREMENT_COUNT(time_measure, 1)
+    MT_PRINT_TIME(time_measure, test)
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *  Control: a non-immutable record deletes normally.
  ***************************************************************************/
 PRIVATE int test_control_record_deletes(json_t *tranger, const char *treedb_name)
@@ -430,6 +472,7 @@ PRIVATE int do_test(void)
     result += test_immutable_survives_update(tranger, treedb_name);
     result += test_collapsed_view_is_not_pure(tranger, treedb_name);
     result += test_delete_instance_immutable(tranger, treedb_name);
+    result += test_delete_key_with_immutable_instance(tranger, treedb_name);
     result += test_control_record_deletes(tranger, treedb_name);
     result += test_topic_protection(tranger, treedb_name);
 

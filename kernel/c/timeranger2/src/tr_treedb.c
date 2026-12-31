@@ -12805,8 +12805,21 @@ PRIVATE int delete_node(
      *  success delete_primary_node() releases it, and the INCREF below
      *  keeps it alive until the callback has seen it. Same convention
      *  as the snapshot-tag guard below.
+     *
+     *  The delete takes every instance of the key, so an immutable one that
+     *  is not the node given refuses it too.
      *-------------------------------*/
-    if(kw_get_bool(gobj, node, "__md_treedb__`immutable", 0, 0)) {
+    BOOL immutable = FALSE;
+    json_t *of_key = key_instances(tranger, treedb_name, topic_name, id, node);
+    int idx_of_key; json_t *instance_of_key;
+    json_array_foreach(of_key, idx_of_key, instance_of_key) {
+        if(kw_get_bool(gobj, instance_of_key, "__md_treedb__`immutable", 0, 0)) {
+            immutable = TRUE;
+            break;
+        }
+    }
+    JSON_DECREF(of_key)
+    if(immutable) {
         gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,

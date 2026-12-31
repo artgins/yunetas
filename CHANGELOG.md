@@ -750,7 +750,10 @@
   cannot be read. See
   [`treedb_open_db()`](https://doc.yuneta.io/treedb#treedb_open_db).
 - **C_NODE: `delete-node` of an instance that is not there deletes nothing.** In a topic with `pkey2s`, a record with a value that no instance has
-  deleted the node with all its instances. Now it answers `-1`, with an ERROR that gives the key and the value.
+  deleted the node with all its instances. Now it answers `-1`, with an ERROR that gives the key and the value. A value that is not a string names no
+  instance either.
+- **treedb: an immutable instance refuses the delete of its node.** Only the node given was looked at, and the delete takes every instance of the key.
+  The seeds of the agent and of the control center are in topics with no `pkey2s`, so they were safe.
 - **`treedb_create_topic()` of a topic that is there returns the topic.** It returned its indexes in the treedb.
 - **timeranger2: in a replica, a key whose directory was not readable does not lose records at the next purge of its master.** The purge moved the
   bounds of an open iterator with rows that the replica did not count yet, so the iterator lost records that were not purged.

@@ -793,6 +793,11 @@ PRIVATE int test_delete_node_of_primary_instance(hgobj gobj)
         "delete-node with one of its two instances not there went"
     );
     result += pkey2_check(gobj,
+        gobj_delete_node(gobj_node, "builds",
+            json_pack("{s:s, s:i}", "id", "M", "release", 9), json_object(), gobj) < 0,
+        "delete-node of an instance named with a number went"
+    );
+    result += pkey2_check(gobj,
         treedb_get_node(tranger, PKEY2_TREEDB, "builds", "M") != NULL,
         "the delete of an instance that is not there deleted the node"
     );

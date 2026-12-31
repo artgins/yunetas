@@ -1472,7 +1472,8 @@ PRIVATE int mt_delete_node(
 
     /*
      *  An instance named that is not there deletes nothing: left out of the
-     *  filter below, the whole key went
+     *  filter below, the whole key went. A value that is not a string names
+     *  no instance, but the one the node itself has (a whole node is given)
      */
     json_t *pkey2s_list = treedb_topic_pkey2s(priv->tranger, topic_name);
     int idx; json_t *jn_pkey2_name;
@@ -1481,15 +1482,19 @@ PRIVATE int mt_delete_node(
         if(empty_string(pkey2_name)) {
             continue;   // a topic with `'pkey2s': ''` has none
         }
-        const char *key2 = json_string_value(json_object_get(kw, pkey2_name));
-        if(empty_string(key2) || treedb_get_instance(
+        json_t *jn_key2 = json_object_get(kw, pkey2_name);
+        const char *key2 = json_string_value(jn_key2);
+        if(json_absent(jn_key2) || (key2 && empty_string(key2))) {
+            continue;   // no instance named
+        }
+        if(key2? treedb_get_instance(
             priv->tranger,
             priv->treedb_name,
             topic_name,
             pkey2_name,
             id,     // primary key
             key2    // secondary key
-        )) {
+        ) != NULL : json_equal(jn_key2, json_object_get(main_node, pkey2_name))) {
             continue;
         }
         if(!kw_get_bool(gobj, jn_options, "no_verbose", 0, KW_WILD_NUMBER)) {
@@ -1501,7 +1506,7 @@ PRIVATE int mt_delete_node(
                 "topic_name",   "%s", topic_name,
                 "id",           "%s", id,
                 "pkey2",        "%s", pkey2_name,
-                "value",        "%s", key2,
+                "value",        "%j", jn_key2,
                 NULL
             );
         }
@@ -1537,7 +1542,7 @@ PRIVATE int mt_delete_node(
         if(empty_string(pkey2_name)) {
             continue;
         }
-        const char *key2 = kw_get_str(gobj, kw, pkey2_name, 0, 0);
+        const char *key2 = json_string_value(json_object_get(kw, pkey2_name));
         node = treedb_get_instance( // WARNING Return is NOT YOURS, pure node
             priv->tranger,
             priv->treedb_name,

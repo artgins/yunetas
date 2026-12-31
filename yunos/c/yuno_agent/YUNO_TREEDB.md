@@ -1578,7 +1578,9 @@ never a data column** — it does not touch the user schema and never bumps
   `shoot-snap` tags a record (§2.8).
 - `treedb_delete_node()` and `treedb_delete_instance()` refuse an immutable
   record, and **`force` does NOT override** (stronger than the snapshot-tag
-  guard). `tranger2_delete_instance()` carries the same refusal as a
+  guard). A delete of the node takes every instance of its key, so one
+  immutable instance refuses it (after 7.44.5, before only the node given
+  was looked at). `tranger2_delete_instance()` carries the same refusal as a
   backstop.
 - Because the mark is not a JSON field, a client **cannot inject it** via
   `create-node` / `update-node` — only an in-process `mt`-level caller can
