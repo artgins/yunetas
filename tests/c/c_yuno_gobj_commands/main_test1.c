@@ -8,8 +8,10 @@
  *          All Rights Reserved.
  ****************************************************************************/
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <yunetas.h>
 #include "c_test_gobj_commands.h"
 
@@ -153,8 +155,21 @@ static int save_bad_trace_levels(void)
             return -1;
         }
     }
-    FILE *file = fopen(SAVED_DIR "/data/C_YUNO--persistent-attrs.json", "w");
+    /*
+     *  A file of the yuno's own, 0600: one of another mode (made by an older
+     *  release, or by this test with the umask) is replaced, and said
+     */
+    const char *path = SAVED_DIR "/data/C_YUNO--persistent-attrs.json";
+    if(unlink(path) < 0 && errno != ENOENT) {
+        return -1;
+    }
+    int fd = open(path, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0600);
+    if(fd < 0) {
+        return -1;
+    }
+    FILE *file = fdopen(fd, "w");
     if(!file) {
+        close(fd);
         return -1;
     }
     fprintf(file,

@@ -131,6 +131,7 @@
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <signal.h>
@@ -2660,6 +2661,10 @@ PRIVATE BOOL is_signal_of(const char *path, const char *id)
  *  made the first owe it again: a debt never paid, told again at the first
  *  feed's next overflow ([DEL DEL]).
  *
+ *  `same_tick`: the delete leaves in keys/ the time of the change before
+ *  it. Up to 7.45.0 the second feed took it for no change, and was never
+ *  told the delete.
+ *
  *  Here and in the two cases that follow, the three records were written
  *  after the follower read the topic and before its first feed: that feed
  *  is told them when it opens (up to 7.44.5, never).
@@ -2667,6 +2672,24 @@ PRIVATE BOOL is_signal_of(const char *path, const char *id)
 PRIVATE const char *inflight_first_id = "";
 PRIVATE const char *inflight_second_id = "";
 PRIVATE int inflight_reached = -1;  // -1 not yet, 1 the first feed signalled first, 0 the other
+PRIVATE char inflight_keys_dir[PATH_MAX] = "";  // same tick: the delete leaves keys/ with the time it had
+PRIVATE struct timespec inflight_keys_time;
+
+/*
+ *  The clock of the times of the files moves by ticks (Linux up to 6.12):
+ *  the delete can leave in keys/ the time of the change before it. A time
+ *  ahead of the clock is as recent as one of its last tick, whatever this
+ *  machine takes from here to the delete.
+ */
+PRIVATE int set_time_of_keys_dir(void)
+{
+    struct timespec times[2] = {inflight_keys_time, inflight_keys_time};
+    if(utimensat(AT_FDCWD, inflight_keys_dir, times, 0) < 0) {
+        printf("%sERROR%s --> cannot set the time of keys/: %s\n", On_Red BWhite, Color_Off, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
 PRIVATE int inflight_hook(const char *path, int *ret)
 {
     if(inflight_reached >= 0) {
@@ -2679,6 +2702,9 @@ PRIVATE int inflight_hook(const char *path, int *ret)
     *ret = __real_rmdir(path);
     if(first) {
         inflight_reached = 1;
+        if(!empty_string(inflight_keys_dir)) {
+            set_time_of_keys_dir();
+        }
         p_open_feed(1, inflight_second_id);
     } else {
         inflight_reached = 0;   // the master lists the second one first: try them the other way
@@ -2699,11 +2725,17 @@ PRIVATE int max_queued_events_of_inotify(void)
     return n;
 }
 
-PRIVATE int inflight_attempt(BOOL overflow_after, const char *first_id, const char *second_id)
+PRIVATE int inflight_attempt(
+    BOOL overflow_after,
+    BOOL same_tick,
+    const char *first_id,
+    const char *second_id
+)
 {
     int result = 0;
     char label[96];
-    snprintf(label, sizeof(label), "opened in flight%s (%s, %s)",
+    snprintf(label, sizeof(label), "opened in flight%s%s (%s, %s)",
+        same_tick? " of a delete in the tick of the last change" : "",
         overflow_after? ", then the first overflows" : "", first_id, second_id);
     char path_topic[PATH_MAX];
     if(p_setup(label, path_topic, sizeof(path_topic)) < 0) {
@@ -2721,6 +2753,13 @@ PRIVATE int inflight_attempt(BOOL overflow_after, const char *first_id, const ch
     );
     if(append_to(p_master, 1, 3) < 0) {
         result += -1;
+    }
+    inflight_keys_dir[0] = 0;
+    if(same_tick) {
+        build_path(inflight_keys_dir, sizeof(inflight_keys_dir), path_topic, "keys", NULL);
+        clock_gettime(CLOCK_REALTIME, &inflight_keys_time);
+        inflight_keys_time.tv_sec += 60;
+        result += set_time_of_keys_dir();
     }
     p_open_feed(0, first_id);
     drain(10);
@@ -2798,11 +2837,11 @@ PRIVATE int inflight_attempt(BOOL overflow_after, const char *first_id, const ch
     return result;
 }
 
-PRIVATE int do_test_inflight_open(BOOL overflow_after)
+PRIVATE int do_test_inflight_open(BOOL overflow_after, BOOL same_tick)
 {
-    int r = inflight_attempt(overflow_after, "rtA", "rtB");
+    int r = inflight_attempt(overflow_after, same_tick, "rtA", "rtB");
     if(r == 1) {
-        r = inflight_attempt(overflow_after, "rtB", "rtA");
+        r = inflight_attempt(overflow_after, same_tick, "rtB", "rtA");
     }
     if(r == 1) {
         printf("%sERROR%s --> opened in flight: the test did not test\n", On_Red BWhite, Color_Off);
@@ -3945,8 +3984,9 @@ int main(int argc, char *argv[])
     result += do_test_reborn_window(1, 2, 1, TRUE);
     result += do_test_race_in_batch(1);
     result += do_test_race_in_batch(3);
-    result += do_test_inflight_open(FALSE);
-    result += do_test_inflight_open(TRUE);
+    result += do_test_inflight_open(FALSE, FALSE);
+    result += do_test_inflight_open(FALSE, TRUE);
+    result += do_test_inflight_open(TRUE, FALSE);
     result += do_test_opened_after_heard();
     result += do_test_second_delete_in_doubt();
     result += do_test_odd_keys();

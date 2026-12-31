@@ -58,6 +58,8 @@
  *         restart does not list a key that has no record.
  *     13. a directory of the groups that cannot be listed says so, and
  *         the records of a group not used yet are not read.
+ *         13b. A file of keys that comes when the directory keeps the
+ *         time it had when it was listed is found.
  *     14. a group whose keys the store used is not a new one: with
  *         autocreate and another directory (or its file taken away) it is
  *         locked, and a new group gets its keys. Other keys under a
@@ -1580,6 +1582,53 @@ PRIVATE int test_unlistable_groups(void)
 }
 
 /***************************************************************************
+ *  13b. The file of keys of a group comes in the tick of the last change of
+ *  its directory: the directory keeps the time it had when it was listed
+ *  (the clock of the times of the files moves by ticks, Linux up to 6.12).
+ *  Up to 7.45.0 the group was not found until another change. A time ahead
+ *  of the clock is as recent as one of its last tick, whatever this machine
+ *  takes.
+ ***************************************************************************/
+PRIVATE int test_group_in_the_same_tick(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    char away[PATH_MAX];
+    struct timespec times[2];
+    build_path(away, sizeof(away), path_root, DATABASE ".A.keys", NULL);
+
+    set_expected_results("13b. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(FALSE);
+    if(!tranger) {
+        return -1;
+    }
+    result += make_group("A");
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "A", 1) < 0)? -1: 0;
+    tranger2_shutdown(tranger);
+    tranger = reopen(TRUE);
+    discard_expected_results();
+
+    set_expected_results("13b. the file of keys is not there", not_read(), NULL, NULL, 1);
+    clock_gettime(CLOCK_REALTIME, &times[0]);
+    times[0].tv_sec += 60;
+    times[1] = times[0];
+    result += expect_int("13b. away", rename(group_path(path, sizeof(path), "A"), away), 0);
+    result += expect_int("13b. the time", utimensat(AT_FDCWD, path_groups, times, 0), 0);
+    result += check_key(tranger, "A", "13b. the group, no file", NULL);
+    result += test_json(NULL);
+
+    set_expected_results("13b. it comes, and the directory has the same time", NULL, NULL, NULL, 1);
+    result += expect_int("13b. back", rename(away, path), 0);
+    result += expect_int("13b. the time again", utimensat(AT_FDCWD, path_groups, times, 0), 0);
+    result += check_key(tranger, "A", "13b. the group", "A@1");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *              Test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -1608,6 +1657,7 @@ PRIVATE int do_test(void)
     result += test_group_names();
     result += test_no_ghost_key();
     result += test_unlistable_groups();
+    result += test_group_in_the_same_tick();
     result += test_lost_keys_of_group();
     result += test_group_not_noted();
     result += test_lacking_versions();

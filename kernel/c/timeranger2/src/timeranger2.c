@@ -1169,6 +1169,7 @@ PRIVATE BOOL build_since_path(
     const char *rt_id
 );
 PRIVATE json_int_t realtime_ns(void);
+PRIVATE json_int_t time_to_compare(json_int_t change_time);
 PRIVATE json_int_t time_of_keys_directory(json_t *topic);
 PRIVATE json_int_t cache_can_miss_since(json_t *topic);
 PRIVATE BOOL say_feed_since(
@@ -2332,6 +2333,7 @@ PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
     if(stamp == json_integer_value(json_object_get(tranger, "cipher_groups_dir_stamp"))) {
         return NULL;    // read already, and the id was not there
     }
+    stamp = time_to_compare(stamp);     // of before the directory is listed
 
     DIR *dp = opendir(directory);
     if(!dp) {
@@ -5106,7 +5108,9 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
          *  (say_feed_since(), hear_deletes_before_feed())
          */
         json_object_set_new(topic, "cache_read_at", json_integer((json_int_t)time(NULL)));
-        json_object_set_new(topic, "keys_dir_time", json_integer(time_of_keys_directory(topic)));
+        json_object_set_new(topic, "keys_dir_time",
+            json_integer(time_to_compare(time_of_keys_directory(topic)))
+        );
     } else {
         json_object_set_new(topic, "wr_files_since", json_integer((json_int_t)time(NULL)));
     }
@@ -14230,6 +14234,27 @@ PRIVATE json_int_t realtime_ns(void)
 }
 
 /***************************************************************************
+ *  The time of the last change of a directory, to keep and to compare later:
+ *  the same time then says that nothing changed. 0, the time of no
+ *  directory, when it changed right now: another change can take the same
+ *  time. The kernel stamps the changes with a clock that moves by ticks (10
+ *  ms at most; from Linux 6.13 on, two changes with a stat() between them
+ *  have two times), and some filesystems keep whole seconds. Up to 7.45.0 a
+ *  key deleted in the tick of the change before it was not looked for.
+ *  Ask it BEFORE the directory is read.
+ ***************************************************************************/
+#define CHANGE_TIME_TICK_NS     20000000LL
+#define CHANGE_TIME_SECOND_NS   1000000000LL
+PRIVATE json_int_t time_to_compare(json_int_t change_time)
+{
+    json_int_t step = CHANGE_TIME_TICK_NS;
+    if(change_time % CHANGE_TIME_SECOND_NS == 0) {
+        step += CHANGE_TIME_SECOND_NS;
+    }
+    return realtime_ns() - change_time > step? change_time : 0;
+}
+
+/***************************************************************************
  *  CLIENT: the time of the last change of keys/: a key made, or deleted
  ***************************************************************************/
 PRIVATE json_int_t time_of_keys_directory(json_t *topic)
@@ -14409,6 +14434,7 @@ PRIVATE void hear_deletes_before_feed(
         return;     // it deletes the keys itself
     }
     json_int_t keys_dir_time = time_of_keys_directory(topic);
+    json_int_t can_compare = time_to_compare(keys_dir_time);
     if(keys_dir_time == json_integer_value(json_object_get(topic, "keys_dir_time"))) {
         return;
     }
@@ -14417,7 +14443,8 @@ PRIVATE void hear_deletes_before_feed(
         /*
          *  Another feed lives, and all the deletes were looked for before.
          *  With a feed open the master gives each delete a number: the last
-         *  one says if there is one that no feed heard yet
+         *  one says if there is one that no feed heard yet. A number that
+         *  went back (its record lost, or made again) says nothing
          */
         json_int_t known = json_integer_value(jn_known);
         json_int_t max = json_integer_value(json_object_get(topic, "delete_seq_max"));
@@ -14425,7 +14452,7 @@ PRIVATE void hear_deletes_before_feed(
             known = max;
         }
         json_int_t seq = read_delete_seq(gobj, topic);
-        if(seq >= 0 && seq <= known) {
+        if(seq == known) {
             return;
         }
     }
@@ -14433,7 +14460,7 @@ PRIVATE void hear_deletes_before_feed(
     json_object_set_new(disk, "deletes_untold", json_array());
     json_object_set_new(disk, "deletes_untold_tranger", json_integer((json_int_t)(uintptr_t)tranger));
     if(tell_deletes_not_heard(gobj, tranger, topic, fs_event, TRUE) == 0) {
-        json_object_set_new(topic, "keys_dir_time", json_integer(keys_dir_time));   // of before keys/ was listed
+        json_object_set_new(topic, "keys_dir_time", json_integer(can_compare));     // of before keys/ was listed
     }
     if(json_array_size(json_object_get(disk, "deletes_untold")) == 0) {
         json_object_del(disk, "deletes_untold");

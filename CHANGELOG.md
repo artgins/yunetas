@@ -11,6 +11,21 @@
   one. With `enable_command_authz` in the yuno, they need `__execute_command__` too. `rescan` of `copy_sender` and of `replica_sender`
   asked for it already.
 
+### Fixed
+
+- **timeranger2: a reader in another process missed a key deleted some milliseconds after the change before it.** Only in 7.45.0. When a reader
+  opens a feed (`tranger2_open_rt_disk()`), it looks for the keys that the master deleted before the feed was there. It does not look when the
+  directory `keys/` keeps the time of its last change. In Linux before 6.13, that time moves by steps of 1 to 10 milliseconds. So a delete in the
+  same step as the change before it left the same time, and the reader kept the key until it opened the topic again. Now a time that is so
+  recent is not trusted, and the reader looks. The directory of the keys of the groups (`groups_keys_dir`) had the same defect since 7.36.0: the file of
+  keys of a new group was not found until another change of the directory.
+- **timeranger2: a reader did not look for deletes when the number of the deletes of the master went back.** It goes back when the file
+  `delete_seq.json` is lost, or made again after a power cut.
+
+### Tests
+
+- **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
+
 ## v7.45.0 (2026-12-31)
 
 This release closes the review of the C kernel. Almost all of it is corrections, found by reading the code of the SDK written since
