@@ -86,21 +86,29 @@ if ! grep -q "^client exit code 0$" "$WORK/client.out" 2>/dev/null; then
     failed=1
 fi
 #   What the test does on purpose is an error of the node: the wrong
-#   fingerprint of a holder, the file of keys that is lost, the one with a bad
-#   name, and the directory of the keys that cannot be read (6: each part of
-#   encryption-status that looks there)
+#   fingerprint of a holder (1), the directory with no watch (4), the file of keys
+#   that is lost, the one with a bad name, and the directory of the keys that
+#   cannot be read (6: each part of encryption-status that looks there)
+cat > "$WORK/node.expected" <<END
+A file of keys is not there, and delete-store-key did not delete it: its records are not read until it is back
+Cannot read a directory of the keys of the stores
+Cannot read the file of keys of the store
+No command takes the name of this file of keys: no copy of it is made. Rename it
+The public key is not the one of its fingerprint: the keys are not wrapped for it
+inotify_add_watch() FAILED
+END
+: > "$WORK/holder.expected"
+: > "$WORK/cc.expected"
 ERROR_LINE='^[^{]*(ERROR|CRITICAL)[^{]*: [{]'     # they log to their stdout with colors
-for yuno in node:9 holder:0 cc:0; do
-    expected=${yuno#*:}
-    yuno=${yuno%:*}
+for yuno in node holder cc; do
     log="$WORK/$yuno.log"
     if grep -aq "system memory not free" "$log"; then
         echo "TEST FAILED: $yuno ended with memory not free"
         failed=1
     fi
-    n=$(grep -acE "$ERROR_LINE" "$log")
-    if [ "$n" != "$expected" ]; then
-        echo "TEST FAILED: $n ERROR(s) in the log of $yuno (expected $expected)"
+    if ! grep -aE "$ERROR_LINE" "$log" | sed -E 's/.*"msg": "([^"]*)".*/\1/' | LC_ALL=C sort -u |
+            diff "$WORK/$yuno.expected" -; then
+        echo "TEST FAILED: the ERRORs in the log of $yuno are not the expected ones (<)"
         failed=1
     fi
     #   No key in a log, nor in what a node keeps for another one

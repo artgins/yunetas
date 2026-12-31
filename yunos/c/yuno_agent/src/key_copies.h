@@ -68,7 +68,9 @@ PUBLIC void key_copies_close(key_copies_t *kc);
 /*
  *  Look at the files of keys: their records are up to date, and the copies to
  *  make are known. With no directory of keys there are none. Return -1
- *  (logged) when a directory cannot be read: nothing is changed then.
+ *  (logged, the first time) when a directory cannot be read: what is known of
+ *  the keys is of before, and no copy goes until a look reads it. The caller
+ *  looks again.
  */
 PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders);
 
@@ -87,7 +89,8 @@ PUBLIC json_t *key_copies_next(key_copies_t *kc, json_t *holders, uint64_t answe
 
 /*
  *  The answer of a copy (EV_STORE_KEY_KEPT). Return -1 when no holder of the
- *  node gives it, or it is about other keys: the caller says it.
+ *  node gives it, or it is about other keys, or no copy that went to the
+ *  holder can be the one: the caller says it.
  */
 PUBLIC int key_copies_answer(key_copies_t *kc, json_t *holders, json_t *jn_answer);
 
@@ -144,9 +147,10 @@ PUBLIC int key_copies_by_hand(
 PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *name, const char *group);
 
 /*
- *  The names of the keys: {name: {files, not_safe, deleted, not_safe_ids,
- *  deleted_ids}}, the store's and its groups' together. `not_safe`: files with
- *  no safe copy; `deleted`: files that are no more, and somebody has a copy
+ *  The names of the keys: {name: {files, not_safe, not_loaded, deleted,
+ *  not_safe_ids, deleted_ids}}, the store's and its groups' together.
+ *  `not_safe`: files with no safe copy; `not_loaded`: files that do not load,
+ *  and nobody can make a copy of; `deleted`: files that are no more, and somebody has a copy
  *  of. The ids are the first ones of each, in words. Yours.
  */
 PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders);
@@ -158,6 +162,11 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders);
 PUBLIC json_t *key_copies_not_seen(key_copies_t *kc);
 
 /*
+ *  Could the last look not read a directory of keys?
+ */
+PUBLIC BOOL key_copies_unread(key_copies_t *kc);
+
+/*
  *  The rows of the files of keys of a store: its groups, or (`deleted`) what
  *  is no more and somebody has a copy of. With no name, of every store. Yours.
  */
@@ -165,17 +174,27 @@ PUBLIC json_t *key_copies_rows(key_copies_t *kc, json_t *holders, const char *na
 
 /*
  *  The directories of the groups that have a file of keys, a list of paths:
- *  what there is to watch besides the directory of the keys. Yours.
+ *  what there is to watch besides the directory of the keys. Yours, NULL when
+ *  the last look could not read a directory: they are the ones of before.
  */
 PUBLIC json_t *key_copies_groups_dirs(key_copies_t *kc);
 
 /*
- *  Who names the files of keys in a configuration. `jn_users` (not owned) gets
- *      names    {name: [user]}: the files of the directory of keys
+ *  Who names the files of keys of a node. key_users_new() gives a list with
+ *  nobody in it (yours), and the other two add a user to it:
+ *      names    {name: [user]}: the files of the directory of keys, whatever the
+ *               attribute that has the path
+ *      needs    {name: [user]}: the ones of a keys_file, that its store needs
  *      outside  {path: [user]}: a keys_file or a groups_keys_dir that is not
- *               there, and that nobody makes a copy of
+ *               in the directory, and that nobody makes a copy of
+ *  Two paths of one file (a link, a `..`, a `//`) are the same.
+ *  key_users_of_config(): every text of a configuration. key_users_of_store():
+ *  what a yuno said of one of its stores, {keys_file, groups_keys_dir, open}:
+ *  one that it does not open any more needs no keys.
  */
-PUBLIC void key_users_of_config(json_t *jn_users, const char *keys_dir, json_t *jn_config, const char *user);
+PUBLIC json_t *key_users_new(const char *keys_dir);
+PUBLIC void key_users_of_config(json_t *jn_users, json_t *jn_config, const char *user);
+PUBLIC void key_users_of_store(json_t *jn_users, json_t *jn_store, const char *user);
 
 /*
  *  Why the copies of a holder are not made, "" when nothing is wrong
@@ -228,7 +247,8 @@ PUBLIC json_t *held_key_load(
 
 /*
  *  Delete the copies of a file of keys, all of them or the one of
- *  `keys_fingerprint`. Return how many were deleted, -1 (logged) on error.
+ *  `keys_fingerprint`. Return how many were deleted, and add to `failed` the
+ *  ones that could not be, and the directories that could not be read (logged).
  *  held_keys_delete(): of the keys of a store and of all its groups, or with
  *  no name of every store of the node.
  */
@@ -237,9 +257,10 @@ PUBLIC int held_key_delete(
     const char *node_id,
     const char *name,
     const char *group,
-    const char *keys_fingerprint
+    const char *keys_fingerprint,
+    int *failed
 );
-PUBLIC int held_keys_delete(key_copies_t *kc, const char *node_id, const char *name);
+PUBLIC int held_keys_delete(key_copies_t *kc, const char *node_id, const char *name, int *failed);
 
 /*
  *  A name of [A-Za-z0-9._-], not starting with '.', 100 bytes at most: of the

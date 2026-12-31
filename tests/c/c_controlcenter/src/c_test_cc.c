@@ -756,6 +756,8 @@ PRIVATE int test_injected_agent_events(hgobj gobj, hgobj victim, hgobj attacker)
         EV_READ_FILE,
         EV_NODE_ALERTS,
         EV_LOG_ERRORS,
+        EV_STORE_KEY_COPY,
+        EV_STORE_KEY_KEPT,
         0
     };
     json_int_t victim_connection = json_integer_value(
@@ -6553,6 +6555,172 @@ PRIVATE int test_errors_of_a_node(hgobj gobj)
 }
 
 /***************************************************************************
+ *  64. The copy of the keys of a node (EV_STORE_KEY_COPY) goes to its holder,
+ *      with the node of the key of the session, whatever the event says. A node
+ *      has one copy on its way. The answer goes to the node that waits for it,
+ *      and a result that is no integer is a refusal. What is no copy, or comes
+ *      from a session without the key of its node, is answered with its cause:
+ *      one WARNING for each session. A new session of the channel begins with
+ *      nothing on its way and nothing said.
+ ***************************************************************************/
+#define UUID_KEYS   "uuid-keys"
+#define UUID_HOLDER "uuid-holder"
+#define KEY_KEYS    "12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab"
+#define KEY_HOLDER  "34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34cd"
+
+/*  The channel of an agent has a new session, as when it connects again  */
+PRIVATE void agent_opens_again(hgobj gobj, hgobj channel)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj srv = gobj_child_by_name(channel, gobj_name(channel));
+    agent_channel_closes(gobj, channel);
+    gobj_send_event(priv->cc, EV_ON_OPEN,
+        json_pack("{s:{s:I}, s:O, s:s, s:O}",
+            "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel,
+            "identity_card", gobj_read_json_attr(srv, "identity_card"),
+            "__username__", gobj_read_str_attr(srv, "__username__"),
+            "peer_cert", gobj_read_json_attr(srv, "peer_cert")
+        ),
+        priv->input_side
+    );
+}
+
+PRIVATE void agent_sends_copy(hgobj gobj, hgobj channel, const char *name, json_t *jn_wrapped)  // jn_wrapped owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_send_event(priv->cc, EV_STORE_KEY_COPY,
+        json_pack("{s:s, s:s, s:s, s:s, s:o, s:{s:I}}",
+            "holder_id", UUID_HOLDER,
+            "node_id", "uuid-of-another",
+            "name", name,
+            "group", "",
+            "wrapped", jn_wrapped,
+            "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel
+        ),
+        priv->input_side
+    );
+}
+
+PRIVATE void holder_answers(hgobj gobj, hgobj channel, const char *name, json_t *jn_result)     // jn_result owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_send_event(priv->cc, EV_STORE_KEY_KEPT,
+        json_pack("{s:s, s:s, s:s, s:s, s:o, s:s, s:{s:I}}",
+            "node_id", UUID_KEYS,
+            "name", name,
+            "group", "",
+            "keys_fingerprint", "f0",
+            "result", jn_result,
+            "comment", "a comment",
+            "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel
+        ),
+        priv->input_side
+    );
+}
+
+/*  The only frame that reached the agent of `channel` is `event`, with these fields (`jn_fields` owned, NULL: no frame)  */
+PRIVATE int check_key_frame(hgobj gobj, hgobj channel, const char *event, json_t *jn_fields, const char *what)
+{
+    int ret = 0;
+    json_t *jn_received = take_received(wire_of(channel));
+    json_t *jn_frame = json_array_get(jn_received, 0);
+    const char *got = json_string_value(json_object_get(jn_frame, "event"));
+    BOOL ok = json_array_size(jn_received) == (jn_fields? 1 : 0) && (!jn_fields || (got && strcmp(got, event)==0));
+    const char *field; json_t *jn_value;
+    json_object_foreach(jn_fields, field, jn_value) {
+        ok = ok && json_equal(json_object_get(json_object_get(jn_frame, "kw"), field), jn_value);
+    }
+    if(!ok) {
+        char *s = json_dumps(jn_received, JSON_COMPACT);
+        ret = fail(gobj, what, s);
+        gbmem_free(s);
+    }
+    JSON_DECREF(jn_received)
+    JSON_DECREF(jn_fields)
+    return ret;
+}
+
+PRIVATE int test_copies_of_keys(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    ret += accept_node_with(gobj, priv->client1, UUID_KEYS, KEY_KEYS, 0, "accepted", "64: accept-node of the node");
+    ret += accept_node_with(gobj, priv->client1, UUID_HOLDER, KEY_HOLDER, 0, "accepted", "64: accept-node of the holder");
+    ret += set_lost_alert(gobj, UUID_KEYS, FALSE);      // their node_lost is not of this case
+    ret += set_lost_alert(gobj, UUID_HOLDER, FALSE);
+
+    hgobj node = open_key_login(gobj, "keys-node", UUID_KEYS, "host-keys", KEY_KEYS);
+    agent_sends_copy(gobj, node, "mydb", json_pack("{s:i}", "wrap", 1));
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:i, s:b, s:s}",
+        "holder_id", UUID_HOLDER, "name", "mydb", "result", -1, "delivered", 0,
+        "comment", "the holder is not connected to the control center of this node"), "64: no holder in session");
+
+    hgobj holder = open_session_card(gobj, "keys-holder", json_pack("{s:s, s:b, s:{s:[{s:s}]}}",
+        "id", UUID_HOLDER,
+        "takes_store_key_copies", 1,
+        "__md_iev__", "ievent_gate_stack", "host", "host-holder"), KEY_HOLDER, "agent:" UUID_HOLDER);
+
+    agent_sends_copy(gobj, node, "mydb", json_pack("{s:i}", "wrap", 1));
+    ret += check_key_frame(gobj, holder, EV_STORE_KEY_COPY, json_pack("{s:s, s:s, s:s, s:{s:i}}",
+        "node_id", UUID_KEYS, "hostname", "host-keys", "name", "mydb", "wrapped", "wrap", 1),
+        "64: the holder gets it, from the node of the session");
+    ret += check_key_frame(gobj, node, "", NULL, "64: the node waits");
+    agent_sends_copy(gobj, node, "mydb2", json_pack("{s:i}", "wrap", 1));
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:s, s:i, s:s}",
+        "name", "mydb2", "result", -1, "comment", "another copy of this node waits for its answer"),
+        "64: one copy on its way");
+    holder_answers(gobj, holder, "mydb", json_string("0"));
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:i, s:b, s:s, s:s}",
+        "holder_id", UUID_HOLDER, "holder_hostname", "host-holder", "result", -1, "delivered", 1,
+        "comment", "a comment", "keys_fingerprint", "f0"), "64: a result that is no integer is a refusal");
+
+    /*
+     *  The node connects again while a copy is on its way
+     */
+    agent_sends_copy(gobj, node, "mydb", json_pack("{s:i}", "wrap", 1));
+    agent_opens_again(gobj, node);
+    for(int i = 0; i < 2; i++) {    // one WARNING for each session
+        agent_sends_copy(gobj, node, "mydb", json_string("no copy"));
+    }
+    if(frames_to(node) != 2) {
+        ret += fail(gobj, "64: what is no copy is answered", "");
+    }
+    agent_opens_again(gobj, node);
+    agent_sends_copy(gobj, node, "", json_pack("{s:i}", "wrap", 1));
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:i, s:s}",
+        "result", -1, "comment", "it is no copy of keys, or it is too big"), "64: no name");
+    frames_to(holder);
+    agent_sends_copy(gobj, node, "mydb", json_pack("{s:i}", "wrap", 1));
+    ret += check_key_frame(gobj, holder, EV_STORE_KEY_COPY, json_pack("{s:s}", "node_id", UUID_KEYS),
+        "64: the new session has no copy on its way");
+    holder_answers(gobj, holder, "mydb", json_integer(0));
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:i, s:b}", "result", 0, "delivered", 1),
+        "64: the holder keeps it");
+    for(int i = 0; i < 2; i++) {
+        holder_answers(gobj, holder, "mydb", json_integer(0));
+    }
+    ret += check_key_frame(gobj, node, "", NULL, "64: an answer that nobody waits for goes to nobody");
+    agent_channel_closes(gobj, node);
+    close_session(node);
+
+    node = open_keyed_session(gobj, "keys-not-it", UUID_KEYS, "host-keys", NULL);
+    agent_sends_copy(gobj, node, "mydb", json_pack("{s:i}", "wrap", 1));
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:i, s:s}",
+        "result", -1, "comment", "this node is not accepted with its key in the control center"),
+        "64: a session with no key sends no copy");
+    ret += check_key_frame(gobj, holder, "", NULL, "64: and nothing of it gets to the holder");
+    agent_channel_closes(gobj, node);
+    close_session(node);
+    agent_channel_closes(gobj, holder);
+    close_session(holder);
+    return ret;
+}
+
+/***************************************************************************
  *  Phase 3, once the drops timer fired again: the 3 were said by it (dropped=3, the expected logs,
  *  before the PASSED), and it is not left armed.
  ***************************************************************************/
@@ -6662,6 +6830,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             priv->result += test_nodes_lost(gobj);
             priv->result += test_alerts_of_a_node(gobj);
             priv->result += test_errors_of_a_node(gobj);
+            priv->result += test_copies_of_keys(gobj);
             set_timeout(priv->timer, 1100);     // the time of the alerts that wait (62)
             KW_DECREF(kw)
             return 0;

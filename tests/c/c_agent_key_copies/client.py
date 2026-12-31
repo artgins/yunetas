@@ -16,6 +16,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 
 WORK = sys.argv[1]
 spec = importlib.util.spec_from_file_location("cc_client", os.path.join(WORK, "cc_client.py"))
@@ -27,6 +28,7 @@ check, Peer, until, stop = cc_client.check, cc_client.Peer, cc_client.until, cc_
 NODE, HOLDER = os.path.join(WORK, "node"), os.path.join(WORK, "holder")
 PORTS = {NODE: 1991, HOLDER: 2991}
 KEYS = "agent/keys"
+WATCHES = "/proc/sys/user/max_inotify_watches"      # of the user namespace of the sandbox
 seen_keys = set()
 
 
@@ -128,11 +130,11 @@ def held_files(node_id):
 
 
 def confirmed_ago(root, name, where, days):
-    """Set back the time of a copy, in its record: with the agent stopped"""
+    """The copy was confirmed so many days ago, in its record: with the agent stopped"""
     path = os.path.join(root, KEYS, ".copies", name + ".json")
     with open(path) as f:
         record = json.load(f)
-    record["copies"][where]["t"] -= days * 24 * 3600
+    record["copies"][where]["t"] = int(time.time() - days * 24 * 3600)
     with open(path, "w") as f:
         json.dump(record, f)
 
@@ -154,8 +156,14 @@ async def main():
         #
         #   1. The holder. It takes no copy until its keep_store_keys is on
         #
+        data = await status(node)
+        check("1. a configuration names keys that are not here: %s" % data["to_do"],
+            any("the keys mydb are not here" in text and "yuneta_agent" in text for text in data["to_do"]))
         await good(node, "create-store-key", name="mydb")
         key_file(NODE, "mydb")
+        data = await status(node)
+        check("1. they are, and it is known who names them: %s %s" % (row_of(data, "mydb"), data["to_do"]),
+            row_of(data, "mydb").get("used_by") == ["yuneta_agent"] and not any("are not here" in text for text in data["to_do"]))
         recipient = await add_the_holder(node, holder)
         data = await status_when(node, "1. the holder is off, and the node says it",
             lambda d: "keep_store_keys" in ([h["why"] for h in d["holders"]] or [""])[0])
@@ -245,6 +253,23 @@ async def main():
             {c["where"]: c["current"] for c in row_of(d, "mydb")["copies"]} == {"box": True, "usb-1": False})
 
         #
+        #   4b. The system has no more watches: a new directory is not watched,
+        #       and it is said
+        #
+        with open(WATCHES) as f:
+            watches = f.read()
+        with open(WATCHES, "w") as f:
+            f.write("0")
+        await good(node, "create-store-key", name="mydb2")
+        await good(node, "create-store-key", name="mydb2", group="AA")
+        key_file(NODE, "mydb2")
+        key_file(NODE, "mydb2", "AA")
+        data = await status_when(node, "4. a directory with no watch", lambda d: safe("mydb2")(d) and
+            any("mydb2.groups is not watched" in text for text in d["to_do"]))
+        with open(WATCHES, "w") as f:
+            f.write(watches)
+
+        #
         #   5. The node starts again, and the control center: nothing is asked
         #      by a person
         #
@@ -252,29 +277,32 @@ async def main():
         stop(p_node, "the agent of the node")
         p_node = start_agent(NODE)
         node = await operator(NODE)
-        data = await status_when(node, "5. the node knows its copies after a start", safe("mydb"))
+        data = await status_when(node, "5. the node knows its copies after a start, and watches every directory",
+            lambda d: safe("mydb")(d) and not any("is not watched" in text for text in d["to_do"]))
         cc.close()
         stop(p_cc, "the control center")
         await good(node, "create-store-key", name="later")
         key_file(NODE, "later")
         data = await status_when(node, "5. with no control center there is no copy, and it says why", lambda d:
             any("later" in text and "no session with the control center" in text for text in d["to_do"]))
+        alerts = await until(lambda: key_alerts(node), lambda a: "later" in a, 10)
+        check("5. with its alert: %s" % alerts, "no session with the control center" in alerts.get("later", ""))
         p_cc = cc_client.start("/yuneta/agent/controlcenter", "/yuneta/agent/controlcenter.json", "cc.log")
         cc = await Peer(cc_client.CC_PORT, "controlcenter", "controlcenter").open()
         data = await status_when(node, "5. it is back, and the copy is made", safe("later"), secs=60)
 
-        #   The holder goes away. A copy that it confirmed two days ago is safe
-        #   yet, and one of four days ago is not
+        #   The holder goes away. A copy that it confirmed almost three days ago
+        #   is safe yet, and one of some more is not
         holder.close()
         stop(p_holder, "the agent of the holder")
         p_holder = None
-        for days, is_safe in ((2, True), (4, False)):
+        for days, is_safe in ((2.9, True), (3.1, False)):
             node.close()
             stop(p_node, "the agent of the node")
             confirmed_ago(NODE, "mydb", "box", days)
             p_node = start_agent(NODE)
             node = await operator(NODE)
-            data = await status_when(node, "5. the holder is not there since %d days, and it says why" % days,
+            data = await status_when(node, "5. the holder is not there since %s days, and it says why" % days,
                 lambda d: "not connected" in d["holders"][0]["why"])
             row = row_of(data, "mydb")
             check("5. safe: %s %s" % (row.get("safe"), row.get("copies")), row.get("safe") is is_safe and
@@ -282,6 +310,9 @@ async def main():
             check("5. the holder: %s" % data["holders"], data["holders"][0]["missing"] == (0 if is_safe else 1))
             check("5. and it is left to do: %s" % data["to_do"],
                 any(("does not confirm" if is_safe else "no safe copy (1): mydb") in text for text in data["to_do"]))
+        alerts = await until(lambda: key_alerts(node), lambda a: "mydb" in a, 10)
+        check("5. a copy that was safe stops being it, and there is an alert: %s" % alerts,
+            list(alerts) == ["mydb"] and "not connected" in alerts["mydb"])
         p_holder = start_agent(HOLDER)
         holder = await operator(HOLDER)
         data = await status_when(node, "5. the holder is back, and it confirms them",
@@ -313,7 +344,7 @@ async def main():
         with open(odd, "w", opener=lambda p, f: os.open(p, f, 0o600)) as f:
             f.write(text)
         data = await status_when(node, "6. a file with a name that no command takes",
-            lambda d: any("my keys. Rename it" in text for text in d["to_do"]))
+            lambda d: any("my keys.keys has a name" in text for text in d["to_do"]))
         check("6. nobody has a copy of it", not any("my keys" in f for f in held_files(node_id)))
         os.unlink(odd)
         await status_when(node, "6. and it is not said when it is gone", lambda d: not any("Rename it" in text for text in d["to_do"]))
@@ -364,7 +395,7 @@ async def main():
         await refused(node, "delete-key-holder", "no holder", "8. again", name="box")
         r = await good(holder, "list-held-keys", "8. the keys of the node that are in the holder", node_id=node_id)
         check("8. with how many groups each store has: %s" % r["data"],
-            {(x["name"], x["groups"]) for x in r["data"]} == {("mydb", 2), ("copied", 0)})
+            {(x["name"], x["groups"]) for x in r["data"]} == {("mydb", 2), ("mydb2", 1), ("copied", 0)})
         for what, kw in (("no name", {"groups": 1}), ("a group", {"name": "mydb", "groups": 1, "group": "AA:BB"}),
                 ("a name", {"name": "mydb", "whole_node": 1}), ("both", {"groups": 1, "whole_node": 1})):
             await refused(holder, "delete-held-key", "whole_node=1 with no name", "8. " + what, node_id=node_id, force=1, **kw)
@@ -373,8 +404,8 @@ async def main():
             pass
         await good(holder, "delete-held-key", "8. the keys of a store and of its groups",
             node_id=node_id, name="mydb", groups=1, force=1)
-        check("8. they are gone, and nothing else: %s" % held_files(node_id), len(held_files(node_id)) == 1 and
-            os.listdir(os.path.join(HOLDER, KEYS, ".held", node_id)) == ["copied.keys"])
+        check("8. they are gone, and nothing else: %s" % held_files(node_id), len(held_files(node_id)) == 3 and
+            sorted(os.listdir(os.path.join(HOLDER, KEYS, ".held", node_id))) == ["copied.keys", "mydb2.groups", "mydb2.keys"])
         await good(holder, "delete-held-key", "8. every copy of the node", node_id=node_id, whole_node=1, force=1)
         check("8. nothing of it is left", not os.path.exists(os.path.join(HOLDER, KEYS, ".held", node_id)))
         await refused(holder, "delete-held-key", "no copy here", "8. again", node_id=node_id, whole_node=1, force=1)
@@ -382,6 +413,13 @@ async def main():
             recipient=dict(recipient, node_id="another-node"), fingerprint=recipient["fingerprint"])
         data = await status(node)
         check("8. the copies of the old one are not its copies: %s" % row_of(data, "mydb").get("copies"),
+            row_of(data, "mydb").get("safe") is False and data["holders"][0]["copies"] == 0)
+        await good(node, "delete-key-holder", name="box")
+        await good(node, "add-key-holder", "8. the old holder, with another wrap key", name="box",
+            recipient=dict(mine, node_id=holder_id), fingerprint=mine["fingerprint"])
+        data = await status_when(node, "8. it does not open the new ones, and it says so",
+            lambda d: "not kept" not in d["holders"][0]["why"] and d["holders"][0]["why"] not in ("", "it is on its way"))
+        check("8. nor are its old copies good: %s %s" % (data["holders"], row_of(data, "mydb").get("copies")),
             row_of(data, "mydb").get("safe") is False and data["holders"][0]["copies"] == 0)
         node.close()
         holder.close()

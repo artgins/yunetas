@@ -41,12 +41,12 @@ struct key_copies_s {
     uint64_t retry_ms;
     json_t *records;    // {id: record}, id "<name>/<group>": neither can have a '/'
     json_t *queues;     // {holder: {id: true}}: the copies to make
-    json_t *waits;      // {holder: {until, wait, why, id}}: its last copy was not made
-    json_t *sent;       // {holder, id, fingerprint, until}: waits for its answer
+    json_t *waits;      // {holder: {until, wait, why, id, wrapped_for}}: its last copy was not made
+    json_t *sent;       // {holder, node_id, id, fingerprint, wrapped_for, until}: waits for its answer
     uint64_t t_ask_again;
     uint64_t t_trust_ends;  // the first copy that is not safe any more, if nobody confirms it
     json_t *held_count; // {node_id: copies kept}
-    json_t *bad_names;  // {id: true}: files of keys that the last look took no copy of
+    json_t *bad_names;  // {file: files of keys}: what the last look took no copy of, a directory of groups counts its files
     BOOL unread;        // the last look could not read the files of keys
 };
 
@@ -110,26 +110,48 @@ PRIVATE BOOL fingerprint_ok(const char *fingerprint)
 }
 
 /***************************************************************************
- *  The names in a directory that end in `suffix`, without it: the files, or
- *  the directories. An empty list when there is no directory, NULL (logged)
- *  when it cannot be read. Yours.
+ *  A name of the disk as a json string, yours. One that is not UTF-8 has
+ *  '?' in the bytes that are not ASCII: no command takes it, and it is said.
  ***************************************************************************/
-PRIVATE json_t *names_in(hgobj gobj, const char *dir, const char *suffix, BOOL directories)
+PRIVATE json_t *name_of_disk(const char *filename, size_t len)
+{
+    json_t *jn_name = json_stringn(filename, len);
+    if(jn_name) {
+        return jn_name;
+    }
+    char name[NAME_MAX + 1];
+    snprintf(name, sizeof(name), "%.*s", (int)len, filename);
+    for(char *p = name; *p; p++) {
+        if((unsigned char)*p >= 0x80) {
+            *p = '?';
+        }
+    }
+    return json_string(name);
+}
+
+/***************************************************************************
+ *  The names in a directory that end in `suffix`, without it: the files, or
+ *  the directories. An empty list when there is no directory, NULL when it
+ *  cannot be read (logged, but when `said`: it was said before). Yours.
+ ***************************************************************************/
+PRIVATE json_t *read_names(hgobj gobj, const char *dir, const char *suffix, BOOL directories, BOOL said)
 {
     DIR *dp = opendir(dir);
     if(!dp) {
         if(errno == ENOENT) {
             return json_array();
         }
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot read a directory of the keys of the stores",
-            "path",         "%s", dir,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
+        if(!said) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot read a directory of the keys of the stores",
+                "path",         "%s", dir,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
         return NULL;
     }
     size_t suffix_len = strlen(suffix);
@@ -147,11 +169,19 @@ PRIVATE json_t *names_in(hgobj gobj, const char *dir, const char *suffix, BOOL d
             continue;   // Error already logged
         }
         if(directories? is_directory(path) : is_regular_file(path)) {
-            json_array_append_new(jn_names, json_stringn(filename, len - suffix_len));
+            json_array_append_new(jn_names, name_of_disk(filename, len - suffix_len));
         }
     }
     closedir(dp);
     return jn_names;
+}
+
+/***************************************************************************
+ *  read_names(), NULL is always logged
+ ***************************************************************************/
+PRIVATE json_t *names_in(hgobj gobj, const char *dir, const char *suffix, BOOL directories)
+{
+    return read_names(gobj, dir, suffix, directories, FALSE);
 }
 
 /***************************************************************************
@@ -418,10 +448,29 @@ PUBLIC void key_copies_close(key_copies_t *kc)
 }
 
 /***************************************************************************
+ *  A person can put a file with any name in the directory: one that no
+ *  command takes has no copy, and it is said once. `file`: a file of keys, or
+ *  a directory of the keys of groups with so many `files`.
+ ***************************************************************************/
+PRIVATE void add_bad_name(key_copies_t *kc, json_t *jn_bad, const char *file, size_t files)
+{
+    json_object_set_new(jn_bad, file, json_integer((json_int_t)files));
+    if(!json_object_get(kc->bad_names, file)) {
+        gobj_log_error(kc->gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "No command takes the name of this file of keys: no copy of it is made. Rename it",
+            "file",         "%s", file,
+            "files",        "%d", (int)files,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
  *  A file of keys of the disk in `jn_files`: {id: {name, group, stamp, t}}.
  *  The stamp changes when anything writes the file, or puts another one
- *  in its place. A person can put a file with any name in the directory: one
- *  that no command takes has no copy, and it is said once (`jn_bad`).
+ *  in its place.
  ***************************************************************************/
 PRIVATE void add_file(key_copies_t *kc, json_t *jn_files, json_t *jn_bad, const char *name, const char *group)
 {
@@ -429,22 +478,18 @@ PRIVATE void add_file(key_copies_t *kc, json_t *jn_files, json_t *jn_bad, const 
     char id[ID_SIZE];
     struct stat st;
     id_of(name, group, id, sizeof(id));
-    if(!keys_names_ok(name, group)) {
-        json_object_set_new(jn_bad, id, json_true());
-        if(!json_object_get(kc->bad_names, id)) {
-            gobj_log_error(kc->gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PARAMETER,
-                "msg",          "%s", "No command takes the name of this file of keys: no copy of it is made. Rename it",
-                "name",         "%s", name,
-                "group",        "%s", group,
-                NULL
-            );
+    BOOL good_name = keys_names_ok(name, group);
+    if(good_name && (!keys_path(kc, name, group, ".keys", path, sizeof(path)) || stat(path, &st) < 0)) {
+        if(!strchr(group, '?')) {
+            return;     // Error already logged, or deleted since the directory was read
         }
-        return;
+        good_name = FALSE;      // the '?' of name_of_disk(): it has another name in the disk
     }
-    if(!keys_path(kc, name, group, ".keys", path, sizeof(path)) || stat(path, &st) < 0) {
-        return;     // Error already logged, or deleted since the directory was read
+    if(!good_name) {
+        char file[ID_SIZE + 32];
+        snprintf(file, sizeof(file), "%s%s%s.keys", name, empty_string(group)? "" : ".groups/", group);
+        add_bad_name(kc, jn_bad, file, 1);
+        return;
     }
     json_object_set_new(jn_files, id, json_pack("{s:s, s:s, s:o, s:I}",
         "name", name,
@@ -457,13 +502,15 @@ PRIVATE void add_file(key_copies_t *kc, json_t *jn_files, json_t *jn_bad, const 
 }
 
 /***************************************************************************
- *  The files of keys of the disk, NULL (logged) when a directory of them
- *  cannot be read: a file that is not seen is not a file deleted. Yours.
+ *  The files of keys of the disk, NULL (logged, the first time) when a
+ *  directory of them cannot be read: a file that is not seen is not a file
+ *  deleted. Yours.
  ***************************************************************************/
 PRIVATE json_t *files_of_keys(key_copies_t *kc)
 {
-    json_t *jn_names = names_in(kc->gobj, kc->keys_dir, ".keys", FALSE);
-    json_t *jn_stores = jn_names? names_in(kc->gobj, kc->keys_dir, ".groups", TRUE) : NULL;
+    BOOL said = kc->unread;     // by the look before
+    json_t *jn_names = read_names(kc->gobj, kc->keys_dir, ".keys", FALSE, said);
+    json_t *jn_stores = jn_names? read_names(kc->gobj, kc->keys_dir, ".groups", TRUE, said) : NULL;
     json_t *jn_files = jn_stores? json_object() : NULL;
     json_t *jn_bad = json_object();
 
@@ -478,10 +525,17 @@ PRIVATE json_t *files_of_keys(key_copies_t *kc)
             char dir[PATH_MAX];
             snprintf(dirname, sizeof(dirname), "%s.groups", name);
             json_t *jn_groups = build_path(dir, sizeof(dir), kc->keys_dir, dirname, NULL)?
-                names_in(kc->gobj, dir, ".keys", FALSE) : NULL;
+                read_names(kc->gobj, dir, ".keys", FALSE, said) : NULL;
             if(!jn_groups) {
                 JSON_DECREF(jn_files)   // Error already logged
                 break;
+            }
+            if(!key_plain_name_ok(name)) {
+                if(json_array_size(jn_groups) > 0 || strchr(name, '?')) {  // name_of_disk(): it is not read
+                    add_bad_name(kc, jn_bad, dirname, json_array_size(jn_groups));
+                }
+                JSON_DECREF(jn_groups)
+                continue;
             }
             size_t ig; json_t *jn_group;
             json_array_foreach(jn_groups, ig, jn_group) {
@@ -559,11 +613,15 @@ PRIVATE void look_at_file(key_copies_t *kc, const char *id, json_t *jn_file)
 
 /***************************************************************************
  *  A file of keys that is not there any more. Its record stays while there
- *  are copies of it: its keys open the store, and somebody has them.
+ *  are copies of it, or one on its way: its keys open the store, and somebody
+ *  has them.
  ***************************************************************************/
 PRIVATE void file_is_gone(key_copies_t *kc, const char *id)
 {
     json_t *jn_record = json_object_get(kc->records, id);
+    BOOL copies = json_object_size(json_object_get(jn_record, "copies")) > 0 ||
+        json_object_size(json_object_get(jn_record, "by_hand")) > 0 ||
+        (kc->sent && strcmp(text_of(kc->sent, "id"), id) == 0);
     if(int_of(jn_record, "deleted_t") == 0) {
         const char *name = text_of(jn_record, "name");
         const char *group = text_of(jn_record, "group");
@@ -580,14 +638,11 @@ PRIVATE void file_is_gone(key_copies_t *kc, const char *id)
             );
         }
         json_object_set_new(jn_record, "deleted_t", json_integer((json_int_t)time(NULL)));
-        if(json_object_size(json_object_get(jn_record, "copies")) > 0 ||
-                json_object_size(json_object_get(jn_record, "by_hand")) > 0) {
+        if(copies) {
             save_record(kc, jn_record, FALSE);  // Error already logged
-            return;
         }
     }
-    if(json_object_size(json_object_get(jn_record, "copies")) == 0 &&
-            json_object_size(json_object_get(jn_record, "by_hand")) == 0) {
+    if(!copies) {
         forget_record(kc, id);
     }
 }
@@ -671,20 +726,24 @@ PRIVATE void make_queues(key_copies_t *kc, json_t *holders)
  ***************************************************************************/
 PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders)
 {
-    kc->t_ask_again = 0;
-    kc->t_trust_ends = 0;
-    json_t *jn_files = files_of_keys(kc);
-    kc->unread = jn_files? FALSE : TRUE;
-    if(!jn_files) {
-        return -1;  // Error already logged
+    json_t *jn_files = files_of_keys(kc);   // NULL: Error already logged
+    if(kc->unread && jn_files) {
+        gobj_log_info(kc->gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "The directories of the keys of the stores are read again",
+            "path",         "%s", kc->keys_dir,
+            NULL
+        );
     }
+    kc->unread = jn_files? FALSE : TRUE;
     const char *id; json_t *jn_file; void *n;
     json_object_foreach(jn_files, id, jn_file) {
         look_at_file(kc, id, jn_file);
     }
     json_t *jn_record;
     json_object_foreach_safe(kc->records, n, id, jn_record) {
-        if(!json_object_get(jn_files, id)) {
+        if(jn_files && !json_object_get(jn_files, id)) {
             char id_[ID_SIZE];      // `id` is the key of the record that goes
             snprintf(id_, sizeof(id_), "%s", id);
             file_is_gone(kc, id_);
@@ -698,8 +757,8 @@ PUBLIC int key_copies_look(key_copies_t *kc, json_t *holders)
             json_object_del(kc->waits, holder);
         }
     }
-    make_queues(kc, holders);
-    return 0;
+    make_queues(kc, holders);   // unread: the copies that are known stop being safe all the same
+    return kc->unread? -1 : 0;
 }
 
 /***************************************************************************
@@ -713,15 +772,26 @@ PUBLIC void key_copies_new_session(key_copies_t *kc)
 
 /***************************************************************************
  *  A copy was not made: its holder waits, each time longer. One WARNING
- *  until a copy is made.
+ *  until a copy is made. `wrapped_for`: the key of the copy that was sent,
+ *  for its answer when it comes late, "" when none was.
  ***************************************************************************/
-PRIVATE void copy_not_made(key_copies_t *kc, const char *holder, const char *id, const char *why)
+PRIVATE void copy_not_made(
+    key_copies_t *kc,
+    const char *holder,
+    const char *id,
+    const char *wrapped_for,
+    const char *why
+)
 {
+    json_t *jn_queue = json_object_get(kc->queues, holder);
+    json_t *jn_record = json_object_get(kc->records, id);
+    if(!jn_queue || int_of(jn_record, "deleted_t") > 0) {
+        return;     // it is a holder no more, or the keys were deleted while their copy went
+    }
     json_t *jn_wait = json_object_get(kc->waits, holder);
     json_int_t wait = int_of(jn_wait, "wait") * 2;
     wait = MIN(MAX(wait, (json_int_t)kc->retry_ms), MAX_RETRY);
     if(!jn_wait) {
-        json_t *jn_record = json_object_get(kc->records, id);
         gobj_log_warning(kc->gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_OPERATIONAL,
@@ -733,16 +803,14 @@ PRIVATE void copy_not_made(key_copies_t *kc, const char *holder, const char *id,
             NULL
         );
     }
-    json_object_set_new(kc->waits, holder, json_pack("{s:I, s:I, s:s, s:s}",
+    json_object_set_new(kc->waits, holder, json_pack("{s:I, s:I, s:s, s:s, s:s}",
         "until", (json_int_t)start_msectimer((uint64_t)wait),
         "wait", wait,
         "why", why,
-        "id", id
+        "id", id,
+        "wrapped_for", wrapped_for
     ));
-    json_t *jn_queue = json_object_get(kc->queues, holder);
-    if(jn_queue) {
-        json_object_set_new(jn_queue, id, json_true());     // the last one: it never stops the others
-    }
+    json_object_set_new(jn_queue, id, json_true());     // the last one: it never stops the others
 }
 
 /***************************************************************************
@@ -750,8 +818,8 @@ PRIVATE void copy_not_made(key_copies_t *kc, const char *holder, const char *id,
  ***************************************************************************/
 PUBLIC json_t *key_copies_next(key_copies_t *kc, json_t *holders, uint64_t answer_ms)
 {
-    if(kc->sent) {
-        return NULL;
+    if(kc->sent || kc->unread) {
+        return NULL;    // unread: the files that cannot be read would make the others wait
     }
     const char *holder; json_t *jn_holder;
     json_object_foreach(holders, holder, jn_holder) {
@@ -777,14 +845,15 @@ PUBLIC json_t *key_copies_next(key_copies_t *kc, json_t *holders, uint64_t answe
             json_t *jn_wrapped = tranger2_keys_file_wrap(kc->gobj, path, jn_holder);
             if(!jn_wrapped) {
                 // Error already logged
-                copy_not_made(kc, holder, id, "the keys could not be wrapped (see the log)");
+                copy_not_made(kc, holder, id, "", "the keys could not be wrapped (see the log)");
                 break;
             }
-            kc->sent = json_pack("{s:s, s:s, s:s, s:s, s:I}",
+            kc->sent = json_pack("{s:s, s:s, s:s, s:s, s:s, s:I}",
                 "holder", holder,
                 "node_id", text_of(jn_holder, "node_id"),
                 "id", id,
                 "fingerprint", text_of(jn_wrapped, "keys_fingerprint"),
+                "wrapped_for", text_of(jn_holder, "fingerprint"),
                 "until", (json_int_t)start_msectimer(answer_ms)
             );
             return json_pack("{s:s, s:s, s:s, s:o}",
@@ -818,12 +887,30 @@ PUBLIC int key_copies_answer(key_copies_t *kc, json_t *holders, json_t *jn_answe
             break;
         }
     }
+    BOOL is_holder = holder? TRUE : FALSE;
+    BOOL waited = kc->sent && strcmp(text_of(kc->sent, "id"), id) == 0 &&
+        strcmp(text_of(kc->sent, "node_id"), node_id) == 0;
+    char place[NAME_MAX];
+    if(!is_holder && waited) {
+        // It was deleted while the copy went: it can have the keys all the same
+        snprintf(place, sizeof(place), "%s", text_of(kc->sent, "holder"));
+        holder = place;
+    }
     json_t *jn_record = json_object_get(kc->records, id);
     if(!holder || !jn_record) {
         return -1;
     }
-    BOOL waited = kc->sent && strcmp(text_of(kc->sent, "id"), id) == 0 &&
-        strcmp(text_of(kc->sent, "node_id"), node_id) == 0;
+    jn_holder = json_object_get(holders, holder);
+
+    /*
+     *  The key that the copy was wrapped for: the one of the holder can be
+     *  another one since the copy went
+     */
+    json_t *jn_wait = json_object_get(kc->waits, holder);
+    char wrapped_for[NAME_MAX];
+    snprintf(wrapped_for, sizeof(wrapped_for), "%s",
+        waited? text_of(kc->sent, "wrapped_for") :
+        strcmp(text_of(jn_wait, "id"), id) == 0? text_of(jn_wait, "wrapped_for") : "");
     if(result < 0) {
         if(!waited) {
             return -1;
@@ -841,20 +928,23 @@ PUBLIC int key_copies_answer(key_copies_t *kc, json_t *holders, json_t *jn_answe
             json_object_set_new(jn_copy, "fingerprint", json_string(""));
             save_record(kc, jn_record, FALSE);  // Error already logged
         }
-        copy_not_made(kc, holder, id, text_of(jn_answer, "comment"));
+        if(is_holder) {
+            copy_not_made(kc, holder, id, wrapped_for, text_of(jn_answer, "comment"));
+        }
         return 0;
     }
 
     /*
      *  An answer that came late is as good, when it is about the same keys
      */
-    if(strcmp(fingerprint, waited? text_of(kc->sent, "fingerprint") : text_of(jn_record, "fingerprint")) != 0) {
+    if(empty_string(wrapped_for) ||
+            strcmp(fingerprint, waited? text_of(kc->sent, "fingerprint") : text_of(jn_record, "fingerprint")) != 0) {
         return -1;
     }
     if(waited) {
         JSON_DECREF(kc->sent)
     }
-    if(json_object_get(kc->waits, holder)) {
+    if(is_holder && json_object_get(kc->waits, holder)) {
         json_object_del(kc->waits, holder);
         gobj_log_info(kc->gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -864,15 +954,16 @@ PUBLIC int key_copies_answer(key_copies_t *kc, json_t *holders, json_t *jn_answe
             NULL
         );
     }
-    json_object_set_new(json_object_get(jn_record, "copies"), holder, json_pack("{s:s, s:s, s:s, s:s, s:I}",
+    json_t *jn_copy = json_pack("{s:s, s:s, s:s, s:s, s:I}",
         "node_id", node_id,
         "hostname", text_of(jn_answer, "holder_hostname"),
-        "wrapped_for", text_of(jn_holder, "fingerprint"),
+        "wrapped_for", wrapped_for,
         "fingerprint", fingerprint,
         "t", (json_int_t)time(NULL)
-    ));
+    );
+    json_object_set_new(json_object_get(jn_record, "copies"), holder, jn_copy);
     save_record(kc, jn_record, FALSE);  // Error already logged
-    if(strcmp(fingerprint, text_of(jn_record, "fingerprint")) == 0) {
+    if(is_in_holder(jn_copy, jn_holder) && strcmp(fingerprint, text_of(jn_record, "fingerprint")) == 0) {
         json_object_del(json_object_get(kc->queues, holder), id);   // a look can have put it there meanwhile
     }
     bring_near(&kc->t_ask_again, ASK_AGAIN);
@@ -890,7 +981,8 @@ PUBLIC BOOL key_copies_no_answer(key_copies_t *kc)
     }
     json_t *jn_sent = kc->sent;
     kc->sent = NULL;
-    copy_not_made(kc, text_of(jn_sent, "holder"), text_of(jn_sent, "id"), "no answer in time");
+    copy_not_made(kc, text_of(jn_sent, "holder"), text_of(jn_sent, "id"),
+        text_of(jn_sent, "wrapped_for"), "no answer in time");
     JSON_DECREF(jn_sent)
     return TRUE;
 }
@@ -902,6 +994,9 @@ PUBLIC uint64_t key_copies_deadline(key_copies_t *kc)
 {
     if(kc->sent) {
         return (uint64_t)int_of(kc->sent, "until");     // nothing goes before
+    }
+    if(kc->unread) {
+        return 0;   // nothing goes until the directories are read
     }
     uint64_t deadline = kc->t_ask_again;
     const char *holder; json_t *jn_wait;
@@ -1099,6 +1194,9 @@ PUBLIC json_t *key_copies_rows(key_copies_t *kc, json_t *holders, const char *na
  ***************************************************************************/
 PUBLIC json_t *key_copies_groups_dirs(key_copies_t *kc)
 {
+    if(kc->unread) {
+        return NULL;    // Error already logged
+    }
     json_t *jn_dirs = json_array();
     json_t *jn_stores = names_in(kc->gobj, kc->keys_dir, ".groups", TRUE);  // NULL is logged
     size_t idx; json_t *jn_store;
@@ -1132,46 +1230,96 @@ PRIVATE void add_user(json_t *jn_table, const char *key, const char *user)
 }
 
 /***************************************************************************
+ *  A directory with no link and no `..` in its path, or its text with no
+ *  repeated '/' when it is not there. The same directory gives the same text.
+ ***************************************************************************/
+PRIVATE const char *real_dir_of(const char *dir, char *bf, size_t bfsize)
+{
+    char text[PATH_MAX];
+    if(!realpath(dir, text)) {
+        size_t len = 0;
+        for(const char *p = dir; *p && len < sizeof(text) - 1; p++) {
+            if(*p != '/' || len == 0 || text[len - 1] != '/') {
+                text[len++] = *p;
+            }
+        }
+        text[len] = 0;
+    }
+    if(!build_path(bf, bfsize, text, NULL)) {
+        bf[0] = 0;      // Error already logged
+    }
+    return bf;
+}
+
+/***************************************************************************
+ *  Is `path` in the directory `real_dir`? Then `file` has its name there. A
+ *  link to a file of the directory is that file.
+ ***************************************************************************/
+PRIVATE BOOL is_in_dir(const char *real_dir, const char *path, char *file, size_t file_size)
+{
+    char text[PATH_MAX];
+    char parent[PATH_MAX];
+    if(path[0] != '/' || !build_path(text, sizeof(text), path, NULL)) {
+        return FALSE;   // of the directory where its yuno starts, or Error already logged
+    }
+    for(int i = 0; i < 2; i++) {
+        char *slash = strrchr(text, '/');
+        if(slash && slash != text) {
+            *slash = 0;
+            if(strcmp(real_dir_of(text, parent, sizeof(parent)), real_dir) == 0) {
+                snprintf(file, file_size, "%s", slash + 1);
+                return TRUE;
+            }
+        }
+        if(!realpath(path, text)) {
+            break;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  A text of a configuration: a file of keys, or the directory of the groups
  *  of one. `key` is the name of the attribute that has it, with the name of
- *  its gobj before a dot in the `global` of a configuration.
+ *  its gobj before a dot in the `global` of a configuration. An application
+ *  can have an attribute of its own for that path, so the text of any one
+ *  that names a file of the directory is a use of it.
  ***************************************************************************/
 PRIVATE void add_user_of_path(
     json_t *jn_users,
-    const char *keys_dir,
+    const char *real_dir,
     const char *key,
     const char *path,
-    const char *user
+    const char *user,
+    BOOL needed         // who has it opens its store with it
 )
 {
-    size_t dir_len = strlen(keys_dir);
-    while(dir_len > 1 && keys_dir[dir_len - 1] == '/') {
-        dir_len--;
+    const char *dot = strrchr(key, '.');
+    const char *attribute = dot? dot + 1 : key;
+    BOOL is_keys_file = strcmp(attribute, "keys_file") == 0;
+    BOOL is_path_of_keys = is_keys_file || strcmp(attribute, "groups_keys_dir") == 0;
+    if(empty_string(path) || strlen(path) >= PATH_MAX ||
+            (!is_path_of_keys && !strstr(path, ".keys") && !strstr(path, ".groups"))) {
+        return;
     }
-    size_t len = strlen(path);
-    while(len > 1 && path[len - 1] == '/') {
-        len--;
-    }
-    const char *suffixes[] = {".keys", ".groups", 0};
-    if(len > dir_len + 1 && strncmp(path, keys_dir, dir_len) == 0 && path[dir_len] == '/') {
-        const char *name = path + dir_len + 1;
-        size_t name_len = len - dir_len - 1;
+
+    char file[NAME_MAX + 1];
+    if(is_in_dir(real_dir, path, file, sizeof(file))) {
+        const char *suffixes[] = {".keys", ".groups", 0};
+        size_t len = strlen(file);
         for(int i = 0; suffixes[i]; i++) {
             size_t suffix_len = strlen(suffixes[i]);
-            if(name_len > suffix_len && !memchr(name, '/', name_len) &&
-                    strncmp(name + name_len - suffix_len, suffixes[i], suffix_len) == 0) {
-                json_t *jn_name = json_stringn(name, name_len - suffix_len);
-                if(jn_name) {
-                    add_user(json_object_get(jn_users, "names"), json_string_value(jn_name), user);
+            if(len > suffix_len && strcmp(file + len - suffix_len, suffixes[i]) == 0) {
+                file[len - suffix_len] = 0;
+                add_user(json_object_get(jn_users, "names"), file, user);
+                if(i == 0 && is_keys_file && needed) {
+                    add_user(json_object_get(jn_users, "needs"), file, user);
                 }
-                JSON_DECREF(jn_name)
                 return;
             }
         }
     }
-    const char *dot = strrchr(key, '.');
-    const char *attribute = dot? dot + 1 : key;
-    if(len > 0 && (strcmp(attribute, "keys_file") == 0 || strcmp(attribute, "groups_keys_dir") == 0)) {
+    if(is_path_of_keys) {
         add_user(json_object_get(jn_users, "outside"), path, user);
     }
 }
@@ -1181,23 +1329,23 @@ PRIVATE void add_user_of_path(
  ***************************************************************************/
 PRIVATE void walk_config(
     json_t *jn_users,
-    const char *keys_dir,
+    const char *real_dir,
     const char *key,
     json_t *jn_config,
     const char *user
 )
 {
     if(json_is_string(jn_config)) {
-        add_user_of_path(jn_users, keys_dir, key, json_string_value(jn_config), user);
+        add_user_of_path(jn_users, real_dir, key, json_string_value(jn_config), user, TRUE);
     } else if(json_is_object(jn_config)) {
         const char *k; json_t *jn_value;
         json_object_foreach(jn_config, k, jn_value) {
-            walk_config(jn_users, keys_dir, k, jn_value, user);
+            walk_config(jn_users, real_dir, k, jn_value, user);
         }
     } else if(json_is_array(jn_config)) {
         size_t idx; json_t *jn_value;
         json_array_foreach(jn_config, idx, jn_value) {
-            walk_config(jn_users, keys_dir, key, jn_value, user);
+            walk_config(jn_users, real_dir, key, jn_value, user);
         }
     }
 }
@@ -1205,15 +1353,41 @@ PRIVATE void walk_config(
 /***************************************************************************
  *
  ***************************************************************************/
-PUBLIC void key_users_of_config(json_t *jn_users, const char *keys_dir, json_t *jn_config, const char *user)
+PUBLIC json_t *key_users_new(const char *keys_dir)
 {
-    const char *tables[] = {"names", "outside", 0};
-    for(int i = 0; tables[i]; i++) {
-        if(!json_object_get(jn_users, tables[i])) {
-            json_object_set_new(jn_users, tables[i], json_object());
-        }
+    char real_dir[PATH_MAX];
+    return json_pack("{s:s, s:{}, s:{}, s:{}}",
+        "keys_dir", real_dir_of(keys_dir, real_dir, sizeof(real_dir)),
+        "names",
+        "needs",
+        "outside"
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC void key_users_of_config(json_t *jn_users, json_t *jn_config, const char *user)
+{
+    walk_config(jn_users, text_of(jn_users, "keys_dir"), "", jn_config, user);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC void key_users_of_store(json_t *jn_users, json_t *jn_store, const char *user)
+{
+    const char *attributes[] = {"keys_file", "groups_keys_dir", 0};
+    for(int i = 0; attributes[i]; i++) {
+        add_user_of_path(
+            jn_users,
+            text_of(jn_users, "keys_dir"),
+            attributes[i],
+            text_of(jn_store, attributes[i]),
+            user,
+            json_is_true(json_object_get(jn_store, "open"))
+        );
     }
-    walk_config(jn_users, keys_dir, "", jn_config, user);
 }
 
 /***************************************************************************
@@ -1228,9 +1402,10 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
         const char *group = text_of(jn_record, "group");
         json_t *jn_name = json_object_get(jn_names, name);
         if(!jn_name) {
-            jn_name = json_pack("{s:i, s:i, s:i, s:[], s:[]}",
+            jn_name = json_pack("{s:i, s:i, s:i, s:i, s:[], s:[]}",
                 "files", 0,
                 "not_safe", 0,
+                "not_loaded", 0,
                 "deleted", 0,
                 "not_safe_ids",
                 "deleted_ids"
@@ -1238,6 +1413,10 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
             json_object_set_new(jn_names, name, jn_name);
         }
         const char *count = "files";
+        BOOL bad_file = int_of(jn_record, "deleted_t") == 0 && empty_string(text_of(jn_record, "fingerprint"));
+        if(bad_file) {
+            json_object_set_new(jn_name, "not_loaded", json_integer(int_of(jn_name, "not_loaded") + 1));
+        }
         json_t *jn_ids = NULL;
         if(int_of(jn_record, "deleted_t") > 0) {
             count = "deleted";
@@ -1248,7 +1427,6 @@ PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders)
         }
         json_object_set_new(jn_name, count, json_integer(int_of(jn_name, count) + 1));
         if(jn_ids && json_array_size(jn_ids) < MAX_IDS_SAID) {
-            BOOL bad_file = int_of(jn_record, "deleted_t") == 0 && empty_string(text_of(jn_record, "fingerprint"));
             json_array_append_new(jn_ids, json_sprintf("%s%s%s%s",
                 name, empty_string(group)? "" : ", group ", group, bad_file? " (its file does not load)" : ""));
         }
@@ -1267,15 +1445,30 @@ PUBLIC json_t *key_copies_not_seen(key_copies_t *kc)
             "the directory of the keys cannot be read, and what is said here of the keys is of before: %s (see the log)",
             kc->keys_dir));
     }
-    const char *id; json_t *jn_true;
-    json_object_foreach(kc->bad_names, id, jn_true) {
-        const char *slash = strchr(id, '/');
-        json_array_append_new(jn_texts, json_sprintf(
-            "a file of keys has a name that no command takes, and nobody makes a copy of it: %.*s%s%s. Rename it: [A-Za-z0-9._-], 100 at most, not starting with '.'",
-            slash? (int)(slash - id) : (int)strlen(id), id,
-            slash && slash[1]? ", group " : "", slash? slash + 1 : ""));
+    const char *file; json_t *jn_files;
+    json_object_foreach(kc->bad_names, file, jn_files) {
+        if(strstr(file, ".groups/")) {
+            json_array_append_new(jn_texts, json_sprintf(
+                "a file of keys has a name that is of no group, and nobody makes a copy of it: %s. Rename it", file));
+        } else {
+            char files[64] = "";
+            if(json_integer_value(jn_files) > 1) {
+                snprintf(files, sizeof(files), " (files of keys: %d)", (int)json_integer_value(jn_files));
+            }
+            json_array_append_new(jn_texts, json_sprintf(
+                "%s has a name that no command takes, and nobody makes a copy of it%s. Rename it: [A-Za-z0-9._-], 100 at most, not starting with '.'",
+                file, files));
+        }
     }
     return jn_texts;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC BOOL key_copies_unread(key_copies_t *kc)
+{
+    return kc->unread;
 }
 
 /***************************************************************************
@@ -1779,7 +1972,8 @@ PUBLIC int held_key_delete(
     const char *node_id,
     const char *name,
     const char *group,
-    const char *keys_fingerprint
+    const char *keys_fingerprint,
+    int *failed
 )
 {
     char dir[PATH_MAX];
@@ -1788,10 +1982,10 @@ PUBLIC int held_key_delete(
     }
     json_t *jn_files = held_files(kc, dir);
     if(!jn_files) {
-        return -1;  // Error already logged
+        (*failed)++;    // Error already logged
+        return 0;
     }
     int deleted = 0;
-    BOOL good = TRUE;
     size_t idx; json_t *jn_file;
     json_array_foreach(jn_files, idx, jn_file) {
         const char *fingerprint = text_of(jn_file, "fingerprint");
@@ -1802,9 +1996,9 @@ PUBLIC int held_key_delete(
         char path[PATH_MAX];
         snprintf(filename, sizeof(filename), "%s.json", fingerprint);
         if(!build_path(path, sizeof(path), dir, filename, NULL)) {
-            good = FALSE;   // Error already logged
+            (*failed)++;    // Error already logged
         } else if(unlink(path) < 0) {
-            good = FALSE;
+            (*failed)++;
             gobj_log_error(kc->gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
@@ -1838,35 +2032,35 @@ PUBLIC int held_key_delete(
         }
         *slash = 0;
     }
-    return good? deleted : -1;
+    return deleted;
 }
 
 /***************************************************************************
  *
  ***************************************************************************/
-PUBLIC int held_keys_delete(key_copies_t *kc, const char *node_id, const char *name)
+PUBLIC int held_keys_delete(key_copies_t *kc, const char *node_id, const char *name, int *failed)
 {
     if(!key_plain_name_ok(node_id) || (!empty_string(name) && !key_plain_name_ok(name))) {
         return 0;
     }
     json_t *jn_names = empty_string(name)? held_names(kc, node_id) : json_pack("{s:b}", name, 1);
+    if(!jn_names) {
+        (*failed)++;        // Error already logged
+    }
     int deleted = 0;
-    BOOL good = jn_names? TRUE : FALSE;     // Error already logged
     const char *store; json_t *jn_true;
     json_object_foreach(jn_names, store, jn_true) {
         json_t *jn_groups = held_groups(kc, node_id, store);
-        good = good && jn_groups;           // Error already logged
+        if(!jn_groups) {
+            (*failed)++;    // Error already logged
+        }
         size_t idx; json_t *jn_group;
         json_array_foreach(jn_groups, idx, jn_group) {
-            int n = held_key_delete(kc, node_id, store, json_string_value(jn_group), "");
-            good = good && n >= 0;          // Error already logged
-            deleted += MAX(n, 0);
+            deleted += held_key_delete(kc, node_id, store, json_string_value(jn_group), "", failed);
         }
         JSON_DECREF(jn_groups)
-        int n = held_key_delete(kc, node_id, store, "", "");
-        good = good && n >= 0;              // Error already logged
-        deleted += MAX(n, 0);
+        deleted += held_key_delete(kc, node_id, store, "", "", failed);
     }
     JSON_DECREF(jn_names)
-    return good? deleted : -1;
+    return deleted;
 }

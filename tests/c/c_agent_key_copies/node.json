@@ -32,6 +32,7 @@
         "controlcenter.__json_config_variables__": {
             "__output_url__": "cc.test:19898"
         },
+        "C_NOBODY.keys_file": "/yuneta/agent//keys/mydb.keys",
         "agent.key_copies_retry": 1000,
         "agent.alert_key_without_copy": 2000
     },

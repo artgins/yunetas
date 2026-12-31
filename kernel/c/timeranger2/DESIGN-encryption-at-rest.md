@@ -626,15 +626,23 @@ asked for them there.
 
 What a class does when its store is encrypted and its keys are not all there is a decision of each class:
 
-- **`C_AUTHZ` and `C_TASK_MANAGER` do not open the store**, also when the file of keys has some versions and lacks others. What they read
-  then is not what is there. A user that was disabled with the key that is lacking is enabled in the record before it, and a
-  task that is not read is a task that does not exist. `C_AUTHZ` goes to the local access only mode, and `C_TASK_MANAGER` takes no task.
+- **`C_AUTHZ`, `C_TASK_MANAGER` and the broker do not work with a store that their keys do not read whole**, also when the file of keys has some
+  versions and lacks others. A treedb reads each key from its last record back, and stops at the first one that it cannot read. So a node
+  whose last record needs the version that is lacking is not in memory, and its id cannot be created again. A role, a client or a group that is not there denies
+  nothing. A task that is not read is a task that does not exist. `C_AUTHZ` goes to the local access only mode, `C_TASK_MANAGER` takes no task, and
+  the broker does not play.
+- **The question has one answer, `reads_all` of `tranger2_keys_info()`.** It is false with a version that is lacking. With no keys, it is false when
+  the store has the marker, and also when it has the file `__timeranger2__.known_keys`. The three classes first asked for the marker and the versions
+  themselves. A store that writes plain again has no marker, so with an empty `keys_file` they opened it without its old records. To go on
+  without the old records, delete that file by hand. The keys of the groups are not looked at: these classes have none.
+- **A client of the broker whose group is not there is not free.** The ACL allows everything to a client whose groups have no patterns. A group that was
+  lost counted as one with no patterns, so its clients had every topic. Now only a pattern of another group allows a topic to them.
 - **`emailsender` with no keys keeps its queues closed** and says that it is `degraded`. With a version that is lacking it goes on: an
   email that it cannot read stays in the queue, and the next ones go.
-- **The broker, `webstats` and `program_runner`** do what their `C_TRANGER` and `C_TREEDB` do: with no keys the yuno exits with
-  code 0, and with a version that is lacking they go on with a WARNING.
+- **`webstats` and `program_runner`** do what their `C_TRANGER` does: with no keys the yuno exits with
+  code 0, and with a version that is lacking they go on with a WARNING. The broker with no keys exits too, in its `C_TREEDB`.
 
-Test: `tests/c/c_stores_keys_file`.
+Tests: `tests/c/c_stores_keys_file` and `tests/c/c_mqtt` (`acl`).
 
 ### Cost, measured
 
@@ -1549,7 +1557,7 @@ Written on 2026-12-31, for 7.46.0. A lost file of keys is lost data, and up to 7
 a person made by hand after each change. With `groups_autocreate`, a yuno makes files of keys at any time, so
 nobody can make those copies by hand. And no command said which stores of a node are encrypted, with which keys and who uses
 them. How to use it is in `docs/doc.yuneta.io/encryption.md`. The tests are `test_c_agent_key_copies`,
-`test_c_agent_list_stores` (section K) and `test_cipher_groups`.
+`test_key_copies`, `test_c_agent_list_stores` (section K), `test_c_controlcenter` (case 64) and `test_cipher_groups`.
 
 ### The path of a copy
 
@@ -1578,6 +1586,12 @@ agent of the node                      control center              agent of the 
   the keys must work when the treedb of the agent does not open.
 - **A holder keeps every version of a file, each under its fingerprint.** A node that is attacked, or that makes a new file with an
   old name, sends keys that open nothing. They do not replace the good ones.
+- **A copy is of the public key that it was wrapped for**, not of the holder's name. The node notes that key when it sends the copy, because the holder can
+  change its key, or be deleted by a person, before the answer comes.
+- **Who uses some keys is said by the file, not by the text of its path.** A path with `//` or `..`, or one through a link, names the same file. The answer
+  joins two sources: the configurations of the node, and the stores that each yuno said when it ran.
+- **What cannot be read or watched is said once, and looked at again.** An unreadable directory of keys changes nothing in the records: a file that is
+  not seen is not a file that went. No copy goes until it is read. A directory with no watch (the system has no more) is looked at each 5 minutes.
 - **The holder opens the copy before it says that it has it**, and again each day. A copy that nobody opened is not a copy. One
   that was not confirmed in three days is not safe, so a holder that is gone is seen. Three days let a holder be off for a
   weekend. A copy counts only in the node, and for the public key, of the holder of now, not for its name.
@@ -1586,7 +1600,8 @@ agent of the node                      control center              agent of the 
 - **The records are written with no `fsync`.** A record that a power cut takes is made again from its file of keys, and its copies
   are asked for again. With two `fsync` for each record, the agent did not answer for 38 seconds when it saw 3000 new
   groups. What a person says of one file, and a copy that a holder keeps, are synced. On the development machine, 3001 copies
-  took 43 seconds and 3 seconds of CPU, and the agent answered in less than 0.1 seconds all that time.
+  took 43 seconds and 3 seconds of CPU, and the agent answered in less than 0.1 seconds all that time. A look at 30000 files took 2.4 seconds
+  the first time, 0.2 seconds each time after it, and 93 MB of memory.
 - **The holder gives the keys back wrapped for another public key** (`tranger2_wrapped_keys_rewrap()`). They are never in clear in its
   disk, nor in an answer.
 - **A copy by hand is a word of a person.** It counts until the keys change.

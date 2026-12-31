@@ -1,0 +1,33 @@
+# test_key_copies
+
+The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key_copies.c`), with no agent and no control center.
+[`c_agent_key_copies`](../c_agent_key_copies/README.md) has the whole way, with the real programs.
+
+## What it pins
+
+1. One copy is on its way at a time. An answer whose `result` is not an integer is a refusal, with its cause and one WARNING.
+2. An answer that comes after its time is as good as one that comes in its time. An answer when no copy went is not taken.
+3. A copy is of the holder only when it was wrapped for the key that the holder has now. If the holder changes its key while a copy is on
+   its way, the copy is noted for the old key, it is not safe, and the next one goes for the new key.
+4. If a person deletes the holder while a copy is on its way, the answer notes that this node has the keys.
+5. After a new session with the control center nothing is on its way, and an answer of the session before is not taken.
+6. If the keys are deleted while their copy is on its way, their record stays until the answer: the holder can have them.
+7. A copy is safe for three days after its holder confirmed it, and it is asked for after one day. A time that is to come does not count.
+8. A file with a name that no command takes, or that is not UTF-8, is said once in the log, and each time in the status. A directory of
+   groups with a bad name is said once, with its count of files.
+9. When a directory cannot be read, the keys stay as they were, no copy goes, and the log says it once until it is read again.
+10. A file that does not load is counted apart: nobody can make a copy of it.
+11. Who names a file of keys: a path with `//`, with `..`, through a link to the directory or to the file is the same file. An attribute with
+    another name counts when its path is in the directory. Only `keys_file` and `groups_keys_dir` are said when they are out of it.
+12. The stores that a yuno said, when the directory of keys is not there yet. A store that is not open needs no keys.
+13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This step does not run as root.
+
+## Run
+
+```bash
+ctest -R '^test_key_copies$' --output-on-failure --test-dir build
+build/tests/c/key_copies/test_key_copies 30000   # tests nothing: the time of a look at 30000 files of the keys of groups
+```
+
+The second command, in a development machine: 2.4 seconds for the first look, that reads every file, 0.2 seconds for each look after it,
+and 93 MB of memory.

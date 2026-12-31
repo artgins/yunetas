@@ -111,7 +111,7 @@ async def encryption(ws, yid):
     check("K. create-store-key: %s" % r.get("comment"), r.get("result") == 0)
     data, by_path = await encryption_until(ws, "K. keys that nobody uses", lambda d, s: len(d["keys"]) == 1)
     check("K. what is left to do: %s" % data["to_do"],
-        any("no yuno of this node names the keys teller" in text for text in data["to_do"])
+        any("no configuration of this node names the keys teller" in text for text in data["to_do"])
         and any("no safe copy (1): teller." in text and "no holder" in text for text in data["to_do"]))
 
     r = await teller(ws, yid, "open-store", store_name="k", store_keys=path)
@@ -125,14 +125,14 @@ async def encryption(ws, yid):
         and key["current"] == 1 and key["versions"] == 1 and len(key["fingerprint"]) == 32
         and not key["safe"] and key["not_safe"] == 1 and key["groups"] == 0 and key["copies"] == []
         and abs(key["changed_t"] - time.time()) < 60 and key["created_t"] <= key["changed_t"])
-    check("K. somebody uses them: %s" % data["to_do"], not any("no yuno" in text for text in data["to_do"]))
+    check("K. somebody uses them: %s" % data["to_do"], not any("no configuration" in text for text in data["to_do"]))
     rows = await stores(ws, id=yid)
     check("K. list-stores has the columns of always, and says it: %s" % rows[TELLER + "k"], rows[TELLER + "k"]["encrypted"])
 
     r = await ask(ws, "rotate-store-key", {"name": "teller"})
     check("K. rotate-store-key: %s" % r.get("comment"), r.get("result") == 0)
-    data, by_path = await encryption_until(ws, "K. with older keys than its file",
-        lambda d, s: s[TELLER + "k"]["keys"] == "older")
+    data, by_path = await encryption_until(ws, "K. with other keys than its file",
+        lambda d, s: s[TELLER + "k"]["keys"] == "changed")
     check("K. it says so: %s" % data["to_do"], any("reload-keys" in text and TELLER + "k" in text for text in data["to_do"])
         and data["keys"][0]["versions"] == 2)
     r = await teller(ws, yid, "reload-keys", service="k")

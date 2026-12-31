@@ -5744,7 +5744,7 @@ What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2]
 (tranger2_check_wrap_public_key)=
 ## [`tranger2_check_wrap_public_key()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
 
-Make sure that a json is the public key of a holder, and the one of its fingerprint. [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) does the same check. This function does it when there are no keys to wrap yet.
+Make sure that a json is the public key of a holder, and the one of its fingerprint. [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) does the same check. This function does it when there are no keys to wrap yet. It needs a build with OpenSSL.
 
 ```C
 int tranger2_check_wrap_public_key(
@@ -5782,7 +5782,7 @@ int tranger2_check_wrap_public_key(
 (tranger2_wrapped_keys_info)=
 ## [`tranger2_wrapped_keys_info()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
 
-What wrapped keys are. The function opens them in memory and writes nothing. A node that keeps a safe copy of the keys of another node calls it to make sure that the copy opens.
+What wrapped keys are. The function opens them in memory and writes nothing. A node that keeps a safe copy of the keys of another node calls it to make sure that the copy opens. It needs a build with OpenSSL.
 
 ```C
 json_t *tranger2_wrapped_keys_info(
@@ -5814,7 +5814,7 @@ What the keys are, never a key (yours): `{"current": 2, "versions": [1, 2], "enc
 (tranger2_wrapped_keys_rewrap)=
 ## [`tranger2_wrapped_keys_rewrap()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/tr2_cipher.c#L1)
 
-Open wrapped keys in memory and wrap them again for another holder. The keys are never in clear in the disk. A safe copy goes back to its node this way, or to the node that replaces it.
+Open wrapped keys in memory and wrap them again for another holder. The keys are never in clear in the disk. A safe copy goes back to its node this way, or to the node that replaces it. It needs a build with OpenSSL.
 
 ```C
 json_t *tranger2_wrapped_keys_rewrap(
@@ -5872,9 +5872,22 @@ json_t *tranger2_keys_info(
 **Returns**
 
 A json that is yours, for example
-`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2], "not_read": {"no_key": 0, "bad_tag": 0}, "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}`.
+`{"keys": true, "encrypt": true, "required": true, "reads_all": true, "current": 2, "versions": [1, 2], "not_read": {"no_key": 0, "bad_tag": 0}, "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}`.
 `fingerprint` is the one of [`tranger2_keys_file_info()`](#tranger2_keys_file_info)
 for the same keys, and it is not there with no keys. `required` says that the store has the marker of a store that encrypts.
+`reads_all` (7.46.0+) says that these keys open every record of the store. It is false when they lack a version (`versions_lacking`). It is also false when there are
+no keys and the store has encrypted records, even if it writes plain again. The keys of the groups do not count in it. If your code decides a permission with what a store
+has, look at it when you open the store:
+
+```C
+json_t *jn_keys_info = tranger2_keys_info(tranger);
+BOOL reads_all = kw_get_bool(gobj, jn_keys_info, "reads_all", 0, KW_REQUIRED);
+JSON_DECREF(jn_keys_info)
+if(!reads_all) {
+    // what is read is not what is there: close the store
+}
+```
+
 `not_read` counts the reads of an encrypted record that this handle refused:
 `no_key`, it has not the key (or the group of the record is locked), and
 `bad_tag`, the tag did not verify (a damaged record, or the keys of another

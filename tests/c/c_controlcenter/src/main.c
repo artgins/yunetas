@@ -516,7 +516,7 @@ PRIVATE const char *expected_msgs[] = {
      *  timeout_periodic above). "msg|when|dropped": fields checked too  */
     "stream for a web client that is gone, dropped|its window ended|1",
     "PTY output of an agent for no requester of this control center, dropped|its window ended|1",
-    "event of an agent not from the agents' side, dropped|its window ended|14",  // 6: nine, 10: five
+    "event of an agent not from the agents' side, dropped|its window ended|16",  // 6: eleven, 10: five
     "answer of an agent for a web client that did not ask that agent, dropped|its window ended|46",  // 49: 38, 54: 5, 55: 3
     "answer of an agent for no requester of this control center, dropped|its window ended|3",
     "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
@@ -592,6 +592,12 @@ PRIVATE const char *expected_msgs[] = {
     "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 63: with no key
     "The errors of a node are ignored: it is not accepted with its key||||WARNING",
     "No permission to subscribe event||||WARNING",                                  // 63: viewer
+    "2 x Node key decided",                                                         // 64: accept of uuid-keys and uuid-holder
+    "2 x Alert node_lost of a node decided",                                        // 64: off
+    "2 x The copy of the keys of a node is refused||||WARNING",                     // 64: no copy, one in each session
+    "The answer of a holder of keys is ignored||||WARNING",                         // 64: nobody waits for it
+    "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 64: with no key
+    "The copy of the keys of a node is refused||||WARNING",                         // 64: it is not accepted with its key
     "Alert over",                                                                   // 61: the pause
     "Alert over",
     "Alert over",                                                                   // 62: the pause

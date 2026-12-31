@@ -70,7 +70,7 @@ that nothing is. For example:
 ```json
 "to_do": [
     "keys with no safe copy (1): mydb. Why: this node does not keep keys of other nodes (its keep_store_keys is off)",
-    "myapp^main writes with older keys than its file has: reload-keys in its C_TRANGER, in the replicas first and in the master last. Store: /yuneta/store/myapp/mydb"
+    "myapp^main does not write with the keys that its file has now: reload-keys in its C_TRANGER, in the replicas first and in the master last. It refuses the file when it is not of that store, and then the file is what is wrong. Store: /yuneta/store/myapp/mydb"
 ]
 ```
 
@@ -85,9 +85,20 @@ that nothing is. For example:
 | `to_do` | What is left to do |
 
 `state` is `encrypted`, `plain`, `cannot` (its class takes no keys) or `unknown` (its
-yuno does not say its stores). `keys` is `current`, `older` (send
+yuno does not say its stores). `keys` is `current`, `changed` (the file changed after the yuno loaded it: send
 `reload-keys`), `none` (its records are not read), `not said` or `not known`. When
 the word is not enough, `why` has the cause.
+
+`to_do` also says what the agent cannot see or cannot copy:
+
+| `to_do` | What to do |
+|---|---|
+| *"the keys mydb are not here, and a store of myapp^main needs them to open"* | Make them for a new store (`create-store-key`). For a store with encrypted data, [bring them back](#encryption-lost-node) |
+| *"no configuration of this node names the keys mydb, and no yuno said that it uses them"* | Put their path in the `keys_file` of their store. Do not delete them until you are sure that no store needs them |
+| *"keys out of the directory of the keys, nobody makes a copy of them"* | Move the file to `/yuneta/agent/keys`, and change its path in the configuration |
+| *"my keys.keys has a name that no command takes, and nobody makes a copy of it"* | Rename the file, and its path in the configuration |
+| *"the directory of the keys cannot be read, and what is said here of the keys is of before"* | Look at the owner and the permissions of the directory. The agent makes no copy until it can read it, and it looks again each 5 minutes |
+| *"the directory ... is not watched, and a new file of keys is seen some minutes later"* | The system has no more watches. Raise `fs.inotify.max_user_watches`. The copies are made all the same, some minutes later |
 
 With `name=mydb` the answer has only those keys, and a list `groups` with a row for each group of keys.
 
@@ -168,11 +179,15 @@ What each one does when its store is encrypted and its keys are not there:
 | `C_AUTHZ` | The yuno stops at its start | Only [local access](#authz-local-access): nobody enters with a token |
 | `C_TASK_MANAGER` | The yuno stops at its start | It takes no task (`tasks_ready` is `false`) |
 | `emailsender` | It goes on (its `on_critical_error` is 0): it takes no email, it sends none, and the yuno is `degraded` | |
-| The MQTT broker, `webstats`, `program_runner` | The yuno stops at its start | They do not have that setting for their store |
+| The MQTT broker | The yuno stops at its start | With no file of keys, the yuno stops too. With an old copy of it, the yuno goes on and the broker does not play |
+| `webstats`, `program_runner` | The yuno stops at its start | They do not have that setting for their store |
 
-`C_AUTHZ` and `C_TASK_MANAGER` do the same when the file of keys is an old copy that does not have all the versions of
-the key. With a part of the records, a user that somebody disabled can enter again. The other classes go on with a WARNING, and read
-the records that they can.
+`C_AUTHZ`, `C_TASK_MANAGER` and the MQTT broker do the same when the file of keys is an old copy that does not have all the versions of
+the key. A user, a client or a task whose last record is not read is not there, and nobody knows what it was denied. The other classes go on
+with a WARNING, and read the records that they can.
+
+The three do it too when `keys_file` is empty and the store has encrypted records of before, for example after
+[the way back to a plain store](#guide-encrypt-store). Keep the setting while the store has such records.
 
 ### In the file of keys
 
@@ -316,6 +331,7 @@ ycommand -c 'command-yuno id=<replica> service=tranger command=reload-keys'
 ycommand -c 'command-yuno id=<master> service=tranger command=reload-keys'
 ```
 
+(encryption-lost-node)=
 ### A node is lost
 
 The holder gives the keys back to the node that replaces it. They travel wrapped for the new
@@ -417,12 +433,20 @@ ycommand -c 'confirm-store-key-copy name=mydb where=safe-usb-1 groups=1'
 The keys are `safe` until they change. After a rotation, make another copy and confirm it again. The agent cannot
 look at that copy, so it believes you.
 
-If the keys are lost, put each file back in its place before the yuno starts. Only its owner can have access to it. The agent sees it
+If the keys are lost, put each file back in its place before the yuno starts, as the user `yuneta`. Only its owner can have access to it. The agent sees it
 by itself:
 
 ```bash
 install -m 0600 /media/usb/mydb.keys /yuneta/agent/keys/mydb.keys
 ycommand -c 'list-store-keys'                   # the same fingerprint as before
+```
+
+When the store has groups, put their files back too:
+
+```bash
+install -d -m 0700 /yuneta/agent/keys/mydb.groups
+install -m 0600 /media/usb/mydb.groups/*.keys /yuneta/agent/keys/mydb.groups/
+ycommand -c 'list-store-keys name=mydb'         # a row for each group
 ```
 
 ## What is encrypted and what is not
@@ -482,12 +506,17 @@ of an export has the fingerprint of its receiver too. An export or a delete of t
 - `safe` means that the last keys have a copy that a holder of now confirmed in the last three days, or a copy
   in a place that a person confirmed. A copy in a node that is not a holder any more is in the list, but does not
   count. Another node with the name of the old holder does not make it count again.
-- The copies go one at a time. The first copies of 3000 groups take about one minute, and the agent works as
-  always during that time.
+- The copies go one at a time, and the agent works as always during that time. On a development machine, with the three programs in it, the
+  first copies of 3000 groups took 43 seconds. A slow node or a slow link takes longer.
+- The agent reads each file of keys one time, and then only the ones that change. On the same machine, 30000 files took 2.4 seconds at the start
+  of the agent, 0.2 seconds in each look after it, and 93 MB of memory.
+- The agent watches the directory of the keys. If it cannot, it looks at the directory each 5 minutes.
 - The holder keeps the copies of every node that its control center accepted, 20000 for each node at most. Each rotation of a
   key adds one. A copy of a few versions of a key takes some 2 KB of disk, and none takes more than 64 KB.
-- The name of the keys of a store is of `[A-Za-z0-9._-]`, 100 characters at most. A file with another name has no
-  copy, because no command can give it back. `to_do` says it.
+- The name of the keys of a store is of `[A-Za-z0-9._-]`, 100 characters at most, and it does not start with a dot. A file with another name has no
+  copy, because no command can give it back. `to_do` says it, also for the name of a group.
+- `used_by` has the yunos that name the file in their configuration, and the ones that said that they use it. Two paths of the same
+  file are the same keys, for example through a link.
 
 ## What it does not do
 

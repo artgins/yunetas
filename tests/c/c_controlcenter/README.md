@@ -524,6 +524,14 @@ still reported and fails the test.
     subscribed. A client that loses the permission gets no more of them, with one
     warning, and gets them again when it has the permission again. A client that
     does not take them is dropped once, as in case 50.
+64. The copy of the keys of a node (`EV_STORE_KEY_COPY`). The holder gets it
+    with the node of the key of the session, not with the one that the event
+    says. A node has one copy on its way. The answer of the holder goes to the
+    node that waits for it, and a result that is not an integer is a refusal.
+    The control center answers a value that is not a copy, a holder that is not
+    connected and a session without the key with the cause. Each session causes one
+    warning at most. A new session starts with no copy on its way and with no
+    warning said.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

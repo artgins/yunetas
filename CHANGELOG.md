@@ -46,8 +46,11 @@ The encryption of the stores does not change, and it stays off by default. What 
   }
   ```
 
-  `C_AUTHZ` does not open its store when its keys do not read all of it, because a user that somebody disabled can be enabled in an
-  old record. See [The classes with a store of their own](https://doc.yuneta.io/encryption#encryption-own-store).
+  `C_AUTHZ`, `C_TASK_MANAGER` and the MQTT broker do not work with keys that do not read all of their store. A user, a client or a task whose last record is
+  not read is not there, and nobody knows what it was denied. See
+  [The classes with a store of their own](https://doc.yuneta.io/encryption#encryption-own-store).
+- **timeranger2: `tranger2_keys_info()` answers `reads_all`**: whether the keys open every record of the store. It is false with a version that is lacking, and
+  with no keys in a store that has encrypted records, even if it writes plain again.
 
 ### Changed behavior
 
@@ -57,6 +60,10 @@ The encryption of the stores does not change, and it stays off by default. What 
 - **`archive_sender`: the commands `list-pending` and `rescan` need a permission.** They were the only commands of the yuno that did not ask for
   one. With `enable_command_authz` in the yuno, they need `__execute_command__` too. `rescan` of `copy_sender` and of `replica_sender`
   asked for it already.
+- **The MQTT broker: a client whose group is not there has not all the topics allowed.** Only with `enable_acl`. If the record of a client names a
+  group that is not in the treedb, only a pattern of another group of the client allows a topic. Up to 7.45.0 the lost group counted as a group with no patterns, and
+  such a client had every topic when its other groups had no patterns. The WARNING *"ACL: client references unknown client_group"* names the client and
+  the group. Make the group again, or unlink the client from it.
 
 ### Fixed
 
@@ -76,6 +83,7 @@ The encryption of the stores does not change, and it stays off by default. What 
 
 ### Tests
 
+- **New: `test_key_copies`**, the records of the safe copies of the keys, and case 64 of `test_c_controlcenter`, the copies through the control center.
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
 
 ## v7.45.0 (2026-12-31)
