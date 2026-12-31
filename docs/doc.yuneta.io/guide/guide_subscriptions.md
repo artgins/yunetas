@@ -55,11 +55,13 @@ These are the public events of the SDK that another yuno can subscribe to:
 | A store ([`C_TRANGER`](#gclass-c-tranger)) | `EV_TRANGER_RECORD_ADDED` | `topic_name`, `key`, `rt_id`, `rowid`, `record` | `read` |
 | The tasks ([`C_TASK_MANAGER`](#gclass-c-task-manager)) | `EV_TASK_CHANGED` | `task`: the whole record of the task | `__subscribe_event__` |
 | `controlcenter` | `EV_PERMISSIONS_CHANGED` | Nothing. It says that it is time to ask `my-permissions` again | None |
+| `controlcenter` | [`EV_NODE_ERRORS`](#controlcenter-node-errors) (7.45.0+) | `node_id`, `hostname`, `errors`, `more`: the warnings and errors of a node | `read-node-errors`, always |
+| `logcenter` | [`EV_LOG_ERRORS`](#logcenter-log-errors) (7.45.0+) | `errors`, `more`: the warnings and errors that it receives | None |
 | `agent`, `agent22` | `EV_PLAY_YUNO_ACK`, `EV_PAUSE_YUNO_ACK` | The yuno that played or paused | None |
 | A console of the agent (`C_PTY`) | `EV_TTY_OPEN`, `EV_TTY_DATA`, `EV_TTY_CLOSE` | What the terminal writes | None. Only a root role reaches it |
 
-The yuno asks the permission only when it sets `enable_subscription_authz`. See
-[Who can subscribe](#subscriptions-who).
+The yuno asks the permission only when it sets `enable_subscription_authz`, but the one of `EV_NODE_ERRORS` always.
+See [Who can subscribe](#subscriptions-who).
 
 The two events of a link have no `topic_name`. Filter them by one of their own keys:
 
@@ -84,7 +86,9 @@ And where those services are:
 | A yuno of yours | Its treedbs, its stores, and the services whose gclass declares public events | The gate that you give to it |
 
 The service of `emailsender` publishes nothing: it takes `EV_SEND_EMAIL` and commands.
-The services of `logcenter`, `webstats`, `watchfs`, `sgateway`, `auth_bff`,
+The service of `logcenter` publishes `EV_LOG_ERRORS` to the agent of its node, which subscribes to it.
+To get the errors of the nodes in another yuno, subscribe to `EV_NODE_ERRORS` of the control center.
+The services of `webstats`, `watchfs`, `sgateway`, `auth_bff`,
 `archive_sender`, `archive_keeper` and `program_runner` publish nothing to another yuno.
 Ask them with commands, by the agent of their node.
 
