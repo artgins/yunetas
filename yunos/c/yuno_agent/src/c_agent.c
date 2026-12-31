@@ -16530,12 +16530,12 @@ PRIVATE json_t *cmd_confirm_store_key_copy(hgobj gobj, const char *cmd, json_t *
     look_at_store_keys(gobj);
     int not_noted = 0;
     int files = key_copies_by_hand(priv->key_copies, name, group, groups, where, gone, &not_noted);
-    if(files == 0) {
+    if(files == 0 && not_noted == 0) {
         return msg_iev_build_response(gobj, -1,
             gone?
                 json_sprintf("%s: no copy of the keys %s in %s (encryption-status name=%s)",
                     gobj_yuno_role_plus_name(), name, where, name):
-                json_sprintf("%s: no such keys %s, or their file does not load or cannot be read (list-store-keys)", gobj_yuno_role_plus_name(), name),
+                json_sprintf("%s: no such keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name),
             0, 0, kw);
     }
     gobj_log_info(gobj, 0,
@@ -16546,13 +16546,15 @@ PRIVATE json_t *cmd_confirm_store_key_copy(hgobj gobj, const char *cmd, json_t *
         "group",        "%s", group,
         "where",        "%s", where,
         "files",        "%d", files,
+        "not_noted",    "%d", not_noted,
         NULL
     );
     look_at_store_keys(gobj);
     if(not_noted > 0) {
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: noted, %d files of keys of %s have a copy in %s, and %d NOT noted: their file does not load or cannot be read (encryption-status name=%s)",
-                gobj_yuno_role_plus_name(), files, name, where, not_noted, name),
+            json_sprintf("%s: %d files of keys of %s noted, and %d NOT noted: %swhat you say of them cannot be saved (encryption-status name=%s, and the log of the agent)",
+                gobj_yuno_role_plus_name(), files, name, not_noted,
+                gone? "" : "they do not load or cannot be read, or ", name),
             0,
             key_copies_row(priv->key_copies, gobj_read_json_attr(gobj, "key_holders"), name, group),
             kw);

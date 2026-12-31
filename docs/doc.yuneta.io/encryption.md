@@ -120,7 +120,7 @@ open it. For example, a password whose file of keys is lost, and a yuno with an 
 | *"emailsender^main has the secret password of its service emailsender in clear, and it has a file of keys"* | The yuno did not encrypt it at its start. The log of the yuno says why |
 | *"keys out of the directory of the keys, nobody makes a copy of them"* | Move the file to `/yuneta/agent/keys`, and change its path in the configuration |
 | *"my keys.keys has a name that no command takes, and nobody makes a copy of it"* | Rename the file, and its path in the configuration |
-| *"the directory of the keys cannot be read, and what is said here of its keys is of before"* | Look at the owner and the permissions of the directory. The agent makes no copy until it can read it, and it looks again each 5 minutes |
+| *"the directory of the keys cannot be read, and what is said here of its keys is of before"* | Look at the owner and the permissions of the path that the text ends with. The agent makes no copy until it can read it, and it looks again each 5 minutes |
 | *"the directory ... is not watched, and a new file of keys is seen some minutes later"* | The system has no more watches. Raise `fs.inotify.max_user_watches`. The copies are made all the same, some minutes later |
 
 With `name=mydb` the answer has only those keys, and a list `groups` with a row for each group of keys. The stores and the secrets are all
@@ -605,8 +605,8 @@ ycommand -c 'confirm-store-key-copy name=mydb where=safe-usb-1 groups=1'
 
 `where` is a name for the place. `groups=1` says that the copy has the keys of all the groups too.
 The keys are `safe` until they change. After a rotation, make another copy and confirm it again. The agent cannot
-look at that copy, so it believes you. If the agent cannot read one of the files now, it does not note a copy of that file.
-The answer is then an error that says how many it noted and how many it did not. Run the command again when the agent can read them.
+look at that copy, so it believes you. If the agent cannot read one of the files now, or cannot save what you say, it does not note a copy
+of that file. The answer is then an error that says how many it noted and how many it did not. Correct the cause and run the command again.
 
 The agent keeps what you say in `/yuneta/agent/keys/.copies/`, next to the keys. Do not delete that directory.
 
@@ -722,6 +722,8 @@ of an export has the fingerprint of its receiver too. An export or a delete of t
 - If the directory of the keys is where a disk is mounted, and the disk is not mounted, the agent sees an empty directory. It takes the keys as
   deleted, and lists them in `deleted_keys`. Mount the disk before you follow what `to_do` says of a deleted key. With the files back, the agent
   takes the keys as before. An agent that starts before the disk is mounted reads what it knows of the copies when the disk is there.
+  After you mount the disk, run `encryption-status`: nothing tells the agent of a mount, and this command looks at the directory. The log
+  says *"The directory of the keys of the stores is another one"*. The agent does not know then what you confirmed while the disk was not there.
 - A file of keys that changed and that the agent cannot read has an empty `fingerprint` in `encryption-status`, and it is not `safe`: nobody
   knows which keys it has now.
 - The holder keeps the copies of every node that its control center accepted, 20000 for each node at most. Each rotation of a

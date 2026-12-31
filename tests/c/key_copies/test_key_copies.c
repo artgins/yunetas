@@ -757,6 +757,96 @@ PRIVATE void test_back(void)
 }
 
 /***************************************************************************
+ *  The directory of the keys that is under a disk that is mounted: it has old
+ *  records of the same keys, deleted and with no copy made by hand
+ ***************************************************************************/
+PRIVATE void make_old_records(const char *from, const char *to)
+{
+    char dir[PATH_MAX];
+    build_path(dir, sizeof(dir), from, ".copies", NULL);
+    json_t *jn_record = load_json_from_file(0, dir, "late.json", 0);
+    check(json_object_size(json_object_get(jn_record, "by_hand")) == 1, "16. a record with a copy by hand");
+    json_object_set_new(jn_record, "by_hand", json_object());
+    json_object_set_new(jn_record, "copies", json_pack("{s:{s:s}}", "box", "node_id", "of-before"));
+    json_object_set_new(jn_record, "deleted_t", json_integer((json_int_t)time(NULL)));
+    build_path(dir, sizeof(dir), to, ".copies", NULL);
+    check(save_json_to_file(0, dir, "late.json", 0700, 0600, 0, TRUE, FALSE, jn_record) == 0, "16. an old one of the same keys");
+}
+
+/***************************************************************************
+ *  What a mount does: `path` is another directory now
+ ***************************************************************************/
+PRIVATE void swap_directory(const char *path, const char *away, const char *in)
+{
+    check(rename(path, away) == 0 && rename(in, path) == 0, "16. the disk is mounted, or it is not");
+}
+
+/***************************************************************************
+ *  A disk that is mounted, or not, on a directory of the keys that has records
+ ***************************************************************************/
+PRIVATE void test_another_disk(void)
+{
+    json_t *holders = json_object();
+    int not_noted = 0;
+    char keys_dir[PATH_MAX];
+    snprintf(keys_dir, sizeof(keys_dir), "%s", at("another"));
+    mkdir(keys_dir, 0700);
+    json_t *jn_info = tranger2_keys_file_create(0, at("another/late.keys"));
+    JSON_DECREF(jn_info)
+    key_copies_t *kc = key_copies_open(0, keys_dir, RETRY_MS);
+    key_copies_look(kc, holders);
+    check(key_copies_by_hand(kc, "late", "", TRUE, "usb-1", FALSE, &not_noted) == 1 && not_noted == 0,
+        "16. a copy by hand");
+    key_copies_close(kc);
+    make_old_records(keys_dir, at("another.under"));
+    s_n_msgs = 0;
+
+    swap_directory(keys_dir, at("another.disk"), at("another.under"));
+    kc = key_copies_open(0, keys_dir, RETRY_MS);
+    check(key_copies_look(kc, holders) == 0 && count_of(kc, holders, "late", "deleted") == 1,
+        "16. an agent starts with no disk, and the directory has old records");
+    swap_directory(keys_dir, at("another.under"), at("another.disk"));
+    check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "16. the disk comes: the copy by hand is there");
+    check_messages("16. in the log", "is another one", NULL);
+
+    swap_directory(keys_dir, at("another.disk"), at("another.under"));
+    key_copies_look(kc, holders);
+    check(!is_safe(kc, holders, "late") && count_of(kc, holders, "late", "deleted") == 1, "16. the disk goes: the keys are not there");
+    swap_directory(keys_dir, at("another.under"), at("another.disk"));
+    check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "16. and it comes back: the copy by hand is there");
+    check_messages("16. each time in the log", "is another one", "is another one", NULL);
+    key_copies_close(kc);
+
+    if(geteuid() == 0) {
+        printf("skip 16. a record that cannot be read, or saved: root does both\n");
+        JSON_DECREF(holders)
+        return;
+    }
+    chmod(at("another/.copies/late.json"), 0);
+    kc = key_copies_open(0, keys_dir, RETRY_MS);
+    check(key_copies_look(kc, holders) == -1 && !is_safe(kc, holders, "late"), "16. a record cannot be read");
+    json_t *jn_texts = key_copies_not_seen(kc);
+    check(s_n_msgs == 1 && strstr(json_string_value(json_array_get(jn_texts, 0)), "/.copies/late.json"), "16. it says which one");
+    JSON_DECREF(jn_texts)
+    s_n_msgs = 0;
+    chmod(at("another/.copies/late.json"), 0600);
+    check(key_copies_look(kc, holders) == 0 && is_safe(kc, holders, "late"), "16. it can: the copy by hand is there");
+    s_n_msgs = 0;
+
+    chmod(at("another/.copies"), 0500);
+    check(key_copies_by_hand(kc, "late", "", FALSE, "usb-2", FALSE, &not_noted) == 0 && not_noted == 1,
+        "16. what a person says cannot be saved: it is not noted");
+    check(s_n_msgs == 1, "16. in the log too");
+    json_t *jn_row = key_copies_row(kc, holders, "late", "");
+    check(json_array_size(json_object_get(jn_row, "copies")) == 1, "16. nor is it in the answer");
+    JSON_DECREF(jn_row)
+    chmod(at("another/.copies"), 0700);
+    s_n_msgs = 0;
+    key_copies_close(kc);
+    JSON_DECREF(holders)
+}
+
+/***************************************************************************
  *  The keys in a disk that is mounted after the agent starts: what a person
  *  said of their copies is there
  ***************************************************************************/
@@ -954,6 +1044,7 @@ int main(int argc, char *argv[])
         test_held();
         test_back();
         test_late_disk();
+    test_another_disk();
     }
     rmrdir(s_root);
 

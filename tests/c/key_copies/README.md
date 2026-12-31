@@ -31,6 +31,9 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
 15. The keys are in a disk that is mounted after the agent starts, through a link higher up in the path or on the directory of the keys. What a
     person said of the copies is there when the disk comes, and the files are not files deleted while it is away. The same when the directory
     of the records cannot be read at the start (not as root, and the test says it).
+16. The disk is mounted on a directory of the keys that has old records of the same keys. What counts is what the disk says, at the start of
+    the agent and when the disk is mounted again, and the log says it each time. A record that cannot be read is not made again, and `to_do`
+    names it. What a person says and cannot be saved is not noted (these two not as root, and the test says it).
 
 ## Run
 
