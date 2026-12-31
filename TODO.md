@@ -491,6 +491,13 @@ out of this file with the release that has it.
   the other yunos logged just before is still in the file of the day, but only a person who can read the logs sees it.
   Proposed: read the counts from that file at the start. Until then, deploy the realm of `logcenter` first in each node.
 
+- **`restart-agent22` keeps a copy of the agent22 that runs** (seen in the deploy of 7.45.0, 2026-12-31). On a node that builds
+  from source, `upgrade-agent` keeps the main agent that runs as `/yuneta/agent/backups/yuneta_agent`, and
+  `yunetas restart-agents` keeps the two. `restart-agent22` of the main agent keeps nothing. The build replaced the file on
+  disk before, so after the restart the old agent22 is nowhere on the node, and `backups/yuneta_agent22` is a much older one.
+  The risk is small: the main agent runs, and the package of each release has its agent22. Proposed: the same copy as
+  `upgrade-agent` makes, from `/proc/<MainPID>/exe` of the unit.
+
 ### timeranger2 and C_TRANGER
 
 - **Encryption at rest: what is not done**
