@@ -5,9 +5,17 @@
  *          start-up with one critical log, and the broker does not play.
  *          See c_broker_no_db.c.
  *
+ *          With the argument "not_open", mqtt_persistent_db is true and the
+ *          database cannot be opened (there is a file in the place of its
+ *          directory): one critical log too, and the same broker that does
+ *          not play. Up to 7.45.0 it played without its database.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
 #include <yunetas.h>
 #include "test_work_dir.h"
 #include <c_mqtt_broker.h>
@@ -96,6 +104,35 @@ PRIVATE BOOL test_authz_checker(hgobj gobj, const char *authz, json_t *kw, hgobj
     return TRUE;
 }
 
+PRIVATE BOOL not_open = FALSE;      // the argument "not_open"
+
+/***************************************************************************
+ *  A file in the place of the directory of the database
+ ***************************************************************************/
+PRIVATE int block_the_database(void)
+{
+    char dir[PATH_MAX];
+    char path[PATH_MAX];
+    build_path(dir, sizeof(dir), test_work_dir(), "store", APP_NAME, NULL);
+    build_path(path, sizeof(path), dir, "treedb_mqtt_broker", NULL);
+    if(mkrdir(dir, 02770) < 0) {
+        return -1;  // Error already logged
+    }
+    int fd = open(path, O_CREAT|O_WRONLY, 0660);
+    if(fd < 0) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "TEST: cannot make the file",
+            "path",         "%s", path,
+            NULL
+        );
+        return -1;
+    }
+    close(fd);
+    return 0;
+}
+
 time_measure_t time_measure;
 
 /***************************************************************************
@@ -129,9 +166,25 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Capture only errors
      *------------------------------*/
+    if(not_open) {
+        res += block_the_database();
+    }
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}]",
+        not_open? json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            // This yuno has no service authz and no __input_side__
+            "msg", "service NOT FOUND",
+            "msg", "publisher NULL",
+            "msg", "service NOT FOUND",
+            // The tranger of the database
+            "msg", "Not a directory: the path exists and is not a directory",
+            "msg", "Cannot create directory",
+            "msg", "Cannot load json, file not exist",
+            "msg", "Cannot create __timeranger2__.json",
+            "msg", "tranger client NULL",
+            "msg", APP_NAME ": cannot open treedb 'treedb_mqtt_broker': its tranger could not be created (see the log)",
+            "msg", "The database of the broker cannot be opened: the broker does not play"
+        ) : json_pack("[{s:s}]",
             "msg", "mqtt_persistent_db false is not supported: the broker keeps its clients, sessions and retained messages in its treedb"
         ),
         NULL,           // no JSON comparison
@@ -160,6 +213,10 @@ static void cleaning(void)
  ***************************************************************************/
 int main(int argc, char *argv[])
 {
+    /*  The argument is of the test, not of its yuno  */
+    not_open = argc > 1 && strcmp(argv[1], "not_open") == 0;
+    argc = 1;
+
     /*------------------------------*
      *  Init logger
      *------------------------------*/
@@ -199,6 +256,10 @@ int main(int argc, char *argv[])
     /*------------------------------------------------*
      *          Start yuneta
      *------------------------------------------------*/
+    if(not_open) {
+        char *value = strstr(variable_config_run, "'mqtt_persistent_db': false");
+        memcpy(value + strlen("'mqtt_persistent_db': "), "true ", strlen("true "));
+    }
     helper_quote2doublequote(fixed_config);
     helper_quote2doublequote(variable_config_run);
     yuneta_setup(

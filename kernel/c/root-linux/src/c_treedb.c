@@ -619,7 +619,7 @@ SDATACM2 (DTP_SCHEMA,   "treedbs",      SDF_AUTHZ_X,    0, pm_treedbs,      cmd_
 SDATACM2 (DTP_SCHEMA,   "save-schema",  SDF_AUTHZ_X,    0, pm_save_schema,  cmd_save_schema, "Publish the draft of a schema edited in __system__: raise the versions of what differs from the schema file in use, and write it to saved_schemas/, never over the file in use"),
 SDATACM2 (DTP_SCHEMA,   "saved-schema", SDF_AUTHZ_X,    0, pm_saved_schema, cmd_saved_schema, "The schema save-schema wrote, what it changes against the file in use, and whether it can be applied"),
 SDATACM2 (DTP_SCHEMA,   "apply-schema", SDF_AUTHZ_X,    0, pm_saved_schema, cmd_apply_schema, "Put the saved schema in place of the file in use (master, impose_c_schema off). It is read at the next open of the treedb"),
-SDATACM2 (DTP_SCHEMA,   "reload-keys",  SDF_AUTHZ_X,    0, 0,               cmd_reload_keys, "Encryption at rest: every store of this service (__system__ and the one of each treedb open) reads the keys_file again, after a rotation of its key. The replicas first, the master last"),
+SDATACM2 (DTP_SCHEMA,   "reload-keys",  SDF_AUTHZ_X,    0, 0,               cmd_reload_keys, "Encryption at rest: every store of this service (__system__ and the one of each treedb open) reads the keys_file again, after a rotation of its key. Only the master needs it: a replica takes the new keys by itself (one built with an SDK before 7.46.0 does not: reload it before the master)"),
 SDATA_END()
 };
 

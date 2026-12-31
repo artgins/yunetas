@@ -43,9 +43,10 @@
  *                      later set-url-from gives it the fake server, and the
  *                      service is paused and played. The email must be
  *                      delivered once, at the new url.
- *          "no_recipients"  an EV_SEND_EMAIL whose `to` holds no address
- *                      (",", no cc), then a good one: the first goes to the failed
- *                      queue once, the second is delivered.
+ *          "no_recipients"  an EV_SEND_EMAIL with no `to`, one whose `to`
+ *                      holds no address (",", no cc), then a good one: the
+ *                      first two go to the failed queue once, the third is
+ *                      delivered.
  *          "refill"    one email at the play, a second `action_delay` ms
  *                      later, while the session waits to reconnect.
  *          "late_server"  one email at the play, with the fake server down;
@@ -76,6 +77,9 @@
  *                      one is delivered. `action_delay` ms later the queues
  *                      are checked (`expect_queued`, `expect_failed`): the
  *                      damaged one stays, and it is not in the failed queue.
+ *                      Then a pause, the damaged one is made good, and a
+ *                      play: it is delivered, and the other one is not
+ *                      delivered again. No email is in the queues.
  *          "set_user_queued"  like "set_user", but the email is sent
  *                      BEFORE set-email-user, while the service has no
  *                      credentials, and none after: the queued one must be
@@ -159,7 +163,7 @@ PRIVATE int start_scenario(hgobj gobj);
 PRIVATE int set_email_user(hgobj gobj);
 PRIVATE int set_url_from(hgobj gobj, const char *url, BOOL expect_wait);
 PRIVATE int check_queues(hgobj gobj, int expect_queued, int expect_failed);
-PRIVATE void damage_first_email(hgobj gobj);
+PRIVATE void write_first_email(hgobj gobj, char first_byte);
 PRIVATE void check_health(hgobj gobj, const char *missing);
 PRIVATE void check_why(hgobj gobj, const char *expected_health, const char *expected_why);
 PRIVATE void set_account(hgobj gobj, const char *command, const char *expected);
@@ -213,6 +217,7 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     BOOL sent_on_connect;
     BOOL acted_on_connect;  // scenarios "pause" and "shutdown": done once
+    BOOL made_good;         // scenario "unreadable": the damaged email is good again
     int connects_seen;      // EV_FAKE_CLIENT_CONNECTED received
     hgobj smtp;             // scenario "session": the session under test
     hgobj input_side;       // the fake server, when the driver starts it
@@ -349,7 +354,7 @@ PRIVATE int start_scenario(hgobj gobj)
     if(strcmp(scenario, "unreadable") == 0) {
         send_one_email(gobj);
         send_one_email(gobj);
-        damage_first_email(gobj);
+        write_first_email(gobj, 'X');
         set_timeout(priv->timer, gobj_read_integer_attr(gobj, "action_delay"));
         return set_email_user(gobj);
     }
@@ -427,6 +432,7 @@ PRIVATE int start_scenario(hgobj gobj)
     }
 
     if(strcmp(scenario, "no_recipients") == 0) {
+        send_email_to(gobj, NULL, "");
         send_email_to(gobj, ",", "");
         return send_one_email(gobj);
     }
@@ -724,7 +730,7 @@ PRIVATE int send_email_from(hgobj gobj, const char *from)
         "cc", TEST_CC,
         "reply_to", "",
         "subject", "test",
-        "body", "body of the test",
+        "body", TEST_BODY,
         "is_html", 0
     );
     return gobj_send_event(
@@ -746,7 +752,7 @@ PRIVATE int send_attachments(hgobj gobj)
         json_t *kw_cmd = json_pack("{s:s, s:s, s:s, s:s}",
             "to", TEST_TO,
             "subject", "test",
-            "body", "body of the test",
+            "body", TEST_BODY,
             "attachment", json_string_value(jn_path)
         );
         json_t *jn_resp = gobj_command(emailsender, "send-email", kw_cmd, gobj);
@@ -779,7 +785,7 @@ PRIVATE int send_attachments(hgobj gobj)
             "cc", TEST_CC,
             "reply_to", "",
             "subject", "test",
-            "body", "body of the test",
+            "body", TEST_BODY,
             "is_html", 0,
             "attachment", json_string_value(jn_path)
         );
@@ -789,10 +795,15 @@ PRIVATE int send_attachments(hgobj gobj)
 }
 
 /***************************************************************************
- *  Scenario "unreadable": the first byte of the first email of the queue,
- *  on disk, is not json any more
+ *  Scenario "unreadable": the first byte of the first email of the queue, on
+ *  disk: with an 'X' the email is not json any more, with a '{' it is again
  ***************************************************************************/
-PRIVATE BOOL damage_file(
+typedef struct {
+    char first_byte;
+    int written;
+} first_email_t;
+
+PRIVATE BOOL write_first_byte(
     hgobj gobj,
     void *user_data,
     wd_found_type type,
@@ -803,17 +814,18 @@ PRIVATE BOOL damage_file(
     wd_option opt
 )
 {
+    first_email_t *first_email = user_data;
     int fd = open(fullpath, O_WRONLY|O_CLOEXEC);
-    if(fd < 0 || pwrite(fd, "X", 1, 0) != 1) {
+    if(fd < 0 || pwrite(fd, &first_email->first_byte, 1, 0) != 1) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "the email of the test is not damaged",
+            "msg",          "%s", "the email of the test is not written",
             "path",         "%s", fullpath,
             NULL
         );
     } else {
-        (*(int *)user_data)++;
+        first_email->written++;
     }
     if(fd >= 0) {
         close(fd);
@@ -821,7 +833,7 @@ PRIVATE BOOL damage_file(
     return FALSE;   // the first file is enough
 }
 
-PRIVATE void damage_first_email(hgobj gobj)
+PRIVATE void write_first_email(hgobj gobj, char first_byte)
 {
     hgobj emailsender = gobj_find_service("emailsender", TRUE);
     char path[PATH_MAX];
@@ -833,13 +845,13 @@ PRIVATE void damage_first_email(hgobj gobj)
             NULL)) {
         return; // Error already logged
     }
-    int damaged = 0;
-    walk_dir_tree(gobj, path, ".*\\.json", WD_RECURSIVE|WD_MATCH_REGULAR_FILE, damage_file, &damaged);
-    if(damaged != 1) {
+    first_email_t first_email = {.first_byte = first_byte};
+    walk_dir_tree(gobj, path, ".*\\.json", WD_RECURSIVE|WD_MATCH_REGULAR_FILE, write_first_byte, &first_email);
+    if(first_email.written != 1) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "no file of the queue to damage",
+            "msg",          "%s", "no file of the queue to write",
             "path",         "%s", path,
             NULL
         );
@@ -847,16 +859,17 @@ PRIVATE void damage_first_email(hgobj gobj)
 }
 
 /***************************************************************************
- *  One email to `to` and `cc`, through the public EV_SEND_EMAIL
+ *  One email to `to` (NULL: the event has none) and `cc`, through the
+ *  public EV_SEND_EMAIL
  ***************************************************************************/
 PRIVATE int send_email_to(hgobj gobj, const char *to, const char *cc)
 {
-    json_t *kw_email = json_pack("{s:s, s:s, s:s, s:s, s:s, s:b}",
+    json_t *kw_email = json_pack("{s:s*, s:s, s:s, s:s, s:s, s:b}",
         "to", to,
         "cc", cc,
         "reply_to", "",
         "subject", "test",
-        "body", "body of the test",
+        "body", TEST_BODY,
         "is_html", 0
     );
     const char *from = gobj_read_str_attr(gobj, "email_from");
@@ -1020,8 +1033,26 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             set_yuno_must_die();
         }
 
-    } else if(strcmp(scenario, "send_check") == 0 || strcmp(scenario, "own_from") == 0 ||
-            strcmp(scenario, "unreadable") == 0) {
+    } else if(strcmp(scenario, "unreadable") == 0) {
+        hgobj emailsender = gobj_find_service("emailsender", TRUE);
+        if(priv->made_good) {
+            check_queues(gobj, 0, 0);
+            set_yuno_must_die();
+        } else if(gobj_is_playing(emailsender)) {
+            check_queues(gobj,
+                (int)gobj_read_integer_attr(gobj, "expect_queued"),
+                (int)gobj_read_integer_attr(gobj, "expect_failed")
+            );
+            gobj_pause(emailsender);
+            write_first_email(gobj, '{');
+            set_timeout(priv->timer, 500);  // the server ends its side of the session
+        } else {
+            priv->made_good = TRUE;
+            gobj_play(emailsender);
+            set_timeout(priv->timer, gobj_read_integer_attr(gobj, "action_delay"));
+        }
+
+    } else if(strcmp(scenario, "send_check") == 0 || strcmp(scenario, "own_from") == 0) {
         check_queues(gobj,
             (int)gobj_read_integer_attr(gobj, "expect_queued"),
             (int)gobj_read_integer_attr(gobj, "expect_failed")

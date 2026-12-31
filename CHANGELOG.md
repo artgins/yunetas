@@ -97,6 +97,16 @@ treedb. The page
 - **emailsender: a yuno whose queues do not open says that it is `degraded`**, with the cause `queues_not_open`, or `failed_queue_not_open` when it is
   only the one of the failed emails. Before, it said that it was `ok` and refused each email. `list-queues`, `skip-email` and
   `remove-emails-failed` answer `-1` then. Before, they said that there were no emails.
+- **treedb: a file in clear of a `file` column whose bytes changed in the disk was given as good.** The id of an asset is the sha256 of its bytes, and
+  nobody computed it again. Now `treedb_read_blob()` does, and answers nothing: the log says *"The bytes of the file are not the ones of its asset"*.
+  Store the same file again to repair it. Up to now the treedb saw a file with that name, and did not write the good bytes.
+- **`program_runner`: the archive of a tool was unpacked with no look at its bytes.** The configuration gives the sha256 of each tool, and only
+  `install-tool` compared it. Now each unpack does too, and a run whose tool changed in the disk fails. Send `install-tool` again to repair it.
+- **`C_TASK_MANAGER`: the manager took tasks with a store that it had not read whole.** Only with `keys_file`, an old copy of the keys, and a
+  store that did not say which versions of the key it has. It looks again after it reads the tasks.
+- **The MQTT broker: a broker whose database does not open played without it.** Now it does not play, and it ends as `on_critical_error`
+  says. By default, it exits with code 0.
+- **emailsender: an email with no `to` was written in the log, whole.** It went to the failed queue, as now. An email with only a `cc` or a `bcc` is sent.
 - **timeranger2: a reader in another process missed a key deleted some milliseconds after the change before it.** Only in 7.45.0. When a reader
   opens a feed (`tranger2_open_rt_disk()`), it looks for the keys that the master deleted before the feed was there. It does not look when the
   directory `keys/` keeps the time of its last change. In Linux before 6.13, that time moves by steps of 1 to 10 milliseconds. So a delete in the
@@ -110,6 +120,8 @@ treedb. The page
 
 - **New: `test_cipher_replica` and `test_authz_replica_keys`**, a replica of an encrypted store whose keys change.
 - **New: `test_key_copies`**, the records of the safe copies of the keys, and case 64 of `test_c_controlcenter`, the copies through the control center.
+- **More cases**: a stored file whose bytes changed (`tr_treedb_files`, `program_runner`), an email that is good again
+  (`emailsender/unreadable`), a store that does not say its versions (`c_stores_keys_file`), and `c_mqtt/broker_db_not_open`.
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
 
 ## v7.45.0 (2026-12-31)

@@ -1502,7 +1502,7 @@ PRIVATE int send_head_of_queue(hgobj gobj)
         from = priv->from;
     }
     const char *from_beautiful = gobj_read_str_attr(gobj, "from_beautiful");
-    const char *to = kw_get_str(gobj, msg, "to", 0, 0);
+    const char *to = kw_get_str(gobj, msg, "to", "", 0);    // empty: C_SMTP_SESSION needs a cc or a bcc
     const char *cc = kw_get_str(gobj, msg, "cc", "", 0);
     const char *bcc = kw_get_str(gobj, msg, "bcc", "", 0);
     const char *reply_to = kw_get_str(gobj, msg, "reply_to", "", 0);
@@ -1635,9 +1635,9 @@ PRIVATE int send_head_of_queue(hgobj gobj)
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
             "msg",          "%s", "json_pack() FAILED for kw_send",
+            "to",           "%s", to,
             NULL
         );
-        gobj_trace_json(gobj, msg, "json_pack() FAILED for kw_send");
         GBUFFER_DECREF(mime_body)
         priv->qmsg_cur_email = NULL;
         process_smtp_response(gobj, qmsg_for_fail, -1, TRUE, NULL, NULL); // permanent: cannot build request

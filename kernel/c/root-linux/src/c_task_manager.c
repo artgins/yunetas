@@ -154,6 +154,7 @@
  ***************************************************************************/
 #define SECONDS_IN_A_DAY    86400
 #define TOPIC_TASKS         "tasks"
+#define TASKS_NOT_READABLE  "The store of the tasks is encrypted, and its keys do not read all of it (keys_file): the manager takes no task"
 
 /***************************************************************************
  *              Structures
@@ -2733,7 +2734,7 @@ PRIVATE int open_store(hgobj gobj)
     } else if(!json_is_true(json_object_get(priv->tranger, "master"))) {
         fault = "The store of the tasks has another master: the manager takes no task";
     } else if(!store_is_readable(gobj, priv->tranger)) {
-        fault = "The store of the tasks is encrypted, and its keys do not read all of it (keys_file): the manager takes no task";
+        fault = TASKS_NOT_READABLE;
     } else if(!tranger2_create_topic(
             priv->tranger,
             TOPIC_TASKS,
@@ -2886,6 +2887,23 @@ PRIVATE int load_tasks(hgobj gobj)
         );
     }
     tranger2_close_list(priv->tranger, list);
+
+    /*
+     *  Asked again: the load can find a record of a version that the keys
+     *  have not, and that nothing in the store said (open_store() asks before
+     *  any record is read)
+     */
+    if(!store_is_readable(gobj, priv->tranger)) {
+        gobj_log_error(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", TASKS_NOT_READABLE,
+            "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
+            NULL
+        );
+        json_object_clear(priv->tasks);
+        return -1;
+    }
     return 0;
 }
 

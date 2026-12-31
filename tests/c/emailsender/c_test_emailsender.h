@@ -22,6 +22,9 @@ extern "C"{
  *------------------------*/
 GOBJ_DECLARE_GCLASS(C_TEST_EMAILSENDER);
 
+#define TEST_BODY   "body of the test"
+
+
 /*------------------------*
  *      States
  *------------------------*/

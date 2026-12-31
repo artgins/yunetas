@@ -515,6 +515,10 @@ ERROR while `help` answers `0`, and nothing more is logged in the next two
 seconds (up to 7.30.26 it played without a treedb, refused every CONNECT and
 logged two ERRORs per tick, and its commands logged about 25 ERRORs and answered
 as an empty broker). No port, no store.
+With the argument `not_open` (the test `c_mqtt/broker_db_not_open`) `mqtt_persistent_db`
+is true, and there is a file in the place of the directory of the database: the broker logs
+*"The database of the broker cannot be opened: the broker does not play"*, and its commands
+answer the same. Up to 7.45.0 it played.
 
 `test_mqtt_broker_treedb_src` (`main_broker_treedb_src.c` +
 `c_broker_treedb_src.c`) runs the broker with `mqtt_service` `mqtt` and a

@@ -7,6 +7,9 @@
  *          is delivered. Up to 7.45.0 it went to the failed queue, which
  *          cannot read it either: it was in no queue, lost.
  *
+ *          When it can be read again, the next play delivers it, one time,
+ *          and does not deliver the other one again.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -93,7 +96,7 @@ PRIVATE char variable_config[]= "\
             'autoplay': true,                                       \n\
             'kw': {                                                 \n\
                 'scenario': 'unreadable',                           \n\
-                'action_delay': 1000,                               \n\
+                'action_delay': 2000,                               \n\
                 'expect_queued': 1,                                 \n\
                 'expect_failed': 0,                                 \n\
                 'server_service': '__input_side__',                 \n\
@@ -223,7 +226,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
@@ -237,6 +240,10 @@ static int register_yuno_and_more(void)
         "msg", "email sent", "to", "reader@example.com", "cc", "copy@example.com",
         "msg", "Bad data, the content of the record is not json",  // list-queues
         "msg", "jn_msg NULL",
+        "msg", "The queues hold what is expected",
+        "msg", "Fake smtp: AUTH answered",      // the second play, the email is good again
+        "msg", "Fake smtp: message delivered",
+        "msg", "email sent", "to", "reader@example.com", "cc", "copy@example.com",
         "msg", "The queues hold what is expected",
         "msg", "Exit to die",
         "msg", "Pausing yuno",

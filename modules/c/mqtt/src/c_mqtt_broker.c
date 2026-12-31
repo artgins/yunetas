@@ -161,7 +161,7 @@ SDATA (DTP_JSON,    "deny_subscribes",  0,          0,          "JSON list of to
 SDATA (DTP_INTEGER, "max_retained_messages",SDF_WR, "0",        "Retained messages (topics) the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) to a topic that holds none, once the broker keeps that many, is NOT kept: it is delivered to the subscribers it has, as a message that is not retained would be, and its QoS flow ends as usual. The retained message of a topic that holds one is always replaced, and always deleted by an empty payload. The messages kept before the limit was set or lowered stay. Said with one WARNING every 10 s. To choose a number: each retained topic costs the broker about 6 KB of memory and 12 KB of disk plus its payload (4/3 of it, in memory and on disk), two open files, about 4 microseconds of the 1 s timer and about 60 ns of each filter of each SUBSCRIBE; 10000 topics of a few bytes are about 63 MB of memory, 122 MB of disk and 20000 open files"),
 SDATA (DTP_INTEGER, "max_retained_payload", SDF_WR, "0",        "Largest payload, in bytes, of a retained message the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) with a larger payload is NOT kept: it is delivered to the subscribers it has, and the retained message the topic held, if any, stays. Said with the WARNING of max_retained_messages. Without a limit a retained payload is bounded by message_size_limit and max_packet_size of C_PROT_MQTT2 (0 by default) and by the largest memory block of the yuno. Only the two limits together bound what the store holds"),
 
-SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "Log options of a critical error of the broker (mqtt_persistent_db false, or keys_file with keys that do not read all its database): 2 = LOG_OPT_EXIT_ZERO, exit 0 so the agent does not restart it; 0 = stay up, not playing, and the commands that need the treedb answer -1 \"broker not playing\""),
+SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "Log options of a critical error of the broker (mqtt_persistent_db false, a database that cannot be opened, or keys_file with keys that do not read all of it): 2 = LOG_OPT_EXIT_ZERO, exit 0 so the agent does not restart it; 0 = stay up, not playing, and the commands that need the treedb answer -1 \"broker not playing\""),
 SDATA (DTP_STRING,  "keys_file",        SDF_RD,     "",         "Encryption at rest of the two stores of the broker: the treedb (clients, sessions, retained messages) and the queues of the sessions. The keys_file of its C_TREEDB and of its C_TRANGER: the path of the file with the keys, never the keys. A store that is encrypted and has no keys exits the yuno with code 0. With keys that lack a version of the ones it was written with, the broker does not play (on_critical_error). Empty: plain stores"),
 SDATA (DTP_STRING,  "__username__",     SDF_RD,     "",         "Username of the yuno: the authz of the commands this service sends to its C_TREEDB is asked with it (set before the open)"),
 SDATA (DTP_POINTER, "subscriber",       0,          0,          "Subscriber of output-events. If it's null then the subscriber is the parent."),
@@ -1119,8 +1119,8 @@ PRIVATE BOOL has_database(hgobj gobj)
 /***************************************************************************
  *  The answer of a command that needs the treedb, the input side or the
  *  subscriptions, when the broker refused to start (mqtt_persistent_db
- *  false, or a database that its keys do not read, with on_critical_error
- *  0): it has none of them and never plays.
+ *  false, or a database that cannot be opened or that its keys do not
+ *  read, with on_critical_error 0): it has none of them and never plays.
  *  Up to 7.30.26 those commands answered as an empty broker, after ERRORs
  ***************************************************************************/
 PRIVATE json_t *answer_broker_not_playing(hgobj gobj, json_t *kw)
@@ -1276,15 +1276,28 @@ PRIVATE int open_database(hgobj gobj)
     }
     json_decref(jn_resp);
 
-    priv->gobj_treedb_mqtt_broker = gobj_find_service(priv->treedb_mqtt_broker_name, TRUE);
+    // Get timeranger of treedb_mqtt_broker, it'll be used for alarms too
+    priv->gobj_treedb_mqtt_broker = gobj_find_service(priv->treedb_mqtt_broker_name, FALSE);
+    if(priv->gobj_treedb_mqtt_broker) {
+        priv->tranger_treedb_mqtt_broker = gobj_read_pointer_attr(priv->gobj_treedb_mqtt_broker, "tranger");
+    }
+    if(!priv->tranger_treedb_mqtt_broker) {
+        gobj_log_critical(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "The database of the broker cannot be opened: the broker does not play",
+            "path",         "%s", path,
+            "treedb_name",  "%s", priv->treedb_mqtt_broker_name,
+            NULL
+        );
+        close_treedb_mqtt_broker(gobj);
+        return -1;
+    }
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_CREATED, 0, gobj);
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_UPDATED, 0, gobj);
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_DELETED, 0, gobj);
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_LINKED, 0, gobj);
     gobj_subscribe_event(priv->gobj_treedb_mqtt_broker, EV_TREEDB_NODE_UNLINKED, 0, gobj);
-
-    // Get timeranger of treedb_mqtt_broker, it'll be used for alarms too
-    priv->tranger_treedb_mqtt_broker = gobj_read_pointer_attr(priv->gobj_treedb_mqtt_broker, "tranger");
 
     /*
      *  A client or a group whose last record is not read is not in the

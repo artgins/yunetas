@@ -1,9 +1,12 @@
 /****************************************************************************
  *          main_no_recipients.c
  *
- *          An EV_SEND_EMAIL whose `to` holds no address (","), then a good
- *          one. The first goes to the failed queue once; the second is
- *          delivered. Up to 7.25.20 the SMTP session answered the refusal with
+ *          An EV_SEND_EMAIL with no `to` at all, one whose `to` holds no
+ *          address (","), then a good one. The first two go to the failed
+ *          queue once; the third is delivered. The body of an email is in no
+ *          log: up to 7.45.0 the whole email with no `to` was in it.
+ *
+ *          Up to 7.25.20 the SMTP session answered the refusal with
  *          EV_ON_MESSAGE AND a -1, and the emailsender resolved the message
  *          twice, spending its retries in one instant and then touching it
  *          freed.
@@ -167,9 +170,13 @@ PRIVATE BOOL test_finished = FALSE;
  */
 PRIVATE json_t *error_msgs = NULL;
 PRIVATE int errors_outside_the_test = 0;
+PRIVATE int bodies_in_the_log = 0;
 
 PRIVATE int capture_error_write(void *v, int priority, const char *bf, size_t len)
 {
+    if(strstr(bf, TEST_BODY)) {
+        bodies_in_the_log++;
+    }
     if(priority > LOG_ERR) {
         return 0;
     }
@@ -227,12 +234,14 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s}, {s:s}, {s:s, s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
         "msg", "Creating topic",
+        "msg", "EV_SEND_MESSAGE has no valid recipients",
+        "msg", "email NOT sent, moved to failed queue", "to", "",
         "msg", "EV_SEND_MESSAGE has no valid recipients",
         "msg", "email NOT sent, moved to failed queue", "to", ",",
         "msg", "Fake smtp: AUTH answered",
@@ -269,7 +278,15 @@ static void cleaning(void)
 
     result += test_json(NULL);  // NULL: we want to check only the logs
 
-    json_t *expected_errors = json_pack("[s]", "email NOT sent, moved to failed queue");
+    if(bodies_in_the_log) {
+        printf("<-- %sTHE BODY OF AN EMAIL IS IN THE LOG%s: %s\n", On_Red BWhite, Color_Off, APP_NAME);
+        result += -1;
+    }
+
+    json_t *expected_errors = json_pack("[s, s]",
+        "email NOT sent, moved to failed queue",
+        "email NOT sent, moved to failed queue"
+    );
     if(!json_equal(error_msgs, expected_errors) || errors_outside_the_test) {
         char *s_got = json2uglystr(error_msgs);
         char *s_expected = json2uglystr(expected_errors);
@@ -324,7 +341,7 @@ int main(int argc, char *argv[])
         capture_error_write,// write_fn
         0                   // fwrite_fn
     );
-    gobj_log_add_handler("test_errors", "errors", LOG_OPT_UP_ERROR, 0);
+    gobj_log_add_handler("test_errors", "errors", LOG_OPT_ALL, 0);
 
     /*------------------------------------------------*
      *      To check memory loss

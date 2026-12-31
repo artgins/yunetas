@@ -123,6 +123,9 @@ foreach(test ${SRCS})
 
 endforeach()
 
+# The same broker that does not play, with a database that cannot be opened
+add_test("${current_directory_name}/broker_db_not_open" test_mqtt_broker_no_db not_open)
+
 # Alone under ctest -j: its phases are 0.2 to 0.4 s apart and it asserts what
 # the broker has done, and not yet done, at each one (timeout_payload of 1 s)
 set_tests_properties("${current_directory_name}/session_paths" PROPERTIES RUN_SERIAL TRUE)
