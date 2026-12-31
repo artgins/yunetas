@@ -1035,7 +1035,8 @@ PRIVATE tr2_ship_t send_begin(tr2_replica_sender_t *sender, json_t **pjn_frame)
     char epoch_id[32];
     snprintf(epoch_id, sizeof(epoch_id), "%lld", (long long)json_integer_value(json_object_get(jn_epoch, "epoch")));
     if(empty_string(database)) {
-        database = strrchr(store, '/') + 1;     // a store given by its path alone
+        const char *slash = strrchr(store, '/');
+        database = slash? slash + 1: store;     // a store given by its path alone
     }
     if(!sender->name[0]) {
         snprintf(sender->name, sizeof(sender->name), "%s", database);
@@ -1744,10 +1745,12 @@ PUBLIC int tr2_replica_sender_take(tr2_replica_sender_t *sender, json_t *kw)
     if(strcmp(cmd, "replica-ack") == 0) {
         json_t *jn_bytes = json_object_get(kw, "bytes");
         if(json_is_integer(jn_bytes)) {
-            sender->taken = MIN(json_integer_value(jn_bytes), sender->sent);
-            return 0;
-        }
-        if(sender->state == SEND_WAIT_ACK && json_integer_value(jn_epoch) == sender->going->epoch &&
+            if(json_integer_value(jn_bytes) >= sender->taken) {
+                sender->taken = MIN(json_integer_value(jn_bytes), sender->sent);
+                return 0;
+            }
+            // less than it had: the window does not open again
+        } else if(sender->state == SEND_WAIT_ACK && json_integer_value(jn_epoch) == sender->going->epoch &&
                 json_integer_value(jn_round) == sender->going->round) {
             sender->at_epoch = sender->going->epoch;
             sender->at_round = sender->going->round;

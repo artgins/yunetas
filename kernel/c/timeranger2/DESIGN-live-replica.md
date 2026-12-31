@@ -237,7 +237,7 @@ They are as the ones of a copy: a compact json, and with bytes a NUL and the byt
 | `replica-round` | sender | `from_epoch`, `from_round`, `epoch`, `round`, `t`, `files`, `bytes`, `base`. `renames`: how many renamed names its list has. `encrypted`, `min_read_version`: as in `replica-begin`, because a store can begin to encrypt or to compress with the link open (SDK later than 7.44.5) | |
 | `replica-bytes` | sender | `offset`, then NUL and the bytes. The last one has `end`: `size`, `list` (where the list begins), `sha256`, `until`, `even` | `replica-ack` |
 | `replica-even` | sender | The journal has nothing more | |
-| `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, or of this base, for the window. One each 256 KB | |
+| `replica-ack` | keeper | `epoch`, `round`: it is in the disk. `bytes`: what came of this round, or of this base, for the window. One each 256 KB. Less than the one before is a failure of the link | |
 | `replica-refused` | keeper | `msg`, `promoted` | tried again after `retry_period` |
 | `replica-check` | keeper | `number`, `files`: `[path, size]` of each one (§7.4) | `replica-checked` |
 | `replica-checked` | sender | `number`, `epoch`, `round`: the last round that it read. `files`: `[path, size, text, ctime]` of each one, in the same order | |

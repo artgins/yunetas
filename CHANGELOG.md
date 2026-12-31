@@ -143,7 +143,7 @@
   and each inner command, so now its size has a limit. With more names it answers *"too many names"*.
 - **The check of a live replica found less than it had to.** A file that no side was able to read, with the same error, was *"the same
   bytes"*. A path of the replica that no copy can have, for example with more than 30 directories, was not said. Now each one is a
-  difference. And the sender starts no other file after 640 MB in one question. It says
+  difference. And the sender refuses a question of more than 640 MB, and says
   nothing of what no replica has (`disks/`, a `.new`).
   Changes `archive_sender` and `archive_keeper`.
 - **A sender of a live replica used a whole CPU when a file of the store was missing and its keeper was slow.** With the window full it
@@ -764,6 +764,8 @@
   the list, a feed told as deleted each key that was not read, and the replica forgot them. Now it says the ERROR, and tells nothing.
 - **timeranger2: a read of a record that was wiped does not lose a descriptor.** It occurred with a record that arrived after the compression of its file,
   read with metadata of before the wipe: each read opened the compressed file again.
+- **A live replica whose keeper says a wrong number of bytes does not stop with no message.** The sender waited for room that did not come. Now the try fails,
+  the log says it, and it begins again.
 
 ### JavaScript
 

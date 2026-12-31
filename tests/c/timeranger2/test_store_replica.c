@@ -2524,6 +2524,19 @@ PRIVATE int test_missing_file(void)
     result += expect_int("5. the replica is the store", world.broken, FALSE);
     close_world(&world);
     result += test_json(NULL);
+
+    /*
+     *  A keeper that says that it took less than nothing: the window was full for
+     *  ever, and nobody said it (up to 7.44.5)
+     */
+    set_expected_results("5. less than nothing", NULL, NULL, NULL, 1);
+    world_t liar = {.what = "less than nothing", .max_bytes = BIG};
+    open_world(&liar, FALSE, FALSE);
+    result += expect_answer("5. it begins", next_cmd(&liar), "replica-begin");
+    result += expect_int("5. less than nothing", answer_sender(&liar,
+        json_pack("{s:s, s:i, s:i}", "cmd", "replica-ack", "try", 1, "bytes", -1)), -1);
+    close_world(&liar);
+    result += test_json(NULL);
     return result;
 }
 
