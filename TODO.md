@@ -486,6 +486,11 @@ out of this file with the release that has it.
   has no SSH, so today nobody can bring a copy to it. And somebody makes the certificate of each
   node by hand. `kernel/c/timeranger2/DESIGN-store-copy.md` §7.11 has the two.
 
+- **A restart of `logcenter` keeps the counts of its day** (Yuneta Deploy, 2026-12-31). The counts live in memory. When a
+  deploy restarts `logcenter`, `display-summary` begins from zero, and `previous=1` answers *"No previous summary"*. What
+  the other yunos logged just before is still in the file of the day, but only a person who can read the logs sees it.
+  Proposed: read the counts from that file at the start. Until then, deploy the realm of `logcenter` first in each node.
+
 ### timeranger2 and C_TRANGER
 
 - **Encryption at rest: what is not done**
