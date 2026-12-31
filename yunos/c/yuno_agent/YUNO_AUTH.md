@@ -1907,6 +1907,11 @@ Up to 7.34.56 each replica kept the users and the roles that it read at its
 start. A permission taken away in the master was still valid in the replica
 until its next restart, and a user disabled or deleted kept its sessions there.
 
+In an encrypted store the replica takes a rotation of the keys by itself. If it
+cannot decrypt a change of its master, it drops all its sessions and loads the
+store again (7.46.0+). The detail is in the page of the gclass (`C_AUTHZ`, *A yuno
+that only reads, and cannot read a change*).
+
 Agent-side: [`cmd_authzs_yuno`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L11192) ([`c_agent.c:11192`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c#L11192), registered as
 `authzs-yuno` at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.45.0/yunos/c/yuno_agent/src/c_agent.c)) is the agent's wrapper to broadcast
 authz data to all running yunos.

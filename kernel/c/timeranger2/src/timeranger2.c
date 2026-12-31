@@ -1286,6 +1286,7 @@ typedef struct {
     char file_id[NAME_MAX + 8]; // the name of the .zjson: no record has it
     tr2_keyring_t *keyring;     // the one that seals, NULL to read
     int opened;                 // what the last open of a block answered
+    int key_version;            // store_key_version() of that block
 } zip_place_t;
 PRIVATE void set_zip_place(
     zip_place_t *place,
@@ -1295,7 +1296,10 @@ PRIVATE void set_zip_place(
     const char *key,
     const char *file_id
 );
-PRIVATE void count_cipher_failure(json_t *tranger, int opened);
+PRIVATE void count_cipher_failure(json_t *tranger, int opened, int key_version);
+PRIVATE int store_key_version(const uint8_t *frame, size_t frame_len);
+PRIVATE void replica_looks_at_keys(hgobj gobj, json_t *tranger);
+PRIVATE void tell_lost_record(json_t *tranger, json_t *topic, const char *key);
 PRIVATE BOOL zjson_path_of(
     char *bf,
     size_t bfsize,
@@ -1382,6 +1386,7 @@ PRIVATE int keyring_registry_size = 0;
  *  keys. See tranger2_install_keyring().
  */
 PRIVATE const tr2_cipher_ops_t *cipher_ops = NULL;
+PRIVATE uint64_t cipher_failures = 0;   // reads that were not decrypted, of any store (count_cipher_failure())
 
 /***************************************************************************
  *  Startup TimeRanger database
@@ -2561,6 +2566,7 @@ int tranger2_install_groups_dir(
         cipher_ops = ops;
     }
     json_object_set_new(tranger, "cipher_groups_dir", json_string(directory));
+    json_object_set_new(tranger, "cipher_groups_dir_seen", json_integer(tranger2_keys_stamp(directory)));
     json_object_set_new(tranger, "cipher_by_group", json_true());
     json_object_set_new(tranger, "cipher_groups_autocreate", autocreate? json_true(): json_false());
     if(!json_object_get(tranger, "__group_keyrings__")) {
@@ -2993,6 +2999,115 @@ PUBLIC int tranger2_set_min_sdk_callback(
 }
 
 /***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC int tranger2_set_lost_record_callback(
+    json_t *tranger,
+    tranger2_lost_record_callback_t callback,
+    void *user_data
+)
+{
+    if(!callback) {
+        json_object_del(tranger, "__lost_record_callback__");
+        json_object_del(tranger, "__lost_record_callback_data__");
+        return 0;
+    }
+    json_object_set_new(tranger, "__lost_record_callback__", json_integer((json_int_t)(size_t)callback));
+    json_object_set_new(tranger, "__lost_record_callback_data__", json_integer((json_int_t)(size_t)user_data));
+    return 0;
+}
+
+/***************************************************************************
+ *  A record of a feed was not decrypted: its feed was not given it
+ ***************************************************************************/
+PRIVATE void tell_lost_record(json_t *tranger, json_t *topic, const char *key)
+{
+    tranger2_lost_record_callback_t callback = (tranger2_lost_record_callback_t)(size_t)json_integer_value(
+        json_object_get(tranger, "__lost_record_callback__")
+    );
+    if(callback) {
+        callback(tranger, topic, key, (void *)(size_t)json_integer_value(
+            json_object_get(tranger, "__lost_record_callback_data__")
+        ));
+    }
+}
+
+/***************************************************************************
+ *  What says that a file of keys, or the directory of the ones of the
+ *  groups, is another one. -1: it is not there. Ask it BEFORE it is read.
+ *  Two changes can have one time (time_to_compare()): in a file its inode and
+ *  its size tell them apart, because another version makes it longer; and a
+ *  directory that changed right now has the stamp 0, which counts as another.
+ ***************************************************************************/
+json_int_t tranger2_keys_stamp(const char *path)
+{
+    struct stat st;
+    json_int_t asked_at = realtime_ns();
+    if(empty_string(path) || stat(path, &st) < 0) {
+        return -1;
+    }
+    json_int_t changed = (json_int_t)st.st_mtim.tv_sec*1000000000LL + (json_int_t)st.st_mtim.tv_nsec;
+    if(S_ISDIR(st.st_mode)) {
+        return time_to_compare(changed, asked_at);
+    }
+    return (json_int_t)(((uint64_t)changed ^ ((uint64_t)st.st_ino << 20) ^ (uint64_t)st.st_size) & INT64_MAX);
+}
+
+void tranger2_note_keys_file(json_t *tranger, const char *path, json_int_t stamp)
+{
+    if(!path) {
+        json_object_del(tranger, "cipher_keys_file");
+        json_object_del(tranger, "cipher_keys_file_stamp");
+        return;
+    }
+    json_object_set_new(tranger, "cipher_keys_file", json_string(path));
+    json_object_set_new(tranger, "cipher_keys_file_stamp", json_integer(stamp));
+}
+
+/***************************************************************************
+ *  A replica takes the keys that its master writes with: at each notice of
+ *  its master it looks at the file of keys and at the directory of the ones
+ *  of the groups, and reads again what changed. A new key is in its file
+ *  before the master writes with it, so the replica has it in time. Up to
+ *  7.45.0 it had only the ones of its last reload-keys: with the master told
+ *  first, the records with the new key were not read, and never again.
+ *  No file now, or one that does not load: it goes on with those it has.
+ ***************************************************************************/
+PRIVATE void replica_looks_at_keys(hgobj gobj, json_t *tranger)
+{
+    const char *keys_file = json_string_value(json_object_get(tranger, "cipher_keys_file"));
+    if(!keys_file || !cipher_ops) {
+        return;
+    }
+    json_int_t stamp = tranger2_keys_stamp(keys_file);
+    if(stamp >= 0 && stamp != json_integer_value(json_object_get(tranger, "cipher_keys_file_stamp"))) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s", keys_file);  // the new keys note it again
+        json_object_set_new(tranger, "cipher_keys_file_stamp", json_integer(stamp));   // if it does not load, said once
+        if(cipher_ops->set_keys_from_file(tranger, path) == 0) {
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INFO,
+                "msg",          "%s", "The file of keys changed: the replica of the store reads it again",
+                "keys_file",    "%s", path,
+                "directory",    "%s", json_string_value(json_object_get(tranger, "directory")),
+                NULL
+            );
+        }   // else Error already logged
+    }
+
+    const char *groups_dir = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
+    if(groups_dir) {
+        stamp = tranger2_keys_stamp(groups_dir);
+        if(stamp == 0 || (stamp > 0 &&
+                stamp != json_integer_value(json_object_get(tranger, "cipher_groups_dir_seen")))) {
+            json_object_set_new(tranger, "cipher_groups_dir_seen", json_integer(stamp));
+            forget_group_keyrings(tranger);     // each one is loaded again at its next record
+        }
+    }
+}
+
+/***************************************************************************
  *  What the store knows of the keys of a group, with the format of its
  *  marker: <store>/.timeranger2.groups/<id of the group>.json. A file for
  *  each group, written when a master uses its keys the first time, and
@@ -3040,6 +3155,20 @@ PRIVATE int save_known_group(hgobj gobj, json_t *tranger, const char *id_text, j
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL version_in_list(json_t *jn_versions, int version)
+{
+    int idx; json_t *jn_version;
+    json_array_foreach(jn_versions, idx, jn_version) {
+        if(json_integer_value(jn_version) == version) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  The versions that the store was written with and its keys have not: the
  *  records of those versions are not read. An old copy of the file of keys,
  *  or versions that somebody took away. They are in tranger2_keys_info().
@@ -3057,6 +3186,15 @@ PRIVATE void say_lacking_versions(
     json_object_foreach(jn_known, version, jn_fingerprint) {
         if(!json_object_get(jn_given, version)) {
             json_array_append_new(jn_lacking, json_integer(atoi(version)));
+        }
+    }
+    int idx; json_t *jn_version;    // those that a record said (count_cipher_failure())
+    json_array_foreach(json_object_get(tranger, "cipher_versions_lacking"), idx, jn_version) {
+        char text[32];
+        int v = (int)json_integer_value(jn_version);
+        snprintf(text, sizeof(text), "%d", v);
+        if(!json_object_get(jn_given, text) && !version_in_list(jn_lacking, v)) {
+            json_array_append_new(jn_lacking, json_integer(v));
         }
     }
     if(json_array_size(jn_lacking) == 0) {
@@ -3665,8 +3803,11 @@ PUBLIC uint64_t tranger2_write_gen(void)
  ***************************************************************************/
 PRIVATE BOOL keys_read_all(json_t *tranger, tr2_keyring_t *keyring)
 {
+    if(json_object_get(tranger, "cipher_versions_lacking")) {
+        return FALSE;
+    }
     if(keyring) {
-        return json_object_get(tranger, "cipher_versions_lacking")? FALSE : TRUE;
+        return TRUE;
     }
     const char *directory = json_string_value(json_object_get(tranger, "directory"));
     return !json_is_true(json_object_get(tranger, "cipher_required")) &&
@@ -17438,6 +17579,10 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
     BOOL master = json_boolean_value(json_object_get(tranger, "master"));
     json_t *disks = json_object_get(topic, "disks");
 
+    if(!master) {
+        replica_looks_at_keys(gobj, tranger);
+    }
+
     json_int_t from_rowid = json_integer_value(json_object_get(old_cache_cell, "rows"));
     if(from_rowid == 0) {
         from_rowid = 1;
@@ -17646,6 +17791,7 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
             json_t *record = NULL;
             BOOL body_lost = FALSE;
             if(need_body) {
+                uint64_t failures = cipher_failures;
                 record = read_record_content(
                     tranger,
                     topic,
@@ -17662,6 +17808,9 @@ PRIVATE json_int_t publish_new_rt_disk_records( // return # of new records
                      *  metadata only is fed: up to 7.25.21 it lost the record too
                      */
                     body_lost = TRUE;
+                    if(cipher_failures != failures) {
+                        tell_lost_record(tranger, topic, key);
+                    }
                 } else {
                     json_object_set_new(record, "__md_tranger__", md2json(&md_record_ex));
                 }
@@ -26863,7 +27012,7 @@ int tranger2_open_bytes(
         gobj, tranger, cipher_topic_name(topic), key, FILE_ID_OF_BYTES, 0, 0, 0, frame, frame_len, plain
     );
     if(opened < 0) {
-        count_cipher_failure(tranger, opened);
+        count_cipher_failure(tranger, opened, store_key_version(frame, frame_len));
     }
     return opened;
 }
@@ -26923,6 +27072,7 @@ PRIVATE int open_zip_block(
 )
 {
     zip_place_t *place = user_data;
+    place->key_version = store_key_version(frame, frame_len);
     place->opened = cipher_open(
         gobj, place->tranger, place->topic_name, place->key, place->file_id,
         offset, t, tm, frame, frame_len, plain
@@ -26944,6 +27094,7 @@ PRIVATE void set_zip_place(
     place->key = key;
     place->keyring = NULL;
     place->opened = 0;
+    place->key_version = 0;
     build_file_name(place->file_id, sizeof(place->file_id), file_id, TR2_ZIP_EXT);
     crypt->user_data = place;
     crypt->seal = seal_zip_block;
@@ -26951,10 +27102,38 @@ PRIVATE void set_zip_place(
 }
 
 /***************************************************************************
- *  A read that failed for its key or its tag counts as the one of a record
+ *  The version of the key of the store that a frame was encrypted with. 0:
+ *  it is of a group, whose versions are its own, or it is not a frame.
  ***************************************************************************/
-PRIVATE void count_cipher_failure(json_t *tranger, int opened)
+PRIVATE int store_key_version(const uint8_t *frame, size_t frame_len)
 {
+    if(frame_len > 0 && frame[0] == TR2_FRAME_VERSION_GROUP) {
+        return 0;
+    }
+    return tr2_cipher_frame_key_version(frame, frame_len);
+}
+
+/***************************************************************************
+ *  A read that failed for its key or its tag counts as the one of a record.
+ *  `key_version`: store_key_version(). A version that the keys have not is
+ *  one that they lack, also when the marker does not say it (it could not be
+ *  written, or it is of an SDK that did not write it).
+ ***************************************************************************/
+PRIVATE void count_cipher_failure(json_t *tranger, int opened, int key_version)
+{
+    if(opened < 0) {
+        cipher_failures++;
+    }
+    if(tranger && opened == TR2_CIPHER_NO_KEY && key_version > 0) {
+        json_t *jn_lacking = json_object_get(tranger, "cipher_versions_lacking");
+        if(!jn_lacking) {
+            jn_lacking = json_array();
+            json_object_set_new(tranger, "cipher_versions_lacking", jn_lacking);
+        }
+        if(!version_in_list(jn_lacking, key_version)) {
+            json_array_append_new(jn_lacking, json_integer(key_version));
+        }
+    }
     const char *counter = opened == TR2_CIPHER_NO_KEY? "cipher_reads_no_key":
         opened == TR2_CIPHER_BAD_TAG? "cipher_reads_bad_tag": NULL;
     if(counter && tranger) {
@@ -27005,7 +27184,7 @@ PRIVATE tr2_zfile_t *open_compressed_content(
     tr2_zfile_t *zfile = tr2_zfile_open(gobj, path, &crypt, &why);
     if(!zfile && errno != ENOENT) {
         int err = errno;
-        count_cipher_failure(tranger, place.opened);
+        count_cipher_failure(tranger, place.opened, place.key_version);
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
@@ -28745,7 +28924,7 @@ PRIVATE __attribute__((noinline)) const char *read_compressed_record(
         gobj, zfile, md_record_ex->__offset__, md_record_ex->__size__, &crypt, &why
     );
     if(!p) {
-        count_cipher_failure(tranger, place.opened);
+        count_cipher_failure(tranger, place.opened, place.key_version);
         gobj_log_critical(gobj, 0, // Let continue, will be a message lost
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
@@ -29043,7 +29222,7 @@ open_content:;
             );
         }
         if(opened < 0) {
-            count_cipher_failure(tranger, opened);
+            count_cipher_failure(tranger, opened, store_key_version((const uint8_t *)p, text_size));
             gobj_log_critical(gobj, 0, // Let continue, will be a message lost
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TRANGER,

@@ -124,6 +124,7 @@ set(SRCS
     test_stats_history
     test_cipher_groups
     test_cipher_core_dump
+    test_cipher_replica
 )
 
 ##############################################

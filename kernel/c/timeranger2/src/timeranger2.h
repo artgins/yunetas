@@ -382,6 +382,12 @@ PUBLIC int tranger2_set_keys(
    a regular file that only its owner reads (mode 0600 or 0400): another
    mode is refused, and so is a file with a name written twice (the parser
    would keep the last one). Return 0 or -1 (logged).
+
+   A replica looks at the file again at each notice of its master, and at
+   the directory of its groups, and reads them again when they changed
+   (7.46.0; an INFO). The new version of a rotation is in the file before
+   the master writes with it, so the replica has it in time. A master takes
+   a new version only from another call.
 */
 PUBLIC int tranger2_set_keys_from_file(
     json_t *tranger,
@@ -641,7 +647,8 @@ PUBLIC BOOL tranger2_group_name_ok(const char *group);
    `fingerprint`: of the keys it has, the one tranger2_keys_file_info() says.
    `required`: the store has the marker of a store that encrypts.
    `reads_all`: its keys open every record. False when they lack a version
-   that the store was written with (`versions_lacking`), and when there are
+   that the store was written with (`versions_lacking`: its marker says it,
+   or a record that was not read for it), and when there are
    no keys and the store has encrypted records, also the ones of a store
    that writes plain again. Then what is read is not what is there: who
    takes a permission from a store looks at this first. The keys of the
@@ -655,6 +662,28 @@ PUBLIC BOOL tranger2_group_name_ok(const char *group);
    `open` false: no topic of that name is open (a name with a typo?).
 */
 PUBLIC json_t *tranger2_keys_info(json_t *tranger);
+
+/*
+   `callback` is called when a record that the master wrote comes to a feed
+   of this tranger and it cannot be decrypted (7.46.0): the keys lack its
+   version, or its tag does not verify. The feed is not given the record, now
+   or later: what a replica has in memory is not what its master has any
+   more. Who takes a permission from it must load the store again, or stop.
+   It is called from inside the feed, so it must not close the topic nor shut
+   the tranger: post an event to yourself. One per tranger; NULL takes it
+   away. Always returns 0.
+*/
+typedef void (*tranger2_lost_record_callback_t)(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    void *user_data
+);
+PUBLIC int tranger2_set_lost_record_callback(
+    json_t *tranger,
+    tranger2_lost_record_callback_t callback,
+    void *user_data
+);
 
 /*
    The handle refuses every append until it gets keys that encrypt

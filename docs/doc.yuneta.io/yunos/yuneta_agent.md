@@ -2094,15 +2094,16 @@ place, or the keys of a replica node, are the keys of the master.
 }
 ```
 
-After `rotate-store-key`, each yuno of the store reads the file again. Do the
-replicas first, then the master. The master writes with the new key from
-then on, and a replica without that key cannot read those records:
+After `rotate-store-key`, send `reload-keys` to the yuno that writes the store. It
+writes with the new key from then on:
 
 ```bash
 ycommand -c 'rotate-store-key name=mydb'
-ycommand -c 'command-yuno id=<replica> service=<tranger> command=reload-keys'
 ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
 ```
+
+A replica reads the file again by itself (7.46.0+). If its SDK is older, send
+`reload-keys` to it before the master ([A store with replicas](#encryption-replica)).
 
 A yuno whose treedbs are encrypted takes one command for all their stores:
 `service=treedbs command=reload-keys` (see
@@ -2199,6 +2200,7 @@ ycommand -c 'rotate-store-key name=mydb group=AA:BB:CC:01'
 ycommand -c 'delete-store-key name=mydb group=AA:BB:CC:01 force=1'
 ```
 
+(yuneta-agent-export-store-key)=
 ### Keys for another node (`node-wrap-key`, `export-store-key`, `import-store-key`)
 
 The keys of a store go to another node wrapped for the public key of that
@@ -2250,7 +2252,7 @@ place, and the keys would be wrapped for it.
    not a wrap that came from the right node.
 :::
 
-Use it for a replica yuno of the store on another node. For a safe copy, a
+Use it to read a copy of the store on another node. For a safe copy, a
 [holder](#yuneta-agent-key-copies) gets the keys by itself.
 
 An answer goes in the next command as it is, between single quotes:

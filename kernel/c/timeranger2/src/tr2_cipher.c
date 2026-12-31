@@ -343,6 +343,7 @@ PRIVATE const tr2_cipher_ops_t cipher_ops = {
     .group_id = tr2_group_id,
     .load = tr2_keyring_load,
     .make_file = tr2_keys_file_make,
+    .set_keys_from_file = tranger2_set_keys_from_file,
 };
 
 
@@ -394,7 +395,11 @@ PUBLIC int tranger2_set_keys(
             return -1;  // Error already logged
         }
     }
-    return tranger2_install_keyring(tranger, keyring, encrypt, &cipher_ops);
+    if(tranger2_install_keyring(tranger, keyring, encrypt, &cipher_ops) < 0) {
+        return -1;  // Error already logged
+    }
+    tranger2_note_keys_file(tranger, NULL, 0);
+    return 0;
 }
 
 /***************************************************************************
@@ -410,11 +415,13 @@ PUBLIC int tranger2_set_keys_from_file(
     if(!empty_string(path) && tranger2_check_keys_place(tranger, path) < 0) {
         return -1;  // Error already logged
     }
+    json_int_t stamp = tranger2_keys_stamp(path);
     json_t *jn_keys = load_keys_file(gobj, path);
-    if(!jn_keys) {
+    if(!jn_keys || tranger2_set_keys(tranger, jn_keys) < 0) {
         return -1;  // Error already logged
     }
-    return tranger2_set_keys(tranger, jn_keys);
+    tranger2_note_keys_file(tranger, path, stamp);
+    return 0;
 }
 
 /***************************************************************************

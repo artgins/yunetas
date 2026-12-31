@@ -77,6 +77,16 @@ treedb. The page
 
 ### Fixed
 
+- **C_AUTHZ: a yuno that only reads the users of its master did not obey a change that it cannot decrypt.** Only with `keys_file` in the store
+  of the users, for example in an agent22. The keys rotated, the master was the first to get the new key, and it disabled a user or took a role away. The other yuno
+  did not read that record, and the user kept its sessions and its roles there until the next restart. Now the replica takes the new
+  key by itself. If it cannot read a change even so, it drops all its sessions and loads the store again. See
+  [A yuno that only reads, and cannot read a change](https://doc.yuneta.io/auth#authz-replica-keys).
+- **timeranger2: a replica lost each record that its master wrote with a key that the replica did not have yet.** A rotation needed
+  `reload-keys` in each replica before the master. Now a replica looks at the file of keys, and at the directory of the keys of the groups, at each write of
+  its master, and reads them again when they changed. Only the master needs `reload-keys`. The new function
+  `tranger2_set_lost_record_callback()` tells the owner of a replica about a record that cannot be decrypted, and `reads_all` of `tranger2_keys_info()`
+  is false after a read of a record whose key is not there.
 - **emailsender: an email that the yuno cannot read was lost.** When the bytes of an email in the queue were damaged, the yuno moved it to the
   failed queue, which cannot read it either. Now it stays in the queue, the log says it one time in each play, and the next emails go.
   `list-queues` shows it with an `error`. Before, it was not in the list.
@@ -98,6 +108,7 @@ treedb. The page
 
 ### Tests
 
+- **New: `test_cipher_replica` and `test_authz_replica_keys`**, a replica of an encrypted store whose keys change.
 - **New: `test_key_copies`**, the records of the safe copies of the keys, and case 64 of `test_c_controlcenter`, the copies through the control center.
 - **`c_yuno_gobj_commands` does not depend on what a run before it left in `/tmp`.** It failed the first time in each machine.
 

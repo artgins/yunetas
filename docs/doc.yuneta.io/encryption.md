@@ -20,13 +20,15 @@ The examples use these names. Replace them with yours:
 | `vault` | The name that you give to the node that keeps the copies of the keys, its **holder** |
 | `<id>` | The id of a yuno, as `list-yunos` says it |
 
-Four words are used in all the page:
+These words are used in all the page:
 
 | Word | What it means |
 |---|---|
 | Keys, a file of keys | The file that opens a store. It has every version of its key |
 | Fingerprint | A short number that names some keys, or a public key. It is not a secret, and two different keys never have the same one |
 | Wrap | To encrypt the keys for one node. Only the private key of that node opens them |
+| Master, replica | The yuno that writes a store, and another yuno of the same node that only reads it |
+| Safe | The last version of some keys has a copy outside this node, and that copy is confirmed. The command says `"safe": true` |
 | Group of keys | A part of a store with a file of keys of its own: one device or one customer ([groups](#c-tranger-groups)) |
 
 ## See what a node has
@@ -70,7 +72,7 @@ that nothing is. For example:
 ```json
 "to_do": [
     "keys with no safe copy (1): mydb. Why: this node does not keep keys of other nodes (its keep_store_keys is off)",
-    "myapp^main does not write with the keys that its file has now: reload-keys in its C_TRANGER, in the replicas first and in the master last. It refuses the file when it is not of that store, and then the file is what is wrong. Store: /yuneta/store/myapp/mydb"
+    "myapp^main does not write with the keys that its file has now: reload-keys in its C_TRANGER. It refuses the file when it is not of that store, and then the file is what is wrong. Store: /yuneta/store/myapp/mydb"
 ]
 ```
 
@@ -136,9 +138,15 @@ of the store needs the same setting and the same keys.
 there before the yuno starts: `create-store-key` makes it. No yuno makes the file, and no yuno accepts an empty one. If it did, a path with a
 mistake gives the store new keys that open none of its old records, and nobody has a copy of them.
 
-A file that is not there, or that does not load, is a CRITICAL error (*"The keys of the store do not load: ..."*). By default the
-yuno stops at its start (`on_critical_error` is 2). With 0 the yuno goes on and the store refuses to write. It never writes a plain
-record in its place.
+A file that is not there, or that does not load, is a CRITICAL error (*"The keys of the store do not load: ..."*). What the yuno does then
+depends on the class:
+
+| Class | By default | How to change it |
+|---|---|---|
+| `C_TRANGER`, `C_TREEDB` | The yuno stops at its start (`on_critical_error` is `2`) | With `on_critical_error` `0` the yuno goes on, and the store refuses to write |
+| `C_QIOGATE` | The yuno stops at its start, and its watcher starts it again until the keys are there (`exitOnError` is `-1`) | With `exitOnError` `0` the yuno goes on, and the gate refuses each message until the keys are there |
+
+No class writes a plain record in the place of an encrypted one.
 
 The keys of the groups are the one exception. With `groups_autocreate`, off by default, the yuno makes the file of each new group.
 
@@ -170,6 +178,18 @@ For example, a yuno that keeps its users encrypted:
 ```bash
 ycommand -c 'create-store-key name=users'
 ycommand -c 'command-yuno id=<id> service=tranger_authz command=cipher-info'
+```
+
+The line of each of the other classes, in the `global` of its yuno. The name of the service `tasks` is an example:
+
+```json
+"global": {
+    "tasks.keys_file": "/yuneta/agent/keys/tasks.keys",
+    "mqtt_broker.keys_file": "/yuneta/agent/keys/mqtt.keys",
+    "C_EMAILSENDER.keys_file": "/yuneta/agent/keys/emails.keys",
+    "webstats.keys_file": "/yuneta/agent/keys/webstats.keys",
+    "program_runner.keys_file": "/yuneta/agent/keys/tools.keys"
+}
 ```
 
 What each one does when its store is encrypted and its keys are not there:
@@ -258,7 +278,11 @@ CAUTION: an SDK before 7.36.0 writes plain records in an encrypted store, and sa
 that opens the store.
 
 0. Update the control center and the agents to 7.46.0 or later. Update every yuno and every tool that opens
-   the store to 7.36.1 or later, the replicas too.
+   the store to 7.36.1 or later, the replicas too. Then look at the two things that the copies need:
+
+   - The node with the data and its holder are [accepted by their key](#controlcenter-node-keys) in the same control center.
+   - In the two nodes, `encryption-status` answers `"can_wrap": true` and `"controlcenter": true`. If `can_wrap` is
+     `false`, the agent has no OpenSSL.
 
 1. Choose the holder. It must be a node of the installation that is not the one with the
    data, connected to the same control center. [Close it](#yuneta-agent-closed-leaf), so that only `root` takes
@@ -283,12 +307,12 @@ that opens the store.
    # }
    ```
 
-3. On each node with data, say who its holder is. Put the whole answer of step 2 between
-   single quotes in `recipient`. Read the `fingerprint` on the console of the holder,
-   not in the message that brought you the answer:
+3. On each node with data, say who its holder is. Put the whole answer of step 2 in `RECIPIENT`, in one line. Read the
+   `fingerprint` on the console of the holder, not in the message that brought you the answer:
 
    ```bash
-   ycommand -c "add-key-holder name=vault fingerprint=c8cf71d90a59de7b66b77da59c5b6d77 recipient='{ ...the answer of node-wrap-key... }'"
+   RECIPIENT='{"alg": "X25519MLKEM768", "public": "aOe1mkHOAilOUZCkzZFNT6FU...", "fingerprint": "c8cf71d90a59de7b66b77da59c5b6d77", "node_id": "ef9af2be-bef3-4203-96e5-fe4bf6fff4f4", "hostname": "node-v"}'
+   ycommand -c "add-key-holder name=vault fingerprint=c8cf71d90a59de7b66b77da59c5b6d77 recipient='$RECIPIENT'"
    ```
 
 4. Give the holder a holder of its own, if it has encrypted stores too. It must be another node,
@@ -296,7 +320,8 @@ that opens the store.
    as the holder. When there is no other node, make the copy by hand
    ([below](#encryption-by-hand)).
 
-5. On each node with data, make the keys. Wait until their copy is safe:
+5. On each node with data, make the keys of its stores. The master and the replicas of a store are in one node and use one file. Wait
+   until the copy of the keys is safe:
 
    ```bash
    ycommand -c 'create-store-key name=mydb'
@@ -327,9 +352,35 @@ the keys of a new group. Wait for `safe` before the yunos use the new key:
 ```bash
 ycommand -c 'rotate-store-key name=mydb'
 ycommand -c 'encryption-status name=mydb'       # "safe": true
-ycommand -c 'command-yuno id=<replica> service=tranger command=reload-keys'
 ycommand -c 'command-yuno id=<master> service=tranger command=reload-keys'
 ```
+
+Only the yuno that writes the store needs `reload-keys`.
+
+(encryption-replica)=
+### A store with replicas
+
+A replica is another yuno of the same node that only reads the store of its master, for example an agent22
+that reads the users of the main agent. It needs the same file of keys, and the same directory of the
+keys of the groups:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": false,
+    "keys_file": "/yuneta/agent/keys/mydb.keys"
+}
+```
+
+- **From SDK 7.46.0 a replica takes a rotation by itself.** It looks at the file at each write of its master, and
+  it reads the file again when it changed. It says *"The file of keys changed: the replica of the store reads it again"*.
+- With an older SDK in the replica, send `reload-keys` to the replica first and to the master last. A
+  record that the replica cannot read is lost for it until it starts again.
+- If a replica of `C_AUTHZ` cannot read a change of its master, it closes its sessions and loads the store again
+  ([`C_AUTHZ`](#authz-replica-keys)). So a permission that the master took away does not stay in the replica.
+- A copy of a store in another node (`archive_sender`) is not a replica of this type. It is of bytes, and it needs no
+  keys. To read it there, take the keys to that node with [`export-store-key`](#yuneta-agent-export-store-key).
 
 (encryption-lost-node)=
 ### A node is lost
@@ -374,9 +425,14 @@ too, each with its fingerprint. So a node that sends wrong keys does not replace
 
 ### The holder is lost or changes
 
-The nodes have their keys yet, so nothing is lost. In each node, run `delete-key-holder name=vault`,
-and then `add-key-holder` with the new holder. The copies go by themselves. Give the new holder another
-name, for example `vault2`. Then the node still says which copies the old holder has, when you delete some keys.
+The nodes have their keys yet, so nothing is lost. In each node:
+
+1. Run `add-key-holder` with the new holder and another name, for example `vault2`. The copies go by themselves.
+2. Wait until `encryption-status` says that `vault2` has them all: its `missing` is `0`.
+3. Run `delete-key-holder name=vault`.
+
+With this order the node has a holder at each moment. With another name for the new holder, the node still says which copies
+the old one has, when you delete some keys.
 
 If a node and its only holder are lost at the same time, the keys of that node are lost. A second holder
 prevents it.
@@ -478,17 +534,20 @@ of keys. The traffic between nodes has its own protection, [TLS](guide/guide_tls
 A photo or a document of a `file` column is a file in the directory `.blobs` of the store. In a store with keys, each new
 file is encrypted (7.46.0+), with the keys of its store, and its name ends in `.enc`. There is nothing to configure.
 
-- The files of before stay in clear, and the yuno reads the two. This command lists the ones in clear:
+- The files of before stay in clear, and the yuno reads the two. This command lists the ones in clear. The path is the one of the store in
+  `encryption-status`. A name that ends in `.tmp` is a file that a stop left half written, and the yuno deletes it:
 
   ```bash
-  find /yuneta/store/<store>/.blobs -type f ! -name '*.enc'
+  find /yuneta/store/myapp/mydb/.blobs -type f ! -name '*.enc' ! -name '*.tmp'
   ```
 
 - To encrypt one of them, delete its asset and upload the file again. The same bytes over a good file do not write it again.
 - A web server cannot decrypt a file. So [`get-asset`](#gclass-c-assets) answers the bytes of an encrypted file, also when
   `public_url` and `sign_secret` are set. A large file then takes memory in the yuno, and it is slower than an URL.
 - The name of a file is the sha256 of its bytes. Who has a copy of a document can see that it is in the store.
-- An SDK older than 7.46.0 answers that an encrypted file has no bytes on disk.
+- An SDK older than 7.46.0 answers that an encrypted file has no bytes on disk. An SDK from 7.36.0 to 7.45.x writes its new files in
+  clear in a store with keys, and does not say it. So update every yuno that writes the store before you put the keys. If one wrote files in
+  clear, the command above lists them.
 
 Two things must stay out of the backups: `/yuneta/agent/keys` of a node, in the backup of its stores, and
 `/yuneta/agent/keys` of a holder, in any place where the backups of the nodes go. Who has the two opens

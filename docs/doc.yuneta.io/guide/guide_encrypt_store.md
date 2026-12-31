@@ -123,8 +123,9 @@ browser. See [End-to-End Encrypted Values](../api/js/e2e.md).
 Rotate the key when a copy of the file was in the wrong hands, or when the rules
 of your organization ask for it.
 
-CAUTION: reload the replicas first and the master last. A replica without the
-new key cannot read what the master writes with it.
+CAUTION: if a replica of the store has an SDK older than 7.46.0, send `reload-keys`
+to it before the master. A replica without the new key cannot read what the master
+writes with it. From 7.46.0 on, a replica takes the new key by itself.
 
 1. Add a new key to the file:
 
@@ -136,14 +137,13 @@ new key cannot read what the master writes with it.
    `"safe": true`. A holder gets it by itself. With no holder, copy the file to the safe
    place again and confirm it, because the old copy does not have the new key.
 
-3. Give the new key to each replica, and then to the master:
+3. Give the new key to the yuno that writes the store:
 
    ```bash
-   ycommand -c 'command-yuno id=<replica> service=tranger command=reload-keys'
    ycommand -c 'command-yuno id=<master> service=tranger command=reload-keys'
    ```
 
-4. Run `cipher-info` on each yuno. `current` must be the new version, and the
+4. Run `cipher-info` on that yuno. `current` must be the new version, and the
    `fingerprint` must be the one that `list-store-keys` answers.
 
 A rotation does not encrypt the old records again. They keep their old key,
@@ -204,7 +204,7 @@ group stops the whole treedb. The details are in
 
 ## Move the keys to another node
 
-A replica on another node needs the same keys. Three commands move them wrapped,
+A copy of the store on another node needs the same keys. Three commands move them wrapped,
 which means encrypted for one receiver: `node-wrap-key` on the receiver,
 `export-store-key` on the node that has the keys, and `import-store-key` on the
 receiver. No key travels in clear.

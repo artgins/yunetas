@@ -219,12 +219,12 @@ another store, or a lost file that was made again, does not load: *"These are
 not the keys of this store: ..."*. It is then a `keys_file` that does not load.
 
 The agent of the node makes the file and rotates its key: see
-[its page](#yuneta-agent-store-keys). After a rotation, each yuno of the
-store reads the file again with `reload-keys`, the replicas first and the
-master last:
+[its page](#yuneta-agent-store-keys). After a rotation, the yuno that writes the
+store reads the file again with `reload-keys`. A replica does it by itself
+([A store with replicas](#encryption-replica)):
 
 ```bash
-command-yuno id=<id> service=<tranger> command=reload-keys
+command-yuno id=<master> service=<tranger> command=reload-keys
 # -> 0 <role^name>: keys of the store '<tranger>' read again
 ```
 

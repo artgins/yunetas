@@ -884,23 +884,32 @@ Copy the file to a safe place that is not the backup of the store.
 # 1. A new key version in the file
 ycommand -c 'rotate-store-key name=mydb'
 
-# 2. Each replica yuno reads the file again: it learns the new key
-ycommand -c 'command-yuno id=<replica> service=<tranger> command=reload-keys'
-
-# 3. The master last: it writes with the new key from then on
+# 2. The master reads the file again: it writes with the new key from then on
 ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
 
-# 4. Check
+# 3. Check
 ycommand -c 'command-yuno id=<master> service=<tranger> command=cipher-info'
 # -> {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
 #     "not_read": {"no_key": 0, "bad_tag": 0},
 #     "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
 ```
 
-The order matters. A replica that has not the new key cannot read the records
-that the master writes with it. A yuno that starts reads the file, so a
-restart does the same as `reload-keys`. Copy the rotated file to the safe
-place again: it has a key that the old copy has not.
+A replica takes the new key by itself (7.46.0+). At each notice of its master,
+before it reads the new records, it looks at the file of keys and at the directory
+of the keys of the groups (`replica_looks_at_keys()`), with one `stat()` of each.
+The key is in the file before the master writes with it, so the replica has it in
+time. A file that does not load is said once, and the replica goes on with the keys
+that it has. With an older SDK the order matters: `reload-keys` in each replica
+first, and in the master last.
+
+If the record does not decrypt even so, the feed is not given it, now or later. What
+the replica has in memory is then not what the master has.
+`tranger2_set_lost_record_callback()` tells the owner of the tranger. `C_AUTHZ` drops
+its sessions and loads the store again, because the lost record can be a permission
+that the master took away.
+
+A yuno that starts reads the file, so a restart does the same as `reload-keys`. Copy
+the rotated file to the safe place again: it has a key that the old copy has not.
 
 A rotation does not encrypt the old records again. They stay readable with
 their version, which stays in the file.
@@ -1029,8 +1038,8 @@ write a core, and looks for the keys in it.
 
 ### What it does not do
 
-- The agent does not send `reload-keys` to the yunos: the operator does, in
-  the order above.
+- The agent does not send `reload-keys` to the master of a store: the operator
+  does.
 - A node does not send its keys to another node, and the control center does
   not keep them.
 - The keys are not sealed to a TPM (§5.1): a file on the same disk does not

@@ -237,10 +237,11 @@ ycommand -c 'create-store-key name=users'
 
 - Every yuno that opens the same store needs the setting: the master, and each yuno that only reads it (`Authz.master` `false`). Update
   them all to 7.46.0 or later first. Then restart the ones that only read, and the master last.
-- After `rotate-store-key`, send `reload-keys` to the service `tranger_authz` of each one, the master last:
+- After `rotate-store-key`, send `reload-keys` to the service `tranger_authz` of the master. Each yuno that only reads takes the new key
+  by itself:
 
   ```bash
-  ycommand -c 'command-yuno id=<id> service=tranger_authz command=reload-keys'
+  ycommand -c 'command-yuno id=<master> service=tranger_authz command=reload-keys'
   ```
 - When the file is not there, or it is an old copy that does not have all the versions of the key, the store does not open. A user or a role whose last record is not
   read is not there, and nobody knows what it was denied. The same happens with an empty `keys_file` when the store has encrypted records of before. By default the yuno exits with code 0. With
@@ -250,6 +251,32 @@ ycommand -c 'create-store-key name=users'
 - The `id` of each user (its name or its email) stays in clear, because it is the key of its record.
 
 `tests/c/c_stores_keys_file` (`authz`).
+
+(authz-replica-keys)=
+#### A yuno that only reads, and cannot read a change
+
+A yuno with `Authz.master` `false` follows the store of its master. If it cannot decrypt a change (its file of keys does not have the
+version of that record, or the record is damaged), its memory is not what the master has. That change can be a permission
+taken away, or a user disabled. So the yuno does this:
+
+1. It logs the ERROR *"A change of the master of the authz db cannot be read: its sessions are dropped and the db is loaded again"*, with the
+   `topic_name` and the `key`.
+2. It drops all its sessions.
+3. It loads the store again, as at its start. A user whose last record is not read is not there, and cannot log in.
+4. If the keys still do not read all of the store, it does what `on_critical_error` says: the yuno exits, or it goes on in
+   [the local access only mode](#authz-local-access) until its next start.
+
+For example, an agent22 with another file of keys than its main agent goes on with the commands of `yuneta` only. Give it the
+good file and restart it:
+
+```bash
+ycommand -c 'command-agent service=tranger_authz command=cipher-info'      # "fingerprint" of the main agent
+sudo systemctl restart yuneta_agent22
+```
+
+Up to 7.45.0 such a yuno did not say more than the CRITICAL of the record, and the user kept its sessions and its roles in it.
+
+`tests/c/authz_sessions` (`test_authz_replica_keys`).
 
 (authz-store-full)=
 ### A store that refuses the login history (`on_critical_error`)

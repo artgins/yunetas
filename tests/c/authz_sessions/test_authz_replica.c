@@ -27,6 +27,21 @@
  *            9. the master deletes the role: alice is refused
  *          and no error is logged, and no memory is left.
  *
+ *          test_authz_replica_keys.c is this same test with the store
+ *          encrypted (WITH_KEYS), and these steps after the others:
+ *
+ *            10. a rotation, with the new key in the file of the replica and
+ *                nobody that tells it: what the master writes with the new
+ *                key is read, no session is dropped
+ *            11. the master disables bob, and that record is damaged before
+ *                the replica reads it: the store is loaded again. bob, whose
+ *                last record is not read, is not there; alice logs in again
+ *            12. another rotation, with the new key in the file of the master
+ *                only, and the master disables alice: the replica cannot
+ *                know what it was. Her session is dropped, the db is
+ *                closed, and nobody logs in with a token
+ *          Up to 7.45.0 bob and alice kept their sessions and their roles.
+ *
  *          The master is a tranger with its treedb, opened by the driver
  *          before C_AUTHZ over the same store, and written with the calls
  *          of the treedb, as the C_AUTHZ of the agent does. Each step is a
@@ -39,13 +54,27 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <jwt.h>
 #include <yunetas.h>
 
 #include "../../../kernel/c/root-linux/src/treedb_schema_authzs.c"
 
-#define APP             "test_authz_replica"
-#define STORE           "/tmp/test_authz_replica_store"
+#ifdef WITH_KEYS
+    #define APP             "test_authz_replica_keys"
+    #define STORE           "/tmp/test_authz_replica_keys_store"
+    #define KEYS_DIR        "/tmp/test_authz_replica_keys_files"
+    #define MASTER_KEYS     KEYS_DIR "/master.keys"
+    #define REPLICA_KEYS    KEYS_DIR "/replica.keys"    // a copy of the other one
+    #define CONFIG_KEYS     "'keys_file': '" REPLICA_KEYS "', 'on_critical_error': 0,"
+    #define EXPECTED_ERRORS 8   // 5 of the step 11 (the record is read again in the load), 3 of the 12
+#else
+    #define APP             "test_authz_replica"
+    #define STORE           "/tmp/test_authz_replica_store"
+    #define CONFIG_KEYS     ""
+    #define EXPECTED_ERRORS 0
+#endif
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DOC         "a C_AUTHZ replica follows its master"
@@ -135,6 +164,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'tranger_path': '" STORE "',                        \n\
                 'master': false,                                    \n\
+                " CONFIG_KEYS "                                     \n\
                 'jwks': [                                           \n\
                     {                                               \n\
                         'kid': '" TEST_ISS "',                      \n\
@@ -367,6 +397,60 @@ PRIVATE void master_delete(const char *topic_name, const char *id)
     treedb_delete_node(s_master, master_node(topic_name, id), json_pack("{s:b}", "force", 1));
 }
 
+#ifdef WITH_KEYS
+/*
+ *  The file of keys of the replica, as an operator puts it there: beside, and
+ *  then under its name
+ */
+PRIVATE void give_keys_to_replica(void)
+{
+    char keys[4096];
+    int fd = open(MASTER_KEYS, O_RDONLY|O_CLOEXEC);
+    ssize_t len = fd >= 0? read(fd, keys, sizeof(keys)): -1;
+    if(fd >= 0) {
+        close(fd);
+    }
+    fd = open(REPLICA_KEYS ".tmp", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600);
+    BOOL written = fd >= 0 && len > 0 && write(fd, keys, (size_t)len) == len;
+    if(fd >= 0) {
+        close(fd);
+    }
+    check_int("the keys copied to the replica",
+        written && rename(REPLICA_KEYS ".tmp", REPLICA_KEYS) == 0, 1);
+}
+
+PRIVATE void rotate_keys_of_master(void)
+{
+    json_t *jn_info = tranger2_keys_file_rotate(0, MASTER_KEYS);
+    check_int("the keys rotated", jn_info != NULL, 1);
+    JSON_DECREF(jn_info)
+}
+
+/*
+ *  The last byte of the last record of the user in the disk is another one
+ */
+PRIVATE void damage_last_record(const char *username)
+{
+    char path[PATH_MAX];
+    char file[NAME_MAX];
+    time_t now = time(NULL);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    strftime(file, sizeof(file), "%Y.json", &tm);
+    build_path(path, sizeof(path), STORE, "users", "keys", username, file, NULL);
+    unsigned char last = 0;
+    int fd = open(path, O_RDWR|O_CLOEXEC);
+    off_t size = fd >= 0? lseek(fd, 0, SEEK_END): 0;
+    BOOL damaged = size > 0 && pread(fd, &last, 1, size - 1) == 1;
+    last ^= 0xFF;
+    damaged = damaged && pwrite(fd, &last, 1, size - 1) == 1;
+    if(fd >= 0) {
+        close(fd);
+    }
+    check_int("the last record of the user damaged", damaged, 1);
+}
+#endif
+
 PRIVATE void open_master(void)
 {
     s_master = tranger2_startup(
@@ -379,6 +463,12 @@ PRIVATE void open_master(void)
         ),
         yuno_event_loop()
     );
+#ifdef WITH_KEYS
+    json_t *jn_info = tranger2_keys_file_create(0, MASTER_KEYS);
+    JSON_DECREF(jn_info)
+    give_keys_to_replica();
+    check_int("the keys of the master", tranger2_set_keys_from_file(s_master, MASTER_KEYS), 0);
+#endif
     helper_quote2doublequote(treedb_schema_authzs);
     treedb_open_db(s_master, DB, legalstring2json(treedb_schema_authzs, TRUE), 0);
 
@@ -549,6 +639,72 @@ PRIVATE BOOL alice_lost_the_role(hgobj gobj)
     return !may_execute(gobj, s_peer_a);
 }
 
+#ifdef WITH_KEYS
+PRIVATE void rotate_and_create_bob(hgobj gobj)
+{
+    rotate_keys_of_master();
+    give_keys_to_replica();
+    tranger2_set_keys_from_file(s_master, MASTER_KEYS);
+    master_create_user(BOB);
+    master_give_role(BOB, "login");
+}
+PRIVATE BOOL bob_is_read(hgobj gobj)
+{
+    json_t *user = gobj_get_node(gobj_find_service(DB, TRUE), "users",
+        json_pack("{s:s}", "id", BOB), 0, 0);
+    BOOL known = json_array_size(json_object_get(user, "roles"))==1? TRUE : FALSE;
+    JSON_DECREF(user)
+    return known;
+}
+
+PRIVATE void disable_bob_and_damage_it(hgobj gobj)
+{
+    check_int("10. no error", s_errors, 0);
+    check_int("10. alice's peer not dropped", drops_of(s_peer_a), 0);
+    s_peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002", FALSE);
+    check_int("10. bob: result", login(s_peer_b, s_tokens[1]), 0);
+    master_update_user(BOB, json_pack("{s:b}", "disabled", 1));
+    damage_last_record(BOB);
+}
+PRIVATE BOOL bob_is_not_there(hgobj gobj)
+{
+    return drops_of(s_peer_b) && sessions_of(BOB)==-1;
+}
+
+PRIVATE void rotate_only_the_master(hgobj gobj)
+{
+    check_int("11. bob's peer dropped, once", drops_of(s_peer_b), 1);
+    check_int("11. alice's too, once", drops_of(s_peer_a), 1);
+    check_int("11. alice is there, with no session", sessions_of(ALICE), 0);
+    check_int("11. bob: refused", login(s_peer_b, s_tokens[1]), -1);
+    close_peer(s_peer_b);
+    close_peer(s_peer_a);
+    s_peer_b = NULL;
+    s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
+    check_int("11. alice: result", login(s_peer_a, s_tokens[0]), 0);
+
+    rotate_keys_of_master();
+    tranger2_set_keys_from_file(s_master, MASTER_KEYS);
+    master_update_user(ALICE, json_pack("{s:b}", "disabled", 1));
+}
+PRIVATE BOOL the_db_is_closed(hgobj gobj)
+{
+    return drops_of(s_peer_a) && !gobj_find_service(DB, FALSE);
+}
+
+PRIVATE void nobody_logs_in(hgobj gobj)
+{
+    check_int("12. alice's peer dropped, once", drops_of(s_peer_a), 1);
+    close_peer(s_peer_a);
+    s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
+    check_int("12. alice: refused", login(s_peer_a, s_tokens[0]), -1);
+}
+PRIVATE BOOL no_answer(hgobj gobj)
+{
+    return TRUE;
+}
+#endif
+
 typedef struct {
     const char *name;
     void (*write)(hgobj gobj);
@@ -565,6 +721,12 @@ PRIVATE const step_t steps[] = {
     {"7. bob created: known, with his roles",   create_bob,             bob_is_known},
     {"8. bob deleted: his session is dropped",  delete_bob,             bob_is_out},
     {"9. the role deleted: refused",            delete_the_role,        alice_lost_the_role},
+#ifdef WITH_KEYS
+    {"10. a new key, written: read",            rotate_and_create_bob,  bob_is_read},
+    {"11. a record damaged: the db again",      disable_bob_and_damage_it, bob_is_not_there},
+    {"12. a key it has not: the db closed",     rotate_only_the_master, the_db_is_closed},
+    {"12. and nobody logs in",                  nobody_logs_in,         no_answer},
+#endif
     {0, 0, 0}
 };
 
@@ -803,6 +965,10 @@ int main(int argc, char *argv[])
     /*  The store must exist before C_AUTHZ autostarts (it checks is_directory).  */
     rmrdir(STORE);
     mkrdir(STORE, 02770);
+#ifdef WITH_KEYS
+    rmrdir(KEYS_DIR);
+    mkrdir(KEYS_DIR, 0700);
+#endif
 
     yuneta_setup(
         NULL,                   // persistent_attrs
@@ -824,8 +990,11 @@ int main(int argc, char *argv[])
     );
 
     rmrdir(STORE);
+#ifdef WITH_KEYS
+    rmrdir(KEYS_DIR);
+#endif
 
-    check_int("no error logged", s_errors, 0);
+    check_int("the errors logged", s_errors, EXPECTED_ERRORS);
     size_t leaked = get_cur_system_memory();
     check_int("no memory leak", (int)leaked, 0);
 

@@ -156,6 +156,7 @@ typedef struct {
     int (*group_id)(hgobj gobj, const char *group, uint8_t id[TR2_GROUP_ID_SIZE]);
     tr2_keyring_t *(*load)(hgobj gobj, const char *path, const char *group);
     int (*make_file)(hgobj gobj, const char *path);
+    int (*set_keys_from_file)(json_t *tranger, const char *path);
 } tr2_cipher_ops_t;
 
 /*
@@ -168,6 +169,14 @@ int tranger2_install_keyring(
     BOOL encrypt,
     const tr2_cipher_ops_t *ops
 );
+
+/*
+ *  In timeranger2.c: the file that a tranger has its keys from, NULL when it
+ *  has them from no file. `stamp`: tranger2_keys_stamp() of before the file
+ *  was read. A replica looks at it again (replica_looks_at_keys()).
+ */
+json_int_t tranger2_keys_stamp(const char *path);
+void tranger2_note_keys_file(json_t *tranger, const char *path, json_int_t stamp);
 
 /*
  *  In timeranger2.c: the directory of the keys of the groups. Only

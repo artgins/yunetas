@@ -53,6 +53,7 @@ endif()
 set(SRCS
     test_authz_sessions
     test_authz_replica
+    test_authz_replica_keys
 )
 
 ##############################################

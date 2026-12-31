@@ -5217,6 +5217,10 @@ keyring is bad.
 Example of the file: `{"keys": {"1": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}}`.
 Make a key with `openssl rand -hex 32`.
 
+A replica (`master` false) reads the file again when it changes (7.46.0+). It looks at the file at each write of its master, and also at
+the [directory of the keys of the groups](#tranger2_set_groups_dir). A master gets a new version of the key only when you call this
+function again.
+
 ---
 
 (tranger2_generate_key)=
@@ -5876,7 +5880,7 @@ A json that is yours, for example
 `fingerprint` is the one of [`tranger2_keys_file_info()`](#tranger2_keys_file_info)
 for the same keys, and it is not there with no keys. `required` says that the store has the marker of a store that encrypts.
 `reads_all` (7.46.0+) says that these keys open every record of the store. It is false when they lack a version (`versions_lacking`). It is also false when there are
-no keys and the store has encrypted records, even if it writes plain again. The keys of the groups do not count in it. If your code decides a permission with what a store
+no keys and the store has encrypted records, even if it writes plain again, and after a read of a record whose version the keys do not have. The keys of the groups do not count in it. If your code decides a permission with what a store
 has, look at it when you open the store:
 
 ```C
@@ -6019,6 +6023,60 @@ PRIVATE void on_min_sdk(json_t *tranger, void *user_data)
 }
 
 tranger2_set_min_sdk_callback(tranger, on_min_sdk, NULL);
+```
+
+---
+
+(tranger2_set_lost_record_callback)=
+## [`tranger2_set_lost_record_callback()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/timeranger2/src/timeranger2.c)
+
+Know when a record of the master comes to a feed of this tranger and cannot be decrypted (7.46.0+): the keys do not have its version, or
+its tag did not verify.
+
+```C
+typedef void (*tranger2_lost_record_callback_t)(
+    json_t     *tranger,
+    json_t     *topic,
+    const char *key,
+    void       *user_data
+);
+
+int tranger2_set_lost_record_callback(
+    json_t                         *tranger,
+    tranger2_lost_record_callback_t callback,
+    void                           *user_data
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `callback` | `tranger2_lost_record_callback_t` | The function to call. `NULL` removes the one there is. |
+| `user_data` | `void *` | Passed to the callback. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+The feed does not get that record, now or later. So what a replica has in memory is not what its master has. If your code
+decides a permission with it, load the store again, or stop. A tranger has one callback. The feed calls it, so the
+callback must not close the topic or shut the tranger. Post an event to yourself and do it there, as `C_AUTHZ` does:
+
+```C
+PRIVATE void on_lost_record(json_t *tranger, json_t *topic, const char *key, void *user_data)
+{
+    hgobj gobj = user_data;
+    gobj_post_event(gobj, EV_REOPEN_STORE, json_pack("{s:s, s:s}",
+        "topic_name", tranger2_topic_name(topic),
+        "key", key
+    ), gobj);
+}
+
+tranger2_set_lost_record_callback(tranger, on_lost_record, gobj);
 ```
 
 ---

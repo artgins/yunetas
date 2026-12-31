@@ -120,6 +120,11 @@
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+GOBJ_DECLARE_EVENT(EV_REOPEN_STORE);     // posted to itself: not for others
+PRIVATE void free_validations(hgobj gobj, json_t **jn_validations, jwk_set_t **jwks);
+PRIVATE void close_store(hgobj gobj);
+PRIVATE void say_store_not_readable(hgobj gobj);
+PRIVATE void record_of_master_lost(json_t *tranger, json_t *topic, const char *key, void *user_data);
 PRIVATE void save_user_access(hgobj gobj, json_t *access);
 PRIVATE int add_user_login(
     hgobj gobj,
@@ -618,6 +623,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t password_failures_evicted;   // pairs a full table forgot since its last log
 
     uint64_t t_shadowed_deny;       // msectimer: no log of a deny not applied before it
+    BOOL reopen_posted;             // a replica: EV_REOPEN_STORE is on its way
     json_int_t shadowed_denies;     // checks allowed over a deny since its last log
 
 } PRIVATE_DATA;
@@ -644,6 +650,224 @@ PRIVATE BOOL store_is_readable(hgobj gobj, json_t *tranger)
     BOOL readable = kw_get_bool(gobj, jn_keys_info, "reads_all", 0, KW_REQUIRED);
     JSON_DECREF(jn_keys_info)
     return readable;
+}
+
+/***************************************************************************
+ *  Open the store of the users and the roles, and make its treedb (it opens
+ *  in start_store()). Without the store there is no `gobj_treedb`: local
+ *  access only. At the start, and again in ac_reopen_store().
+ ***************************************************************************/
+PRIVATE void open_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *path = gobj_read_str_attr(gobj, "tranger_path");
+    BOOL master = gobj_read_bool_attr(gobj, "master");
+
+    /*--------------------------------------------------------*
+     *  If path not exist check then authz only local access
+     *--------------------------------------------------------*/
+    if(!is_directory(path)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "No authz db, authz only to local access",
+            "path",         "%s", path,
+            "master",       "%d", master?1:0,
+            NULL
+        );
+        return;
+    }
+
+    /*
+     *  Check schema, exit if fails
+     */
+    json_t *jn_treedb_schema = legalstring2json(treedb_schema_authzs, TRUE);
+    if(parse_schema(jn_treedb_schema)<0) {
+        /*
+         *  Exit if schema fails
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "Parse schema fails",
+            NULL
+        );
+        exit(-1);
+    }
+
+    /*------------------------------------*
+     *  Open treedb
+     *------------------------------------*/
+    log_opt_t on_critical_error = (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error");
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:O, s:s, s:s}",
+        "path", path,
+        "filename_mask", "%Y",
+        "master", master,
+        "on_critical_error", (int)on_critical_error,
+        "keep_periods", gobj_read_json_attr(gobj, "keep_periods"),
+        "archive_directory", gobj_read_str_attr(gobj, "archive_directory"),
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
+    );
+    priv->gobj_tranger = gobj_create_service(
+        "tranger_authz",
+        C_TRANGER,
+        kw_tranger,
+        gobj
+    );
+    priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger, "tranger");
+
+    if(!priv->tranger || !store_is_readable(gobj, priv->tranger)) {
+        /*
+         *  The store is there and does not open (its __timeranger2__.json
+         *  corrupt, or empty in a replica), or it opens and its keys do not
+         *  read all of it: with an exit in on_critical_error the yuno ends
+         *  here, as always; without it, the local access only of a yuno
+         *  without the directory. Up to 7.30.19 its C_NODE ended the yuno
+         *  with code 0 whatever on_critical_error said.
+         */
+        say_store_not_readable(gobj);
+        JSON_DECREF(jn_treedb_schema)
+        close_store(gobj);
+
+    } else {
+        /*
+         *  The validators of a login token: with the store open only
+         */
+        create_jwt_validations(gobj);
+
+        /*----------------------*
+         *  Create Treedb
+         *----------------------*/
+        const char *treedb_name = "treedb_authzs"; // HACK hardcoded service name
+        json_t *kw_resource = json_pack("{s:I, s:s, s:o, s:i, s:O, s:b, s:b}",
+            "tranger", (json_int_t)(uintptr_t)priv->tranger,
+            "treedb_name", treedb_name,
+            "treedb_schema", jn_treedb_schema,
+            "exit_on_error", (int)on_critical_error,
+            "initial_load", gobj_read_json_attr(gobj, "initial_load"),
+            "impose_c_schema", 1,   // the binary imposes its schema over a newer one on disk
+            "with_link_events", gobj_read_bool_attr(gobj, "with_link_events")
+        );
+
+        priv->gobj_treedb = gobj_create_service(
+            treedb_name,
+            C_NODE,
+            kw_resource,
+            gobj
+        );
+
+        /*
+         *  HACK pipe inheritance
+         */
+        gobj_set_bottom_gobj(priv->gobj_treedb, priv->gobj_tranger);
+        gobj_set_bottom_gobj(gobj, priv->gobj_treedb);
+
+        /*
+         *  A replica: the users are written by the C_AUTHZ of another yuno,
+         *  whose commands drop the sessions of a user disabled or deleted.
+         *  The sessions of here are of this process, and nobody else can
+         *  drop them: its treedb follows the master, and says it.
+         */
+        if(!json_is_true(json_object_get(priv->tranger, "master"))) {
+            tranger2_set_lost_record_callback(priv->tranger, record_of_master_lost, gobj);
+            gobj_subscribe_event(
+                priv->gobj_treedb,
+                EV_TREEDB_NODE_UPDATED,
+                json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
+                gobj
+            );
+            gobj_subscribe_event(
+                priv->gobj_treedb,
+                EV_TREEDB_NODE_DELETED,
+                json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
+                gobj
+            );
+        }
+    }
+}
+
+/***************************************************************************
+ *  Start the store: its treedb loads here. One that does not read all of it
+ *  is closed: a record with a key that it lacks was found in the load, and
+ *  the marker of the store did not say it.
+ ***************************************************************************/
+PRIVATE void start_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_tranger && !gobj_is_running(priv->gobj_tranger)) {
+        gobj_start(priv->gobj_tranger);
+    }
+    if(priv->gobj_treedb && !gobj_is_running(priv->gobj_treedb)) {
+        gobj_start(priv->gobj_treedb);
+    }
+    if(priv->tranger && !store_is_readable(gobj, priv->tranger)) {
+        say_store_not_readable(gobj);
+        close_store(gobj);
+    }
+}
+
+/***************************************************************************
+ *  Close the store: local access only from now on
+ ***************************************************************************/
+PRIVATE void close_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_treedb) {
+        if(gobj_is_running(priv->gobj_treedb)) {
+            gobj_stop(priv->gobj_treedb);
+        }
+        gobj_set_bottom_gobj(gobj, NULL);
+        gobj_set_bottom_gobj(priv->gobj_treedb, NULL);
+        EXEC_AND_RESET(gobj_destroy, priv->gobj_treedb)
+    }
+    priv->tranger = 0;
+    if(priv->gobj_tranger) {
+        if(gobj_is_running(priv->gobj_tranger)) {
+            gobj_stop(priv->gobj_tranger);
+        }
+        EXEC_AND_RESET(gobj_destroy, priv->gobj_tranger)
+    }
+    free_validations(gobj, &priv->jn_validations, &priv->jwks);
+}
+
+/***************************************************************************
+ *  The store is there and it is not used: with an exit in on_critical_error
+ *  the yuno ends here
+ ***************************************************************************/
+PRIVATE void say_store_not_readable(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_log_error(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "The authz db cannot be opened, authz only to local access",
+        "cause",        "%s", priv->tranger? "it is encrypted, and its keys do not read all of it (keys_file)" : "the store does not open",
+        "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
+        "master",       "%d", gobj_read_bool_attr(gobj, "master")? 1: 0,
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  Callback of tranger2_set_lost_record_callback(), only on a replica: the
+ *  master wrote something that is not read here (a permission taken away, a
+ *  user disabled). Posted: it comes from inside the feed of the store.
+ ***************************************************************************/
+PRIVATE void record_of_master_lost(json_t *tranger, json_t *topic, const char *key, void *user_data)
+{
+    hgobj gobj = user_data;
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->reopen_posted) {
+        priv->reopen_posted = TRUE;
+        gobj_post_event(gobj, EV_REOPEN_STORE, json_pack("{s:s, s:s}",
+            "topic_name", tranger2_topic_name(topic),
+            "key", key
+        ), gobj);
+    }
 }
 
 /***************************************************************************
@@ -752,136 +976,7 @@ PRIVATE void mt_create(hgobj gobj)
      */
     create_assertion_validations(gobj);
 
-    /*--------------------------------------------------------*
-     *  If path not exist check then authz only local access
-     *--------------------------------------------------------*/
-    if(!is_directory(path)) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INFO,
-            "msg",          "%s", "No authz db, authz only to local access",
-            "path",         "%s", path,
-            "master",       "%d", master?1:0,
-            NULL
-        );
-        return;
-    }
-
-    /*
-     *  Check schema, exit if fails
-     */
-    json_t *jn_treedb_schema = legalstring2json(treedb_schema_authzs, TRUE);
-    if(parse_schema(jn_treedb_schema)<0) {
-        /*
-         *  Exit if schema fails
-         */
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_APP,
-            "msg",          "%s", "Parse schema fails",
-            NULL
-        );
-        exit(-1);
-    }
-
-    /*------------------------------------*
-     *  Open treedb
-     *------------------------------------*/
-    log_opt_t on_critical_error = (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error");
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:O, s:s, s:s}",
-        "path", path,
-        "filename_mask", "%Y",
-        "master", master,
-        "on_critical_error", (int)on_critical_error,
-        "keep_periods", gobj_read_json_attr(gobj, "keep_periods"),
-        "archive_directory", gobj_read_str_attr(gobj, "archive_directory"),
-        "keys_file", gobj_read_str_attr(gobj, "keys_file")
-    );
-    priv->gobj_tranger = gobj_create_service(
-        "tranger_authz",
-        C_TRANGER,
-        kw_tranger,
-        gobj
-    );
-    priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger, "tranger");
-
-    if(!priv->tranger || !store_is_readable(gobj, priv->tranger)) {
-        /*
-         *  The store is there and does not open (its __timeranger2__.json
-         *  corrupt, or empty in a replica), or it opens and its keys do not
-         *  read all of it: with an exit in on_critical_error the yuno ends
-         *  here, as always; without it, the local access only of a yuno
-         *  without the directory. Up to 7.30.19 its C_NODE ended the yuno
-         *  with code 0 whatever on_critical_error said.
-         */
-        gobj_log_error(gobj, on_critical_error,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The authz db cannot be opened, authz only to local access",
-            "cause",        "%s", priv->tranger? "it is encrypted, and its keys do not read all of it (keys_file)" : "the store does not open",
-            "path",         "%s", path,
-            "master",       "%d", master?1:0,
-            NULL
-        );
-        JSON_DECREF(jn_treedb_schema)
-        gobj_destroy(priv->gobj_tranger);
-        priv->gobj_tranger = 0;
-        priv->tranger = 0;
-
-    } else {
-        /*
-         *  The validators of a login token: with the store open only
-         */
-        create_jwt_validations(gobj);
-
-        /*----------------------*
-         *  Create Treedb
-         *----------------------*/
-        const char *treedb_name = "treedb_authzs"; // HACK hardcoded service name
-        json_t *kw_resource = json_pack("{s:I, s:s, s:o, s:i, s:O, s:b, s:b}",
-            "tranger", (json_int_t)(uintptr_t)priv->tranger,
-            "treedb_name", treedb_name,
-            "treedb_schema", jn_treedb_schema,
-            "exit_on_error", (int)on_critical_error,
-            "initial_load", gobj_read_json_attr(gobj, "initial_load"),
-            "impose_c_schema", 1,   // the binary imposes its schema over a newer one on disk
-            "with_link_events", gobj_read_bool_attr(gobj, "with_link_events")
-        );
-
-        priv->gobj_treedb = gobj_create_service(
-            treedb_name,
-            C_NODE,
-            kw_resource,
-            gobj
-        );
-
-        /*
-         *  HACK pipe inheritance
-         */
-        gobj_set_bottom_gobj(priv->gobj_treedb, priv->gobj_tranger);
-        gobj_set_bottom_gobj(gobj, priv->gobj_treedb);
-
-        /*
-         *  A replica: the users are written by the C_AUTHZ of another yuno,
-         *  whose commands drop the sessions of a user disabled or deleted.
-         *  The sessions of here are of this process, and nobody else can
-         *  drop them: its treedb follows the master, and says it.
-         */
-        if(!json_is_true(json_object_get(priv->tranger, "master"))) {
-            gobj_subscribe_event(
-                priv->gobj_treedb,
-                EV_TREEDB_NODE_UPDATED,
-                json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
-                gobj
-            );
-            gobj_subscribe_event(
-                priv->gobj_treedb,
-                EV_TREEDB_NODE_DELETED,
-                json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
-                gobj
-            );
-        }
-    }
+    open_store(gobj);
 
     /*
      *  SERVICE subscription model
@@ -929,14 +1024,7 @@ PRIVATE void mt_destroy(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(priv->gobj_tranger && !gobj_is_running(priv->gobj_tranger)) {
-        gobj_start(priv->gobj_tranger);
-    }
-    if(priv->gobj_treedb && !gobj_is_running(priv->gobj_treedb)) {
-        gobj_start(priv->gobj_treedb);
-    }
+    start_store(gobj);
 
     /*
      *  The seed of Authz.initial_load -- create what is missing, mark it
@@ -6413,6 +6501,57 @@ PRIVATE int ac_user_deleted(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     return 0;
 }
 
+/***************************************************************************
+ *  Only on a replica: a record of the master cannot be decrypted (the file
+ *  of keys lacks its version, or the record is damaged), so what is in
+ *  memory is not what the master has. Up to 7.45.0 the replica went on with
+ *  it: a user disabled in the master kept its sessions and its roles.
+ *
+ *  The store is loaded again, as at the start: a user whose last record is
+ *  not read is not there, and a store that its keys do not read whole is
+ *  local access only, or the end of the yuno (on_critical_error). The
+ *  sessions are in the nodes of the users: they are dropped first.
+ ***************************************************************************/
+PRIVATE int ac_reopen_store(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->reopen_posted = FALSE;
+    if(!priv->gobj_treedb || gobj_is_shutdowning()) {
+        KW_DECREF(kw)
+        return 0;
+    }
+
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_AUTH,
+        "msg",          "%s", "A change of the master of the authz db cannot be read: its sessions are dropped and the db is loaded again",
+        "topic_name",   "%s", kw_get_str(gobj, kw, "topic_name", "", KW_REQUIRED),
+        "key",          "%s", kw_get_str(gobj, kw, "key", "", KW_REQUIRED),
+        NULL
+    );
+
+    json_t *dl_subs = gobj_find_subscribings(gobj, EV_ON_CLOSE, 0, 0);
+    int idx; json_t *subs;
+    json_array_foreach(dl_subs, idx, subs) {
+        hgobj channel_gobj = (hgobj)(uintptr_t)kw_get_int(gobj, subs, "publisher", 0, KW_REQUIRED);
+        gobj_send_event(channel_gobj, EV_DROP, 0, gobj);
+    }
+    JSON_DECREF(dl_subs)
+
+    close_store(gobj);
+    open_store(gobj);
+    if(gobj_is_running(gobj)) {
+        start_store(gobj);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+
+
+
                     /***************************
                      *  IdP account provisioning
                      ***************************/
@@ -6829,6 +6968,7 @@ GOBJ_DEFINE_GCLASS(C_AUTHZ);
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_ADD_USER);
 GOBJ_DEFINE_EVENT(EV_REJECT_USER);
+GOBJ_DEFINE_EVENT(EV_REOPEN_STORE);
 GOBJ_DEFINE_EVENT(EV_AUTHZ_USER_LOGIN);
 GOBJ_DEFINE_EVENT(EV_AUTHZ_USER_LOGOUT);
 GOBJ_DEFINE_EVENT(EV_AUTHZ_USER_NEW);
@@ -6870,6 +7010,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,             ac_on_close,              0},
         {EV_TREEDB_NODE_UPDATED,  ac_user_updated,          0},
         {EV_TREEDB_NODE_DELETED,  ac_user_deleted,          0},
+        {EV_REOPEN_STORE,         ac_reopen_store,          0},
         {0,0,0}
     };
     states_t states[] = {
@@ -6892,6 +7033,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,           0},
         {EV_TREEDB_NODE_UPDATED, 0},
         {EV_TREEDB_NODE_DELETED, 0},
+        {EV_REOPEN_STORE,       0},
         {0, 0}
     };
 
