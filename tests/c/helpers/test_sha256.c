@@ -9,6 +9,9 @@
  *          around the padding (55, 56, 63, 64, 65 bytes), and the same
  *          bytes given in parts of every size: the digest of the parts is
  *          the one of the whole.
+ *          A CPU with the SHA instructions uses them, so everything runs two
+ *          times there, with them and with the portable code, and both give
+ *          the same digest of random bytes.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -20,6 +23,8 @@
 #define APP "test_sha256"
 
 PRIVATE int global_result = 0;
+
+extern BOOL sha256_portable;    // of helpers.c, only for this test
 
 PRIVATE void ok_or_fail(int cond, const char *name)
 {
@@ -153,6 +158,36 @@ PRIVATE void test_parts(void)
 }
 
 /***************************************************************************
+ *  Random bytes, of many blocks and from an odd address: the two codes give
+ *  the same digest
+ ***************************************************************************/
+PRIVATE void test_same_digest(void)
+{
+    size_t size = 100000;
+    uint8_t *data = gbmem_malloc(size);
+    uint32_t seed = 12345;
+    for(size_t i = 0; i < size; i++) {
+        seed = seed * 1103515245 + 12345;
+        data[i] = (uint8_t)(seed >> 16);
+    }
+    int bad = 0;
+    for(size_t len = 0; len + 1 < size; len += 1 + len / 3) {
+        uint8_t digest[SHA256_DIGEST_LEN];
+        uint8_t digest_portable[SHA256_DIGEST_LEN];
+        sha256_portable = FALSE;
+        sha256_digest(data + 1, len, digest);
+        sha256_portable = TRUE;
+        sha256_digest(data + 1, len, digest_portable);
+        if(memcmp(digest, digest_portable, sizeof(digest)) != 0) {
+            bad++;
+        }
+    }
+    sha256_portable = FALSE;
+    GBMEM_FREE(data)
+    ok_or_fail(bad == 0, "random bytes: the portable code gives the same digest");
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void test_bad_arguments(void)
@@ -199,8 +234,13 @@ int main(int argc, char *argv[])
 
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
 
-    test_vectors();
-    test_parts();
+    for(int i = 0; i < 2; i++) {
+        sha256_portable = i? TRUE : FALSE;
+        printf("---- %s\n", sha256_portable? "the portable code" : "the code that this CPU uses");
+        test_vectors();
+        test_parts();
+    }
+    test_same_digest();
     test_bad_arguments();
 
     gobj_end();

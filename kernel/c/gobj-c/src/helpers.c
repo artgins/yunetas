@@ -47,6 +47,10 @@
 #include <arpa/inet.h>   // For htonl and htons
 #include <netinet/tcp.h>
 #include <endian.h>      // For __BYTE_ORDER, __LITTLE_ENDIAN, etc.
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>   // The SHA instructions
+#endif
 // Fallback definitions if <endian.h> is not available
 #ifndef __BYTE_ORDER
 #if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && defined(__ORDER_BIG_ENDIAN__)
@@ -13466,8 +13470,10 @@ PUBLIC time_range_t get_years_range(time_t t, int range, const char *TZ)
 
 
 /***************************************************************************
- *  sha256, FIPS 180-4, one block at a time. Standalone on purpose: the
- *  persistence layer hashes the files it stores and links no TLS backend.
+ *  sha256, FIPS 180-4. Standalone on purpose: the persistence layer hashes
+ *  the files it stores and links no TLS backend. The files of a store are
+ *  many bytes, so an x86-64 with the SHA instructions uses them: they are
+ *  five times faster than the portable code.
  ***************************************************************************/
 PRIVATE const uint32_t sha256_k[64] = {
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -13482,41 +13488,126 @@ PRIVATE const uint32_t sha256_k[64] = {
 
 #define SHA256_ROTR(x, n)   (((x) >> (n)) | ((x) << (32 - (n))))
 
-PRIVATE void sha256_block(uint32_t h[8], const uint8_t block[64])
+#define SHA256_ROUND(a, b, c, d, e, f, g, h, i, wi) do { \
+    uint32_t t1 = (h) + (SHA256_ROTR(e, 6) ^ SHA256_ROTR(e, 11) ^ SHA256_ROTR(e, 25)) + \
+        ((g) ^ ((e) & ((f) ^ (g)))) + sha256_k[i] + (wi); \
+    (d) += t1; \
+    (h) = t1 + (SHA256_ROTR(a, 2) ^ SHA256_ROTR(a, 13) ^ SHA256_ROTR(a, 22)) + \
+        (((a) & (b)) | ((c) & ((a) | (b)))); \
+} while(0)
+
+/*
+ *  The word of a round: one of the block, or made from the 16 before it
+ */
+#define SHA256_WORD(i) (w[i] = \
+    ((uint32_t)p[(i)*4] << 24) | ((uint32_t)p[(i)*4+1] << 16) | \
+    ((uint32_t)p[(i)*4+2] << 8) | ((uint32_t)p[(i)*4+3]))
+#define SHA256_NEXT_WORD(i) (w[(i) & 15] += w[((i)+9) & 15] + \
+    (SHA256_ROTR(w[((i)+1) & 15], 7) ^ SHA256_ROTR(w[((i)+1) & 15], 18) ^ (w[((i)+1) & 15] >> 3)) + \
+    (SHA256_ROTR(w[((i)+14) & 15], 17) ^ SHA256_ROTR(w[((i)+14) & 15], 19) ^ (w[((i)+14) & 15] >> 10)))
+
+/*
+ *  Eight rounds: after them each variable is in its place again
+ */
+#define SHA256_8_ROUNDS(i, WORD) do { \
+    SHA256_ROUND(a, b, c, d, e, f, g, hh, (i)+0, WORD((i)+0)); \
+    SHA256_ROUND(hh, a, b, c, d, e, f, g, (i)+1, WORD((i)+1)); \
+    SHA256_ROUND(g, hh, a, b, c, d, e, f, (i)+2, WORD((i)+2)); \
+    SHA256_ROUND(f, g, hh, a, b, c, d, e, (i)+3, WORD((i)+3)); \
+    SHA256_ROUND(e, f, g, hh, a, b, c, d, (i)+4, WORD((i)+4)); \
+    SHA256_ROUND(d, e, f, g, hh, a, b, c, (i)+5, WORD((i)+5)); \
+    SHA256_ROUND(c, d, e, f, g, hh, a, b, (i)+6, WORD((i)+6)); \
+    SHA256_ROUND(b, c, d, e, f, g, hh, a, (i)+7, WORD((i)+7)); \
+} while(0)
+
+PRIVATE void sha256_blocks_portable(uint32_t h[8], const uint8_t *p, size_t blocks)
 {
-    uint32_t w[64];
-    for(int i = 0; i < 16; i++) {
-        w[i] = ((uint32_t)block[i*4] << 24) | ((uint32_t)block[i*4+1] << 16) |
-               ((uint32_t)block[i*4+2] << 8) | ((uint32_t)block[i*4+3]);
+    uint32_t w[16];
+    for(; blocks > 0; blocks--, p += 64) {
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+
+        SHA256_8_ROUNDS(0, SHA256_WORD);
+        SHA256_8_ROUNDS(8, SHA256_WORD);
+        for(int i = 16; i < 64; i += 8) {
+            SHA256_8_ROUNDS(i, SHA256_NEXT_WORD);
+        }
+
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
     }
-    for(int i = 16; i < 64; i++) {
-        uint32_t s0 = SHA256_ROTR(w[i-15], 7) ^ SHA256_ROTR(w[i-15], 18) ^ (w[i-15] >> 3);
-        uint32_t s1 = SHA256_ROTR(w[i-2], 17) ^ SHA256_ROTR(w[i-2], 19) ^ (w[i-2] >> 10);
-        w[i] = w[i-16] + s0 + w[i-7] + s1;
+}
+
+#if defined(__x86_64__)
+/***************************************************************************
+ *  The same with the SHA instructions: they keep the state as two vectors,
+ *  ABEF and CDGH, and do four rounds with each vector of words
+ ***************************************************************************/
+__attribute__((target("sha,sse4.1,ssse3")))
+PRIVATE void sha256_blocks_x86(uint32_t h[8], const uint8_t *p, size_t blocks)
+{
+    const __m128i big_endian = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+
+    __m128i cdab = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)&h[0]), 0xB1);
+    __m128i efgh = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)&h[4]), 0x1B);
+    __m128i abef = _mm_alignr_epi8(cdab, efgh, 8);
+    __m128i cdgh = _mm_blend_epi16(efgh, cdab, 0xF0);
+
+    for(; blocks > 0; blocks--, p += 64) {
+        __m128i abef0 = abef;
+        __m128i cdgh0 = cdgh;
+        __m128i w[4];
+        for(int i = 0; i < 16; i++) {
+            if(i < 4) {
+                w[i] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(p + i*16)), big_endian);
+            } else {
+                __m128i sum = _mm_add_epi32(
+                    _mm_sha256msg1_epu32(w[i & 3], w[(i+1) & 3]),
+                    _mm_alignr_epi8(w[(i+3) & 3], w[(i+2) & 3], 4)
+                );
+                w[i & 3] = _mm_sha256msg2_epu32(sum, w[(i+3) & 3]);
+            }
+            __m128i wk = _mm_add_epi32(w[i & 3], _mm_loadu_si128((const __m128i *)&sha256_k[i*4]));
+            cdgh = _mm_sha256rnds2_epu32(cdgh, abef, wk);
+            abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(wk, 0x0E));
+        }
+        abef = _mm_add_epi32(abef, abef0);
+        cdgh = _mm_add_epi32(cdgh, cdgh0);
     }
 
-    uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
-    uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+    __m128i feba = _mm_shuffle_epi32(abef, 0x1B);
+    __m128i dchg = _mm_shuffle_epi32(cdgh, 0xB1);
+    _mm_storeu_si128((__m128i *)&h[0], _mm_blend_epi16(feba, dchg, 0xF0));
+    _mm_storeu_si128((__m128i *)&h[4], _mm_alignr_epi8(dchg, feba, 8));
+}
 
-    for(int i = 0; i < 64; i++) {
-        uint32_t S1 = SHA256_ROTR(e, 6) ^ SHA256_ROTR(e, 11) ^ SHA256_ROTR(e, 25);
-        uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t t1 = hh + S1 + ch + sha256_k[i] + w[i];
-        uint32_t S0 = SHA256_ROTR(a, 2) ^ SHA256_ROTR(a, 13) ^ SHA256_ROTR(a, 22);
-        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-        uint32_t t2 = S0 + maj;
-        hh = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
+PRIVATE BOOL cpu_has_sha256(void)
+{
+    static int has = -1;
+    if(has < 0) {
+        unsigned a, b, c, d;
+        has = __get_cpuid(1, &a, &b, &c, &d) && (c & bit_SSE4_1) && (c & bit_SSSE3) &&
+            __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & bit_SHA);
     }
+    return has? TRUE : FALSE;
+}
+#endif
 
-    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-    h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+/***************************************************************************
+ *  `sha256_portable` is for the test, that runs the portable code in a CPU
+ *  that has the instructions
+ ***************************************************************************/
+PUBLIC BOOL sha256_portable = FALSE;
+
+PRIVATE void sha256_blocks(uint32_t h[8], const uint8_t *p, size_t blocks)
+{
+#if defined(__x86_64__)
+    if(!sha256_portable && cpu_has_sha256()) {
+        sha256_blocks_x86(h, p, blocks);
+        return;
+    }
+#endif
+    sha256_blocks_portable(h, p, blocks);
 }
 
 /***************************************************************************
@@ -13553,13 +13644,14 @@ PUBLIC void sha256_update(sha256_ctx_t *ctx, const void *data, size_t len)
         if(ctx->used < 64) {
             return;
         }
-        sha256_block(ctx->h, ctx->block);
+        sha256_blocks(ctx->h, ctx->block, 1);
         ctx->used = 0;
     }
-    while(len >= 64) {
-        sha256_block(ctx->h, p);
-        p += 64;
-        len -= 64;
+    if(len >= 64) {
+        size_t blocks = len / 64;
+        sha256_blocks(ctx->h, p, blocks);
+        p += blocks * 64;
+        len -= blocks * 64;
     }
     if(len > 0) {
         memcpy(ctx->block, p, len);
@@ -13583,10 +13675,7 @@ PUBLIC void sha256_final(sha256_ctx_t *ctx, uint8_t digest[SHA256_DIGEST_LEN])
     for(int i = 0; i < 8; i++) {
         tail[tail_len - 1 - i] = (uint8_t)(bit_len >> (8 * i));
     }
-    sha256_block(ctx->h, tail);
-    if(tail_len == 128) {
-        sha256_block(ctx->h, tail + 64);
-    }
+    sha256_blocks(ctx->h, tail, tail_len / 64);
 
     for(int i = 0; i < 8; i++) {
         digest[i*4]   = (uint8_t)(ctx->h[i] >> 24);

@@ -102,6 +102,13 @@ treedb. The page
   with [local access only](https://doc.yuneta.io/auth#authz-local-access) with `on_critical_error` `0`, as the agents do. With the default, it exits with code 0.
   See [how to open it again](https://doc.yuneta.io/auth#authz-store-closed).
 
+### Performance
+
+- **gobj-c: the sha256 is five times faster in a CPU with the SHA instructions**, and 10 to 25% faster in the others. The functions
+  and their results are the same. A treedb computes it for each file that it writes and, since this version, for each file in clear that it reads.
+  The replicas, the archives and the uploads of packages use it too. A treedb wrote a file of 32 MB in 216 ms, and now in 111 ms, in a
+  machine with those instructions (x86-64, 2021).
+
 ### Fixed
 
 - **C_AUTHZ: a yuno that only reads the users of its master did not obey a change that it cannot read.** For example, an agent22. The

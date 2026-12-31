@@ -548,7 +548,9 @@ and the incremental `sha256_init()` / `sha256_update()` / `sha256_final()` /
 and a million `a` in parts of 1000. Every length from 0 to 300 bytes cut in two
 at every place and in parts of 1 to 70 bytes gives the digest of the whole (the
 padding at 55, 56, 63, 64 and 65 bytes). A context initialized again starts from
-nothing. A buffer of 64 bytes is refused (two ERRORs in the output are
+nothing. A CPU with the SHA instructions uses them, so all of it runs a second
+time with the portable code, and random bytes have the same digest with the two.
+A buffer of 64 bytes is refused (two ERRORs in the output are
 expected), and a refused `sha256_final_hex()` does not spend the context.
 
 `test_os_info` covers `get_os_info()`. The test links with `--wrap=fopen` and

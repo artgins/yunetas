@@ -671,6 +671,8 @@ file is encrypted (7.46.0+), with the keys of its store, and its name ends in `.
 - If the yuno cannot read the file that is there (an error of the disk, too many open files), it refuses the upload and changes nothing.
 - A web server cannot decrypt a file. So [`get-asset`](#gclass-c-assets) answers the bytes of an encrypted file, also when
   `public_url` and `sign_secret` are set. A large file then takes memory in the yuno, and it is slower than an URL.
+- The time that it takes: in a machine of 2021, a file of 32 MB is written in 127 ms encrypted and in 111 ms in clear. It is read in 25 ms encrypted
+  and in 36 ms in clear, because the yuno looks at the sha256 of a file in clear. While it does it, the yuno does nothing else.
 - The name of a file is the sha256 of its bytes. Who has a copy of a document can see that it is in the store.
 - An SDK older than 7.46.0 answers that an encrypted file has no bytes on disk. An SDK from 7.36.0 to 7.45.x writes its new files in
   clear in a store with keys, and does not say it. So update every yuno that writes the store before you put the keys. If one wrote files in

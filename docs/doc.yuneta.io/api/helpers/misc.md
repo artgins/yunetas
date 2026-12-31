@@ -449,7 +449,8 @@ The number of open file descriptors found and logged.
 (sha256_digest)=
 ## [`sha256_digest()`](https://github.com/artgins/yunetas/blob/7.45.0/kernel/c/gobj-c/src/helpers.c#L13602)
 
-Computes the SHA-256 (FIPS 180-4) of a buffer. Standalone: no TLS backend is involved, so it works in any yuno, whatever `.config` selects.
+Computes the SHA-256 (FIPS 180-4) of a buffer. Standalone: no TLS backend is involved, so it works in any yuno, whatever `.config` selects. An x86-64 with the SHA instructions uses them (7.46.0+), some 1.3 GB each second. The
+portable code does 0.2 to 0.35 GB. The digest is the same.
 
 ```C
 #define SHA256_DIGEST_LEN   32
