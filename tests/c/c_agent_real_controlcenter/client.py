@@ -197,6 +197,10 @@ async def run_logcenter(agent):
     ):
         r = await agent.ask(cmd, secs=30, **kw)
         check("%s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    # run-yuno of a must_play yuno answers twice: its run, and its play. Not
+    # read here, the second one is taken as the answer of the next command
+    r = await agent.recv_event(("EV_MT_COMMAND_ANSWER",), 30) or {}
+    check("its play: %s" % r.get("comment"), r.get("result") == 0)
 
 
 async def counted_errors(agent):
@@ -234,7 +238,7 @@ async def told_error(cc, msg, secs):
 
 async def errors_of_the_node(agent, cc, known):
     await run_logcenter(agent)
-    got = await until(lambda: counted_errors(agent), lambda n: n is not None, 20)
+    got = await counted_errors(agent)
     check("logcenter plays: %s errors" % got, got == 0)
     cc.send("EV_NODE_ERRORS", "controlcenter", "__subscribing__", {
         "__config__": {}, "__global__": {}, "__filter__": {}})
