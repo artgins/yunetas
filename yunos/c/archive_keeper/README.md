@@ -772,7 +772,7 @@ two times longer after each failure, up to 10 minutes. The other ones go on.
 | `delete-replica` | Remove a replica, or forget its promotion |
 
 With `enable_command_authz` in the yuno, each of these commands needs the permission `__execute_command__`.
-`list-sessions` did not ask for it before 7.45.1.
+`list-sessions` did not ask for it before 7.46.0.
 
 Stats: `batches_stored`, `bytes_stored`, `batches_already` (offered and already
 here), `batches_refused` (batches, not frames: once per batch refused). For the

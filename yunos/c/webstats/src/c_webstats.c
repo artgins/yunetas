@@ -349,6 +349,7 @@ SDATA (DTP_INTEGER, "whois_timeout",    SDF_RD,             "15000",    "Millise
 SDATA (DTP_STRING,  "tranger_path",     SDF_RD,             "/yuneta/store/webstats", "Where the daily records live"),
 SDATA (DTP_STRING,  "tranger_database", SDF_RD,             "webstats", "TimeRanger2 database"),
 SDATA (DTP_STRING,  "topic_daily",      SDF_RD,             "daily_stats", "Topic of the daily records"),
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,             "",         "Encryption at rest of the daily records: the keys_file of their C_TRANGER, the path of the file with the keys, never the keys. A store that is encrypted and has no keys exits the yuno with code 0. Empty: a plain store"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,          "more user data"),
 SDATA_END()
@@ -2478,11 +2479,12 @@ PRIVATE int open_store(hgobj gobj)
         return -1;
     }
 
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:I}",
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:I, s:s}",
         "path", path,
         "database", database,
         "master", 1,
-        "subscriber", (json_int_t)(uintptr_t)gobj
+        "subscriber", (json_int_t)(uintptr_t)gobj,
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
 
     char name[NAME_MAX];

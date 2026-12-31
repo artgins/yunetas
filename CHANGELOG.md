@@ -36,6 +36,18 @@ The encryption of the stores does not change, and it stays off by default. What 
 - **timeranger2: `tranger2_wrapped_keys_info()`, `tranger2_wrapped_keys_rewrap()` and `tranger2_check_wrap_public_key()`**, for who keeps the
   wrapped keys of others.
 - **C_YUNO: `stores` says the `keys_file`, the `groups_keys_dir` and the `keys_fingerprint` of each store.**
+- **The six classes that make a store of their own can encrypt it: `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`, `webstats`
+  and `program_runner`.** Each one has the new attribute `keys_file`, the path of a file of keys that the agent made. It is empty by
+  default, and then nothing changes. For example, the users and the logins of a yuno:
+
+  ```json
+  "global": {
+      "Authz.keys_file": "/yuneta/agent/keys/users.keys"
+  }
+  ```
+
+  `C_AUTHZ` does not open its store when its keys do not read all of it, because a user that somebody disabled can be enabled in an
+  old record. See [The classes with a store of their own](https://doc.yuneta.io/encryption#encryption-own-store).
 
 ### Changed behavior
 
@@ -48,6 +60,11 @@ The encryption of the stores does not change, and it stays off by default. What 
 
 ### Fixed
 
+- **emailsender: an email that the yuno cannot read was lost.** When the bytes of an email in the queue were damaged, the yuno moved it to the
+  failed queue, which cannot read it either. Now it stays in the queue, the log says it one time in each play, and the next emails go.
+  `list-queues` shows it with an `error`. Before, it was not in the list.
+- **emailsender: a yuno whose queues do not open says that it is `degraded`**, with the cause `queues_not_open`. Before, it said that it was
+  `ok` and refused each email.
 - **timeranger2: a reader in another process missed a key deleted some milliseconds after the change before it.** Only in 7.45.0. When a reader
   opens a feed (`tranger2_open_rt_disk()`), it looks for the keys that the master deleted before the feed was there. It does not look when the
   directory `keys/` keeps the time of its last change. In Linux before 6.13, that time moves by steps of 1 to 10 milliseconds. So a delete in the

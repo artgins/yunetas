@@ -217,6 +217,40 @@ They are the attributes of the same name of its
 ycommand -c 'command-yuno id=<id> service=tranger_authz command=retention-info'
 ```
 
+(authz-keys-file)=
+### Encrypt the users and the logins (`keys_file`)
+
+With `keys_file` (7.46.0+) the records of the authzs store are encrypted: the users, the roles and the
+login history. It is the [`keys_file`](#c-tranger-keys-file) of its `C_TRANGER`. The default is empty, a plain store.
+Make the file first, with the agent:
+
+```bash
+ycommand -c 'create-store-key name=users'
+```
+
+```json
+"global": {
+    "Authz.master": true,
+    "Authz.keys_file": "/yuneta/agent/keys/users.keys"
+}
+```
+
+- Every yuno that opens the same store needs the setting: the master, and each yuno that only reads it (`Authz.master` `false`). Update
+  them all to 7.46.0 or later first. Then restart the ones that only read, and the master last.
+- After `rotate-store-key`, send `reload-keys` to the service `tranger_authz` of each one, the master last:
+
+  ```bash
+  ycommand -c 'command-yuno id=<id> service=tranger_authz command=reload-keys'
+  ```
+- When the file is not there, or it is an old copy that does not have all the versions of the key, the store does not open. A part of the records is not
+  enough: a user that somebody disabled can be enabled in them. By default the yuno exits with code 0. With
+  `on_critical_error` `0` it goes on in [the local access only mode](#authz-local-access). The ERROR is
+  *"The authz db cannot be opened, authz only to local access"*, with the `cause` *"it is encrypted, and its keys do not read
+  all of it (keys_file)"*.
+- The `id` of each user (its name or its email) stays in clear, because it is the key of its record.
+
+`tests/c/c_stores_keys_file` (`authz`).
+
 (authz-store-full)=
 ### A store that refuses the login history (`on_critical_error`)
 
@@ -284,13 +318,15 @@ No OAuth2 Issuer found"*). `tests/c/authz_login`
 ### Local access only
 
 A `C_AUTHZ` without its users treedb runs in the *local access only* mode.
-It has no treedb in two cases:
+It has no treedb in three cases:
 
 - its store directory does not exist: ONE WARNING, *"No authz db, authz only
   to local access"*. For example `emailsender`: it creates a `C_AUTHZ`, is
   not the master of a store, and no store of its role is on the node.
 - its store is there and does not open, with `on_critical_error` `0` (see
   above).
+- its store is encrypted and its keys do not read all of it, with
+  `on_critical_error` `0` (see [`keys_file`](#authz-keys-file)).
 
 What the mode does:
 

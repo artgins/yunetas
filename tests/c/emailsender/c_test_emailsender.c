@@ -71,6 +71,11 @@
  *                      holds its end of DATA), skip-email moves it to the
  *                      failed queue (the answer must say so). The second
  *                      must be delivered: the fake server ends the yuno.
+ *          "unreadable"  two emails queued with no account, and the first
+ *                      one damaged on disk. With the account, the second
+ *                      one is delivered. `action_delay` ms later the queues
+ *                      are checked (`expect_queued`, `expect_failed`): the
+ *                      damaged one stays, and it is not in the failed queue.
  *          "set_user_queued"  like "set_user", but the email is sent
  *                      BEFORE set-email-user, while the service has no
  *                      credentials, and none after: the queued one must be
@@ -116,6 +121,8 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <c_smtp_session.h>
 #include "c_fake_smtp.h"
@@ -143,6 +150,7 @@ PRIVATE int start_scenario(hgobj gobj);
 PRIVATE int set_email_user(hgobj gobj);
 PRIVATE int set_url_from(hgobj gobj, const char *url, BOOL expect_wait);
 PRIVATE int check_queues(hgobj gobj, int expect_queued, int expect_failed);
+PRIVATE void damage_first_email(hgobj gobj);
 PRIVATE void check_health(hgobj gobj, const char *missing);
 PRIVATE void set_account(hgobj gobj, const char *command, const char *expected);
 
@@ -324,6 +332,14 @@ PRIVATE int start_scenario(hgobj gobj)
 
     if(strcmp(scenario, "set_user_queued") == 0) {
         send_one_email(gobj);
+        return set_email_user(gobj);
+    }
+
+    if(strcmp(scenario, "unreadable") == 0) {
+        send_one_email(gobj);
+        send_one_email(gobj);
+        damage_first_email(gobj);
+        set_timeout(priv->timer, gobj_read_integer_attr(gobj, "action_delay"));
         return set_email_user(gobj);
     }
 
@@ -698,6 +714,64 @@ PRIVATE int send_attachments(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Scenario "unreadable": the first byte of the first email of the queue,
+ *  on disk, is not json any more
+ ***************************************************************************/
+PRIVATE BOOL damage_file(
+    hgobj gobj,
+    void *user_data,
+    wd_found_type type,
+    char *fullpath,
+    const char *directory,
+    char *name,
+    int level,
+    wd_option opt
+)
+{
+    int fd = open(fullpath, O_WRONLY|O_CLOEXEC);
+    if(fd < 0 || pwrite(fd, "X", 1, 0) != 1) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "the email of the test is not damaged",
+            "path",         "%s", fullpath,
+            NULL
+        );
+    } else {
+        (*(int *)user_data)++;
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    return FALSE;   // the first file is enough
+}
+
+PRIVATE void damage_first_email(hgobj gobj)
+{
+    hgobj emailsender = gobj_find_service("emailsender", TRUE);
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path),
+            gobj_read_str_attr(emailsender, "tranger_path"),
+            gobj_read_str_attr(emailsender, "tranger_database"),
+            gobj_read_str_attr(emailsender, "topic_emails_queue"),
+            "keys",
+            NULL)) {
+        return; // Error already logged
+    }
+    int damaged = 0;
+    walk_dir_tree(gobj, path, ".*\\.json", WD_RECURSIVE|WD_MATCH_REGULAR_FILE, damage_file, &damaged);
+    if(damaged != 1) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "no file of the queue to damage",
+            "path",         "%s", path,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
  *  One email to `to` and `cc`, through the public EV_SEND_EMAIL
  ***************************************************************************/
 PRIVATE int send_email_to(hgobj gobj, const char *to, const char *cc)
@@ -871,7 +945,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             set_yuno_must_die();
         }
 
-    } else if(strcmp(scenario, "send_check") == 0 || strcmp(scenario, "own_from") == 0) {
+    } else if(strcmp(scenario, "send_check") == 0 || strcmp(scenario, "own_from") == 0 ||
+            strcmp(scenario, "unreadable") == 0) {
         check_queues(gobj,
             (int)gobj_read_integer_attr(gobj, "expect_queued"),
             (int)gobj_read_integer_attr(gobj, "expect_failed")

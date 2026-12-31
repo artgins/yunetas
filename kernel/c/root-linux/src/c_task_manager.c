@@ -322,6 +322,7 @@ SDATA (DTP_INTEGER, "keep_history_days",SDF_WR,             "90",       "The tas
 SDATA (DTP_INTEGER, "list_ended_days",  SDF_WR,             "7",        "list-tasks shows the tasks ended in the last days (its ended_days)"),
 SDATA (DTP_STRING,  "tranger_path",     SDF_RD,             "",         "The store of the tasks (a timeranger2 database). Empty: <store of the yuno>/<role>/<realm owner>/<realm id>/<name of the manager>"),
 SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,             "2",        "A store that does not open, and the critical errors of the store (its C_TRANGER): 2 (LOG_OPT_EXIT_ZERO) exits the yuno with code 0. 0: the yuno goes on, and the manager takes no task until it plays again with its store open"),
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,             "",         "Encryption at rest of the tasks: the keys_file of the C_TRANGER of their store, the path of the file with its keys, never the keys. A store whose keys do not load, or lack a version, does not open (on_critical_error). Empty: a plain store"),
 SDATA (DTP_BOOLEAN, "tasks_ready",      SDF_RD|SDF_STATS,   "0",        "TRUE when the manager takes tasks: while it plays with its store open"),
 SDATA (DTP_INTEGER, "tasks_running",    SDF_RD|SDF_STATS,   "0",        "Tasks running or stopping"),
 SDATA (DTP_INTEGER, "tasks_waiting",    SDF_RD|SDF_STATS,   "0",        "Tasks waiting for a turn, their group or an answer"),
@@ -2662,6 +2663,21 @@ PRIVATE void forget_old_tasks(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Can the store read all its records? An encrypted one with no keys, or
+ *  with keys that lack a version, cannot, and a task that is not read would
+ *  be a task that does not exist.
+ ***************************************************************************/
+PRIVATE BOOL store_is_readable(hgobj gobj, json_t *tranger)
+{
+    json_t *jn_keys_info = tranger2_keys_info(tranger);
+    BOOL readable = !kw_get_bool(gobj, jn_keys_info, "required", 0, KW_REQUIRED) ||
+        (kw_get_bool(gobj, jn_keys_info, "keys", 0, KW_REQUIRED) &&
+            !json_object_get(jn_keys_info, "versions_lacking"));
+    JSON_DECREF(jn_keys_info)
+    return readable;
+}
+
+/***************************************************************************
  *  The store of the tasks: a C_TRANGER service with the topic "tasks".
  *  -1 when it does not open: an ERROR at on_critical_error.
  ***************************************************************************/
@@ -2698,11 +2714,12 @@ PRIVATE int open_store(hgobj gobj)
         path = gobj_read_str_attr(gobj, "tranger_path");
     }
 
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i}",
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:s}",
         "path", path,
         "filename_mask", "%Y-%m",
         "master", 1,
-        "on_critical_error", (int)on_critical_error
+        "on_critical_error", (int)on_critical_error,
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
     char name[NAME_MAX];
     snprintf(name, sizeof(name), "tranger_%s", gobj_name(gobj));
@@ -2717,6 +2734,8 @@ PRIVATE int open_store(hgobj gobj)
         fault = "The store of the tasks cannot be opened: the manager takes no task";
     } else if(!json_is_true(json_object_get(priv->tranger, "master"))) {
         fault = "The store of the tasks has another master: the manager takes no task";
+    } else if(!store_is_readable(gobj, priv->tranger)) {
+        fault = "The store of the tasks is encrypted, and its keys do not read all of it (keys_file): the manager takes no task";
     } else if(!tranger2_create_topic(
             priv->tranger,
             TOPIC_TASKS,

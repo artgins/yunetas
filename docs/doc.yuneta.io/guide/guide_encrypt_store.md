@@ -91,6 +91,9 @@ Step 4 changes with the class that opens the store:
 | [`C_TREEDB`](#c-treedb-keys-file) | `"treedbs.keys_file"`, one file for all its treedbs | `service=treedbs` |
 | [`C_QIOGATE`](#c-qiogate-keys-file) | `keys_file` in the `kw` of the gate | `service=gobj_tranger_<name of the gate>` |
 
+`C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`, `webstats` and `program_runner` make their store themselves. The setting and the
+service of each one are in [The classes with a store of their own](#encryption-own-store) (7.46.0+).
+
 ### What changes in the store
 
 Only the new records are encrypted. The old ones stay plain until the retention

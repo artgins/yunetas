@@ -455,7 +455,8 @@ PRIVATE sdata_desc_t attrs_table[] = {
  *  exists (another yuno is its master), it is opened as a READ-ONLY replica,
  *  and every write command answers READ-ONLY. When it exists and does not
  *  open (a corrupt __timeranger2__.json, an empty or missing one in a
- *  replica), the yuno exits with code 0 at the default `on_critical_error`;
+ *  replica; it is encrypted and its keys are not here, `keys_file`), the yuno
+ *  exits with code 0 at the default `on_critical_error`;
  *  with `on_critical_error` 0 it goes on with local access only, as without
  *  the directory ("The authz db cannot be opened, authz only to local
  *  access"). With local access only, yuneta and the yuno itself have every
@@ -474,6 +475,8 @@ SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "on_critical_err
 
 SDATA (DTP_DICT,    "keep_periods",     SDF_RD,     "{}",       "Retention of the authzs store, keep_periods of its C_TRANGER. Its one history is the logins, users_accesses, in files of a year: {\"users_accesses\": 5} keeps the logins of this year (UTC) and of the 5 years before it. The last file of each user stays always, and so do the files with a record that a snap holds. Empty (the default): every login stays. Set in the config only"),
 SDATA (DTP_STRING,  "archive_directory",SDF_RD,     "",         "With keep_periods: where the old files go, archive_directory of the C_TRANGER of the authzs store (an absolute path that exists, on the filesystem of the store). Empty (the default): they are deleted. Set in the config only"),
+
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,     "",         "Encryption at rest of the authzs store (users, roles, logins): the keys_file of its C_TRANGER, the path of the file with its keys, never the keys. Every yuno that opens the store needs the same one, the replicas too. A store whose keys do not load, or lack a version, does not open (on_critical_error): without all its records a user that was disabled could log in. Empty: a plain store. Set in the config only"),
 
 SDATA (DTP_BOOLEAN, "allow_anonymous_in_localhost",SDF_RD,"0",  "Allow no user in local connections"),
 /*
@@ -631,6 +634,21 @@ typedef struct _PRIVATE_DATA {
 
 
 /***************************************************************************
+ *  Can the store read all its records? An encrypted one with no keys, or
+ *  with keys that lack a version, cannot, and what it reads is not what the
+ *  users are now.
+ ***************************************************************************/
+PRIVATE BOOL store_is_readable(hgobj gobj, json_t *tranger)
+{
+    json_t *jn_keys_info = tranger2_keys_info(tranger);
+    BOOL readable = !kw_get_bool(gobj, jn_keys_info, "required", 0, KW_REQUIRED) ||
+        (kw_get_bool(gobj, jn_keys_info, "keys", 0, KW_REQUIRED) &&
+            !json_object_get(jn_keys_info, "versions_lacking"));
+    JSON_DECREF(jn_keys_info)
+    return readable;
+}
+
+/***************************************************************************
  *      Framework Method create
  ***************************************************************************/
 PRIVATE void mt_create(hgobj gobj)
@@ -772,13 +790,14 @@ PRIVATE void mt_create(hgobj gobj)
      *  Open treedb
      *------------------------------------*/
     log_opt_t on_critical_error = (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error");
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:O, s:s}",
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i, s:O, s:s, s:s}",
         "path", path,
         "filename_mask", "%Y",
         "master", master,
         "on_critical_error", (int)on_critical_error,
         "keep_periods", gobj_read_json_attr(gobj, "keep_periods"),
-        "archive_directory", gobj_read_str_attr(gobj, "archive_directory")
+        "archive_directory", gobj_read_str_attr(gobj, "archive_directory"),
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
     priv->gobj_tranger = gobj_create_service(
         "tranger_authz",
@@ -788,18 +807,20 @@ PRIVATE void mt_create(hgobj gobj)
     );
     priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger, "tranger");
 
-    if(!priv->tranger) {
+    if(!priv->tranger || !store_is_readable(gobj, priv->tranger)) {
         /*
          *  The store is there and does not open (its __timeranger2__.json
-         *  corrupt, or empty in a replica): with an exit in on_critical_error
-         *  the yuno ends here, as always; without it, the local access only
-         *  of a yuno without the directory. Up to 7.30.19 its C_NODE ended
-         *  the yuno with code 0 whatever on_critical_error said.
+         *  corrupt, or empty in a replica), or it opens and its keys do not
+         *  read all of it: with an exit in on_critical_error the yuno ends
+         *  here, as always; without it, the local access only of a yuno
+         *  without the directory. Up to 7.30.19 its C_NODE ended the yuno
+         *  with code 0 whatever on_critical_error said.
          */
         gobj_log_error(gobj, on_critical_error,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
             "msg",          "%s", "The authz db cannot be opened, authz only to local access",
+            "cause",        "%s", priv->tranger? "it is encrypted, and its keys do not read all of it (keys_file)" : "the store does not open",
             "path",         "%s", path,
             "master",       "%d", master?1:0,
             NULL
@@ -807,6 +828,7 @@ PRIVATE void mt_create(hgobj gobj)
         JSON_DECREF(jn_treedb_schema)
         gobj_destroy(priv->gobj_tranger);
         priv->gobj_tranger = 0;
+        priv->tranger = 0;
 
     } else {
         /*

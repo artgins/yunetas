@@ -277,6 +277,21 @@ the agent knows the owner:
         stderr.txt
 ```
 
+(program-runner-keys-file)=
+## Encrypted records of the tools
+
+With `keys_file` the records of the treedb of the tools are encrypted in the disk (7.46.0+). Make the keys with the agent
+(`create-store-key name=tools`), and put their path in the configuration of the yuno:
+
+```json
+"global": {
+    "program_runner.keys_file": "/yuneta/agent/keys/tools.keys"
+}
+```
+
+The archives of the tools (`tools/.blobs/`), the unpacked tools and the files of the runs stay in clear. When the store is encrypted and the file is not
+there, the yuno exits with code 0 when it opens its treedb. After a rotation, send `reload-keys` to the service `tranger_program_runner`.
+
 ## The trace levels
 
 | Level | What it traces |

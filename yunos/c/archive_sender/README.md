@@ -277,7 +277,7 @@ for example `raw_events_archive_directory` in the configuration of an applicatio
 | `rescan` | Scan the archive tree again, and ship what it finds. A batch that waits after a failure can go now, and the queue does not wait `retry_period` |
 
 With `enable_command_authz` in the yuno, the two commands need the permission `__execute_command__`.
-They did not ask for it before 7.45.1.
+They did not ask for it before 7.46.0.
 
 ## Stats
 

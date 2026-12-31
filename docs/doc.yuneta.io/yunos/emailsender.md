@@ -46,6 +46,7 @@ external JSON. Inspect it at runtime with
 | `attachments_dir` | `""` | Directory the `attachment` of an email must be in, or below it. Empty: any file the yuno can read. See [Attachments](#emailsender-attachments) |
 | `auth_requires_tls` | `false` | `true`: the credentials are sent only over TLS (`smtps://`). See [Credentials and TLS](#emailsender-auth-tls) |
 | `tranger_path` / `tranger_database` | | TimeRanger2 store location |
+| `keys_file` | `""` | Encryption at rest of the two queues (7.46.0+). Empty: plain queues. See [Encrypted queues](#emailsender-keys-file) |
 | `topic_emails_queue` | `emails_queue` | Pending-queue topic |
 | `topic_emails_failed` | `emails_failed` | Dead-letter topic |
 | `backup_queue_size` | `1000000` | Backup the queue topic at this size |
@@ -108,12 +109,45 @@ does the pacing and the per-command watchdog.
 to any logic in the current code. Setting them has no effect.
 ```
 
+(emailsender-keys-file)=
+### Encrypted queues
+
+With `keys_file` the emails that wait and the failed ones are encrypted in the disk (7.46.0+). Make the keys
+with the agent (`create-store-key name=emails`), and put their path in the configuration of the yuno:
+
+```json
+"global": {
+    "C_EMAILSENDER.keys_file": "/yuneta/agent/keys/emails.keys"
+}
+```
+
+Use the name of the class there. Other parts of the yuno have the name `emailsender` too, and they do not have
+this setting.
+
+- When the file is not there, the queues do not open. The yuno takes no email and sends none, and it is
+  [`degraded`](#c_yuno_status) with the cause `queues_not_open`. Put the file back, then pause the yuno and play it.
+- After a rotation, send `reload-keys` to the service `gobj_tranger_emailsender`.
+- `username` and `password` are persistent attributes, not records: `keys_file` does not encrypt them.
+
+(emailsender-not-read)=
+### An email that cannot be read
+
+The bytes of an email in the queue can be damaged, or its key can be one that the file of keys does not have. The yuno leaves that email aside and sends the
+next one. It says it one time in each play, in the log. The email stays in the queue: when its keys are back, the next play
+sends it. `skip-email` does not move it. `list-queues` shows it too:
+
+```json
+{"error": "This email cannot be read", "rowid": 1}
+```
+
+Up to 7.45.0 the yuno moved it to `emails_failed`, which cannot read it either, and the email was lost.
+
 ## Commands
 
 | Command | Parameters | Description |
 |---------|------------|-------------|
 | `send-email` | `to`, `subject`, `body`, `reply-to`, `attachment`, `inline_file_id`, `is_html` | Enqueue an email. `to`/`cc`/`bcc` accept comma- **or** semicolon-separated lists. Recipients are deduplicated. An `attachment` that cannot be read, or is not in `attachments_dir`, is refused: the command answers `-1` and queues nothing (up to 7.33.0 it queued the email without the attachment and answered `0`). It answers `-1` too when the email is not queued, for example because the yuno does not play and its queue is closed (up to 7.37.2 it answered `0`, and the email was lost). |
-| `list-queues` | — | Dump the messages in `emails_queue` and `emails_failed` with totals. Works while paused (queues are opened temporarily). |
+| `list-queues` | — | Dump the messages in `emails_queue` and `emails_failed` with totals. Works while paused (queues are opened temporarily). One that cannot be read [is in the list too](#emailsender-not-read). |
 | `remove-emails-failed` | — | Purge the `emails_failed` dead-letter queue. Works while paused. |
 | `skip-email` | — | Move the email at the head of `emails_queue` (the one being tried, which every other waits behind) to `emails_failed` at once, with a WARNING. It answers with its `to` and `subject`. Works while paused, and while the email is in its mail transaction: the SMTP session is stopped and the next email goes on a new connection. Example: `ycommand -c 'command-yuno id=<id> service=emailsender command=skip-email'` |
 | `set-email-user` | `username`, `password`, `url`, `from` | Set the AUTH PLAIN credentials (required) and optionally the SMTP url / default From. All saved as persistent attrs. When the account is [complete](#emailsender-account), the queue is sent at once. |

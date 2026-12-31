@@ -152,6 +152,7 @@ address.
 | `new_visitor_days` | 30 | History that decides whether a visitor is new |
 | `visitor_salt` | — | Salt of the visitor fingerprint |
 | `keep_days` | 400 | Days of aggregates kept |
+| `keys_file` | — | [Encryption at rest](#webstats-keys-file) of the daily records (7.46.0+). Empty: a plain store |
 | `fail2ban_log_path` | `/var/log/fail2ban.log` | fail2ban's log, to say who was banned. Empty: not read |
 | `whois_enabled` | `true` | Look up who the top clients are |
 | `rdap_url` | `https://rdap.db.ripe.net/ip/` | RDAP service, the address is appended. Only `https` |
@@ -380,6 +381,21 @@ records and the newest answers, which is what makes `report-day` repeatable.
 A run that reads nothing does **not** replace a run that read something: it is
 abandoned with a warning. Without that, rebuilding a day whose log already
 rotated away overwrites a good record with an empty one.
+
+(webstats-keys-file)=
+### Encrypted reports
+
+With `keys_file` the daily records are encrypted in the disk (7.46.0+). Make the keys with the agent
+(`create-store-key name=webstats`), and put their path in the configuration of the yuno:
+
+```json
+"global": {
+    "webstats.keys_file": "/yuneta/agent/keys/webstats.keys"
+}
+```
+
+When the store is encrypted and the file is not there, the yuno exits with code 0 at its start. After a rotation, send `reload-keys` to the service
+`tranger_webstats`. The date of each record stays in clear, and so do the logs of nginx.
 
 ## Debugging
 

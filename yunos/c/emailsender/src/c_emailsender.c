@@ -22,6 +22,10 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
+/*
+ *  Soft mark (in memory) of an email of the queue that could not be read
+ */
+#define MARK_NOT_READ   0x01
 
 /***************************************************************************
  *              Structures
@@ -50,6 +54,7 @@ PRIVATE int process_smtp_response(
 );
 PRIVATE char *join_addresses(json_t *jn_list);
 PRIVATE int count_addresses(const char *addresses);
+PRIVATE q_msg_t *first_readable_email(hgobj gobj, json_t **jn_email);
 PRIVATE q_msg_t *enqueue_failing_message(hgobj gobj, q_msg_t *msg);
 PRIVATE const char *attachment_refused(hgobj gobj, const char *attachment);
 
@@ -156,6 +161,7 @@ SDATA (DTP_STRING,      "topic_emails_failed",   SDF_RD,                "",     
 SDATA (DTP_STRING,      "tkey",                 SDF_RD,                 "",     "trq_open tkey"),
 SDATA (DTP_STRING,      "system_flag",          SDF_RD,                 "",     "trq_open system_flag"),
 SDATA (DTP_INTEGER,     "on_critical_error",    SDF_RD,                 "0",    "LOG_OPT_TRACE_STACK"),
+SDATA (DTP_STRING,      "keys_file",            SDF_RD,                 "",     "Encryption at rest of the queues (the emails that wait, and the failed ones): the keys_file of their C_TRANGER, the path of the file with the keys, never the keys. A store that is encrypted and has no keys does not open its queues: no email is taken nor sent, and the yuno says it is degraded. Empty: plain queues"),
 SDATA (DTP_INTEGER,     "backup_queue_size",SDF_WR|SDF_PERSIST, "1000000",  "Do backup at this size"),
 
 SDATA (DTP_POINTER,     "user_data",            0,                      0,      "user data"),
@@ -333,7 +339,10 @@ PRIVATE int mt_play(hgobj gobj)
     /*--------------------------------*
      *      Open queues
      *--------------------------------*/
-    open_queues(gobj);
+    if(open_queues(gobj) < 0) {
+        // Error already logged
+        say_health(gobj, "queues_not_open", "no email is taken nor sent: the queues of the emails are not open, see the log");
+    }
 
     /*--------------------------------*
      *      Start smtp
@@ -692,6 +701,22 @@ PRIVATE json_t *cmd_disable_alarm_emails(hgobj gobj, const char *cmd, json_t *kw
 }
 
 /***************************************************************************
+ *  An email for list-queues: one that cannot be read is in the list too
+ ***************************************************************************/
+PRIVATE json_t *email_to_list(q_msg_t *qmsg)
+{
+    json_t *jn_email = trq_msg_json(qmsg);
+    if(!jn_email) {
+        // Error already logged
+        jn_email = json_pack("{s:s, s:I}",
+            "error", "This email cannot be read",
+            "rowid", (json_int_t)trq_msg_rowid(qmsg)
+        );
+    }
+    return jn_email;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -713,8 +738,7 @@ PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
         q_msg_t *qmsg;
         qmsg_foreach_forward(priv->trq_emails_queue, qmsg) {
-            json_t *msg = trq_msg_json(qmsg);
-            json_array_append_new(q, msg);
+            json_array_append_new(q, email_to_list(qmsg));
             total_queues++;
         }
     }
@@ -725,8 +749,7 @@ PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
         q_msg_t *qmsg;
         qmsg_foreach_forward(priv->trq_emails_failed, qmsg) {
-            json_t *msg = trq_msg_json(qmsg);
-            json_array_append_new(q, msg);
+            json_array_append_new(q, email_to_list(qmsg));
             total_fails++;
         }
     }
@@ -807,7 +830,8 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         open_queues(gobj);  // In pause the queues are closed
     }
 
-    q_msg_t *head = priv->trq_emails_queue? trq_first_msg(priv->trq_emails_queue) : NULL;
+    json_t *jn_email = NULL;
+    q_msg_t *head = priv->trq_emails_queue? first_readable_email(gobj, &jn_email) : NULL;
     if(!head) {
         if(!playing) {
             close_queues(gobj);
@@ -833,7 +857,6 @@ PRIVATE json_t *cmd_skip_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         gobj_change_state(gobj, ST_IDLE);
     }
 
-    json_t *jn_email = trq_msg_json(head);
     json_t *jn_data = json_pack("{s:s, s:s, s:s}",
         "to", kw_get_str(gobj, jn_email, "to", "", 0),
         "cc", kw_get_str(gobj, jn_email, "cc", "", 0),
@@ -976,6 +999,10 @@ PRIVATE int start_smtp(hgobj gobj)
     if(priv->smtp_started) {
         return 0;
     }
+    if(!priv->trq_emails_queue) {
+        // Error already logged by open_queues(): there is no email to send
+        return -1;
+    }
 
     char missing[NAME_MAX];
     if(!empty_string(account_missing(gobj, missing, sizeof(missing)))) {
@@ -1007,6 +1034,8 @@ PRIVATE int start_smtp(hgobj gobj)
  ***************************************************************************/
 PRIVATE void use_account(hgobj gobj, BOOL url_waits, char *note, size_t notesize)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     char missing[NAME_MAX];
     account_missing(gobj, missing, sizeof(missing));
 
@@ -1020,6 +1049,10 @@ PRIVATE void use_account(hgobj gobj, BOOL url_waits, char *note, size_t notesize
     }
     if(!gobj_is_playing(gobj)) {
         snprintf(note, notesize, ". The yuno does not play: the account is used at its next play");
+        return;
+    }
+    if(!priv->trq_emails_queue) {
+        snprintf(note, notesize, ". No email is sent: the queues of the emails are not open, see the log");
         return;
     }
     if(url_waits) {
@@ -1119,12 +1152,13 @@ PRIVATE int open_queues(hgobj gobj)
     /*---------------------------------*
      *      Open Timeranger queues
      *---------------------------------*/
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:I, s:i}",
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:I, s:i, s:s}",
         "path", path,
         "database", database,
         "master", 1,
         "subscriber", (json_int_t)(uintptr_t)gobj,
-        "on_critical_error", (int)gobj_read_integer_attr(gobj, "on_critical_error")
+        "on_critical_error", (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
     char name[NAME_MAX];
     snprintf(name, sizeof(name), "gobj_tranger_%s", gobj_name(gobj));
@@ -1136,6 +1170,21 @@ PRIVATE int open_queues(hgobj gobj)
     );
     gobj_start(priv->gobj_tranger_queues);
     priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger_queues, "tranger");
+    if(!priv->tranger) {
+        return -1;  // Error already logged
+    }
+
+    /*
+     *  An encrypted store with no keys refuses each email, and reads none of
+     *  the ones that wait: its queues stay closed
+     */
+    json_t *jn_keys_info = tranger2_keys_info(priv->tranger);
+    BOOL without_keys = kw_get_bool(gobj, jn_keys_info, "required", 0, KW_REQUIRED) &&
+        !kw_get_bool(gobj, jn_keys_info, "keys", 0, KW_REQUIRED);
+    JSON_DECREF(jn_keys_info)
+    if(without_keys) {
+        return -1;  // Error already logged by C_TRANGER
+    }
 
     priv->trq_emails_queue = trq_open(
         priv->tranger,
@@ -1152,6 +1201,10 @@ PRIVATE int open_queues(hgobj gobj)
         tranger2_str2system_flag(gobj_read_str_attr(gobj, "system_flag")),
         gobj_read_integer_attr(gobj, "backup_queue_size")
     );
+
+    if(!priv->trq_emails_queue || !priv->trq_emails_failed) {
+        return -1;  // Error already logged
+    }
 
     trq_load(priv->trq_emails_queue);
     trq_load(priv->trq_emails_failed);
@@ -1177,6 +1230,36 @@ PRIVATE int close_queues(hgobj gobj)
     priv->tranger = 0;
 
     return 0;
+}
+
+/***************************************************************************
+ *  The email to send: the first of the queue that can be read, with its
+ *  json (yours) in `jn_email`. NULL with none.
+ *
+ *  One that cannot be read (its bytes are damaged, or the keys of the store
+ *  lack the version it was written with) is left aside, said once in each
+ *  play, and stays pending in the queue on disk: with its keys back, the
+ *  next play sends it. Up to 7.45.0 it was sent to nobody, moved to the
+ *  failed queue, which could not read it either, and lost.
+ ***************************************************************************/
+PRIVATE q_msg_t *first_readable_email(hgobj gobj, json_t **jn_email)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    *jn_email = NULL;
+    q_msg_t *qmsg;
+    qmsg_foreach_forward(priv->trq_emails_queue, qmsg) {
+        if(trq_get_soft_mark(qmsg) & MARK_NOT_READ) {
+            continue;
+        }
+        *jn_email = trq_msg_json(qmsg);
+        if(*jn_email) {
+            return qmsg;
+        }
+        // Error already logged
+        trq_set_soft_mark(qmsg, MARK_NOT_READ, TRUE);
+    }
+    return NULL;
 }
 
 /***************************************************************************
@@ -1345,7 +1428,13 @@ PRIVATE int send_head_of_queue(hgobj gobj)
      *  Dequeue the message (head of queue; it stays there until unloaded,
      *  so a retry sees the same message again).
      */
-    priv->qmsg_cur_email = trq_first_msg(priv->trq_emails_queue);
+    /*
+     *  A json read from disk, not a kw: released with JSON_DECREF. A queue
+     *  written before 7.4.4 kept the pointer of the body under "gbuffer",
+     *  and KW_DECREF took that integer for a gbuffer (SIGSEGV).
+     */
+    json_t *msg;
+    priv->qmsg_cur_email = first_readable_email(gobj, &msg);
     if(!priv->qmsg_cur_email) {
         if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
             gobj_trace_msg(gobj, "No more messages");
@@ -1354,12 +1443,6 @@ PRIVATE int send_head_of_queue(hgobj gobj)
     }
 
     q_msg_t *qmsg_for_fail = priv->qmsg_cur_email;
-    /*
-     *  A json read from disk, not a kw: released with JSON_DECREF. A queue
-     *  written before 7.4.4 kept the pointer of the body under "gbuffer",
-     *  and KW_DECREF took that integer for a gbuffer (SIGSEGV).
-     */
-    json_t *msg = trq_msg_json(priv->qmsg_cur_email);
 
     const char *from = kw_get_str(gobj, msg, "from", 0, 0);
     if(empty_string(from)) {

@@ -160,6 +160,7 @@ SDATA (DTP_INTEGER, "max_retained_messages",SDF_WR, "0",        "Retained messag
 SDATA (DTP_INTEGER, "max_retained_payload", SDF_WR, "0",        "Largest payload, in bytes, of a retained message the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) with a larger payload is NOT kept: it is delivered to the subscribers it has, and the retained message the topic held, if any, stays. Said with the WARNING of max_retained_messages. Without a limit a retained payload is bounded by message_size_limit and max_packet_size of C_PROT_MQTT2 (0 by default) and by the largest memory block of the yuno. Only the two limits together bound what the store holds"),
 
 SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "Log options of a critical error of the broker (mqtt_persistent_db false): 2 = LOG_OPT_EXIT_ZERO, exit 0 so the agent does not restart it; 0 = stay up, not playing, and the commands that need the treedb answer -1 \"broker not playing\""),
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,     "",         "Encryption at rest of the two stores of the broker: the treedb (clients, sessions, retained messages) and the queues of the sessions. The keys_file of its C_TREEDB and of its C_TRANGER: the path of the file with the keys, never the keys. A store that is encrypted and has no keys exits the yuno with code 0. Empty: plain stores"),
 SDATA (DTP_STRING,  "__username__",     SDF_RD,     "",         "Username of the yuno: the authz of the commands this service sends to its C_TREEDB is asked with it (set before the open)"),
 SDATA (DTP_POINTER, "subscriber",       0,          0,          "Subscriber of output-events. If it's null then the subscriber is the parent."),
 SDATA (DTP_INTEGER, "timeout",          SDF_RD,     "1000",     "Timeout"),
@@ -1179,13 +1180,14 @@ PRIVATE int open_database(hgobj gobj)
     /*-------------------------------------------*
      *          Create Treedb System
      *-------------------------------------------*/
-    json_t *kw_treedbs = json_pack("{s:s, s:s, s:b, s:i, s:i, s:i}",
+    json_t *kw_treedbs = json_pack("{s:s, s:s, s:b, s:i, s:i, s:i, s:s}",
         "path", path,
         "filename_mask", "%Y",  // to management treedbs we don't need multi-files (per day)
         "master", 1,
         "xpermission", 02770,
         "rpermission", 0660,
-        "exit_on_error", LOG_OPT_EXIT_ZERO
+        "exit_on_error", LOG_OPT_EXIT_ZERO,
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
     priv->gobj_treedbs = gobj_create_service(
         "treedbs",
@@ -1335,10 +1337,11 @@ PRIVATE int open_database(hgobj gobj)
         return -1;
     }
 
-    json_t *kw_tranger_qmsgs = json_pack("{s:s, s:b, s:i}",
+    json_t *kw_tranger_qmsgs = json_pack("{s:s, s:b, s:i, s:s}",
         "path", path,
         "master", 1,
-        "on_critical_error", (int)(LOG_OPT_EXIT_ZERO)
+        "on_critical_error", (int)(LOG_OPT_EXIT_ZERO),
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
     priv->gobj_tranger_queues = gobj_create_service(
         "tranger_queues",

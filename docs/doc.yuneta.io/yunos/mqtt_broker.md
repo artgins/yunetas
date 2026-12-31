@@ -318,6 +318,7 @@ json_t *jn_resp = gobj_command(priv->gobj_treedbs,
 | `deny_subscribes` | — | JSON list of topic filters whose SUBSCRIBE is refused (SUBACK `0x80`), each compared exactly, also as the filter of a shared subscription: `["test/nosubscribe"]` refuses `test/nosubscribe` and `$share/g/test/nosubscribe`. It protects no topic: `test/+` and `#` are other filters and get its messages. To separate topics use the ACL (`enable_acl`) |
 | `max_retained_messages` | `0` | Retained messages (topics) the broker keeps, `0` no limit. With a limit, a retained PUBLISH to a new topic past it is delivered and not kept, with one WARNING every 10 s (see [`C_MQTT_BROKER`](../modules/mqtt.md)) |
 | `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps, `0` no limit. With a limit, a larger one is delivered and not kept |
+| `keys_file` | — | Encryption at rest of the treedb and of the queues of the broker (7.46.0+). Empty: plain stores. See [below](#mqtt-broker-keys-file) |
 | `mqtt_service` | *(yuno_role)* | Service name (multi-service) |
 | `mqtt_tenant` | *(yuno_name)* | Tenant id (multi-tenant) |
 | `on_critical_error` | `2` | Log options of the broker's critical error (`mqtt_persistent_db` false): `2` = `LOG_OPT_EXIT_ZERO`, exit 0, no auto-restart. `0` = the yuno stays up, the broker does not play and its commands answer `-1` *"broker not playing"* |
@@ -325,6 +326,28 @@ json_t *jn_resp = gobj_command(priv->gobj_treedbs,
 
 Session limits are from [`C_AUTHZ`](#gclass-c-authz) (for example `Authz.max_sessions_per_user`,
 default 4 in `main.c`).
+
+(mqtt-broker-keys-file)=
+**The stores of the broker, encrypted.** With `keys_file` (7.46.0+) the broker encrypts its treedb (the clients, the sessions, the
+subscriptions and the retained messages) and its queues (the messages that wait for a client). One file of keys serves the two. Make it
+with the agent (`create-store-key name=broker`):
+
+```json
+"global": {
+    "mqtt_broker.keys_file": "/yuneta/agent/keys/broker.keys"
+}
+```
+
+When the stores are encrypted and the file is not there, the broker exits with code 0 at its start. After a rotation, send `reload-keys` to
+its two services:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=treedbs command=reload-keys'
+ycommand -c 'command-yuno id=<id> service=tranger_queues command=reload-keys'
+```
+
+The names of the clients and of the topics of the retained messages stay in clear, because they are the keys of the
+records. The users that log in are in the store of [`C_AUTHZ`](#authz-keys-file), with its own setting.
 
 Per-connection limits live on `C_PROT_MQTT2` and apply to each client:
 

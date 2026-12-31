@@ -22,7 +22,10 @@ literal /tmp/<path>; a directory and the ones under it are one place. The
 "database" key is taken as under ~/tests_yuneta, where these tests put it: a
 test that puts it under a directory of its own run (c_mqtt's work dir) is
 listed there too, and two such tests would be reported although they do not
-meet -- give them distinct names. The properties are
+meet -- give them distinct names. The name that the source of a yuno gives (a
+file that is not of a test) cannot change for a test: it is not listed when
+the test sets the `work_dir` of its yuno at run time, because the store of the
+yuno is under it. The properties are
 ctest's own (--show-only=json-v1), so a configured and built tree is needed.
 
 Tests that run the SAME executable with other arguments (the groups of
@@ -55,6 +58,9 @@ PATTERNS = [
     (re.compile(r'build_path\([^;]*?\bpath_root\s*,\s*"([^"%]+)"'), '~/tests_yuneta/'),
     (re.compile(r'register_yuneta_environment\(\s*\w+\s*,\s*"([^"%]+)"'), '~/tests_yuneta/'),
 ]
+
+# The work_dir of the yuno of a test, written at run time: a directory of its own run
+OWN_WORK_DIR = re.compile(r"""['"]work_dir['"]\s*:\s*['"][%@]""")
 
 
 def ctest_view(base, build_dir):
@@ -185,14 +191,19 @@ def main():
             print(f'{t["name"]}: cannot find the sources of {command[0]}', file=sys.stderr)
             unread += 1
             continue
-        found = collections.defaultdict(set)
+        texts = {}
         for f in files:
             try:
                 with open(f, errors='replace') as fh:
-                    text = fh.read()
+                    texts[f] = fh.read()
             except OSError as e:
                 print(f'{t["name"]}: cannot read {f}: {e.strerror}', file=sys.stderr)
                 unread += 1
+        roots = tuple(os.path.join(base, r) + os.sep for r in ROOTS)
+        own_work_dir = any(OWN_WORK_DIR.search(text) for f, text in texts.items() if f.startswith(roots))
+        found = collections.defaultdict(set)
+        for f, text in texts.items():
+            if own_work_dir and not f.startswith(roots):
                 continue
             for d in directories_in(text):
                 found[d].add(os.path.relpath(f, base))

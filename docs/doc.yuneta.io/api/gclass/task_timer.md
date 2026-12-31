@@ -589,7 +589,21 @@ store.
 A store that does not open is an ERROR at `on_critical_error`. With the
 default, 2, the yuno exits. With 0 the manager plays but takes no task, and
 `tasks_ready` stays false until it plays again with its store open. Set 0 in
-a yuno whose role is not its tasks.
+a yuno whose role is not its tasks. The same happens when the store is encrypted and its keys do not
+read all of it: *"The store of the tasks is encrypted, and its keys do not read all of it (keys_file): the
+manager takes no task"*.
+
+To encrypt the tasks (7.46.0+), make the keys with the agent (`create-store-key name=tasks`) and give their path to the
+manager:
+
+```json
+"kw": {
+    "keys_file": "/yuneta/agent/keys/tasks.keys"
+}
+```
+
+After a rotation, send `reload-keys` to its tranger, the service `tranger_<name of the manager>`. The `task_id` of each task stays in
+clear.
 
 ### Follow the tasks
 
@@ -614,6 +628,7 @@ gobj_subscribe_event(
 | `kinds` | `dict` | The task kinds: `{task_kind: {gobj_jobs, build_jobs, worker_gclass, unique_by}}`. |
 | `tranger_path` | `string` | The store of the tasks. Empty: a directory under the store of the yuno. |
 | `on_critical_error` | `integer` | What a store that does not open does: `2` (the default) exits the yuno, `0` goes on and takes no task. |
+| `keys_file` | `string` | Encryption at rest of the tasks: the [`keys_file`](#c-tranger-keys-file) of their store (7.46.0+). Empty, the default: a plain store. |
 | `keep_history_days` | `integer` | The tasks that ended more days ago are forgotten, and their keys deleted from the store (`90`). |
 | `list_ended_days` | `integer` | `list-tasks` shows the tasks that ended in the last days (`7`). Its parameter `ended_days` changes it for one call. |
 | `tasks_ready` | `boolean` | TRUE while the manager plays with its store open. Else it takes no task. |

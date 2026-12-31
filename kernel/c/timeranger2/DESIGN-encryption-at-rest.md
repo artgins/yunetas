@@ -617,6 +617,25 @@ so is a file with a version written twice:
   `C_TRANGER`, links them: the yunos already did, and the six utilities with
   `--key-file` now do. Every other binary links as before.
 
+### The classes that make their own store (2026-12-31)
+
+Up to 7.45.0, six classes made a `C_TRANGER` of their own and gave it no keys: `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker,
+`emailsender`, `webstats` and `program_runner`. Now each one has `keys_file`, empty by default, and gives it to
+its tranger. The broker gives the same file to its `C_TREEDB` and to the tranger of its queues. They have no groups: nobody
+asked for them there.
+
+What a class does when its store is encrypted and its keys are not all there is a decision of each class:
+
+- **`C_AUTHZ` and `C_TASK_MANAGER` do not open the store**, also when the file of keys has some versions and lacks others. What they read
+  then is not what is there. A user that was disabled with the key that is lacking is enabled in the record before it, and a
+  task that is not read is a task that does not exist. `C_AUTHZ` goes to the local access only mode, and `C_TASK_MANAGER` takes no task.
+- **`emailsender` with no keys keeps its queues closed** and says that it is `degraded`. With a version that is lacking it goes on: an
+  email that it cannot read stays in the queue, and the next ones go.
+- **The broker, `webstats` and `program_runner`** do what their `C_TRANGER` and `C_TREEDB` do: with no keys the yuno exits with
+  code 0, and with a version that is lacking they go on with a WARNING.
+
+Test: `tests/c/c_stores_keys_file`.
+
 ### Cost, measured
 
 `perf_timeranger2 cipher`, 200 000 records of about 60 bytes in one key,
@@ -745,6 +764,7 @@ only `min_read_version`.
   dumps, the `e2e` columns, the keys of the agent), and the ones of the wrap
   are skipped (§15). On mbedTLS a record imports its key again, so it is
   slower than the figures above.
+- `mqtt_tui` keeps its queues in clear: it has no `keys_file`.
 - The ESP32 port is not touched.
 
 ## 14. Phase 2: the agent keeps the keys

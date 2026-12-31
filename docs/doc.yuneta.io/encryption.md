@@ -9,7 +9,8 @@ The encryption is off by default. No node, no control center and no name is
 special for Yuneta. Each installation decides which stores it encrypts, and which
 node keeps the copies of the keys. The copies of the keys and
 `encryption-status` need SDK 7.46.0 or later in the agents and in the control
-center. The encrypted stores need 7.36.1 or later.
+center. The encrypted stores need 7.36.1 or later, and the ones of the
+[classes with a store of their own](#encryption-own-store) need 7.46.0 or later.
 
 The examples use these names. Replace them with yours:
 
@@ -103,6 +104,7 @@ never goes in a configuration.
 | `keys_file` | [`C_TRANGER`](#c-tranger-keys-file) | Encrypts the store of the tranger |
 | `keys_file` | [`C_TREEDB`](#c-treedb-keys-file) | Encrypts all the treedbs of the service |
 | `keys_file` | [`C_QIOGATE`](#c-qiogate-keys-file) | Encrypts the messages that wait in the queue |
+| `keys_file` | `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`, `webstats`, `program_runner` | Encrypts [the store of that class](#encryption-own-store) |
 | `groups_keys_dir` | `C_TRANGER`, `C_QIOGATE` | The directory of the keys of the [groups](#c-tranger-groups): one device or one customer with its own key |
 | `topic_groups` | `C_TRANGER`, `C_QIOGATE` | Which group each topic belongs to |
 | `groups_autocreate` | `C_TRANGER`, `C_QIOGATE` | The yuno makes the keys of a new group by itself |
@@ -116,6 +118,61 @@ never goes in a configuration.
 
 Here `tranger` and `treedbs` are the names of the services of the yuno. Each replica
 of the store needs the same setting and the same keys.
+
+#### Nothing makes the file by itself
+
+`keys_file` is empty by default, and then the store is plain. When it has a path, the file must be
+there before the yuno starts: `create-store-key` makes it. No yuno makes the file, and no yuno accepts an empty one. If it did, a path with a
+mistake gives the store new keys that open none of its old records, and nobody has a copy of them.
+
+A file that is not there, or that does not load, is a CRITICAL error (*"The keys of the store do not load: ..."*). By default the
+yuno stops at its start (`on_critical_error` is 2). With 0 the yuno goes on and the store refuses to write. It never writes a plain
+record in its place.
+
+The keys of the groups are the one exception. With `groups_autocreate`, off by default, the yuno makes the file of each new group.
+
+(encryption-own-store)=
+#### The classes with a store of their own
+
+These classes make their store themselves. Each one has its own `keys_file` (7.46.0+), empty by default:
+
+| Class | What it encrypts | The setting, in `global` | `reload-keys` goes to the service |
+|---|---|---|---|
+| [`C_AUTHZ`](#authz-keys-file) | The users, their roles and the login history | `"Authz.keys_file"` | `tranger_authz` |
+| [`C_TASK_MANAGER`](#gclass-c-task-manager) | The tasks, with their data | `"<manager>.keys_file"` | `tranger_<manager>` |
+| [The MQTT broker](#mqtt-broker-keys-file) | The clients, the sessions, the retained messages and the queues | `"mqtt_broker.keys_file"` | `treedbs` and `tranger_queues` |
+| [`emailsender`](#emailsender-keys-file) | The emails that wait, and the failed ones | `"C_EMAILSENDER.keys_file"` | `gobj_tranger_emailsender` |
+| [`webstats`](#webstats-keys-file) | The daily reports | `"webstats.keys_file"` | `tranger_webstats` |
+| [`program_runner`](#program-runner-keys-file) | The records of the tools | `"program_runner.keys_file"` | `tranger_program_runner` |
+
+`<manager>` is the name of the service of the class `C_TASK_MANAGER` in its yuno.
+
+For example, a yuno that keeps its users encrypted:
+
+```json
+"global": {
+    "Authz.master": true,
+    "Authz.keys_file": "/yuneta/agent/keys/users.keys"
+}
+```
+
+```bash
+ycommand -c 'create-store-key name=users'
+ycommand -c 'command-yuno id=<id> service=tranger_authz command=cipher-info'
+```
+
+What each one does when its store is encrypted and its keys are not there:
+
+| Class | By default | With `on_critical_error` 0 |
+|---|---|---|
+| `C_AUTHZ` | The yuno stops at its start | Only [local access](#authz-local-access): nobody enters with a token |
+| `C_TASK_MANAGER` | The yuno stops at its start | It takes no task (`tasks_ready` is `false`) |
+| `emailsender` | It goes on (its `on_critical_error` is 0): it takes no email, it sends none, and the yuno is `degraded` | |
+| The MQTT broker, `webstats`, `program_runner` | The yuno stops at its start | They do not have that setting for their store |
+
+`C_AUTHZ` and `C_TASK_MANAGER` do the same when the file of keys is an old copy that does not have all the versions of
+the key. With a part of the records, a user that somebody disabled can enter again. The other classes go on with a WARNING, and read
+the records that they can.
 
 ### In the file of keys
 
@@ -381,8 +438,9 @@ These stay in clear:
 - The names of the topics and of the columns.
 - The content of the `file` columns of a treedb.
 - The records that were written before the store had keys.
-- The stores of the classes that take no keys: `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`,
-  `program_runner` and `webstats`.
+- The archives of the tools of `program_runner`, and the output of its runs. They are files, not records.
+- The persistent attributes of a yuno, which are files too: for example, the password of the SMTP account of `emailsender`.
+- The queues of [`mqtt_tui`](utilities/mqtt_tui.md), which takes no keys.
 - The logs and the configurations.
 
 The keys protect what leaves the node: a disk, a backup, an archive. They do not protect the

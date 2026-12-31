@@ -96,6 +96,7 @@ SET(SRCS
     auth_requires_tls
     account_by_parts
     account_in_pause
+    unreadable
 )
 
 ##############################################

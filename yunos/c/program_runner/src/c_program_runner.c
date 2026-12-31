@@ -199,6 +199,7 @@ SDATA (DTP_INTEGER, "keep_runs",        SDF_RD,             "10",           "Run
 SDATA (DTP_INTEGER, "output_max_size",  SDF_RD,             "104857600",    "Largest stdout.txt and largest stderr.txt of a run, in bytes (100 MB). What comes after is not kept on disk. 0: no limit"),
 SDATA (DTP_STRING,  "tar_path",         SDF_RD,             "/usr/bin/tar", "The tar that unpacks the tools"),
 SDATA (DTP_INTEGER, "files_max_size",   SDF_RD,             "134217728",    "Largest archive of a tool, in bytes (128 MB). Keep its base64, rounded up to a power of two, below the max_block of every yuno it crosses"),
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,             "",             "Encryption at rest of the treedb of the tools: the keys_file of its C_TRANGER, the path of the file with the keys, never the keys. The archives of the tools and the output of the runs are files, and stay in clear. A store that is encrypted and has no keys exits the yuno with code 0. Empty: a plain store"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,              "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,              "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,              "more user data"),
@@ -462,13 +463,14 @@ PRIVATE int open_tools_treedb(hgobj gobj)
     }
     snprintf(priv->base_dir, sizeof(priv->base_dir), "%s", path);
 
-    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:s, s:i, s:i}",
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:s, s:i, s:i, s:s}",
         "path", path,
         "database", TOOLS_DATABASE,
         "master", 1,
         "filename_mask", "%Y",
         "xpermission", 02770,
-        "rpermission", 0660
+        "rpermission", 0660,
+        "keys_file", gobj_read_str_attr(gobj, "keys_file")
     );
     char name[NAME_MAX];
     snprintf(name, sizeof(name), "tranger_%s", gobj_name(gobj));
