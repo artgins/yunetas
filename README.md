@@ -108,13 +108,12 @@ an event.
 
 ## Performance
 
-A release that changes a lot of code ships a performance report against the
-release before. The latest is 7.36.0: a record encrypted on the disk costs
-0.6 microseconds more to store, and the old files of a device take 9 times
-less space compressed.
-[Report](performance/reports/7.36.0.html) ·
-[rendered view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.36.0/performance/reports/7.36.0.html) ·
-[raw figures](performance/reports/7.36.0.json)
+A release that changes a lot of code ships a performance report. The latest is
+7.45.0: the corrections of the review of the C kernel leave the speed as it
+was, and a live replica follows a store that takes 10,000 records per second.
+[Report](performance/reports/7.45.0.html) ·
+[rendered view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.45.0/performance/reports/7.45.0.html) ·
+[raw figures](performance/reports/7.45.0.json)
 
 Every report: [performance/reports/](performance/reports/README.md). The trend:
 [doc.yuneta.io/performance](https://doc.yuneta.io/performance/).

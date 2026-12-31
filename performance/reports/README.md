@@ -16,6 +16,7 @@ The same figures, release after release, are charted on
 
 | Release | Against | Report | Rendered | Raw figures |
 |---------|---------|--------|----------|-------------|
+| 7.45.0 | 7.42.0 | [7.45.0.html](7.45.0.html) | [view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.45.0/performance/reports/7.45.0.html) | [7.45.0.json](7.45.0.json) |
 | 7.36.0 | 7.35.0 | [7.36.0.html](7.36.0.html) | [view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.36.0/performance/reports/7.36.0.html) | [7.36.0.json](7.36.0.json) |
 | 7.34.0 | 7.33.0 | [7.34.0.html](7.34.0.html) | [view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.34.0/performance/reports/7.34.0.html) | [7.34.0.json](7.34.0.json) |
 | 7.32.0 | 7.31.1 | [7.32.0.html](7.32.0.html) | [view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.32.0/performance/reports/7.32.0.html) | [7.32.0.json](7.32.0.json) |
