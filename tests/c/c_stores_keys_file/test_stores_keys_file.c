@@ -20,18 +20,25 @@
  *               is written with the new version.
  *            3. With the OLD copy of the file of keys, which lacks the
  *               second version. C_AUTHZ and C_TASK_MANAGER do not open their
- *               store: what they read is not what is there. The others go
- *               on, with the WARNING of the store.
+ *               store, and the broker does not play: what they read is not
+ *               what is there. The others go on, with the WARNING of the
+ *               store.
  *            4. With no `keys_file`, on_critical_error 0 (C_AUTHZ,
  *               C_TASK_MANAGER, C_EMAILSENDER): the yuno is up and the store
  *               is not used. C_AUTHZ has no treedb: local access only.
  *               C_TASK_MANAGER takes no task. C_EMAILSENDER takes no email,
  *               says that it is degraded, and an account set with a command
  *               sends nothing and breaks nothing.
+ *               The broker exits: its C_TREEDB does.
  *            5. With no `keys_file` and the default on_critical_error: the
  *               yuno exits with code 0 at start up.
  *            6. With all its keys again: SECRET is read. The runs without
  *               keys damaged nothing.
+ *            7. C_AUTHZ, C_TASK_MANAGER and the broker, with keys that only
+ *               read ("encrypt": false): the store has no marker any more,
+ *               and it has the encrypted records of before. With the old
+ *               copy of those keys, and with none, the class does not use
+ *               it. Up to 9d95a1dab it did, with what it could read.
  *
  *          Each class is a test of ctest: its name is the argument. With
  *          no argument, all of them.
@@ -102,6 +109,8 @@ typedef enum {
 #define NO_KEYS_MASTER  "The store is encrypted and this yuno has no keys_file: its encrypted records are not read and its appends are refused"
 #define AUTHZ_CLOSED    "The authz db cannot be opened, authz only to local access"
 #define TASKS_CLOSED    "The store of the tasks is encrypted, and its keys do not read all of it (keys_file): the manager takes no task"
+#define BROKER_CLOSED   "The database of the broker is encrypted, and its keys do not read all of it (keys_file): the broker does not play"
+#define NOT_CREATED     "Cannot create node, its id has records on disk that could not be loaded"
 #define NO_ACCOUNT      "SMTP account not complete: emails are queued, NOT sent. Set it with the set-email-user command"
 #define EMAIL_NO_QUEUE  "trq_msgs NULL"
 #define NOT_DECRYPTED   "Cannot read the record, it is encrypted and it cannot be decrypted"
@@ -123,9 +132,12 @@ typedef struct {
     void (*check_closed)(hgobj gobj);       // NULL: it has no life without its store
     BOOL old_keys_close;        // a file of keys that lacks a version closes the store
     BOOL exits_by_default;      // with no keys, and its default on_critical_error
+    BOOL exits_always;          // with no keys, whatever its on_critical_error: the one of its stores is fixed
+    BOOL reads_a_treedb;        // before it looks at the keys: the ERRORs of its records come first
     const char *errors[MAX_ERRORS];         // the ERRORs of a run that works
     const char *errors_closed[MAX_ERRORS];  // the ones of a run with no keys
     const char *errors_old[MAX_ERRORS];     // the ones of a run with the old keys
+    const char *errors_plain[MAX_ERRORS];   // the ones with no keys of a store that writes plain again
     BOOL no_errors_at_the_end;  // the last run logs none (the run with no keys left an account)
 } case_t;
 
@@ -149,6 +161,7 @@ PRIVATE json_t *read_emails(hgobj gobj);
 PRIVATE void check_no_emails(hgobj gobj);
 PRIVATE int write_group(hgobj gobj, const char *text, int nth);
 PRIVATE json_t *read_groups(hgobj gobj);
+PRIVATE void check_no_broker(hgobj gobj);
 PRIVATE int write_day(hgobj gobj, const char *text, int nth);
 PRIVATE json_t *read_days(hgobj gobj);
 PRIVATE int write_tool(hgobj gobj, const char *text, int nth);
@@ -174,7 +187,8 @@ PRIVATE const case_t cases[] = {
         .old_keys_close = TRUE,
         .exits_by_default = TRUE,
         .errors_closed = {NO_KEYS_MASTER, AUTHZ_CLOSED},
-        .errors_old = {AUTHZ_CLOSED}
+        .errors_old = {AUTHZ_CLOSED},
+        .errors_plain = {AUTHZ_CLOSED}
     },
     {
         .service = "tasks",
@@ -189,7 +203,8 @@ PRIVATE const case_t cases[] = {
         .old_keys_close = TRUE,
         .exits_by_default = TRUE,
         .errors_closed = {NO_KEYS_MASTER, TASKS_CLOSED},
-        .errors_old = {TASKS_CLOSED}
+        .errors_old = {TASKS_CLOSED},
+        .errors_plain = {TASKS_CLOSED}
     },
     {
         .service = "emailsender",
@@ -211,7 +226,7 @@ PRIVATE const case_t cases[] = {
     {
         .service = "mqtt_broker",
         .config = "{'name': 'mqtt_broker', 'gclass': 'C_MQTT_BROKER', 'autostart': true, 'autoplay': true, 'kw': {"
-            "'keys_file': '@KEYS@'"
+            "@CRITICAL@'keys_file': '@KEYS@'"
         "}},"
         "{'name': 'authz', 'gclass': 'C_AUTHZ', 'autostart': true, 'autoplay': true,"
             " 'kw': {'tranger_path': '@WORK@/no_authz_store'}},"
@@ -219,8 +234,13 @@ PRIVATE const case_t cases[] = {
         .stores = 3,
         .write = write_group,
         .read = read_groups,
-        .errors_old = {NOT_DECRYPTED, NOT_WHOLE_LIST, NOT_WHOLE_TOPIC},    // of the second group
-        .exits_by_default = TRUE
+        .check_closed = check_no_broker,
+        .old_keys_close = TRUE,
+        .exits_by_default = TRUE,
+        .exits_always = TRUE,
+        .reads_a_treedb = TRUE,
+        .errors_old = {BROKER_CLOSED},
+        .errors_plain = {NOT_CREATED, BROKER_CLOSED}      // of the treedb of the system
     },
     {
         .service = "webstats",
@@ -297,8 +317,10 @@ PRIVATE int s_exiting_zero = 0;         // lines of an exit with code 0
 PRIVATE const case_t *s_case = NULL;    // of this run
 PRIVATE run_t s_run = RUN_READ;
 PRIVATE const char *s_keys_file = NULL;
+PRIVATE BOOL s_plain_again = FALSE;     // the store writes plain again
 PRIVATE int s_errors = 0;
 PRIVATE char s_error_msgs[16][256];
+PRIVATE int s_unread = 0;               // ERRORs of the records of a treedb that are not read (reads_a_treedb)
 
 /***************************************************************
  *              Helpers of both processes
@@ -355,8 +377,14 @@ PRIVATE int note_errors(void *h, int priority, const char *bf, size_t len)
     msg += strlen(mark);
     const char *end = memchr(msg, '"', len - (size_t)(msg - bf));
     if(end && s_errors < (int)ARRAY_SIZE(s_error_msgs)) {
-        snprintf(s_error_msgs[s_errors], sizeof(s_error_msgs[0]), "%.*s", (int)(end - msg), msg);
-        s_errors++;
+        char *noted = s_error_msgs[s_errors];
+        snprintf(noted, sizeof(s_error_msgs[0]), "%.*s", (int)(end - msg), msg);
+        if(s_case && s_case->reads_a_treedb && s_run == RUN_CLOSED && (strcmp(noted, NOT_DECRYPTED) == 0 ||
+                strcmp(noted, NOT_WHOLE_LIST) == 0 || strcmp(noted, NOT_WHOLE_TOPIC) == 0)) {
+            s_unread++;
+        } else {
+            s_errors++;
+        }
     }
     return 0;
 }
@@ -367,11 +395,15 @@ PRIVATE void check_errors(void)
     const char *const *expected = none;
 
     if(s_case && s_run == RUN_CLOSED && empty_string(s_keys_file)) {
-        expected = s_case->errors_closed;
+        expected = s_plain_again? s_case->errors_plain : s_case->errors_closed;
     } else if(s_case && strstr(s_keys_file, "_old.keys")) {
         expected = s_case->errors_old;
     } else if(s_case && !(s_run == RUN_LAST && s_case->no_errors_at_the_end)) {
         expected = s_case->errors;
+    }
+
+    if(s_case && s_case->reads_a_treedb && s_run == RUN_CLOSED) {
+        check(s_unread > 0, "the records that are not read are said");
     }
 
     int n = 0;
@@ -565,6 +597,17 @@ PRIVATE int write_group(hgobj gobj, const char *text, int nth)
 PRIVATE json_t *read_groups(hgobj gobj)
 {
     return gobj_list_nodes(service_of("treedb_mqtt_broker"), "client_groups", 0, 0, gobj);
+}
+
+PRIVATE void check_no_broker(hgobj gobj)
+{
+    check(!gobj_is_playing(service_of("mqtt_broker")), "the broker does not play");
+    check(service_of("treedb_mqtt_broker") == NULL, "there is no treedb of its clients");
+    json_t *resp = gobj_command(service_of("mqtt_broker"), "list-sessions", 0, gobj);
+    check(kw_get_int(gobj, resp, "result", 0, 0) == -1 &&
+        strstr(kw_get_str(gobj, resp, "comment", "", 0), "its database is not open") != NULL,
+        "and its commands say why");
+    JSON_DECREF(resp)
 }
 
 /***************************************************************
@@ -899,13 +942,22 @@ PRIVATE void check_files(const case_t *a_case, const char *work_dir)
     check(s_with_text == 0, "the text is in no file");
 }
 
-PRIVATE int copy_file_of_keys(const char *from, const char *to)
+/*
+ *  With `more`, a text of json that goes at the end of its dict
+ */
+PRIVATE int copy_file_of_keys(const char *from, const char *to, const char *more)
 {
     char bf[4096];
     FILE *in = fopen(from, "r");
-    size_t size = in? fread(bf, 1, sizeof(bf), in) : 0;
+    size_t size = in? fread(bf, 1, sizeof(bf) - 100, in) : 0;
     if(in) {
         fclose(in);
+    }
+    while(size > 0 && more && bf[size - 1] != '}') {
+        size--;
+    }
+    if(size > 0 && more) {
+        size += (size_t)snprintf(bf + size - 1, 100, "%s}", more) - 1;
     }
     int fd = open(to, O_WRONLY|O_CREAT|O_EXCL, 0600);
     ssize_t written = fd >= 0? write(fd, bf, size) : -1;
@@ -944,7 +996,7 @@ PRIVATE void test_class(int argc, char *argv[], const case_t *a_case)
     run_case(argc, argv, "1. with its keys, first start", a_case, RUN_WRITE, work_dir, keys_file, "", EXIT_OK);
     check_files(a_case, work_dir);
 
-    check(copy_file_of_keys(keys_file, old_keys_file) == 0, "a copy of the file of keys");
+    check(copy_file_of_keys(keys_file, old_keys_file, NULL) == 0, "a copy of the file of keys");
     run_case(argc, argv, "a rotation", NULL, RUN_ROTATE_KEYS, work_dir, keys_file, "", EXIT_OK);
     run_case(argc, argv, "2. with the keys rotated", a_case, RUN_WRITE_2, work_dir, keys_file, "", EXIT_OK);
     check_files(a_case, work_dir);
@@ -956,7 +1008,7 @@ PRIVATE void test_class(int argc, char *argv[], const case_t *a_case)
         run_case(argc, argv, "3. with the old copy of the keys", a_case, RUN_READ, work_dir, old_keys_file, "", EXIT_OK);
     }
 
-    if(a_case->check_closed) {
+    if(a_case->check_closed && !a_case->exits_always) {
         run_case(argc, argv, "4. with no keys", a_case, RUN_CLOSED, work_dir, "", no_exit, EXIT_OK);
     }
     if(a_case->exits_by_default) {
@@ -965,6 +1017,24 @@ PRIVATE void test_class(int argc, char *argv[], const case_t *a_case)
 
     run_case(argc, argv, "6. with its keys again", a_case, RUN_LAST, work_dir, keys_file, "", EXIT_OK);
     check_files(a_case, work_dir);
+
+    if(a_case->old_keys_close) {
+        const char *plain = ", \"encrypt\": false";
+        char plain_file[PATH_MAX];
+        char plain_old_file[PATH_MAX];
+        snprintf(file, sizeof(file), "%s_plain.keys", a_case->service);
+        build_path(plain_file, sizeof(plain_file), test_work_dir(), file, NULL);
+        snprintf(file, sizeof(file), "%s_plain_old.keys", a_case->service);
+        build_path(plain_old_file, sizeof(plain_old_file), test_work_dir(), file, NULL);
+        check(copy_file_of_keys(keys_file, plain_file, plain) == 0 &&
+            copy_file_of_keys(old_keys_file, plain_old_file, plain) == 0, "the same keys, that only read");
+        s_plain_again = TRUE;
+        run_case(argc, argv, "7. the store writes plain again", a_case, RUN_LAST, work_dir, plain_file, "", EXIT_OK);
+        run_case(argc, argv, "7. with the old copy of the keys", a_case, RUN_CLOSED, work_dir, plain_old_file, no_exit, EXIT_OK);
+        run_case(argc, argv, "7. with no keys", a_case, RUN_CLOSED, work_dir, "", no_exit, EXIT_OK);
+        run_case(argc, argv, "7. the same, default on_critical_error", a_case, RUN_CLOSED, work_dir, "", "", EXIT_AT_START);
+        s_plain_again = FALSE;
+    }
 }
 
 /***************************************************************************

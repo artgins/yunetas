@@ -45,6 +45,7 @@
  ***************************************************************************/
 PRIVATE int broadcast_tranger_queues(hgobj gobj);
 PRIVATE int open_database(hgobj gobj);
+PRIVATE void close_treedb_mqtt_broker(hgobj gobj);
 PRIVATE int close_database(hgobj gobj);
 PRIVATE size_t sub__messages_queue(hgobj gobj, json_t *kw_mqtt_msg);
 PRIVATE int sub__remove_client(hgobj gobj, const char *client_id);
@@ -75,6 +76,7 @@ PRIVATE json_t *cmd_remove_retains(hgobj gobj, const char *cmd, json_t *kw, hgob
 PRIVATE json_t *cmd_list_sessions(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_clean_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE BOOL has_database(hgobj gobj);
 PRIVATE json_t *answer_broker_not_playing(hgobj gobj, json_t *kw);
 
 PRIVATE sdata_desc_t pm_help[] = {
@@ -159,8 +161,8 @@ SDATA (DTP_JSON,    "deny_subscribes",  0,          0,          "JSON list of to
 SDATA (DTP_INTEGER, "max_retained_messages",SDF_WR, "0",        "Retained messages (topics) the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) to a topic that holds none, once the broker keeps that many, is NOT kept: it is delivered to the subscribers it has, as a message that is not retained would be, and its QoS flow ends as usual. The retained message of a topic that holds one is always replaced, and always deleted by an empty payload. The messages kept before the limit was set or lowered stay. Said with one WARNING every 10 s. To choose a number: each retained topic costs the broker about 6 KB of memory and 12 KB of disk plus its payload (4/3 of it, in memory and on disk), two open files, about 4 microseconds of the 1 s timer and about 60 ns of each filter of each SUBSCRIBE; 10000 topics of a few bytes are about 63 MB of memory, 122 MB of disk and 20000 open files"),
 SDATA (DTP_INTEGER, "max_retained_payload", SDF_WR, "0",        "Largest payload, in bytes, of a retained message the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) with a larger payload is NOT kept: it is delivered to the subscribers it has, and the retained message the topic held, if any, stays. Said with the WARNING of max_retained_messages. Without a limit a retained payload is bounded by message_size_limit and max_packet_size of C_PROT_MQTT2 (0 by default) and by the largest memory block of the yuno. Only the two limits together bound what the store holds"),
 
-SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "Log options of a critical error of the broker (mqtt_persistent_db false): 2 = LOG_OPT_EXIT_ZERO, exit 0 so the agent does not restart it; 0 = stay up, not playing, and the commands that need the treedb answer -1 \"broker not playing\""),
-SDATA (DTP_STRING,  "keys_file",        SDF_RD,     "",         "Encryption at rest of the two stores of the broker: the treedb (clients, sessions, retained messages) and the queues of the sessions. The keys_file of its C_TREEDB and of its C_TRANGER: the path of the file with the keys, never the keys. A store that is encrypted and has no keys exits the yuno with code 0. Empty: plain stores"),
+SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "Log options of a critical error of the broker (mqtt_persistent_db false, or keys_file with keys that do not read all its database): 2 = LOG_OPT_EXIT_ZERO, exit 0 so the agent does not restart it; 0 = stay up, not playing, and the commands that need the treedb answer -1 \"broker not playing\""),
+SDATA (DTP_STRING,  "keys_file",        SDF_RD,     "",         "Encryption at rest of the two stores of the broker: the treedb (clients, sessions, retained messages) and the queues of the sessions. The keys_file of its C_TREEDB and of its C_TRANGER: the path of the file with the keys, never the keys. A store that is encrypted and has no keys exits the yuno with code 0. With keys that lack a version of the ones it was written with, the broker does not play (on_critical_error). Empty: plain stores"),
 SDATA (DTP_STRING,  "__username__",     SDF_RD,     "",         "Username of the yuno: the authz of the commands this service sends to its C_TREEDB is asked with it (set before the open)"),
 SDATA (DTP_POINTER, "subscriber",       0,          0,          "Subscriber of output-events. If it's null then the subscriber is the parent."),
 SDATA (DTP_INTEGER, "timeout",          SDF_RD,     "1000",     "Timeout"),
@@ -212,6 +214,7 @@ typedef struct _PRIVATE_DATA {
     hgobj gobj_treedbs;
     hgobj gobj_treedb_mqtt_broker;      // service of treedb_mqtt_broker (create in gobj_treedbs)
     json_t *tranger_treedb_mqtt_broker;
+    BOOL database_open;                 // FALSE: the broker was refused at the start
 
     json_t *normal_subs;
     json_t *shared_subs;
@@ -375,10 +378,10 @@ PRIVATE int mt_start(hgobj gobj)
      *  EV_ON_CLOSE events are important
      *  to clear sessions/clients: yuno crash
      *-----------------------------------------*/
-    BOOL mqtt_persistent_db = gobj_read_bool_attr(gobj, "mqtt_persistent_db");
-    if(mqtt_persistent_db) {
-        open_database(gobj);
+    if(open_database(gobj) < 0) {
+        return -1;  // Error already logged
     }
+    priv->database_open = TRUE;
 
     return 0;
 }
@@ -396,13 +399,13 @@ PRIVATE int mt_stop(hgobj gobj)
      *  EV_ON_CLOSE events are important
      *  to clear sessions/clients: yuno crash
      *-----------------------------------------*/
-    BOOL mqtt_persistent_db = gobj_read_bool_attr(gobj, "mqtt_persistent_db");
-    if(!mqtt_persistent_db) {
-        return 0;   // refused at the start: nothing was opened
+    if(priv->database_open) {   // else refused at the start
+        priv->database_open = FALSE;
+        close_database(gobj);
     }
-    close_database(gobj);
-
-    gobj_unsubscribe_event(priv->gobj_authz, 0, 0, gobj);
+    if(priv->gobj_authz) {
+        gobj_unsubscribe_event(priv->gobj_authz, 0, 0, gobj);
+    }
 
     return 0;
 }
@@ -414,7 +417,7 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!priv->database_open) {
         return -1;  // Error already logged: refused at the start, no half-mode
     }
 
@@ -533,7 +536,7 @@ static const json_desc_t devices_desc[] = { // HACK must match with gobj_service
 
 PRIVATE json_t *cmd_list_channels(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -586,7 +589,7 @@ PRIVATE json_t *cmd_list_channels(hgobj gobj, const char *cmd, json_t *kw, hgobj
  ***************************************************************************/
 PRIVATE json_t *cmd_normal_subscribers(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -605,7 +608,7 @@ PRIVATE json_t *cmd_normal_subscribers(hgobj gobj, const char *cmd, json_t *kw, 
  ***************************************************************************/
 PRIVATE json_t *cmd_shared_subscribers(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -624,7 +627,7 @@ PRIVATE json_t *cmd_shared_subscribers(hgobj gobj, const char *cmd, json_t *kw, 
  ***************************************************************************/
 PRIVATE json_t *cmd_flatten_subscribers(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -651,7 +654,7 @@ PRIVATE json_t *cmd_flatten_subscribers(hgobj gobj, const char *cmd, json_t *kw,
  ***************************************************************************/
 PRIVATE json_t *cmd_list_retains(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -693,7 +696,7 @@ PRIVATE json_t *cmd_list_retains(hgobj gobj, const char *cmd, json_t *kw, hgobj 
  ***************************************************************************/
 PRIVATE json_t *cmd_remove_retains(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -756,7 +759,7 @@ PRIVATE json_t *cmd_remove_retains(hgobj gobj, const char *cmd, json_t *kw, hgob
  ***************************************************************************/
 PRIVATE json_t *cmd_list_sessions(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -854,7 +857,7 @@ static const json_desc_t queues_desc[] = {
 
 PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -993,7 +996,7 @@ PRIVATE json_t *cmd_list_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  ***************************************************************************/
 PRIVATE json_t *cmd_clean_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    if(!gobj_read_bool_attr(gobj, "mqtt_persistent_db")) {
+    if(!has_database(gobj)) {
         return answer_broker_not_playing(gobj, kw);
     }
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -1105,17 +1108,29 @@ PRIVATE json_t *cmd_clean_queues(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL has_database(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    return priv->database_open;
+}
+
+/***************************************************************************
  *  The answer of a command that needs the treedb, the input side or the
  *  subscriptions, when the broker refused to start (mqtt_persistent_db
- *  false with on_critical_error 0): it has none of them and never plays.
+ *  false, or a database that its keys do not read, with on_critical_error
+ *  0): it has none of them and never plays.
  *  Up to 7.30.26 those commands answered as an empty broker, after ERRORs
  ***************************************************************************/
 PRIVATE json_t *answer_broker_not_playing(hgobj gobj, json_t *kw)
 {
     return msg_iev_build_response(gobj,
         -1,
-        json_sprintf("%s: broker not playing (mqtt_persistent_db false is refused at start)",
-            gobj_yuno_role_plus_name()
+        json_sprintf("%s: broker not playing (%s)",
+            gobj_yuno_role_plus_name(),
+            gobj_read_bool_attr(gobj, "mqtt_persistent_db")?
+                "its database is not open, see the log" : "mqtt_persistent_db false is refused at start"
         ),
         0,
         0,
@@ -1272,6 +1287,26 @@ PRIVATE int open_database(hgobj gobj)
     priv->tranger_treedb_mqtt_broker = gobj_read_pointer_attr(priv->gobj_treedb_mqtt_broker, "tranger");
 
     /*
+     *  A client or a group whose last record is not read is not in the
+     *  treedb, and what it was denied is not known. The queues have the
+     *  same keys, and what is not read there is a message.
+     */
+    json_t *jn_keys_info = tranger2_keys_info(priv->tranger_treedb_mqtt_broker);
+    BOOL reads_all = kw_get_bool(gobj, jn_keys_info, "reads_all", 0, KW_REQUIRED);
+    JSON_DECREF(jn_keys_info)
+    if(!reads_all) {
+        gobj_log_critical(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The database of the broker is encrypted, and its keys do not read all of it (keys_file): the broker does not play",
+            "path",         "%s", path,
+            NULL
+        );
+        close_treedb_mqtt_broker(gobj);
+        return -1;
+    }
+
+    /*
      *  The subscriptions of the persistent sessions: they live in the trees
      *  only while the broker runs
      */
@@ -1365,17 +1400,9 @@ PRIVATE int open_database(hgobj gobj)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE int close_database(hgobj gobj)
+PRIVATE void close_treedb_mqtt_broker(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    /*---------------------------------------*
-     *      Close Msg2db Alarms
-     *---------------------------------------*/
-    msg2db_close_db(
-        priv->tranger_treedb_mqtt_broker,
-        priv->msg2db_alarms_name
-    );
 
     /*---------------------------------------*
      *      Close treedb
@@ -1406,6 +1433,24 @@ PRIVATE int close_database(hgobj gobj)
     priv->gobj_treedb_mqtt_broker = 0;
     priv->tranger_treedb_mqtt_broker = 0;
     json_object_clear(priv->acl_groups);    // the next open can bring other groups
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int close_database(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*---------------------------------------*
+     *      Close Msg2db Alarms
+     *---------------------------------------*/
+    msg2db_close_db(
+        priv->tranger_treedb_mqtt_broker,
+        priv->msg2db_alarms_name
+    );
+
+    close_treedb_mqtt_broker(gobj);
 
     /*-------------------------*
      *  Stop tranger_queues
@@ -5087,7 +5132,8 @@ PRIVATE BOOL treedb_event_is_mine(hgobj gobj, gobj_event_t event, json_t *kw, hg
  *
  *  Backward-compatible by design — allows when:
  *    - `enable_acl` is off (default), OR
- *    - the client's groups define no patterns for this access (allow-all).
+ *    - the client's groups define no patterns for this access (allow-all),
+ *      and every one of them is there.
  *  Otherwise one of the group patterns (MQTT +/# wildcards) must cover the
  *  topic of the publish, or the whole filter of the subscribe
  *  (acl_pattern_covers). An unknown client with ACL on is denied.
@@ -5154,6 +5200,7 @@ PRIVATE BOOL client_acl_allows(
     }
 
     BOOL any_pattern = FALSE;
+    BOOL group_lost = FALSE;
     BOOL allowed = FALSE;
 
     json_t *groups = json_object_get(client, "client_groups");  // array of group ids
@@ -5173,9 +5220,11 @@ PRIVATE BOOL client_acl_allows(
         if(!group) {
             /*
              *  A client references a client_groups id that no longer exists:
-             *  a misconfiguration the operator should see (additive-allow model,
-             *  so it just drops this group's grants; surfaced, never silent).
+             *  a misconfiguration the operator should see. What it granted, or
+             *  that it had no patterns, is not known: it grants nothing, and
+             *  only a pattern of another group does.
              */
+            group_lost = TRUE;
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
@@ -5217,7 +5266,7 @@ PRIVATE BOOL client_acl_allows(
     GBMEM_FREE(local_topic)
     GBMEM_FREE(topic_levels)
 
-    if(!any_pattern) {
+    if(!any_pattern && !group_lost) {
         return TRUE;    // no ACL patterns defined for this client -> allow-all
     }
     return allowed;

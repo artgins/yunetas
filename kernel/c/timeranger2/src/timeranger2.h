@@ -634,11 +634,18 @@ PUBLIC BOOL tranger2_group_name_ok(const char *group);
 
 /*
    What a tranger does with its keys, never the keys (return is yours):
-       {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
+       {"keys": true, "encrypt": true, "required": true, "reads_all": true,
+        "current": 2, "versions": [1, 2],
         "not_read": {"no_key": 0, "bad_tag": 0},
         "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
    `fingerprint`: of the keys it has, the one tranger2_keys_file_info() says.
    `required`: the store has the marker of a store that encrypts.
+   `reads_all`: its keys open every record. False when they lack a version
+   that the store was written with (`versions_lacking`), and when there are
+   no keys and the store has encrypted records, also the ones of a store
+   that writes plain again. Then what is read is not what is there: who
+   takes a permission from a store looks at this first. The keys of the
+   groups are not looked at.
    `not_read`: the reads of an encrypted record that this handle refused,
    for want of its key, or because its tag did not verify. With a
    directory of groups, also `groups_dir` and `groups`, the groups in

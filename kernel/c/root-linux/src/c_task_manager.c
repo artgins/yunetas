@@ -2670,9 +2670,7 @@ PRIVATE void forget_old_tasks(hgobj gobj)
 PRIVATE BOOL store_is_readable(hgobj gobj, json_t *tranger)
 {
     json_t *jn_keys_info = tranger2_keys_info(tranger);
-    BOOL readable = !kw_get_bool(gobj, jn_keys_info, "required", 0, KW_REQUIRED) ||
-        (kw_get_bool(gobj, jn_keys_info, "keys", 0, KW_REQUIRED) &&
-            !json_object_get(jn_keys_info, "versions_lacking"));
+    BOOL readable = kw_get_bool(gobj, jn_keys_info, "reads_all", 0, KW_REQUIRED);
     JSON_DECREF(jn_keys_info)
     return readable;
 }

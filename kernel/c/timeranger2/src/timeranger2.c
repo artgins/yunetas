@@ -3658,15 +3658,31 @@ PUBLIC uint64_t tranger2_write_gen(void)
 }
 
 /***************************************************************************
+ *  Do the keys of the tranger (NULL: none) open every record of the store?
+ *  A store that writes plain again has no CIPHER_MARKER, and the encrypted
+ *  records of before: KNOWN_KEYS_MARKER says it.
+ ***************************************************************************/
+PRIVATE BOOL keys_read_all(json_t *tranger, tr2_keyring_t *keyring)
+{
+    if(keyring) {
+        return json_object_get(tranger, "cipher_versions_lacking")? FALSE : TRUE;
+    }
+    const char *directory = json_string_value(json_object_get(tranger, "directory"));
+    return !json_is_true(json_object_get(tranger, "cipher_required")) &&
+        !(directory && file_exists(directory, KNOWN_KEYS_MARKER));
+}
+
+/***************************************************************************
  *  What a tranger does with its keys. See the header.
  ***************************************************************************/
 PUBLIC json_t *tranger2_keys_info(json_t *tranger)
 {
     tr2_keyring_t *keyring = tranger_keyring(tranger);
-    json_t *jn_info = json_pack("{s:b, s:b, s:b, s:i, s:o, s:{s:I, s:I}}",
+    json_t *jn_info = json_pack("{s:b, s:b, s:b, s:b, s:i, s:o, s:{s:I, s:I}}",
         "keys", keyring? 1: 0,
         "encrypt", json_is_true(json_object_get(tranger, "cipher_records"))? 1: 0,
         "required", json_is_true(json_object_get(tranger, "cipher_required"))? 1: 0,
+        "reads_all", keys_read_all(tranger, keyring),
         "current", keyring? cipher_ops->current(keyring): 0,
         "versions", keyring? cipher_ops->versions(keyring): json_array(),
         "not_read",

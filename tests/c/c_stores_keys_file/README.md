@@ -15,10 +15,11 @@ day of statistics, or the description of a tool.
 |---|---|---|
 | 1 | New ones | The class works. The text is read, and it is in no file in clear. Each store has the mark of an encrypted one |
 | 2 | After a rotation | The text is read, and a second record is written with the new version |
-| 3 | The old copy of the file, with no second version | `C_AUTHZ` and `C_TASK_MANAGER` do not open their store. The others go on with a WARNING |
+| 3 | The old copy of the file, with no second version | `C_AUTHZ` and `C_TASK_MANAGER` do not open their store, and the broker does not play. The others go on with a WARNING |
 | 4 | None, with `on_critical_error` 0 (`authz`, `tasks`, `emailsender`) | The yuno is up and does not use the store |
 | 5 | None, with the default of the class | The yuno exits with code 0 at its start |
 | 6 | All of them again | The text is read: the runs with no keys damaged nothing |
+| 7 | Keys that only read (`"encrypt": false`), then their old copy, and then none (`authz`, `tasks`, `mqtt_broker`) | The store has no mark of an encrypted one. With the old copy and with none the class does not use it, because the encrypted records of before are there |
 
 In each run the ERRORs of the log are the expected ones, and no more. The memory
 is checked at the end of each run.

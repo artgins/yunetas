@@ -288,6 +288,8 @@ PRIVATE int check_queues_of_unlistable_store(hgobj gobj, hgobj broker)
  *    clients:
  *      c_limited  → g_limited
  *      c_open     → g_open
+ *      c_lost     → a group that is not there
+ *      c_lost_too → a group that is not there, and g_limited
  *      (c_unknown is intentionally NOT created)
  ***************************************************************************/
 PRIVATE int author_acl_model(hgobj gobj, hgobj treedb)
@@ -386,6 +388,40 @@ PRIVATE int author_acl_model(hgobj gobj, hgobj treedb)
             NULL
         );
     }
+
+    /*
+     *  The group of a client was not read (its keys lack a version, a
+     *  damaged record): the ref of the client stays, and its group is not
+     *  in memory
+     */
+    json_t *tranger = gobj_read_pointer_attr(treedb, "tranger");
+    const char *lost[] = {"c_lost", "c_lost_too", 0};
+    for(int i = 0; lost[i]; i++) {
+        json_decref(gobj_create_node(treedb, "clients", json_pack("{s:s}", "id", lost[i]), NULL, gobj));
+        if(i == 1) {
+            ret += gobj_link_nodes(
+                treedb,
+                "clients",
+                "client_groups",
+                json_pack("{s:s}", "id", "g_limited"),
+                "clients",
+                json_pack("{s:s}", "id", lost[i]),
+                gobj
+            );
+        }
+        json_t *client = treedb_get_node(tranger, TREEDB_SERVICE, "clients", lost[i]);     // not owned
+        ret += json_array_append_new(json_object_get(client, "client_groups"),
+            json_string("client_groups^g_lost^clients")
+        );
+    }
+    if(ret < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "MQTT ACL test: cannot make the clients of a lost group",
+            NULL
+        );
+    }
     return ret;
 }
 
@@ -442,6 +478,12 @@ PRIVATE int ac_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /* group with no patterns → allow-all (backward compat) */
     check_acl(gobj, broker, "c_open",    "anything/at/all",  "write",  0, "open group (no patterns): publish allow-all");
     check_acl(gobj, broker, "c_open",    "anything/at/all",  "read",   0, "open group (no patterns): subscribe allow-all");
+
+    /* a group that is not there: what it granted is not known, so it is nothing */
+    check_acl(gobj, broker, "c_lost",     "anything/at/all", "write", -1, "lost group, no other: publish DENIED");
+    check_acl(gobj, broker, "c_lost",     "anything/at/all", "read",  -1, "lost group, no other: subscribe DENIED");
+    check_acl(gobj, broker, "c_lost_too", "allowed/data",    "write",  0, "lost group: a pattern of another group allows");
+    check_acl(gobj, broker, "c_lost_too", "other",           "write", -1, "lost group: what no other group allows is DENIED");
 
     /* unknown client with ACL on → deny */
     check_acl(gobj, broker, "c_unknown", "allowed/data",     "write", -1, "unknown client with ACL on DENIED");

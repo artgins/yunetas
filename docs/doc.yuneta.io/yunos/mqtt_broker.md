@@ -321,7 +321,7 @@ json_t *jn_resp = gobj_command(priv->gobj_treedbs,
 | `keys_file` | — | Encryption at rest of the treedb and of the queues of the broker (7.46.0+). Empty: plain stores. See [below](#mqtt-broker-keys-file) |
 | `mqtt_service` | *(yuno_role)* | Service name (multi-service) |
 | `mqtt_tenant` | *(yuno_name)* | Tenant id (multi-tenant) |
-| `on_critical_error` | `2` | Log options of the broker's critical error (`mqtt_persistent_db` false): `2` = `LOG_OPT_EXIT_ZERO`, exit 0, no auto-restart. `0` = the yuno stays up, the broker does not play and its commands answer `-1` *"broker not playing"* |
+| `on_critical_error` | `2` | Log options of the broker's critical errors (`mqtt_persistent_db` false, or [keys that do not read all its database](#mqtt-broker-keys-file)): `2` = `LOG_OPT_EXIT_ZERO`, exit 0, no auto-restart. `0` = the yuno stays up, the broker does not play and its commands answer `-1` *"broker not playing"* |
 | `__username__` | *(the yuno's)* | `SDF_RD`, not configured: the broker writes the yuno's `__username__` here before it opens its treedb, and `C_TREEDB` asks the permission of the broker's `open-treedb` / `close-treedb` with it (see [above](#mqtt-broker-treedb-user)) |
 
 Session limits are from [`C_AUTHZ`](#gclass-c-authz) (for example `Authz.max_sessions_per_user`,
@@ -338,8 +338,13 @@ with the agent (`create-store-key name=broker`):
 }
 ```
 
-When the stores are encrypted and the file is not there, the broker exits with code 0 at its start. After a rotation, send `reload-keys` to
-its two services:
+When the stores are encrypted and the file is not there, the broker exits with code 0 at its start.
+
+The broker does not play either when the file is an old copy that does not have all the versions of the key. It logs the CRITICAL *"The database of the broker is encrypted, and its keys do not read all of it (keys_file): the broker does not play"*, and exits with code 0. With
+`on_critical_error` `0` the yuno stays up, and the commands of the broker answer *"broker not playing"*. A client or a group whose last record is not read is not
+in the treedb, and nobody knows what it was denied. Put the last file of keys in its place, and start the yuno again.
+
+After a rotation, send `reload-keys` to its two services:
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=treedbs command=reload-keys'
@@ -635,11 +640,23 @@ Enforcement is gated by the `enable_acl` attr on `C_MQTT_BROKER` (default
 - `enable_acl` is **off** (default) — no enforcement, allow-all. OR
 - the client's groups define **no patterns** for that access — allow-all
   (so adding the columns does not break an existing broker until ACLs are
-  authored).
+  authored). Every group that the client names must be there.
 
 With `enable_acl` **on** and patterns authored, a topic must match one of the
 client's group patterns. An **unknown client** (with ACL on) is **denied**.
 Both PUBLISH and SUBSCRIBE denials are **logged** (never silently dropped).
+
+If the record of a client names a group that is not in the treedb, nobody knows
+what that group allowed. The broker logs the WARNING *"ACL: client references
+unknown client_group"*, and only a pattern of another group of the client allows a topic. Up to 7.45.0 such a client had all
+the topics allowed when its other groups had no patterns. For example,
+`gw1` names two groups:
+
+| `g_limited` | `g_open` (no patterns) | `gw1` on `sensors/gw1/up` | `gw1` on `other` |
+|---|---|---|---|
+| `["sensors/+/up"]` | is there | allowed | denied |
+| `["sensors/+/up"]` | is not there | allowed | denied |
+| is not there | is there | denied (up to 7.45.0, allowed) | denied (up to 7.45.0, allowed) |
 
 ### Wiring
 
@@ -753,7 +770,7 @@ Regression test: [`tests/c/c_mqtt/acl`](https://github.com/artgins/yunetas/blob/
 (`main_acl.c` + `c_acl.c`) drives `EV_MQTT_ACL_CHECK` at an embedded broker —
 the exact path the protocol gate uses — across matching/non-matching publish and
 subscribe, `#` wildcard (incl. the parent level), the two allow-all fallbacks,
-and the unknown-client deny.
+the unknown-client deny, and a client whose group is not there.
 [`tests/c/c_mqtt/sub_acl`](https://github.com/artgins/yunetas/blob/7.45.0/tests/c/c_mqtt)
 (`main_sub_acl.c` + `c_sub_acl.c`) does it with raw clients: the SUBACK code
 of each filter, and what each subscriber gets afterwards.

@@ -242,8 +242,8 @@ ycommand -c 'create-store-key name=users'
   ```bash
   ycommand -c 'command-yuno id=<id> service=tranger_authz command=reload-keys'
   ```
-- When the file is not there, or it is an old copy that does not have all the versions of the key, the store does not open. A part of the records is not
-  enough: a user that somebody disabled can be enabled in them. By default the yuno exits with code 0. With
+- When the file is not there, or it is an old copy that does not have all the versions of the key, the store does not open. A user or a role whose last record is not
+  read is not there, and nobody knows what it was denied. The same happens with an empty `keys_file` when the store has encrypted records of before. By default the yuno exits with code 0. With
   `on_critical_error` `0` it goes on in [the local access only mode](#authz-local-access). The ERROR is
   *"The authz db cannot be opened, authz only to local access"*, with the `cause` *"it is encrypted, and its keys do not read
   all of it (keys_file)"*.
