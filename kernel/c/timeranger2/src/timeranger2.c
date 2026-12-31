@@ -4215,7 +4215,7 @@ PRIVATE int replace_json_file(
 PUBLIC int tr2_replace_store_json(hgobj gobj, json_t *tranger, const char *filename, json_t *jn)
 {
     const char *directory = kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED);
-    int ret = replace_json_file(gobj, tranger, directory, filename, jn, FALSE, FALSE);
+    int ret = replace_json_file(gobj, tranger, directory, filename, jn, TRUE, FALSE);
     JSON_DECREF(jn)
     if(ret < 0) {
         gobj_log_critical(gobj, kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),

@@ -112,8 +112,10 @@ PUBLIC void tr2_touch_file(json_t *tranger, const char *directory, const char *f
  *  Implemented in timeranger2.c: write the json file `filename` of the
  *  directory of the store, touched already. The new one takes the place of the
  *  old one with a rename(): the copies of the store and its archives share the
- *  old one, so it is never written again. A failure is a CRITICAL, with the
- *  on_critical_error of the store. Return 0, or -1 (logged).
+ *  old one, so it is never written again. It is durable: a power cut leaves
+ *  the old one or the new one, never one half written. A failure is a
+ *  CRITICAL, with the on_critical_error of the store. Return 0, or -1
+ *  (logged).
  */
 PUBLIC int tr2_replace_store_json(hgobj gobj, json_t *tranger, const char *filename, json_t *jn);   // jn owned
 

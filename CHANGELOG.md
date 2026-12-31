@@ -744,7 +744,10 @@
   with an rsync that runs do not lose a descriptor.
 - **treedb: a schema file that cannot be read is not written over.** Its version was read as `0`, so a master put the schema of the code in its place, and
   a schema that `apply-schema` had put in use was lost, with the saved draft of the operator. Now the treedb opens with the schema of the code, says an ERROR
-  with the path of the file, and leaves the file and the draft. With `impose_c_schema`, the schema of the code takes its place, as before. See
+  with the path of the file, and leaves the file and the draft. It opens also in a yuno that ends at a critical error (`exit_on_error`): such a file, for example
+  one that a power cut left empty, stopped the agent at each start. With `impose_c_schema`, the schema of the code takes its place, as before. And the file
+  is written so that a power cut leaves the old one or the new one. The schema of a msg2db is always the one of the code, so it takes the place of a file that
+  cannot be read. See
   [`treedb_open_db()`](https://doc.yuneta.io/treedb#treedb_open_db).
 - **C_NODE: `delete-node` of an instance that is not there deletes nothing.** In a topic with `pkey2s`, a record with a value that no instance has
   deleted the node with all its instances. Now it answers `-1`, with an ERROR that gives the key and the value.

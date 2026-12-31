@@ -53,6 +53,11 @@ log. Up to 7.28.7 the first message that carried a field freed its default
 `kw_get_dict_value()`, which owns it), and every message after it logged
 *"BAD json_decref()"*.
 
+`test_msg2db_load_failed` also has a schema file that cannot be read (case
+6), in a store that ends the process at a critical error. It runs in a
+process of its own. The msg2db opens, and the schema of the code is in the
+file. Up to 7.44.5 the process ended at each start.
+
 `test_msg2db_topics_left_out` pins that a topic `msg2db_open_db()` leaves
 out gets nothing of the msg2db. The schema has four topics. `good` is taken.
 `a/b` has a name that breaks the name rule. `sealed` has an `e2e` column,

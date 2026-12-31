@@ -1571,11 +1571,17 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
         do {
             BOOL recreating = FALSE;
             if(file_exists(schema_full_path, 0)) {
+                /*
+                 *  A master with a literal opens without the file, so a file
+                 *  that cannot be read does not end the process, whatever
+                 *  on_critical_error says
+                 */
                 json_t *old_jn_schema = load_json_from_file(
                     gobj,
                     schema_full_path,
                     "",
-                    kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED)
+                    (master && jn_schema)? 0 :
+                        kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED)
                 );
                 if(!old_jn_schema && !imposing) {
                     /*

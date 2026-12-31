@@ -36,6 +36,10 @@
  *         cut during the write of a row). That is an append that was never
  *         acknowledged, not damage: the md2 is cut back with one warning,
  *         dev1 is whole, and its next message is stored and served.
+ *      6. The schema file of a msg2db that is `persistent` cannot be read:
+ *         the schema of the code goes in its place, also in a store that
+ *         ends the process at a critical error (on_critical_error). The
+ *         schema of a msg2db comes from the code only.
  *
  *  Cases 2, 3 and 4 make a md2 unreadable with mode 000: they are skipped
  *  as root, who reads it anyway.
@@ -49,7 +53,9 @@
 #include <locale.h>
 #include <signal.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <yunetas.h>
 
 #define APP             "test_msg2db_load_failed"
@@ -628,6 +634,58 @@ PRIVATE int test_torn_tail(void)
 }
 
 /***************************************************************************
+ *  6: in a process of its own, because the store ends it at a critical
+ *  error (with a 0). 3 says that it opened
+ ***************************************************************************/
+PRIVATE int test_schema_file(void)
+{
+    char schema_file[PATH_MAX];
+    build_path(schema_file, sizeof(schema_file), path_database, MSG2DB_NAME ".msg2db_schema.json", NULL);
+    rmrdir(path_database);
+
+    int ended[2] = {0, 0};
+    for(int i = 0; i < 2; i++) {        // the file is made, and then it cannot be read
+        fflush(stdout);
+        pid_t pid = fork();
+        if(pid == 0) {
+            json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+                "path", path_root,
+                "database", DATABASE,
+                "master", 1,
+                "on_critical_error", LOG_OPT_EXIT_ZERO
+            ), 0);
+            json_t *msg2db = msg2db_open_db(
+                tranger, MSG2DB_NAME, legalstring2json(msg2db_schema, TRUE), "persistent"
+            );
+            BOOL opened = msg2db? TRUE: FALSE;
+            tranger2_shutdown(tranger);
+            fflush(stdout);
+            _exit(opened? 3: 4);
+        }
+        int status = 0;
+        waitpid(pid, &status, 0);
+        ended[i] = WIFEXITED(status)? WEXITSTATUS(status): -1;
+        if(i == 0) {
+            int fd = open(schema_file, O_WRONLY|O_TRUNC);
+            if(fd < 0) {
+                ended[0] = -1;
+            } else {
+                close(fd);
+            }
+        }
+    }
+    json_t *jn_schema = load_json_from_file(0, schema_file, "", 0);
+    BOOL written = json_object_get(jn_schema, "topics")? TRUE: FALSE;
+    JSON_DECREF(jn_schema)
+    if(ended[0] != 3 || ended[1] != 3 || !written) {
+        printf("%sERROR%s --> 6: the two opens ended with %d and %d (expected 3 and 3), the schema is %sin the file\n",
+            On_Red BWhite, Color_Off, ended[0], ended[1], written? "": "NOT ");
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -643,6 +701,7 @@ PRIVATE int do_test(void)
     result += test_damaged_middle();
     result += test_empty_pkey2_both_loads();
     result += test_torn_tail();
+    result += test_schema_file();
 
     return result;
 }

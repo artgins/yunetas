@@ -3236,7 +3236,8 @@ depends on `impose_c_schema`:
 | off | the FILE: the literal is installed only when it is newer, and then WHOLE. The file wins on ties and when it is ahead |
 
 With the flag off, a FILE that is there and cannot be read (cut, not json) is not written over: it can be a schema that `apply-schema`
-put in use (after 7.44.5). The treedb opens with the literal, with an ERROR that gives the path of the file. `__system__` is not
+put in use (after 7.44.5). The treedb opens with the literal, with an ERROR that gives the path of the file. This is so
+also when `exit_on_error` ends the yuno at a critical error, because the literal is enough. `__system__` is not
 reconciled, so the draft and the saved schema of the operator stay (the WARNING *"The schema file of the treedb cannot be read:
 \_\_system\_\_ is not reconciled"*). To correct it, see [`treedb_open_db()`](https://doc.yuneta.io/treedb#treedb_open_db).
 

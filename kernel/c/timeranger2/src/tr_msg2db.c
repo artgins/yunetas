@@ -175,31 +175,32 @@ PUBLIC json_t *msg2db_open_db(
         do {
             BOOL recreating = FALSE;
             if(file_exists(schema_full_path, 0)) {
+                /*
+                 *  The schema of a msg2db comes from the code only: a master
+                 *  with a literal writes it over a file that cannot be read,
+                 *  whatever on_critical_error says
+                 */
                 json_t *old_jn_schema = load_json_from_file(
                     gobj,
                     schema_full_path,
                     "",
-                    kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED)
+                    (master && jn_schema)? 0 :
+                        kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED)
                 );
-                if(!master) {
-                    JSON_DECREF(jn_schema)
-                    jn_schema = old_jn_schema;
-                    break; // Nothing to do
-                }
-                json_int_t schema_old_version = kw_get_int(gobj,
+                json_int_t schema_old_version = old_jn_schema? kw_get_int(gobj,
                     old_jn_schema,
                     "schema_version",
                     -1,
                     KW_WILD_NUMBER
-                );
-                if(schema_new_version <= schema_old_version) {
+                ): -1;
+                if(!master || !jn_schema || schema_new_version <= schema_old_version) {
                     JSON_DECREF(jn_schema)
                     jn_schema = old_jn_schema;
                     schema_version = schema_old_version;
                     break; // Nothing to do
                 } else {
                     recreating = TRUE;
-                    schema_version = schema_old_version;
+                    schema_version = schema_new_version;
                     JSON_DECREF(old_jn_schema);
                 }
             }
@@ -208,7 +209,7 @@ PUBLIC json_t *msg2db_open_db(
                 "msgset",           "%s", MSGSET_INFO,
                 "msg",              "%s", recreating?"Re-Creating Msg2DB schema file":"Creating Msg2DB schema file",
                 "msg2db_name",      "%s", msg2db_name,
-                "schema_version",   "%d", schema_new_version,
+                "schema_version",   "%lld", (long long)schema_new_version,
                 "schema_file",      "%s", schema_full_path,
                 NULL
             );

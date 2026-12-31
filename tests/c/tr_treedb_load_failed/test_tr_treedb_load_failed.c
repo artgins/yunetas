@@ -67,7 +67,9 @@
  *      15. a schema file that cannot be read is not written over: the treedb
  *          opens with the schema of the code. Up to 7.44.5 its version was
  *          taken as 0, and a master put the literal in its place. With
- *          `impose` the literal goes in its place.
+ *          `impose` the literal goes in its place. A store that ends the
+ *          process at a critical error (on_critical_error) opens too: the
+ *          schema of the code is enough.
  *      16. a create of a topic that is there answers the topic, and not its
  *          indexes.
  *
@@ -81,6 +83,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <gobj.h>
 #include <kwid.h>
@@ -106,14 +109,19 @@ PRIVATE yev_loop_h yev_loop;
 /***************************************************************
  *              Helpers
  ***************************************************************/
-PRIVATE json_t *open_tranger(const char *path_root, const char *database)
+PRIVATE json_t *open_tranger_with(const char *path_root, const char *database, int on_critical_error)
 {
     return tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
         "path", path_root,
         "database", database,
         "master", 1,
-        "on_critical_error", LOG_OPT_TRACE_STACK
+        "on_critical_error", on_critical_error
     ), 0);
+}
+
+PRIVATE json_t *open_tranger(const char *path_root, const char *database)
+{
+    return open_tranger_with(path_root, database, LOG_OPT_TRACE_STACK);
 }
 
 PRIVATE json_t *open_treedb(json_t *tranger)
@@ -1167,6 +1175,34 @@ PRIVATE int check_schema_file(const char *path, const char *test, const char *co
     return 0;
 }
 
+/*
+ *  In a process of its own, because the store ends it at a critical error
+ *  (with a 0): 3 says that the treedb opened
+ */
+PRIVATE int open_with_exit_on_critical_error(const char *path_root, const char *test)
+{
+    fflush(stdout);
+    pid_t pid = fork();
+    if(pid == 0) {
+        json_t *tranger = open_tranger_with(path_root, DATABASE, LOG_OPT_EXIT_ZERO);
+        json_t *treedb = treedb_open_db(
+            tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), "persistent"
+        );
+        BOOL opened = treedb && treedb_get_node(tranger, TREEDB_NAME, TOPIC_NAME, "k1");
+        tranger2_shutdown(tranger);
+        fflush(stdout);
+        _exit(opened? 3: 4);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if(!WIFEXITED(status) || WEXITSTATUS(status) != 3) {
+        printf("%sERROR%s --> %s: the process ended with %d, expected 3\n",
+            On_Red BWhite, Color_Off, test, WIFEXITED(status)? WEXITSTATUS(status): -1);
+        return -1;
+    }
+    return 0;
+}
+
 PRIVATE int test_schema_file_unreadable(const char *path_root)
 {
     int result = 0;
@@ -1191,6 +1227,8 @@ PRIVATE int test_schema_file_unreadable(const char *path_root)
     if(fd >= 0) {
         close(fd);
     }
+    result += open_with_exit_on_critical_error(path_root, "15. a store that exits at a critical error");
+    result += check_schema_file(schema_file, "15. a store that exits at a critical error", cut);
     tranger = open_tranger(path_root, DATABASE);
     discard_expected_results();
 

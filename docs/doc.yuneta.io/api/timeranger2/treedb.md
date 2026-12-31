@@ -2998,8 +2998,10 @@ json_t *treedb = treedb_open_db(tranger, "treedb_items", jn_schema, "persistent"
 **A schema file that is there and cannot be read** (cut, not json, or with no permission). This is the behavior after 7.44.5. Its version is unknown, and it can be newer than
 `jn_schema`, for example after an `apply-schema`. So a master opens the treedb with `jn_schema` and leaves the file as it is. It logs the ERROR *"The schema file
 cannot be read: the treedb opens with the schema of the code, and the file is left as it is"* (`schema_file`). Up to 7.44.5 it wrote `jn_schema` over the
-file. With `"persistent,impose"` the file does not decide anything, so `jn_schema` takes its place. A replica, or an open with no
-`jn_schema`, returns NULL with *"Cannot load TreeDB schema from file"*.
+file. With `"persistent,impose"` the file does not decide anything, so `jn_schema` takes its place.
+
+A master with `jn_schema` opens also when the `on_critical_error` of the tranger ends the process, because it does not need the file. A replica, or an open with no
+`jn_schema`, needs it. There `on_critical_error` decides, as with any critical error: the process ends, or the open returns NULL with *"Cannot load TreeDB schema from file"*.
 
 The ERROR comes at each open until the file is good again. To correct it, stop the yuno, then put a good copy of the file in its place. If you do not have a copy, remove the file:
 the next open writes `jn_schema` in it.
