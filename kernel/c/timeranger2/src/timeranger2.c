@@ -1169,7 +1169,7 @@ PRIVATE BOOL build_since_path(
     const char *rt_id
 );
 PRIVATE json_int_t realtime_ns(void);
-PRIVATE json_int_t time_to_compare(json_int_t change_time);
+PRIVATE json_int_t time_to_compare(json_int_t change_time, json_int_t asked_at);
 PRIVATE json_int_t time_of_keys_directory(json_t *topic);
 PRIVATE json_int_t cache_can_miss_since(json_t *topic);
 PRIVATE BOOL say_feed_since(
@@ -2317,6 +2317,7 @@ PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
     if(empty_string(directory) || !cipher_ops || !jn_ids) {
         return NULL;    // a store with no groups: its caller says it
     }
+    json_int_t asked_at = realtime_ns();
     if(stat(directory, &st) < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2333,7 +2334,7 @@ PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
     if(stamp == json_integer_value(json_object_get(tranger, "cipher_groups_dir_stamp"))) {
         return NULL;    // read already, and the id was not there
     }
-    stamp = time_to_compare(stamp);     // of before the directory is listed
+    stamp = time_to_compare(stamp, asked_at);   // of before the directory is listed
 
     DIR *dp = opendir(directory);
     if(!dp) {
@@ -5108,8 +5109,9 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
          *  (say_feed_since(), hear_deletes_before_feed())
          */
         json_object_set_new(topic, "cache_read_at", json_integer((json_int_t)time(NULL)));
+        json_int_t asked_at = realtime_ns();
         json_object_set_new(topic, "keys_dir_time",
-            json_integer(time_to_compare(time_of_keys_directory(topic)))
+            json_integer(time_to_compare(time_of_keys_directory(topic), asked_at))
         );
     } else {
         json_object_set_new(topic, "wr_files_since", json_integer((json_int_t)time(NULL)));
@@ -14241,17 +14243,19 @@ PRIVATE json_int_t realtime_ns(void)
  *  ms at most; from Linux 6.13 on, two changes with a stat() between them
  *  have two times), and some filesystems keep whole seconds. Up to 7.45.0 a
  *  key deleted in the tick of the change before it was not looked for.
- *  Ask it BEFORE the directory is read.
+ *  Ask it BEFORE the directory is read. `asked_at` is realtime_ns() of
+ *  before the time was asked for: a clock read after it can say that a change
+ *  is old when another one came in between.
  ***************************************************************************/
 #define CHANGE_TIME_TICK_NS     20000000LL
 #define CHANGE_TIME_SECOND_NS   1000000000LL
-PRIVATE json_int_t time_to_compare(json_int_t change_time)
+PRIVATE json_int_t time_to_compare(json_int_t change_time, json_int_t asked_at)
 {
     json_int_t step = CHANGE_TIME_TICK_NS;
     if(change_time % CHANGE_TIME_SECOND_NS == 0) {
         step += CHANGE_TIME_SECOND_NS;
     }
-    return realtime_ns() - change_time > step? change_time : 0;
+    return asked_at - change_time > step? change_time : 0;
 }
 
 /***************************************************************************
@@ -14433,8 +14437,9 @@ PRIVATE void hear_deletes_before_feed(
     if(json_is_true(json_object_get(tranger, "master"))) {
         return;     // it deletes the keys itself
     }
+    json_int_t asked_at = realtime_ns();
     json_int_t keys_dir_time = time_of_keys_directory(topic);
-    json_int_t can_compare = time_to_compare(keys_dir_time);
+    json_int_t can_compare = time_to_compare(keys_dir_time, asked_at);
     if(keys_dir_time == json_integer_value(json_object_get(topic, "keys_dir_time"))) {
         return;
     }

@@ -917,6 +917,8 @@ SDATAPM (DTP_STRING,    "node_id",      0,              0,          "The node th
 SDATAPM (DTP_STRING,    "name",         0,              0,          "The name of the keys in that node"),
 SDATAPM (DTP_STRING,    "group",        0,              0,          "The keys of a group of the store <name>, not those of the store"),
 SDATAPM (DTP_STRING,    "keys_fingerprint",0,           0,          "One copy of several. Without it, all the copies of those keys"),
+SDATAPM (DTP_BOOLEAN,   "groups",       0,              0,          "The keys of the store <name>, and those of all its groups"),
+SDATAPM (DTP_BOOLEAN,   "whole_node",   0,              0,          "With no name: every copy of that node, that is no more"),
 SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Required: yes, the node cannot get these keys back from here any more"),
 SDATA_END()
 };
@@ -1587,7 +1589,7 @@ SDATACM2 (DTP_SCHEMA,   "delete-key-holder",SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "confirm-store-key-copy",SDF_AUTHZ_X,   0,                  pm_confirm_store_key_copy, cmd_confirm_store_key_copy,"Say that you made a copy of the keys <name> by hand and where it is, for a node with no holder: it counts as safe until the keys change. With gone=1, that the copy in <where> is no more"),
 SDATACM2 (DTP_SCHEMA,   "list-held-keys",   SDF_AUTHZ_X,        0,                  pm_list_held_keys, cmd_list_held_keys,"The copies of the keys of other nodes that this node keeps (keep_store_keys): each node, or with node_id each copy: the fingerprint of its keys, when it came and the last time that its node asked for it. Never a key"),
 SDATACM2 (DTP_SCHEMA,   "export-held-key",  SDF_AUTHZ_X,        0,                  pm_export_held_key, cmd_export_held_key,"Give back the keys of another node that this node keeps, to that node or to the one that replaces it: wrapped for the public key of the recipient, checked against its fingerprint. import-store-key opens the answer there"),
-SDATACM2 (DTP_SCHEMA,   "delete-held-key",  SDF_AUTHZ_X,        0,                  pm_delete_held_key, cmd_delete_held_key,"Delete the copies of the keys <name> of another node. The way to end with keys that their node deleted. force=1 is required"),
+SDATACM2 (DTP_SCHEMA,   "delete-held-key",  SDF_AUTHZ_X,        0,                  pm_delete_held_key, cmd_delete_held_key,"Delete the copies of the keys <name> of another node (groups=1: and of all its groups), or with whole_node=1 all the copies of a node that is no more. The way to end with keys that their node deleted. force=1 is required"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nWeb server\n----------"),
 SDATACM2 (DTP_SCHEMA,   "webserver-status", SDF_AUTHZ_X,        0,                  0,              cmd_webserver_status,"The web server of the node (nginx of webserver_dir): its version, its unit, and its master process: pid, the user it runs as, its start, its workers"),
@@ -15202,17 +15204,6 @@ PRIVATE char *unread_webserver_confs(hgobj gobj, json_t *jn_unread)
  *  NULL, with `*why` the answer for the peer (yours, a json string), when
  *  the name is not one of a file or the path does not fit.
  ***************************************************************************/
-PRIVATE BOOL store_key_name_ok(const char *name)
-{
-    BOOL good = !empty_string(name) && name[0] != '.' && strlen(name) <= 100;
-    for(const char *p = name; good && *p; p++) {
-        if(!(isalnum((unsigned char)*p) || *p == '.' || *p == '_' || *p == '-')) {
-            good = FALSE;
-        }
-    }
-    return good;
-}
-
 PRIVATE char *store_key_path(
     hgobj gobj,
     const char *name,
@@ -15223,7 +15214,7 @@ PRIVATE char *store_key_path(
 )
 {
     *why = NULL;
-    if(!store_key_name_ok(name)) {
+    if(!key_plain_name_ok(name)) {
         *why = json_sprintf("%s: a name of [A-Za-z0-9._-], not starting with '.'",
             gobj_yuno_role_plus_name());
         return NULL;
@@ -15310,7 +15301,7 @@ PRIVATE json_t *cmd_list_store_keys(hgobj gobj, const char *cmd, json_t *kw, hgo
     char groups_dir[PATH_MAX];
     if(!empty_string(store)) {
         char dirname[NAME_MAX];
-        if(!store_key_name_ok(store)) {
+        if(!key_plain_name_ok(store)) {
             return msg_iev_build_response(gobj, -1,
                 json_sprintf("%s: a name of [A-Za-z0-9._-], not starting with '.'", gobj_yuno_role_plus_name()),
                 0, 0, kw);
@@ -16475,7 +16466,7 @@ PRIVATE json_t *cmd_list_held_keys(hgobj gobj, const char *cmd, json_t *kw, hgob
     const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *name = kw_get_str(gobj, kw, "name", "", 0);
     if((!empty_string(node_id) && !key_plain_name_ok(node_id)) ||
-            (!empty_string(name) && (!store_key_name_ok(name) || empty_string(node_id)))) {
+            (!empty_string(name) && (!key_plain_name_ok(name) || empty_string(node_id)))) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: node_id of list-held-keys, and a name of keys of that node", gobj_yuno_role_plus_name()),
             0, 0, kw);
@@ -16487,13 +16478,16 @@ PRIVATE json_t *cmd_list_held_keys(hgobj gobj, const char *cmd, json_t *kw, hgob
             json_sprintf("%s: cannot read the copies of the keys of other nodes (see the log)", gobj_yuno_role_plus_name()),
             0, 0, kw);
     }
+    int n = 0;
+    size_t idx; json_t *jn_row;
+    json_array_foreach(jn_rows, idx, jn_row) {
+        // a store with copies only of its groups has a row with no keys
+        n += empty_string(node_id) || !empty_string(json_text(jn_row, "keys_fingerprint"))? 1 : 0;
+    }
     return msg_iev_build_response(gobj, 0,
-        gobj_read_bool_attr(gobj, "keep_store_keys")?
-            json_sprintf("%s: %d %s", gobj_yuno_role_plus_name(), (int)json_array_size(jn_rows),
-                empty_string(node_id)? "nodes with copies of their keys here" : "copies"):
-            json_sprintf("%s: %d %s. This node takes no more (keep_store_keys is off)", gobj_yuno_role_plus_name(),
-                (int)json_array_size(jn_rows),
-                empty_string(node_id)? "nodes with copies of their keys here" : "copies"),
+        json_sprintf("%s: %d %s%s", gobj_yuno_role_plus_name(), n,
+            empty_string(node_id)? "nodes with copies of their keys here" : "copies",
+            gobj_read_bool_attr(gobj, "keep_store_keys")? "" : ". This node takes no more (keep_store_keys is off)"),
         0, jn_rows, kw);
 }
 
@@ -16503,8 +16497,7 @@ PRIVATE json_t *cmd_list_held_keys(hgobj gobj, const char *cmd, json_t *kw, hgob
  ***************************************************************************/
 PRIVATE json_t *why_no_held_key(const char *node_id, const char *name, const char *group, const char *keys_fingerprint)
 {
-    if(!key_plain_name_ok(node_id) || !store_key_name_ok(name) ||
-            (!empty_string(group) && !tranger2_group_name_ok(group)) ||
+    if(!key_plain_name_ok(node_id) || !keys_names_ok(name, group) ||
             (!empty_string(keys_fingerprint) && !key_plain_name_ok(keys_fingerprint))) {
         return json_sprintf("%s: node_id, name and group (and keys_fingerprint) as list-held-keys says them",
             gobj_yuno_role_plus_name());
@@ -16584,7 +16577,16 @@ PRIVATE json_t *cmd_delete_held_key(hgobj gobj, const char *cmd, json_t *kw, hgo
     const char *name = kw_get_str(gobj, kw, "name", "", 0);
     const char *group = kw_get_str(gobj, kw, "group", "", 0);
     const char *keys_fingerprint = kw_get_str(gobj, kw, "keys_fingerprint", "", 0);
-    json_t *why = why_no_held_key(node_id, name, group, keys_fingerprint);
+    BOOL groups = kw_get_bool(gobj, kw, "groups", 0, 0);
+    BOOL whole_node = kw_get_bool(gobj, kw, "whole_node", 0, 0);
+    if((groups || whole_node) && (groups == whole_node || !empty_string(group) || !empty_string(keys_fingerprint) ||
+            empty_string(name) != whole_node)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: name and groups=1, or whole_node=1 with no name, and nothing else that says which copies",
+                gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    json_t *why = why_no_held_key(node_id, whole_node? node_id : name, group, keys_fingerprint);     // no name to look at
     if(why) {
         return msg_iev_build_response(gobj, -1, why, 0, 0, kw);
     }
@@ -16593,7 +16595,9 @@ PRIVATE json_t *cmd_delete_held_key(hgobj gobj, const char *cmd, json_t *kw, hgo
             json_sprintf("%s: the node cannot get its keys back from here any more: force=1", gobj_yuno_role_plus_name()),
             0, 0, kw);
     }
-    int deleted = held_key_delete(priv->key_copies, node_id, name, group, keys_fingerprint);
+    int deleted = groups || whole_node?
+        held_keys_delete(priv->key_copies, node_id, name) :
+        held_key_delete(priv->key_copies, node_id, name, group, keys_fingerprint);
     if(deleted <= 0) {
         return msg_iev_build_response(gobj, -1,
             deleted < 0?    // Error already logged
@@ -16609,9 +16613,17 @@ PRIVATE json_t *cmd_delete_held_key(hgobj gobj, const char *cmd, json_t *kw, hgo
         "name",         "%s", name,
         "group",        "%s", group,
         "keys_fingerprint", "%s", keys_fingerprint,
+        "groups",       "%d", groups,
+        "whole_node",   "%d", whole_node,
         "copies",       "%d", deleted,
         NULL
     );
+    if(whole_node) {
+        return msg_iev_build_response(gobj, 0,
+            json_sprintf("%s: %d copies deleted, all the ones of that node. If it is alive, it sends them again: delete-key-holder there",
+                gobj_yuno_role_plus_name(), deleted),
+            0, 0, kw);
+    }
     return msg_iev_build_response(gobj, 0,
         json_sprintf("%s: %d copies deleted. If the node deleted those keys, tell it: confirm-store-key-copy name=%s where=<this holder> gone=1. If it has them yet, it sends their copy again",
             gobj_yuno_role_plus_name(), deleted, name),
@@ -16764,6 +16776,9 @@ PRIVATE json_t *node_of_encryption(hgobj gobj, json_t *jn_to_do)
     } else if(keeps && empty_string(fingerprint)) {
         add_to_do(jn_to_do, json_string("keep_store_keys is on, and this node has no wrap key: node-wrap-key makes it, and its answer is the recipient of add-key-holder in each node"));
     }
+    if(keeps && !gobj_read_bool_attr(gobj_yuno(), "enable_command_authz")) {
+        add_to_do(jn_to_do, json_string("keep_store_keys is on, and this agent does not ask for the permission of each command: every user that enters it can take or delete the keys of the other nodes. Close this node (enable_command_authz)"));
+    }
     return json_pack("{s:s, s:s, s:b, s:s, s:b, s:b, s:s}",
         "node_id", node_uuid(),
         "hostname", get_hostname(),
@@ -16865,7 +16880,7 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *name = kw_get_str(gobj, kw, "name", "", 0);
-    if(!empty_string(name) && !store_key_name_ok(name)) {
+    if(!empty_string(name) && !key_plain_name_ok(name)) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: a name of [A-Za-z0-9._-], not starting with '.'", gobj_yuno_role_plus_name()),
             0, 0, kw);
@@ -16876,6 +16891,9 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
     json_t *jn_to_do = json_array();
     json_t *jn_users = users_of_store_keys(gobj);
     json_t *jn_node = node_of_encryption(gobj, jn_to_do);
+    json_t *jn_not_seen = key_copies_not_seen(priv->key_copies);
+    json_array_extend(jn_to_do, jn_not_seen);
+    JSON_DECREF(jn_not_seen)
     json_t *jn_keys = rows_of_keys(gobj, name, jn_users, jn_to_do);
     const char *path; json_t *jn_list;
     json_object_foreach(json_object_get(jn_users, "outside"), path, jn_list) {

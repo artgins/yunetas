@@ -152,6 +152,12 @@ PUBLIC json_t *key_copies_row(key_copies_t *kc, json_t *holders, const char *nam
 PUBLIC json_t *key_copies_names(key_copies_t *kc, json_t *holders);
 
 /*
+ *  What the last look did not see, in words: a directory that cannot be read,
+ *  a file with a name that no command takes. [] when it saw everything. Yours.
+ */
+PUBLIC json_t *key_copies_not_seen(key_copies_t *kc);
+
+/*
  *  The rows of the files of keys of a store: its groups, or (`deleted`) what
  *  is no more and somebody has a copy of. With no name, of every store. Yours.
  */
@@ -200,8 +206,9 @@ PUBLIC int held_key_keep(
  *  The copies kept. With no node_id, a row for each node: {node_id, hostname,
  *  keys, groups, copies, last_t}. With one, a row for each copy of the keys of
  *  its stores: {node_id, hostname, name, group, keys_fingerprint, t, last_t,
- *  last}; with a name too, those of the groups of that store. `t` is when it
- *  came, `last_t` the last time that the node asked for it, and `last` says
+ *  last, groups}; with a name too, those of the groups of that store. `groups`:
+ *  how many groups of that store have copies, and a store with no more than
+ *  them has a row with no keys_fingerprint. `t` is when it came, `last_t` the last time that the node asked for it, and `last` says
  *  that no other copy of that file was asked for later. Yours, NULL (logged)
  *  when a directory cannot be read.
  */
@@ -222,6 +229,8 @@ PUBLIC json_t *held_key_load(
 /*
  *  Delete the copies of a file of keys, all of them or the one of
  *  `keys_fingerprint`. Return how many were deleted, -1 (logged) on error.
+ *  held_keys_delete(): of the keys of a store and of all its groups, or with
+ *  no name of every store of the node.
  */
 PUBLIC int held_key_delete(
     key_copies_t *kc,
@@ -230,12 +239,19 @@ PUBLIC int held_key_delete(
     const char *group,
     const char *keys_fingerprint
 );
+PUBLIC int held_keys_delete(key_copies_t *kc, const char *node_id, const char *name);
 
 /*
- *  A name of [A-Za-z0-9._-], not starting with '.', 100 bytes at most: of a
- *  holder, of a node, of a place.
+ *  A name of [A-Za-z0-9._-], not starting with '.', 100 bytes at most: of the
+ *  keys of a store, of a holder, of a node, of a place.
  */
 PUBLIC BOOL key_plain_name_ok(const char *name);
+
+/*
+ *  The names of a file of keys, `group` "" when it is of no group: what every
+ *  command of the keys takes, in their node and in its holder.
+ */
+PUBLIC BOOL keys_names_ok(const char *name, const char *group);
 
 #ifdef __cplusplus
 }

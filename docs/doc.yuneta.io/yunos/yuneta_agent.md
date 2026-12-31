@@ -2289,9 +2289,10 @@ ycommand -c 'encryption-status'
 | `add-key-holder name=<holder> recipient=<answer of node-wrap-key> fingerprint=<fingerprint>` | Adds a holder. It refuses this node itself, a fingerprint that is not the one of the public key, and a node that is a holder already |
 | `delete-key-holder name=<holder>` | Sends no more copies there. The ones that the holder has stay in it |
 | `confirm-store-key-copy name=<name> where=<place> [group=<group>\|groups=1] [gone=1]` | Notes a copy that a person made by hand. It is safe until the keys change. With `gone=1`, that the copy in that place is no more |
-| `list-held-keys [node_id=<node_id>] [name=<name>]` | On the holder: the nodes whose keys it keeps. With `node_id`, each copy: its keys, their fingerprint, when it came (`t`) and the last time that the node asked for it (`last_t`) |
+| `list-held-keys [node_id=<node_id>] [name=<name>]` | On the holder: the nodes whose keys it keeps. With `node_id`, each copy: its keys, their fingerprint, when it came (`t`), the last time that the node asked for it (`last_t`), and how many groups of its store have copies (`groups`). With `name` too, the copies of those groups |
 | `export-held-key node_id=<node_id> name=<name> recipient=<public key> fingerprint=<fingerprint> [group=<group>] [keys_fingerprint=<fingerprint>]` | On the holder: wraps the keys of a node for the node that gets them back. `import-store-key` opens the answer there |
-| `delete-held-key node_id=<node_id> name=<name> force=1 [group=<group>] [keys_fingerprint=<fingerprint>]` | On the holder: deletes the copies of those keys |
+| `delete-held-key node_id=<node_id> name=<name> force=1 [group=<group>\|groups=1] [keys_fingerprint=<fingerprint>]` | On the holder: deletes the copies of those keys. With `groups=1`, the ones of all the groups of the store too |
+| `delete-held-key node_id=<node_id> whole_node=1 force=1` | On the holder: deletes every copy of a node that is no more |
 
 These attributes of the service `agent` control it:
 

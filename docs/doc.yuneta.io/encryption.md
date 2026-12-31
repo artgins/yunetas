@@ -19,6 +19,15 @@ The examples use these names. Replace them with yours:
 | `vault` | The name that you give to the node that keeps the copies of the keys, its **holder** |
 | `<id>` | The id of a yuno, as `list-yunos` says it |
 
+Four words are used in all the page:
+
+| Word | What it means |
+|---|---|
+| Keys, a file of keys | The file that opens a store. It has every version of its key |
+| Fingerprint | A short number that names some keys, or a public key. It is not a secret, and two different keys never have the same one |
+| Wrap | To encrypt the keys for one node. Only the private key of that node opens them |
+| Group of keys | A part of a store with a file of keys of its own: one device or one customer ([groups](#c-tranger-groups)) |
+
 ## See what a node has
 
 One command shows everything about the encryption of a node. It never shows a
@@ -79,8 +88,7 @@ yuno does not say its stores). `keys` is `current`, `older` (send
 `reload-keys`), `none` (its records are not read), `not said` or `not known`. When
 the word is not enough, `why` has the cause.
 
-With `name=mydb` the answer has only those keys, and a list `groups` with a row for each
-[group of keys](#c-tranger-groups).
+With `name=mydb` the answer has only those keys, and a list `groups` with a row for each group of keys.
 
 ## Every setting
 
@@ -174,13 +182,21 @@ record (step 6).
 CAUTION: a holder can open the keys of all the nodes that it keeps. Choose a node that few
 people enter.
 
+CAUTION: an SDK before 7.36.0 writes plain records in an encrypted store, and says nothing. Do step 0 in every node
+that opens the store.
+
+0. Update the control center and the agents to 7.46.0 or later. Update every yuno and every tool that opens
+   the store to 7.36.1 or later, the replicas too.
+
 1. Choose the holder. It must be a node of the installation that is not the one with the
-   data, connected to the same control center. On the holder, let it keep
-   the keys of other nodes:
+   data, connected to the same control center. [Close it](#yuneta-agent-closed-leaf), so that only `root` takes
+   the keys that it keeps. Then let it keep the keys of other nodes:
 
    ```bash
    ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=keep_store_keys value=1'
    ```
+
+   In a closed node, `write-attr` needs the role `agent-deploy`.
 
 2. On the holder, read its public key:
 
@@ -255,7 +271,7 @@ node, and only the new node opens them.
    ycommand -c 'list-held-keys'
    # -> [{"node_id": "22091d80-ee3b-4b20-8f41-ddda3cea6294", "hostname": "node-a", "keys": 1, "groups": 0, "copies": 2, "last_t": 1798705874}]
    ycommand -c 'list-held-keys node_id=22091d80-ee3b-4b20-8f41-ddda3cea6294'
-   # -> [{"name": "mydb", "group": "", "keys_fingerprint": "8b914eeac3cfa7c16539a5e3c2ca5b2a", "last": true, ...}, ...]
+   # -> [{"name": "mydb", "group": "", "keys_fingerprint": "8b914eeac3cfa7c16539a5e3c2ca5b2a", "last": true, "groups": 0, ...}, ...]
    ```
 
 3. On the holder, wrap the keys for the new node. The `recipient` is the answer of step 1, and the
@@ -275,7 +291,11 @@ node, and only the new node opens them.
 5. Restore the store from its copy, and run `add-key-holder` in the new node: it is another
    node, with no holder yet.
 
-Each group of keys is one export and one import, with `group=<group>`. With no
+6. When the store is read again and the new node says `"safe": true`, delete the copies of the lost node
+   in each holder ([below](#encryption-retire-node)).
+
+Each group of keys is one export and one import, with `group=<group>`. In the answer of step 2, `groups` says how many
+groups each store has. `list-held-keys node_id=<node_id> name=mydb` lists them. With no
 `keys_fingerprint` the holder gives the last keys that the node sent. The older ones are there
 too, each with its fingerprint. So a node that sends wrong keys does not replace the good ones.
 
@@ -288,6 +308,21 @@ name, for example `vault2`. Then the node still says which copies the old holder
 If a node and its only holder are lost at the same time, the keys of that node are lost. A second holder
 prevents it.
 
+(encryption-retire-node)=
+### A node is retired
+
+The holder keeps the copies of a node that is no more until somebody deletes them. While they are there, who opens them
+reads the backups of that node.
+
+CAUTION: do this when nobody needs the data of that node. Nobody reads them with no keys.
+
+```bash
+ycommand -c 'list-held-keys'                                                    # its node_id
+ycommand -c 'delete-held-key node_id=22091d80-ee3b-4b20-8f41-ddda3cea6294 whole_node=1 force=1'
+```
+
+If the node is alive yet, run `delete-key-holder` in it before. If you do not, it sends its copies again.
+
 ### The keys must disappear
 
 A key that somebody deletes to erase data must disappear from the holders too:
@@ -297,14 +332,25 @@ A key that somebody deletes to erase data must disappear from the holders too:
 2. In each holder, run `delete-held-key node_id=<node_id> name=mydb force=1`.
 3. In the node, say it: `confirm-store-key-copy name=mydb where=vault gone=1`.
 
-Until step 3, `encryption-status` has the keys in `deleted_keys` and in `to_do`. With
-`group=<group>` the three commands erase one device or one customer.
+Until step 3, `encryption-status` has the keys in `deleted_keys` and in `to_do`.
+
+These three commands do not touch the groups of the store. With `group=<group>` they erase one device or
+one customer. To erase a store with all its groups:
+
+1. In the node, run `delete-store-key` without a group, and then one time for each group. `list-store-keys name=mydb` lists them.
+2. In each holder, add `groups=1` to `delete-held-key`.
+3. In the node, add `groups=1` to `confirm-store-key-copy`.
 
 (encryption-by-hand)=
 ## With no holder: copies by hand
 
-A node with no control center, or an agent with no OpenSSL, has no holder. Copy the files to a
-safe place outside the node after each change, and say it to the agent:
+A node with no control center, or an agent with no OpenSSL, has no holder. After each change, copy these files to a
+safe place outside the node, as the user `yuneta`:
+
+- `/yuneta/agent/keys/mydb.keys`, the keys of the store.
+- `/yuneta/agent/keys/mydb.groups/`, the directory with the keys of its groups, when it has groups.
+
+Then say it to the agent:
 
 ```bash
 ycommand -c 'confirm-store-key-copy name=mydb where=safe-usb-1 groups=1'
@@ -313,6 +359,14 @@ ycommand -c 'confirm-store-key-copy name=mydb where=safe-usb-1 groups=1'
 `where` is a name for the place. `groups=1` says that the copy has the keys of all the groups too.
 The keys are `safe` until they change. After a rotation, make another copy and confirm it again. The agent cannot
 look at that copy, so it believes you.
+
+If the keys are lost, put each file back in its place before the yuno starts. Only its owner can have access to it. The agent sees it
+by itself:
+
+```bash
+install -m 0600 /media/usb/mydb.keys /yuneta/agent/keys/mydb.keys
+ycommand -c 'list-store-keys'                   # the same fingerprint as before
+```
 
 ## What is encrypted and what is not
 
@@ -349,8 +403,11 @@ On a [closed leaf](#yuneta-agent-closed-leaf), each command asks for a role:
 | `agent-deploy` | The commands that make, change, delete, export and import the keys of the node, `node-wrap-key`, `add-key-holder`, `delete-key-holder` and `confirm-store-key-copy` |
 | `root` only | `export-held-key` and `delete-held-key`, because they act on the keys of other nodes |
 
-Each change, export and import leaves a line in the log of the agent, with the fingerprints and never a key. An
-export of the keys of another node is a WARNING.
+In an agent that is not closed there are no roles, and every user that enters it can run all of them. That is why
+`to_do` says it in a holder.
+
+Each change, export and import leaves a line in the log of the agent, with the name of the keys and never a key. The line
+of an export has the fingerprint of its receiver too. An export or a delete of the keys of another node is a WARNING.
 
 ## How the copies work
 
@@ -360,8 +417,8 @@ export of the keys of another node is a WARNING.
 - A copy travels encrypted for the holder, with a method that resists a quantum computer (X25519 and ML-KEM-768
   together, then AES-256-GCM). The control center cannot open it.
 - The holder writes the copies as they come, wrapped, in `/yuneta/agent/keys/.held/<node_id>/`. The key that
-  opens them is `/yuneta/agent/keys/.wrap/node.private`. If that file is lost, its copies cannot be opened. Then add
-  the holder again in each node, with its new public key.
+  opens them is `/yuneta/agent/keys/.wrap/node.private`. If that file is lost, its copies cannot be opened. Then run
+  `node-wrap-key` in the holder, and `delete-key-holder` and `add-key-holder` in each node, with the new public key.
 - The holder knows which node sends a copy because the control center knows the node by its key. A node cannot write in the
   copies of another one.
 - `safe` means that the last keys have a copy that a holder of now confirmed in the last three days, or a copy
@@ -369,7 +426,10 @@ export of the keys of another node is a WARNING.
   count. Another node with the name of the old holder does not make it count again.
 - The copies go one at a time. The first copies of 3000 groups take about one minute, and the agent works as
   always during that time.
-- The holder keeps 20000 copies for each node at most. Each rotation of a key adds one.
+- The holder keeps the copies of every node that its control center accepted, 20000 for each node at most. Each rotation of a
+  key adds one. A copy of a few versions of a key takes some 2 KB of disk, and none takes more than 64 KB.
+- The name of the keys of a store is of `[A-Za-z0-9._-]`, 100 characters at most. A file with another name has no
+  copy, because no command can give it back. `to_do` says it.
 
 ## What it does not do
 

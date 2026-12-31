@@ -306,6 +306,32 @@ async def main():
         await status_when(node, "6. and safe again", safe("mydb"))
 
         #
+        #   6b. A file whose name no command takes, and a directory that cannot
+        #       be read: it is said, and nothing else changes
+        #
+        odd = os.path.join(NODE, KEYS, "my keys.keys")
+        with open(odd, "w", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+            f.write(text)
+        data = await status_when(node, "6. a file with a name that no command takes",
+            lambda d: any("my keys. Rename it" in text for text in d["to_do"]))
+        check("6. nobody has a copy of it", not any("my keys" in f for f in held_files(node_id)))
+        os.unlink(odd)
+        await status_when(node, "6. and it is not said when it is gone", lambda d: not any("Rename it" in text for text in d["to_do"]))
+        keys_dir = os.path.join(NODE, KEYS)
+        os.rename(keys_dir, keys_dir + ".moved")
+        with open(keys_dir, "w"):       # a file: the directory of the keys cannot be read
+            pass
+        data = await status(node)
+        os.unlink(keys_dir)
+        os.rename(keys_dir + ".moved", keys_dir)
+        check("6. the directory cannot be read, and the keys are as before: %s" % data.get("to_do"),
+            any("cannot be read" in text for text in data["to_do"]) and row_of(data, "mydb").get("safe") is True)
+        await status_when(node, "6. it is read again", lambda d: safe("mydb")(d) and
+            not any("cannot be read" in text for text in d["to_do"]))
+        check("6. the holder says that it is open to all: %s" % (await status(holder)).get("to_do"),
+            any("enable_command_authz" in text for text in (await status(holder)).get("to_do", [])))
+
+        #
         #   7. The keys are deleted: who has a copy opens their records yet
         #
         r = await good(node, "delete-store-key", name="later", force=1)
@@ -336,6 +362,22 @@ async def main():
             and row_of(data, "mydb").get("safe") is False and [c["holder"] for c in row_of(data, "mydb")["copies"]
             if c["where"] == "box"] == [False])
         await refused(node, "delete-key-holder", "no holder", "8. again", name="box")
+        r = await good(holder, "list-held-keys", "8. the keys of the node that are in the holder", node_id=node_id)
+        check("8. with how many groups each store has: %s" % r["data"],
+            {(x["name"], x["groups"]) for x in r["data"]} == {("mydb", 2), ("copied", 0)})
+        for what, kw in (("no name", {"groups": 1}), ("a group", {"name": "mydb", "groups": 1, "group": "AA:BB"}),
+                ("a name", {"name": "mydb", "whole_node": 1}), ("both", {"groups": 1, "whole_node": 1})):
+            await refused(holder, "delete-held-key", "whole_node=1 with no name", "8. " + what, node_id=node_id, force=1, **kw)
+        tmp = os.path.join(HOLDER, KEYS, ".held", node_id, "mydb.keys", ".tmp")
+        with open(tmp, "w"):            # what a power cut leaves
+            pass
+        await good(holder, "delete-held-key", "8. the keys of a store and of its groups",
+            node_id=node_id, name="mydb", groups=1, force=1)
+        check("8. they are gone, and nothing else: %s" % held_files(node_id), len(held_files(node_id)) == 1 and
+            os.listdir(os.path.join(HOLDER, KEYS, ".held", node_id)) == ["copied.keys"])
+        await good(holder, "delete-held-key", "8. every copy of the node", node_id=node_id, whole_node=1, force=1)
+        check("8. nothing of it is left", not os.path.exists(os.path.join(HOLDER, KEYS, ".held", node_id)))
+        await refused(holder, "delete-held-key", "no copy here", "8. again", node_id=node_id, whole_node=1, force=1)
         await good(node, "add-key-holder", "8. another node with the name of the old holder", name="box",
             recipient=dict(recipient, node_id="another-node"), fingerprint=recipient["fingerprint"])
         data = await status(node)

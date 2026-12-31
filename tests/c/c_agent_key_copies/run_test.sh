@@ -86,9 +86,11 @@ if ! grep -q "^client exit code 0$" "$WORK/client.out" 2>/dev/null; then
     failed=1
 fi
 #   What the test does on purpose is an error of the node: the wrong
-#   fingerprint of a holder, and the file of keys that is lost
+#   fingerprint of a holder, the file of keys that is lost, the one with a bad
+#   name, and the directory of the keys that cannot be read (6: each part of
+#   encryption-status that looks there)
 ERROR_LINE='^[^{]*(ERROR|CRITICAL)[^{]*: [{]'     # they log to their stdout with colors
-for yuno in node:2 holder:0 cc:0; do
+for yuno in node:9 holder:0 cc:0; do
     expected=${yuno#*:}
     yuno=${yuno%:*}
     log="$WORK/$yuno.log"

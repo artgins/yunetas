@@ -21,7 +21,8 @@ The encryption of the stores does not change, and it stays off by default. What 
   ```
 
   A node that is lost gets its keys back with `export-held-key` in the holder and `import-store-key` in the new node. The other commands are
-  `list-key-holders`, `delete-key-holder`, `list-held-keys`, `delete-held-key`, and `confirm-store-key-copy` for a copy made by hand. The node, the
+  `list-key-holders`, `delete-key-holder`, `list-held-keys`, `delete-held-key` (also for a node that is no more, with `whole_node=1`),
+  and `confirm-store-key-copy` for a copy made by hand. The node, the
   holder and the control center need this version.
 - **The agent: `encryption-status` says everything about the encryption of a node**, never a key: which stores are encrypted and which are not,
   with which keys, who uses them, whether each yuno has the last ones in memory, where their copies are, and `to_do`, what is left to do
