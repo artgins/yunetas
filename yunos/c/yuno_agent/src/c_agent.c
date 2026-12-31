@@ -16243,7 +16243,11 @@ PRIVATE void look_at_store_keys(hgobj gobj)
     int read = key_copies_look(priv->key_copies, gobj_read_json_attr(gobj, "key_holders"));     // Errors already logged
     turn_keys_watches(gobj);
     if(read < 0 || json_array_size(priv->keys_unwatched) > 0) {
-        look_at_store_keys_in(gobj, KEYS_LOOK_RETRY);   // nobody tells what changes there
+        /*
+         *  A poll, on purpose and only here: with no watch, or with a
+         *  directory that is not read, nobody tells what changes there
+         */
+        look_at_store_keys_in(gobj, KEYS_LOOK_RETRY);
     }
     send_key_copies(gobj);
     review_key_alerts(gobj);
@@ -16672,17 +16676,16 @@ PRIVATE json_t *cmd_delete_held_key(hgobj gobj, const char *cmd, json_t *kw, hgo
     int deleted = groups || whole_node?
         held_keys_delete(priv->key_copies, node_id, name, &failed) :
         held_key_delete(priv->key_copies, node_id, name, group, keys_fingerprint, &failed);
-    if(deleted == 0) {
+    if(deleted == 0 && failed == 0) {
         return msg_iev_build_response(gobj, -1,
-            failed > 0?
-                json_sprintf("%s: cannot delete the copies (see the log)", gobj_yuno_role_plus_name()):
-                json_sprintf("%s: no copy here of those keys (list-held-keys node_id=%s)", gobj_yuno_role_plus_name(), node_id),
+            json_sprintf("%s: no copy here of those keys (list-held-keys node_id=%s)", gobj_yuno_role_plus_name(), node_id),
             0, 0, kw);
     }
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_INFO,
-        "msg",          "%s", "Copies of the keys of another node deleted",
+        "msg",          "%s", deleted > 0? "Copies of the keys of another node deleted" :
+            "Copies of the keys of another node not deleted",
         "node_id",      "%s", node_id,
         "name",         "%s", name,
         "group",        "%s", group,
@@ -17062,7 +17065,7 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
             plain++;
         }
         if(strcmp(keys, "changed") == 0) {
-            add_to_do(jn_to_do, json_sprintf("%s does not write with the keys that its file has now: reload-keys in its C_TRANGER, in the replicas first and in the master last. It refuses the file when it is not of that store, and then the file is what is wrong. Store: %s",
+            add_to_do(jn_to_do, json_sprintf("%s does not write with the keys that its file has now: reload-keys in its C_TRANGER. It refuses the file when it is not of that store, and then the file is what is wrong. Store: %s",
                 kw_get_str(gobj, jn_store, "yuno", "", KW_REQUIRED), path));
         } else if(strcmp(keys, "none") == 0) {
             add_to_do(jn_to_do, json_sprintf("%s has no keys for its encrypted store %s: %s",
@@ -28185,11 +28188,12 @@ PRIVATE int ac_store_key_copy(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
         );  // Error already logged
     }
 
-    gobj_send_event(src, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:s, s:s, s:i, s:s}",
+    gobj_send_event(src, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:s}",
         "node_id", json_text(kw, "node_id"),
         "name", json_text(kw, "name"),
         "group", json_text(kw, "group"),
         "keys_fingerprint", fingerprint,
+        "recipient_fingerprint", json_text(json_object_get(kw, "wrapped"), "recipient_fingerprint"),
         "result", result,
         "comment", why
     ), gobj);   // Error already logged: the node asks again

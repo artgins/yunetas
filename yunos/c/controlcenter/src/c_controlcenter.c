@@ -7592,12 +7592,13 @@ PRIVATE int ac_store_key_kept(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
         gobj_write_user_data(node_channel, "key_copy", json_null());
         const char *comment = text_of_alert(kw, "comment");
         json_t *jn_result = json_object_get(kw, "result");
-        send_to_agent(gobj, node_srv, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:o, s:b}",
+        send_to_agent(gobj, node_srv, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:i, s:o, s:b}",
             "holder_id", holder_id,
             "holder_hostname", text_of_alert(jn_holder, "hostname"),
             "name", name,
             "group", group,
             "keys_fingerprint", text_of_alert(kw, "keys_fingerprint"),
+            "recipient_fingerprint", text_of_alert(kw, "recipient_fingerprint"),
             "result", json_is_integer(jn_result) && json_integer_value(jn_result) >= 0? 0 : -1,
             "comment", one_line(json_stringn(comment, (size_t)utf8_prefix_len(comment, MAX_KEY_COPY_TEXT))),
             "delivered", 1

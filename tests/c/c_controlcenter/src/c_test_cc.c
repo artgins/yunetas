@@ -6608,11 +6608,12 @@ PRIVATE void holder_answers(hgobj gobj, hgobj channel, const char *name, json_t 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_send_event(priv->cc, EV_STORE_KEY_KEPT,
-        json_pack("{s:s, s:s, s:s, s:s, s:o, s:s, s:{s:I}}",
+        json_pack("{s:s, s:s, s:s, s:s, s:s, s:o, s:s, s:{s:I}}",
             "node_id", UUID_KEYS,
             "name", name,
             "group", "",
             "keys_fingerprint", "f0",
+            "recipient_fingerprint", "f1",
             "result", jn_result,
             "comment", "a comment",
             "__temp__", "channel_gobj", (json_int_t)(uintptr_t)channel
@@ -6674,9 +6675,9 @@ PRIVATE int test_copies_of_keys(hgobj gobj)
         "name", "mydb2", "result", -1, "comment", "another copy of this node waits for its answer"),
         "64: one copy on its way");
     holder_answers(gobj, holder, "mydb", json_string("0"));
-    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:i, s:b, s:s, s:s}",
+    ret += check_key_frame(gobj, node, EV_STORE_KEY_KEPT, json_pack("{s:s, s:s, s:i, s:b, s:s, s:s, s:s}",
         "holder_id", UUID_HOLDER, "holder_hostname", "host-holder", "result", -1, "delivered", 1,
-        "comment", "a comment", "keys_fingerprint", "f0"), "64: a result that is no integer is a refusal");
+        "comment", "a comment", "keys_fingerprint", "f0", "recipient_fingerprint", "f1"), "64: a result that is no integer is a refusal");
 
     /*
      *  The node connects again while a copy is on its way

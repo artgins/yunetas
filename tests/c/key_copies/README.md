@@ -15,12 +15,13 @@ The records of the safe copies of the files of keys (`yunos/c/yuno_agent/src/key
 7. A copy is safe for three days after its holder confirmed it, and it is asked for after one day. A time that is to come does not count.
 8. A file with a name that no command takes, or that is not UTF-8, is said once in the log, and each time in the status. A directory of
    groups with a bad name is said once, with its count of files.
-9. When a directory cannot be read, the keys stay as they were, no copy goes, and the log says it once until it is read again.
+9. When a directory cannot be read, the keys stay as they were, no copy goes, and the log says it once until it is read again. The same with a
+   directory that gives its names and does not let anybody look at its files (`r` with no `x`). This last part does not run as root, and the test says it.
 10. A file that does not load is counted apart: nobody can make a copy of it.
 11. Who names a file of keys: a path with `//`, with `..`, through a link to the directory or to the file is the same file. An attribute with
     another name counts when its path is in the directory. Only `keys_file` and `groups_keys_dir` are said when they are out of it.
 12. The stores that a yuno said, when the directory of keys is not there yet. A store that is not open needs no keys.
-13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This step does not run as root.
+13. In the holder, a delete that cannot delete every copy says how many it deleted and how many it did not. This step does not run as root, and the test says it.
 
 ## Run
 

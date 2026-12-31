@@ -157,12 +157,13 @@ PRIVATE json_t *holders_with(const char *private_file)
 PRIVATE json_t *answer_of(json_t *jn_copy, json_t *jn_result)
 {
     json_t *jn_wrapped = json_object_get(jn_copy, "wrapped");
-    return json_pack("{s:O, s:s, s:O, s:O, s:O, s:o, s:s}",
+    return json_pack("{s:O, s:s, s:O, s:O, s:O, s:O, s:o, s:s}",
         "holder_id", json_object_get(jn_copy, "holder_id"),
         "holder_hostname", "holder-box",
         "name", json_object_get(jn_copy, "name"),
         "group", json_object_get(jn_copy, "group"),
         "keys_fingerprint", json_object_get(jn_wrapped, "keys_fingerprint"),
+        "recipient_fingerprint", json_object_get(jn_wrapped, "recipient_fingerprint"),
         "result", jn_result,
         "comment", "a cause"
     );
@@ -267,6 +268,23 @@ PRIVATE void test_answers(void)
     check(jn_copy && give_answer(kc, others, jn_copy, json_integer(0)) == 0 && is_safe(kc, others, "one"),
         "3. the next one is for its new key, and it is safe");
     JSON_DECREF(jn_copy)
+
+    jn_info = tranger2_keys_file_rotate(0, at("keys/one.keys"));
+    JSON_DECREF(jn_info)
+    key_copies_look(kc, others);
+    jn_copy = key_copies_next(kc, others, 1);
+    usleep(5*1000);
+    check(jn_copy && key_copies_no_answer(kc), "3. a copy for one key of the holder has no answer in its time");
+    key_copies_look(kc, holders);       // the holder has another key now
+    usleep(5*1000);
+    json_t *jn_next = key_copies_next(kc, holders, ANSWER_MS);
+    check(jn_next && give_answer(kc, holders, jn_copy, json_integer(0)) == -1 && key_copies_on_its_way(kc) &&
+        !is_safe(kc, holders, "one"), "3. its late answer is not the one of the copy for the other key");
+    check(jn_next && give_answer(kc, holders, jn_next, json_integer(0)) == 0 && is_safe(kc, holders, "one"),
+        "3. the answer of the copy for the other key is");
+    JSON_DECREF(jn_next)
+    JSON_DECREF(jn_copy)
+    check_messages("3. the copy with no answer", "The copy of the keys of a store is not made", NULL);
 
     jn_info = tranger2_keys_file_rotate(0, at("keys/one.keys"));
     JSON_DECREF(jn_info)
@@ -441,6 +459,26 @@ PRIVATE void test_not_seen(void)
     rename(at("keys.moved"), at("keys"));
     check(key_copies_look(kc, holders) == 0 && key_copies_pending(kc), "9. it is read again, and the copy that waited goes");
 
+    /*
+     *  With `r` and no `x` the names are read, and nothing of the files
+     */
+    const char *dirs[] = {"keys", "keys/aged.groups", 0};
+    for(int i = 0; dirs[i]; i++) {
+        if(geteuid() == 0) {
+            printf("skip 9. %s with no permission to look at its files: root looks at them\n", dirs[i]);
+            continue;
+        }
+        chmod(at(dirs[i]), 0600);
+        check(key_copies_look(kc, holders) == -1 && key_copies_look(kc, holders) == -1 && key_copies_unread(kc), dirs[i]);
+        json_t *jn_deleted = key_copies_rows(kc, holders, "aged", TRUE);
+        check(json_array_size(jn_deleted) == 0 && is_safe(kc, holders, "aged") &&
+            count_of(kc, holders, "aged", "files") == 2, "9. its files are not files deleted");
+        JSON_DECREF(jn_deleted)
+        chmod(at(dirs[i]), 0700);
+        check(key_copies_look(kc, holders) == 0, "9. and they are read again");
+        check_messages("9. in the log once too", "Cannot read a directory of the keys", NULL);
+    }
+
     write_file(at("keys/broken.keys"), "{}");
     key_copies_look(kc, holders);
     check(count_of(kc, holders, "broken", "not_safe") == 1 && count_of(kc, holders, "broken", "not_loaded") == 1 &&
@@ -556,6 +594,8 @@ PRIVATE void test_held(void)
         check(held_keys_delete(kc, NODE_ID, "", &failed) == 0 && failed == 1, "13. a directory that cannot be read is said too");
         check_messages("13. with its ERROR too", "Cannot read a directory", NULL);
         chmod(group_dir, 0700);
+    } else {
+        printf("skip 13. a delete that cannot delete, and a directory that cannot be read: root does both\n");
     }
     failed = 0;
     check(held_keys_delete(kc, NODE_ID, "", &failed) >= 1 && failed == 0 && !is_directory(at("keys/.held/" NODE_ID)),
