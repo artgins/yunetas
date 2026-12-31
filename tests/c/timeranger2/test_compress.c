@@ -68,6 +68,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
@@ -843,6 +844,22 @@ PRIVATE int test_crossed(const char *kind)
 }
 
 /***************************************************************************
+ *  The descriptors that this process has open
+ ***************************************************************************/
+PRIVATE int open_descriptors(void)
+{
+    int n = 0;
+    DIR *dir = opendir("/proc/self/fd");
+    while(dir && readdir(dir)) {
+        n++;
+    }
+    if(dir) {
+        closedir(dir);
+    }
+    return n;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int test_follower_of_tail(void)
@@ -896,8 +913,26 @@ PRIVATE int test_follower_of_tail(void)
     age_files();
     result += run("16. compress again", tranger, FALSE, 3, 0);
     result += add(tranger, "A", DAY1 + 501, 5001, "late");
+    result += add(tranger, "A", DAY1 + 502, 5002, "late");
     tranger2_close_topic(tranger, TOPIC_NAME);
     tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+
+    /*
+     *  A late record that was wiped, read with a row of before: each read
+     *  opened the compressed file again (up to 7.44.5)
+     */
+    md_of_row(tranger, 403, &late);
+    result += tranger2_delete_instance(tranger, TOPIC_NAME, "A", DAY1 + 502, 403, TRUE);
+    read_v(tranger, &late);
+    int descriptors = open_descriptors();
+    for(int i = 0; i < 5; i++) {
+        read_v(tranger, &late);
+    }
+    result += expect_int("16. descriptors after five reads of a late record that was wiped",
+        open_descriptors(), descriptors);
+    tranger2_close_topic(tranger, TOPIC_NAME);      // and the compressed file
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+
     md_of_row(tranger, 402, &late);
     md_of_row(follower, 8, &old);
     in_keys("rm A/2000-01-01.zjson");

@@ -114,6 +114,10 @@
  *        answers -1, announces nothing, and the key keeps its records.
  *        Up to 7.25.4 it was taken as not found: 0, the key dropped from
  *        the cache, the delete announced, and the files left on disk.
+ *      - do_test_keys_list_fails:    a follower opens a feed and the list of
+ *        keys/ ends half way (its readdir() fails): an ERROR, and no key is
+ *        told as deleted. Up to 7.44.5 each key that the list did not name
+ *        was told as deleted, and left the cache.
  *      - do_test_mirror_fails:       the delete cannot list disks/ (its
  *        opendir() or its readdir() fails): the feeds of the replicas are
  *        not told, and that is logged. Up to 7.25.4 it was silent.
@@ -2193,6 +2197,84 @@ PRIVATE int do_test_key_dir_unstatable(void)
 }
 
 /***************************************************************************
+ *  do_test_keys_list_fails
+ *  Half a list of keys/ is not a list of the keys that were not deleted
+ ***************************************************************************/
+PRIVATE int do_test_keys_list_fails(void)
+{
+    int result = 0;
+    char path_root[PATH_MAX], path_database[PATH_MAX], path_topic[PATH_MAX];
+    build_paths(path_root, sizeof(path_root),
+                path_database, sizeof(path_database),
+                path_topic, sizeof(path_topic));
+    rmrdir(path_database);
+
+    set_expected_results(
+        "keys_list_fails: setup",
+        json_pack("[{s:s},{s:s}]",
+            "msg", "Creating __timeranger2__.json",
+            "msg", "Creating topic"
+        ),
+        NULL, NULL, 1
+    );
+    json_t *tm = startup_master(path_root, TRUE);
+    if(!tm || create_topic(tm) < 0 || append_to(tm, 2, 1) < 0) {
+        if(tm) {
+            tranger2_shutdown(tm);
+        }
+        return -1;
+    }
+    drain(5);
+    json_t *tf = startup_tranger(path_root, FALSE, TRUE);
+    if(!tf || !tranger2_open_topic(tf, TOPIC_NAME, TRUE)) {
+        if(tf) {
+            tranger2_shutdown(tf);
+        }
+        tranger2_shutdown(tm);
+        return -1;
+    }
+    result += append_to(tm, 1, 1);      // keys/ changes after the follower read it
+    result += test_json(NULL);
+
+    char keys_dir[PATH_MAX];
+    build_path(keys_dir, sizeof(keys_dir), path_topic, "keys", NULL);
+
+    set_expected_results(
+        "keys_list_fails: a feed opens",
+        json_pack("[{s:s}]",
+            "msg", "Cannot list the keys: a key deleted before the feed was opened is not heard"
+        ),
+        NULL, NULL, 1
+    );
+    count_a = count_b = count_all = 0;
+    snprintf(failing_readdir, sizeof(failing_readdir), "%s", keys_dir);
+    wrapped_failures = 0;
+    json_t *rt_all = tranger2_open_rt_disk(tf, TOPIC_NAME, "", NULL, my_record_callback, "rtALL", "", NULL);
+    failing_readdir[0] = 0;
+    failing_dirp = NULL;
+    tranger2_set_rt_key_deleted_callback(rt_all, follower_key_deleted_callback, NULL);
+    drain(20);
+    if(wrapped_failures != 1) {
+        printf("%sERROR%s --> keys_list_fails: %d readdir() failed, expected 1\n",
+            On_Red BWhite, Color_Off, wrapped_failures);
+        result += -1;
+    }
+    result += check_counts("a list of keys/ that ends half way", 0, 0, 0);
+    if(!json_object_get(json_object_get(tranger2_topic(tf, TOPIC_NAME), "cache"), KEY_B)) {
+        printf("%sERROR%s --> keys_list_fails: KEY_B left the cache\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    set_expected_results("keys_list_fails: shutdown", NULL, NULL, NULL, 1);
+    tranger2_shutdown(tf);
+    tranger2_shutdown(tm);
+    drain(10);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *  do_test_mirror_fails
  *  The delete is done, and disks/ cannot be listed to tell the feeds of
  *  the replicas: first its opendir() fails, then its readdir(). Each is
@@ -3877,6 +3959,7 @@ int main(int argc, char *argv[])
     result += do_test_rmrdir_fails();
     result += do_test_rmrdir_fails_filtered();
     result += do_test_key_dir_unstatable();
+    result += do_test_keys_list_fails();
     result += do_test_mirror_fails();
 
     yev_loop_stop(yev_loop);

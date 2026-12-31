@@ -16846,13 +16846,32 @@ PRIVATE int tell_deletes_not_heard(
     }
     json_t *on_disk = json_object();
     struct dirent *de;
+    errno = 0;
     while((de = readdir(dir)) != NULL) {
-        if(strcmp(de->d_name, ".")==0 || strcmp(de->d_name, "..")==0) {
-            continue;
+        if(strcmp(de->d_name, ".")!=0 && strcmp(de->d_name, "..")!=0) {
+            json_object_set_new(on_disk, de->d_name, json_true());
         }
-        json_object_set_new(on_disk, de->d_name, json_true());
+        errno = 0;
     }
+    int list_errno = errno;
     closedir(dir);
+    if(list_errno != 0) {
+        /*
+         *  Half a list tells as deleted the keys it does not name
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", at_open?
+                "Cannot list the keys: a key deleted before the feed was opened is not heard" :
+                "Cannot list the keys: a key deleted while the events were lost is not heard",
+            "path",         "%s", path_keys,
+            "serrno",       "%s", strerror(list_errno),
+            NULL
+        );
+        JSON_DECREF(on_disk)
+        return -1;
+    }
 
     /*
      *  The sequence AFTER the list: the master takes a delete's sequence
@@ -22721,10 +22740,14 @@ PUBLIC json_t *tranger2_open_iterator( // LOADING: load data from disk, APPENDIN
          *  it, with id "". An only_md load
          *  reads no content, and no content fails it.
          */
-        const char *first_unreadable = json_string_value(json_array_get(unreadable, 0));
-        const char *last_unreadable = json_string_value(
-            json_array_get(unreadable, json_array_size(unreadable) - 1)
-        );
+        char first_unreadable[NAME_MAX + 1] = "";   // copies: a callback can delete the key
+        char last_unreadable[NAME_MAX + 1] = "";
+        if(unreadable) {
+            snprintf(first_unreadable, sizeof(first_unreadable), "%s",
+                json_string_value(json_array_get(unreadable, 0)));
+            snprintf(last_unreadable, sizeof(last_unreadable), "%s",
+                json_string_value(json_array_get(unreadable, json_array_size(unreadable) - 1)));
+        }
         /*
          *  Parsed here, once for the scan: get_segments() has already
          *  resolved and written back its bounds. The scan's position goes to
@@ -22825,7 +22848,7 @@ PUBLIC json_t *tranger2_open_iterator( // LOADING: load data from disk, APPENDIN
                         break;
                     }
                 }
-                if(data) {
+                if(data && record) {    // an only_md load has no records
                     json_array_append(data, record);
                 }
                 JSON_DECREF(record)
@@ -28658,6 +28681,7 @@ open_content:;
     if(fd<0) {
         return NULL;
     }
+    BOOL in_the_tail = FALSE;       // the compressed content was asked, and has it not
     if(tr2_zfiles_opened && tr2_zfile_of_fd(fd)) {
         unzipped = read_compressed_record(gobj, tranger, topic, key, file_id, md_record_ex, &fd);
         if(unzipped) {
@@ -28668,6 +28692,7 @@ open_content:;
         if(fd < 0) {
             return NULL;    // Error already logged
         }
+        in_the_tail = TRUE;
     }
 
     /*
@@ -28795,7 +28820,9 @@ open_content:;
      *  be the hole of a .json that goes on after a compressed content.
      */
     if(p[0] == 0) {
-        unzipped = read_compressed_record(gobj, tranger, topic, key, file_id, md_record_ex, &fd);
+        if(!in_the_tail) {
+            unzipped = read_compressed_record(gobj, tranger, topic, key, file_id, md_record_ex, &fd);
+        }
         if(unzipped || fd < 0) {
             gbmem_free(p);
             return unzipped? parse_record_content(

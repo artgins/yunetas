@@ -760,6 +760,10 @@
 - **MQTT: a CONNECT with the version byte 0x85 is MQTT 5 in two more places.** With no Session Expiry Interval and no clean start, its session did not end with
   its connection. And a refused retained will closed the connection with no CONNACK.
 - **A copy of a store with a file older than 1970 is restored.** The time of the file stopped the restore of the whole copy.
+- **timeranger2: a replica does not tell keys as deleted when it cannot read the whole list of keys.** With an error of the disk in the middle of
+  the list, a feed told as deleted each key that was not read, and the replica forgot them. Now it says the ERROR, and tells nothing.
+- **timeranger2: a read of a record that was wiped does not lose a descriptor.** It occurred with a record that arrived after the compression of its file,
+  read with metadata of before the wipe: each read opened the compressed file again.
 
 ### JavaScript
 
