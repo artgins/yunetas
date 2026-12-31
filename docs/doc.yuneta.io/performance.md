@@ -263,7 +263,7 @@ Operations per second on one core, as each benchmark counts them.
 The first three buy something, and the three are for a power cut:
 
 - ext4 can write the size of a file and not its last bytes. Then the last record of a key is zeros. Before,
-  each load of that key failed. Now the open asks it, 0.25 microseconds for each recent file.
+  a load of the whole key failed. Now the open asks it, 0.25 microseconds for each recent file.
 - A new treedb writes the file of its schema. Now two syncs more put it in the disk before it takes its name, 16
   milliseconds for each treedb in this machine. A power cut leaves the old file or the new one. It is paid one time
   for each schema. The open of a treedb with the same schema costs the same as before.

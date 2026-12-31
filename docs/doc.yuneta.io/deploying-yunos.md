@@ -533,8 +533,12 @@ from when to when, to ask a device for its records again. They are 0 when the
 power cut left the rows themselves in zeros: then the lost records come after
 the last record of the file. Up to 7.35.0 there was no log, and those rows read
 the content of the records that came after. Up to 7.44.5 a file that ends in
-zeros was not repaired, and its key did not load. The first start with a later
-SDK repairs it.
+zeros was not repaired. The key took new records, and a read from a date gave all
+its records. But a read of the whole key stopped at the row in zeros, with the CRITICAL
+*"Bad on-disk record: __offset__/__size__ out of range"*, and did not give the
+records after that row. The first start with a later SDK repairs the file. So an
+upgrade from 7.44.5 or earlier can give this ERROR for a power cut of weeks ago:
+`file_id` says the day.
 
 (dy-mark-tm-order)=
 ### The tm markers of 7.25.5..7.25.22: nothing to do
