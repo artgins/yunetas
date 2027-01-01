@@ -90,6 +90,19 @@ PUBLIC json_t *webserver_cert_paths(
 PUBLIC json_t *webserver_master(const char *pid_file);
 
 /*
+ *  The same, by its pid: "pid" is 0 when no process has it, or when it is
+ *  not nginx
+ */
+PUBLIC json_t *webserver_master_of_pid(pid_t pid);
+
+/*
+ *  Can the pid file be believed? FALSE when its directory is of
+ *  WEBSERVER_USER: whoever took a process of nginx can empty the file, or
+ *  write another pid there. Then the pid is asked to systemd.
+ */
+PUBLIC BOOL webserver_pid_file_is_trusted(const char *pid_file);
+
+/*
  *  Does the agent, of uid `agent_uid`, manage the web server whose master
  *  is `jn_master` (the answer of webserver_master())? TRUE when it runs as
  *  WEBSERVER_USER, the user that the package makes for it, or as the user

@@ -12,8 +12,10 @@
   sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>" or "root: <reason>"
   ```
 
-- **On a node that builds from source**, run `sudo packages/install-yuneta-root-programs.sh`, and restart the web server when the script says so. If the
-  certbot hook of the node is an older one, the script says it and gives the command.
+- **On a node that builds from source**, build and restart the agent first. Then run `sudo packages/install-yuneta-root-programs.sh`, and restart the web server
+  when the script says so. An older agent cannot reload a nginx of `yuneta-web`. The script replaces the certbot hook of an earlier package.
+- **If you changed the certbot hook of a node** (`/etc/letsencrypt/renewal-hooks/deploy/reload-certs`), the update keeps your file. While it runs `nginx -s reload`,
+  nginx continues as `yuneta`. Use `/usr/libexec/yuneta/yuneta-webserver reload` there.
 - **If a script of yours runs `nginx -s reload`**, change it to `sudo systemctl reload yuneta-webserver`. A new site can name a key that is still closed
   to the web server, and that command opens it first.
 
@@ -28,9 +30,9 @@
 - **`yuneta-webserver reload`** opens the keys of the sites, tests the configuration and reloads nginx. When the test fails, nginx continues as it was and
   the command says why. `systemctl reload yuneta-webserver`, the certbot hook and the agent use it. Before, the certbot hook ran `nginx -s reload` of
   `/yuneta` as root.
-- **`yuneta-webserver` does not trust what it finds in the directory of the logs.** `yuneta-web` owns it. Before each start the program removes the links, the fifos
-  and the directories that `yuneta-web` left there, which nginx never makes, and says it in the journal with the word `ATTENTION`. logrotate, the agent and
-  `webstats` read there only plain files.
+- **`yuneta-webserver` does not trust what it finds in the directory of the logs.** `yuneta-web` owns it. Before each start the program removes what nginx never
+  makes, for example a link, and says it in the journal with the word `ATTENTION`. logrotate, the agent and `webstats` read there only plain files. The agent asks
+  systemd for the process of nginx, and does not believe the pid file.
 - **The agent: `webserver-status`, `reload-webserver`, `write-webserver-conf` and the other commands of the web server work with a nginx of `yuneta-web`.** A
   change of the configuration is tested as that user. The sync of certificates reloads it too.
 - **The test `packages/tests/test-yuneta-webserver-as-root.sh`**: the web server with the real users, permissions and nginx, in a container. It passes in Debian 13 and in
@@ -40,6 +42,8 @@
 
 - **`webstats` does not read a log that is a symbolic link.** It logs the warning *"Cannot open log file"*. If a log of your node is a link, put the path of the file
   that it names in `access_log_paths` or `error_log_paths`.
+- **A link in `/yuneta/bin/nginx/logs/`** keeps nginx as `yuneta`, and the journal says it. Write the path of the log in `access_log` or `error_log`, and remove the
+  link. While nginx runs as `yuneta-web`, its next start removes a link that somebody puts there.
 
 ### Fixed
 

@@ -714,6 +714,7 @@ PRIVATE int cert_sync_arm_timer(hgobj gobj);
 PRIVATE int cert_sync_broadcast_reload(hgobj gobj);
 PRIVATE int webserver_paths(hgobj gobj, char *conf_dir, size_t conf_dir_size, char *pid_file, size_t pid_file_size);
 PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why);
+PRIVATE json_t *find_webserver_master(hgobj gobj, const char *pid_file);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -13882,7 +13883,7 @@ PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hg
     char unit[64] = "";
     first_line_of(gobj, "systemctl is-active yuneta-webserver 2>/dev/null", unit, sizeof(unit));
 
-    json_t *jn_master = webserver_master(pid_file);
+    json_t *jn_master = find_webserver_master(gobj, pid_file);
     json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s}",
         "dir",          gobj_read_str_attr(gobj, "webserver_dir"),
         "binary",       binary,
@@ -14108,6 +14109,27 @@ PRIVATE int test_webserver_conf(hgobj gobj, const char *nginx_conf, char *out, s
 }
 
 /***************************************************************************
+ *  The master process of the web server. By its pid file, but when the user
+ *  of the web server can write it: then systemd says the pid, as it does to
+ *  the program of root. An empty pid file made the agent say "it does not
+ *  run" of a server that ran, and not reload it.
+ ***************************************************************************/
+PRIVATE json_t *find_webserver_master(hgobj gobj, const char *pid_file)
+{
+    if(!webserver_pid_file_is_trusted(pid_file)) {
+        char text[32];
+        first_line_of(gobj, "systemctl show -p MainPID --value yuneta-webserver.service 2>/dev/null",
+            text, sizeof(text));
+        pid_t pid = (pid_t)atoi(text);
+        if(pid > 0) {
+            return webserver_master_of_pid(pid);
+        }
+        // No systemd, or not started by its unit
+    }
+    return webserver_master(pid_file);
+}
+
+/***************************************************************************
  *  Does the web server run as a user that the agent does not manage? The
  *  agent changes the configuration only of a nginx of yuneta-web or of its
  *  own user (with root, the configuration is root). The user in `user`.
@@ -14121,7 +14143,7 @@ PRIVATE BOOL webserver_master_is_other(hgobj gobj, char *user, size_t user_size)
         snprintf(user, user_size, "%s", "?");
         return TRUE;    // Error already logged
     }
-    json_t *jn_master = webserver_master(pid_file);
+    json_t *jn_master = find_webserver_master(gobj, pid_file);
     json_int_t pid = kw_get_int(gobj, jn_master, "pid", 0, 0);
     BOOL managed = webserver_master_is_managed(jn_master, getuid());
     snprintf(user, user_size, "%s", kw_get_str(gobj, jn_master, "user", "", 0));
@@ -26284,7 +26306,7 @@ PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why)
     if(webserver_paths(gobj, conf_dir, sizeof(conf_dir), pid_file, sizeof(pid_file)) < 0) {
         return -1;  // Error already logged
     }
-    json_t *jn_master = webserver_master(pid_file);
+    json_t *jn_master = find_webserver_master(gobj, pid_file);
     pid_t pid = (pid_t)kw_get_int(gobj, jn_master, "pid", 0, 0);
     json_int_t uid = kw_get_int(gobj, jn_master, "uid", -1, 0);
     BOOL managed = webserver_master_is_managed(jn_master, getuid());

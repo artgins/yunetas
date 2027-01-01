@@ -1399,6 +1399,7 @@ restart:
 [i] /usr/libexec/yuneta/yuneta-label-print is current
 [+] make the system user yuneta-web (the web server)
 [+] install /yuneta/store/certs/copy-certs.sh (of its user: a file of /yuneta)
+[+] install /etc/letsencrypt/renewal-hooks/deploy/reload-certs (the one there is of an earlier package, not changed)
 [+] write /etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf
 [i] systemctl daemon-reload
 [i] yuneta-webserver.service runs: /usr/libexec/yuneta/yuneta-webserver run
@@ -1412,10 +1413,16 @@ restart:
 
 Since 7.47.0 the script also makes the system user `yuneta-web`, and installs
 the `copy-certs.sh` of the checkout, as the owner of that file. An older
-`copy-certs.sh` closes again the keys that the web server opened. If the
-certbot hook of the node is not the one of the checkout, the script says it
-and gives the two commands: one to see the difference, and one to install it.
-It does not change the hook, because the hook is a configuration file.
+`copy-certs.sh` closes again the keys that the web server opened. The script
+also installs the certbot hook of the checkout in place of the one of an
+earlier package. Up to 7.46.0 that hook ran the nginx of `/yuneta` as root,
+and nginx does not run as `yuneta-web` while a hook does it. A hook that
+somebody changed stays, because it is a configuration file. The script then
+gives two commands: one to see the difference, and one to install the hook.
+
+Build and restart the agent of 7.47.0 before you restart the web server. An
+older agent cannot reload a nginx of `yuneta-web`, so a renewed certificate
+waits for the certbot hook or for a reload by hand.
 
 nginx runs as `yuneta-web` only when its configuration allows it: every vhost
 reads its certificate from the store (`/yuneta/store/certs/`), and the other

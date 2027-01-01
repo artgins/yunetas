@@ -774,6 +774,27 @@ out="$(sel_post)"
 check ".rpm %post, SELinux, no matchpathcon: the local rules read (as before)" "$(grep -c '^semanage fcontext -l -C$' "$LOG")" "1"
 check ".rpm %post, SELinux, no matchpathcon, rules in place: nothing imported" "$(grep -c '^semanage import' "$LOG")" "0"
 
+#
+#   install-yuneta-root-programs.sh replaces a hook of an earlier package
+#   that nobody changed: it has the sha256 of each one
+#
+REPO="${HERE}/../.."
+LISTED="$(sed -n '/^HOOKS_BEFORE="/,/^"/p' "${REPO}/packages/install-yuneta-root-programs.sh" | grep -E '^[0-9a-f]{64}$')"
+NOW="$(sha256sum < "$HOOK" | cut -d' ' -f1)"
+check "the hooks of before: the one of now is not listed" "$(echo "$LISTED" | grep -cxF "$NOW")" "0"
+if ! COMMITS="$(git -C "$REPO" log --format=%H -- packages/templates/reload-certs 2>/dev/null)" ||
+        [ -z "$COMMITS" ] || [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = "true" ]; then
+    echo "skip - the hooks of before: no git history here"
+else
+    for commit in $COMMITS; do
+        sha="$(git -C "$REPO" show "${commit}:packages/templates/reload-certs" | sha256sum | cut -d' ' -f1)"
+        if [ "$sha" != "$NOW" ]; then
+            check "the hooks of before: the one of ${commit:0:9} is listed" \
+                "$(echo "$LISTED" | grep -cxF "$sha")" "1"
+        fi
+    done
+fi
+
 if [ "$FAILED" -ne 0 ]; then
     echo "FAILED"
     exit 1

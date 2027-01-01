@@ -2568,9 +2568,11 @@ if [ -d /yuneta ]; then
     # server when it runs as yuneta-web: it runs until its restart below, and
     # a request that needs a temporary file failed in between.
     _web_uid="$(id -u yuneta-web 2>/dev/null)" || _web_uid=""
-    if [ -z "$_web_uid" ] || ! find /yuneta -user "$_web_uid" -prune -o \
-            \( ! -user yuneta -o ! -group yuneta \) -execdir chown -h yuneta:yuneta {} +; then
+    if [ -z "$_web_uid" ]; then
         chown -R yuneta:yuneta /yuneta || true
+    elif ! find /yuneta -ignore_readdir_race -user "$_web_uid" -prune -o \
+            \( ! -user yuneta -o ! -group yuneta \) -execdir chown -h yuneta:yuneta {} +; then
+        echo "WARNING: not every file of /yuneta was given to yuneta (the lines above say which)" >&2
     fi
     # Every directory setgid, and writable by the group when the group can
     # enter it: what is made below takes the group yuneta, and a user of that

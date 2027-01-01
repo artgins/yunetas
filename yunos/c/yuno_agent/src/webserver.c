@@ -579,9 +579,41 @@ PRIVATE BOOL proc_stat(pid_t pid, char *comm, size_t comm_size, pid_t *ppid, uns
 }
 
 /***************************************************************************
- *  The master process of the web server
+ *  The master process of the web server, by its pid file
  ***************************************************************************/
 PUBLIC json_t *webserver_master(const char *pid_file)
+{
+    char bf[64];
+    if(!read_small(pid_file, bf, sizeof(bf))) {
+        bf[0] = 0;
+    }
+    return webserver_master_of_pid((pid_t)atoi(bf));
+}
+
+/***************************************************************************
+ *  Is the directory of the pid file of somebody else than the web server?
+ ***************************************************************************/
+PUBLIC BOOL webserver_pid_file_is_trusted(const char *pid_file)
+{
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", pid_file);
+    char *slash = strrchr(dir, '/');
+    if(!slash) {
+        return TRUE;
+    }
+    *slash = 0;
+    struct stat st;
+    if(stat(dir, &st) != 0) {
+        return TRUE;    // no directory, no pid file: nothing to believe
+    }
+    struct passwd *pw = yuneta_getpwuid(st.st_uid);
+    return !(pw && pw->pw_name && strcmp(pw->pw_name, WEBSERVER_USER) == 0);
+}
+
+/***************************************************************************
+ *  The master process of the web server, by its pid
+ ***************************************************************************/
+PUBLIC json_t *webserver_master_of_pid(pid_t pid)
 {
     json_t *jn_master = json_pack("{s:I, s:I, s:s, s:I, s:I}",
         "pid",      (json_int_t)0,
@@ -591,11 +623,6 @@ PUBLIC json_t *webserver_master(const char *pid_file)
         "workers",  (json_int_t)0
     );
 
-    char bf[64];
-    if(!read_small(pid_file, bf, sizeof(bf))) {
-        return jn_master;
-    }
-    pid_t pid = (pid_t)atoi(bf);
     char comm[64];
     pid_t ppid;
     unsigned long long starttime;

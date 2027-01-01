@@ -20,7 +20,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
+#include <pwd.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 
 #include <yunetas.h>
 #include "file_content.h"
@@ -317,6 +321,49 @@ PRIVATE void test_master(void)
     ok_or_fail(mkfifo(TMP_DIR "/fifo.pid", 0600) == 0, "5 a fifo is made");
     jn = webserver_master(TMP_DIR "/fifo.pid");
     ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == 0, "5 a fifo is not waited for: pid 0");
+    JSON_DECREF(jn);
+
+    ok_or_fail(webserver_pid_file_is_trusted(TMP_DIR "/self.pid"), "5 a pid file in a directory of this user: believed");
+    ok_or_fail(webserver_pid_file_is_trusted(TMP_DIR "/no-dir/nginx.pid"), "5 no directory: nothing to believe");
+    struct passwd *pw = yuneta_getpwnam(WEBSERVER_USER);
+    if(pw && getuid() == 0) {
+        ok_or_fail(mkdir(TMP_DIR "/web", 0755) == 0 && chown(TMP_DIR "/web", pw->pw_uid, pw->pw_gid) == 0,
+            "5 a directory of yuneta-web is made");
+        ok_or_fail(!webserver_pid_file_is_trusted(TMP_DIR "/web/nginx.pid"),
+            "5 a pid file in a directory of yuneta-web: not believed");
+    }
+
+    /*
+     *  A process with the name of nginx, by its pid and by its file
+     */
+    int ready[2];
+    ok_or_fail(pipe(ready) == 0, "5 a pipe is made");
+    pid_t child = fork();
+    if(child == 0) {
+        prctl(PR_SET_NAME, "nginx");
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if(write(ready[1], "x", 1) == 1) {
+            pause();
+        }
+        _exit(0);
+    }
+    char c;
+    ok_or_fail(child > 0 && read(ready[0], &c, 1) == 1, "5 a process named nginx runs");
+    close(ready[0]);
+    close(ready[1]);
+    jn = webserver_master_of_pid(child);
+    ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == child &&
+        json_integer_value(json_object_get(jn, "uid")) == getuid(), "5 the master by its pid");
+    JSON_DECREF(jn);
+    snprintf(pid, sizeof(pid), "%d\n", (int)child);
+    write_file(TMP_DIR "/child.pid", pid);
+    jn = webserver_master(TMP_DIR "/child.pid");
+    ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == child, "5 the master by its pid file");
+    JSON_DECREF(jn);
+    kill(child, SIGKILL);
+    waitpid(child, NULL, 0);
+    jn = webserver_master_of_pid(child);
+    ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == 0, "5 a pid that is gone: pid 0");
     JSON_DECREF(jn);
 }
 

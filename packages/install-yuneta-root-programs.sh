@@ -37,7 +37,11 @@
 #     2. the system user yuneta-web, of the web server, when it is not there
 #        (7.47.0), and the copy-certs.sh of this checkout in
 #        /yuneta/store/certs, when the node has one: an older one closes
-#        again the keys that the web server opened to yuneta-web;
+#        again the keys that the web server opened to yuneta-web. The hook
+#        of certbot too, when the node has the one of an earlier package as
+#        it came: up to 7.46.0 it ran `nginx -s reload` as root, and with it
+#        the web server does not run as yuneta-web. A hook that somebody
+#        changed stays, and the script says what to do;
 #     3. yuneta-webserver.service runs /usr/libexec/yuneta/yuneta-webserver,
 #        to start and to reload: a drop-in
 #        /etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf,
@@ -109,6 +113,23 @@ OOMPolicy=continue
 "
 COPY_CERTS="/yuneta/store/certs/copy-certs.sh"
 HOOK="/etc/letsencrypt/renewal-hooks/deploy/reload-certs"
+#   The sha256 of the hooks of the earlier packages. A change of
+#   templates/reload-certs adds the one that it replaces
+#   (packages/tests/test-copy-certs.sh looks at it)
+HOOKS_BEFORE="
+1173ee7b8ebd91b59658cbca08acbfa4779c9b71d4c66d172dafc37fc18b3876
+180531f9cbec0be03ef26591fb5994d6055f461fcd99c85917df692ad6302794
+3d2d99761f9ed2bc2c1d31d0acf550a3db057add31064c0173e4901ff2df7d62
+4f7932f755877d061062c8fdb8df975f57774f31cb2d7f3a9936ba0b111a1d45
+52e67fee12e2f57c1687b7d349e4a10d9734b7ef0f241e3aa73256963e6baeda
+67def5bdf00c03871cfacedcc6fac3b7641e295bd7d2dde60310f1653c271f10
+7293728f775dd9bf7a94cd254b5ef542031c8a158e572da79633da3d53f03b67
+829851567a61a49f956488d725f80702fa96e6310d4d5a835c86c5eeaa79b823
+be7035186da3bc6cdfb1504d16817fa666d60a7a44b331fd68a7c9d199e50754
+cd0cd0936e69c17684183f6f1c61b4029367d38a377c99a39a7b4b03596e94f1
+d9813f52f54289db584f56c58030dca83dbe50ce60f6dcde2b4b9fd27d435776
+e5501c1ca5473fc1ae6e9afd3b3ebc9458e876d2a76e76fc0cf1336a4e04054f
+"
 MARK="/etc/yuneta/allow-package-over-source"
 SOURCE_DIR="/yuneta/development/yunetas"
 
@@ -199,11 +220,22 @@ elif act "install $COPY_CERTS (of its user: a file of /yuneta)"; then
         exit 1
     fi
 fi
-if [ -f "$HOOK" ] && ! cmp -s "${TEMPLATES}/reload-certs" "$HOOK"; then
+if [ ! -f "$HOOK" ]; then
+    say "no $HOOK: certbot tells nothing to this node"
+elif cmp -s "${TEMPLATES}/reload-certs" "$HOOK"; then
+    say "$HOOK is current"
+elif printf '%s' "$HOOKS_BEFORE" | grep -qxF -- "$(sha256sum < "$HOOK" | cut -d' ' -f1)"; then
+    if act "install $HOOK (the one there is of an earlier package, not changed)"; then
+        install -o root -g root -m 0755 "${TEMPLATES}/reload-certs" "$HOOK" || exit 1
+    fi
+else
     echo "[!] $HOOK (the hook of certbot, a configuration of this node) is not the"
-    echo "    one of this checkout. Look at the difference, and install it:"
+    echo "    one of this checkout, and somebody changed it. Look at the difference, and"
+    echo "    install it:"
     echo "      diff $HOOK ${TEMPLATES}/reload-certs"
     echo "      sudo install -m 0755 ${TEMPLATES}/reload-certs $HOOK"
+    echo "    While it runs the nginx of /yuneta as root (nginx -s reload), the web"
+    echo "    server does not run as yuneta-web."
 fi
 
 #

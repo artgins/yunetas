@@ -2453,8 +2453,10 @@ ycommand -c 'list-webserver-confs'
 `yuneta-webserver`, the pid file, and the master process: its `pid`, the
 `user` it runs as (`runs_as`), its start time and the number of workers. The
 agent reads the master from its pid file and from `/proc`. The pid file is
-the `pid` of `nginx.conf`, or `logs/nginx.pid`. When no nginx process has
-that pid, `pid` is 0 and the comment says that the web server does not run.
+the `pid` of `nginx.conf`, or `logs/nginx.pid`. When nginx runs as
+`yuneta-web`, that user can write the file, so the agent asks systemd for the
+pid (7.47.0+). When no nginx process has that pid, `pid` is 0 and the comment
+says that the web server does not run.
 
 `list-webserver-confs` gives one row for `nginx.conf` and one for each
 `conf.d/<name>.conf`. A row has the `size`, the `mtime` and the `sha256` of

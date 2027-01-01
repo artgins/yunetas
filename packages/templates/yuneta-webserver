@@ -38,11 +38,16 @@
 #        CAP_NET_BIND_SERVICE (ambient): the test binds the ports too. When
 #        it passes, what the configuration serves is looked at: a file of a
 #        `root` or an `alias`, an `auth_basic_user_file` or a unix socket
-#        that yuneta can read and yuneta-web cannot. `nginx -t` says nothing
-#        about it, and the site would answer 403 (or 502).
+#        that yuneta can read and yuneta-web cannot, and a key whose path
+#        has a variable, which nginx opens at each connection. `nginx -t`
+#        says nothing about them, and the site would answer 403 or 502, or
+#        fail its TLS.
 #     2. yuneta, when something above fails. The first reason goes to the
 #        journal: a file to open to the other users, a key outside of
-#        private/. logs/ and the temporary directories are given back.
+#        private/. logs/ and the temporary directories are given back. Two
+#        reasons more, for what was safe only while yuneta owned logs/: a
+#        link there, and a hook of certbot that runs the nginx of /yuneta as
+#        root (`nginx -s reload`, the hook of the package up to 7.46.0).
 #     3. root, when the test fails as yuneta too. The usual reason is a vhost
 #        that reads its certificate from /etc/letsencrypt/live/ (root's,
 #        0700): a vhost reads it from the store instead,
@@ -64,15 +69,16 @@
 #   The owner of logs/ says which user the server runs as: only this program
 #   gives it.
 #
-#   WHAT yuneta-web LEAVES IN logs/ IS NOT TRUSTED: who takes a worker of
-#   nginx owns that directory, and can put there a link named access.log, or
-#   make the test of the next start fail. So `run` takes logs/ and the
-#   temporary directories back before every user that it tries, and removes
-#   what yuneta-web made there that nginx never makes (take_back): with a
-#   link in place, a nginx of yuneta or of root wrote what comes from the
-#   Internet in the file that the link names. What makes `run` use another
-#   user is then only the configuration, which yuneta-web cannot write. And
-#   nobody opens nginx.pid as a link or waits for it (a fifo).
+#   WHAT IS IN A logs/ OF yuneta-web IS NOT TRUSTED: who takes a worker of
+#   nginx owns that directory, and can put there a link named access.log,
+#   give that name to a link of somebody else, or make the test of the next
+#   start fail. So `run` takes logs/ and the temporary directories back
+#   before every user that it tries, and removes from them what nginx never
+#   makes (take_back): with a link in place, a nginx of yuneta or of root
+#   wrote what comes from the Internet in the file that the link names. What
+#   makes `run` use another user is then only what yuneta-web cannot write:
+#   the configuration, and the hooks of certbot. And nobody opens nginx.pid
+#   as a link or waits for it (a fifo).
 #
 #   The agent (webserver-status) says which user the master runs as, and
 #   refuses to write the configuration while it is root. It cannot signal a
@@ -95,7 +101,9 @@
 #                                   the output. The agent tests a candidate
 #                                   configuration with it
 #                                   (write-webserver-conf): yuneta can read
-#                                   nothing more than without it.
+#                                   nothing more than without it. The keys
+#                                   that only the candidate names are open
+#                                   during the test.
 #       yuneta-webserver reload     open the keys that the configuration
 #                                   names, test it, and reload it (SIGHUP to
 #                                   the master). Exit 0 reloaded, 1 not
@@ -103,13 +111,14 @@
 #                                   server does not run
 #       yuneta-webserver add-user   make the system user yuneta-web when it is
 #                                   not there (the install of the package, and
-#                                   install-yuneta-root-programs.sh)
+#                                   install-yuneta-root-programs.sh). It warns
+#                                   when that user has more than it needs
 #
 #   For tests only: run by a user that is not root, with
 #   YUNETA_WEBSERVER_TEST_ROOT set, every path is under that directory. As
 #   root the variable is ignored.
 #
-#           Copyright (c) 2026, ArtGins.
+#           Copyright (c) 2026-2027, ArtGins.
 #           All Rights Reserved.
 #
 set -eu
@@ -124,6 +133,7 @@ BIN="${NGINX_DIR}/sbin/nginx"
 CONF="${NGINX_DIR}/conf/nginx.conf"
 LOGS="${NGINX_DIR}/logs"
 PRIVATE_DIR="${ROOT}/yuneta/store/certs/private"
+CERTBOT_DIR="${ROOT}/etc/letsencrypt"
 UNIT="yuneta-webserver.service"
 TAG="yuneta-webserver"
 TEMP_DIRS="client_body_temp proxy_temp fastcgi_temp uwsgi_temp scgi_temp"
@@ -192,14 +202,50 @@ logs_owner() {
 }
 
 #
+#   drop_odd: remove from logs/ or from a temporary directory what nginx never
+#   makes, and say it: a link, a fifo, a socket, a file with more than one
+#   name, and in logs/ a directory of yuneta-web. Of any user, or only of
+#   yuneta-web. Only a name goes: the file of a link stays, and so does a
+#   directory of somebody else in logs/.
+#
+drop_odd() {    # directory, "any" or "web"
+    whose="-user ${WEB_USER}"
+    depth=""
+    plain="-type d"
+    if [ "$2" = "any" ]; then
+        whose=""
+    fi
+    if [ "$1" = "$LOGS" ]; then
+        depth="-maxdepth 1"
+        plain="-type d ! -user ${WEB_USER}"
+    fi
+    # awk reads to the end: a pipe that closes stops find, and its rm
+    # shellcheck disable=SC2086  # whose, depth and plain are lists of options
+    odd="$(find "$1" -xdev -mindepth 1 $depth $whose ! \( $plain \) \( ! -type f -o -links +1 \) \
+        \( -type l -printf '%P -> %l (of %u)\n' -o -printf '%P (of %u)\n' \) -execdir rm -rf -- {} + |
+        tr -c '[:print:]\n' '?' | awk 'NR <= 5 { printf("%s%s", sep, substr($0, 1, 200)); sep = ", " }')"
+    if [ -z "$odd" ]; then
+        return 0
+    fi
+    say "ATTENTION: removed from ${1} what nginx never makes. If nobody of this node put it there," \
+        "somebody took its web server: ${odd}"
+    # shellcheck disable=SC2086  # the same lists
+    if [ -n "$(find "$1" -xdev -mindepth 1 $depth $whose ! \( $plain \) \( ! -type f -o -links +1 \) \
+            -print -quit)" ]; then
+        say "cannot remove it: the web server does not start with it"
+        exit 1
+    fi
+}
+
+#
 #   take_back: logs/ and the temporary directories from yuneta-web to the
 #   user of the agents, before a server starts. The unit killed every process
-#   of the server that ran (KillMode=mixed), and the directory goes first:
-#   from there yuneta-web changes nothing in it. What it made there that
-#   nginx never makes is removed and said: a link, a fifo, a socket, a file
-#   with more than one name, and a directory in logs/. A log that it cannot
-#   write any more, nginx could not either.
-#   What another user put there stays: a link of the operator is his.
+#   of the server that ran (KillMode=mixed). All the same the directory is
+#   looked at again once it is of the agents, and closed to the others (with
+#   an ACL, `go-w` is its mask too): what a live process put in between goes.
+#   The first look is before, so a start that is cut in the middle leaves the
+#   directory as it was, not trusted.
+#   A log that yuneta-web cannot write any more, nginx could not either.
 #
 take_back() {
     if ! has_user "$WEB_USER"; then
@@ -210,30 +256,19 @@ take_back() {
         if [ ! -d "$dir" ] || [ -L "$dir" ]; then
             continue
         fi
-        depth=""
-        plain="-type d"
-        if [ "$name" = "logs" ]; then
-            depth="-maxdepth 1"
-            plain="-false"
-        fi
-        find "$dir" -xdev -maxdepth 0 -user "$WEB_USER" \
-            -execdir chown -h "${OWNER}:${OWNER_GROUP}" {} + || true
-        # awk reads to the end: a pipe that closes stops find, and its rm
-        # shellcheck disable=SC2086  # depth and plain are lists of options
-        odd="$(find "$dir" -xdev -mindepth 1 $depth -user "$WEB_USER" ! \( $plain \) \
-            \( ! -type f -o -links +1 \) -print -execdir rm -rf -- {} + |
-            tr -c '[:print:]\n' '?' | awk 'NR <= 5 { printf("%s ", substr($0, 1, 200)) }')"
-        if [ -z "$odd" ]; then
+        if [ "$(stat -c %U -- "$dir")" != "$WEB_USER" ]; then
+            drop_odd "$dir" web
             continue
         fi
-        say "ATTENTION: removed what ${WEB_USER} left in ${dir} and nginx never makes." \
-            "Look at this node, somebody can have taken its web server: ${odd}"
-        # shellcheck disable=SC2086  # the same lists
-        if [ -n "$(find "$dir" -xdev -mindepth 1 $depth -user "$WEB_USER" ! \( $plain \) \
-                \( ! -type f -o -links +1 \) -print -quit)" ]; then
-            say "cannot remove it: the web server does not start with it"
+        drop_odd "$dir" any
+        find "$dir" -xdev -maxdepth 0 -type d -user "$WEB_USER" \
+            -execdir chown -h "${OWNER}:${OWNER_GROUP}" {} + || true
+        if [ "$(stat -c %U -- "$dir")" = "$WEB_USER" ]; then
+            say "cannot take ${dir} back from ${WEB_USER}: the web server does not start"
             exit 1
         fi
+        as_user "$OWNER" chmod go-w -- "$dir" || true
+        drop_odd "$dir" any
     done
     as_user "$WEB_USER" find "$LOGS" -xdev -mindepth 1 -maxdepth 1 -type f -user "$WEB_USER" \
         ! -perm -0600 -exec chmod u+rw -- {} + 2>/dev/null || true
@@ -248,7 +283,7 @@ take_back() {
 give_logs() {    # user
     if [ -d "$LOGS" ] && [ ! -L "$LOGS" ]; then
         if [ "$(logs_owner)" = "$OWNER" ]; then
-            as_user "$OWNER" chmod g+s,g-w -- "$LOGS" || true
+            as_user "$OWNER" chmod g+s,go-w -- "$LOGS" || true
         fi
         find "$LOGS" -xdev -mindepth 1 -maxdepth 1 -type f -links 1 ! -user "$1" \
             -execdir chown -h "${1}:${OWNER_GROUP}" {} + 2>/dev/null || true
@@ -356,7 +391,7 @@ END {
         }
         value = w[k + 1]
         gsub(/["\047]/, "", value)
-        if(w[k] ~ /^(include|ssl_certificate_key|root|alias|auth_basic_user_file)$/) {
+        if(w[k] ~ /^(include|([a-z]+_)?ssl_certificate_key|root|alias|auth_basic_user_file)$/) {
             print w[k] "\t" value
         } else if(w[k] ~ /^(server|[a-z]+_pass)$/ && value ~ /^(https?:\/\/)?unix:/) {
             sub(/^(https?:\/\/)?unix:/, "", value)
@@ -478,8 +513,12 @@ EOT
 }
 
 #
-#   closed_to_web: the first path that a configuration serves, that yuneta
-#   can read and yuneta-web cannot. Nothing when there is none.
+#   closed_to_web: why a server of yuneta-web could not serve all that a
+#   configuration says, when `nginx -t` does not say it: the first path that
+#   yuneta can read and yuneta-web cannot, or a key whose path has a variable
+#   (nginx opens it at each connection, so nobody knows its name here).
+#   Nothing when there is none. A tree too big for the time is not looked at
+#   whole.
 #
 CLOSED_SH='
 case "$1" in
@@ -508,10 +547,27 @@ done <<EOT
 $1
 EOT
 '
-closed_to_web() {    # path of a nginx.conf, seconds for each directory
+closed_to_web() {    # path of a nginx.conf, seconds for each path, seconds in all
     values="$(conf_values "$1" | sort -u || true)"
+    end="$(($(date +%s) + $3))"
     while IFS="	" read -r directive value; do
         case "$directive" in
+            ssl_certificate_key|*_ssl_certificate_key)
+                case "$value" in
+                    data:*|engine:*|store:*)
+                        continue
+                        ;;
+                    *\$*)
+                        printf '%s\n' "the path of the key ${value} has a variable: it is known only at each connection, and ${WEB_USER} can read only the keys that the configuration names"
+                        return 0
+                        ;;
+                    /*)
+                        ;;
+                    *)
+                        value="$(dirname -- "$1")/${value}"
+                        ;;
+                esac
+                ;;
             root|alias)
                 case "$value" in
                     /*)
@@ -544,13 +600,21 @@ closed_to_web() {    # path of a nginx.conf, seconds for each directory
                 continue    # a variable: known at each request
                 ;;
         esac
-        closed="$(as_user "$WEB_USER" sh -c "$CLOSED_SH" closed "$directive" "$value" "$2" || true)"
+        left="$((end - $(date +%s)))"
+        if [ "$left" -le 0 ]; then
+            say "looked for ${3} s at what the configuration serves, not at all of it"
+            return 0
+        fi
+        if [ "$left" -gt "$2" ]; then
+            left="$2"
+        fi
+        closed="$(as_user "$WEB_USER" sh -c "$CLOSED_SH" closed "$directive" "$value" "$left" || true)"
         if [ -z "$closed" ]; then
             continue
         fi
         closed="$(as_user "$OWNER" sh -c "$READS_SH" reads "$closed" || true)"
         if [ -n "$closed" ]; then
-            printf '%s\n' "$closed"
+            printf '%s\n' "${WEB_USER} cannot read or use ${closed}, and ${OWNER} can"
             return 0
         fi
     done <<EOT
@@ -560,12 +624,13 @@ EOT
 
 #
 #   warn_closed: the same as a warning, for a server that runs. The agent
-#   waits for it: a short time for each directory.
+#   waits for it, and stops waiting at 20 s (its timeout_shell_command): it
+#   then said "NOT reloaded" of a reload that was done. So a short time.
 #
 warn_closed() {    # path of a nginx.conf
-    closed="$(closed_to_web "$1" 3)"
+    closed="$(closed_to_web "$1" 3 6)"
     if [ -n "$closed" ]; then
-        echo "${TAG}: [warn] ${WEB_USER} cannot read or use ${closed}, and ${OWNER} can" >&2
+        echo "${TAG}: [warn] ${closed}" >&2
     fi
 }
 
@@ -619,6 +684,25 @@ nginx_test() {    # user
 }
 
 #
+#   nginx_of_root: a file of certbot that runs the nginx of /yuneta, as root.
+#   `nginx -s` of root opens logs/error.log and logs/nginx.pid, by any link
+#   that yuneta-web left there. The hook of the package does not since 7.47.0,
+#   but dpkg and rpm keep one that somebody edited.
+#
+nginx_of_root() {
+    find "${CERTBOT_DIR}/renewal-hooks" "${CERTBOT_DIR}/renewal" "${CERTBOT_DIR}/cli.ini" -type f \
+        -exec grep -lE '^[^#]*bin/nginx/sbin/nginx' {} + 2>/dev/null | head -n 1
+}
+
+#
+#   odd_in_logs: an entry of logs/ that is safe there only while yuneta owns
+#   the directory: yuneta-web could give it the name of a log
+#
+odd_in_logs() {
+    find "$LOGS" -xdev -mindepth 1 -maxdepth 1 ! -type d \( ! -type f -o -links +1 \) -print -quit 2>/dev/null
+}
+
+#
 #   can_run_as_web: 0 when nginx can run as yuneta-web. WEB_REASON when not.
 #   GIVE=1 (run) gives it logs/ and the temporary directories first.
 #
@@ -627,9 +711,23 @@ can_run_as_web() {
         WEB_REASON="there is no user ${WEB_USER}"
         return 1
     fi
-    open_keys "$CONF"
+    hook="$(nginx_of_root)"
+    if [ -n "$hook" ]; then
+        WEB_REASON="${hook} runs the nginx of /yuneta as root: use '/usr/libexec/yuneta/yuneta-webserver reload' there"
+        return 1
+    fi
     if [ "$GIVE" = "1" ]; then
         take_back
+    fi
+    if [ "$(logs_owner)" != "$WEB_USER" ]; then     # one of yuneta-web: the start removes it
+        odd="$(odd_in_logs)"
+        if [ -n "$odd" ]; then
+            WEB_REASON="${odd} is not a plain file with one name: ${WEB_USER} could give it the name of a log"
+            return 1
+        fi
+    fi
+    open_keys "$CONF"
+    if [ "$GIVE" = "1" ]; then
         give_logs "$WEB_USER"
         give_temp "$WEB_USER"
     fi
@@ -637,9 +735,9 @@ can_run_as_web() {
         WEB_REASON="$REASON"
         return 1
     fi
-    closed="$(closed_to_web "$CONF" 20)"
+    closed="$(closed_to_web "$CONF" 20 60)"
     if [ -n "$closed" ]; then
-        WEB_REASON="${WEB_USER} cannot read or use ${closed}, and ${OWNER} can"
+        WEB_REASON="$closed"
         return 1
     fi
     return 0
@@ -712,23 +810,39 @@ main_pid() {
 }
 
 #
-#   add_user: the user of the web server, when it is not there
+#   add_user: the user of the web server, when it is not there. One that
+#   somebody made before is used as it is: what it has that it does not need
+#   is said.
 #
 add_user() {
-    if has_user "$WEB_USER"; then
-        return 0
+    if ! has_user "$WEB_USER"; then
+        group="--user-group"
+        if getent group "$WEB_USER" >/dev/null 2>&1; then
+            group="--gid=${WEB_USER}"
+        fi
+        shell="$(command -v nologin || echo /usr/sbin/nologin)"
+        if ! useradd --system "$group" --no-create-home --home-dir /nonexistent \
+                --shell "$shell" --comment "Yuneta web server" "$WEB_USER"; then
+            say "cannot make the user ${WEB_USER}"
+            return 1
+        fi
+        say "made the system user ${WEB_USER}, of the web server"
     fi
-    group="--user-group"
-    if getent group "$WEB_USER" >/dev/null 2>&1; then
-        group="--gid=${WEB_USER}"
+    if [ "$(id -Gn "$WEB_USER")" != "$WEB_USER" ]; then
+        say "[warn] the user ${WEB_USER} is in other groups than its own: $(id -Gn "$WEB_USER")"
     fi
-    shell="$(command -v nologin || echo /usr/sbin/nologin)"
-    if ! useradd --system "$group" --no-create-home --home-dir /nonexistent \
-            --shell "$shell" --comment "Yuneta web server" "$WEB_USER"; then
-        say "cannot make the user ${WEB_USER}"
-        return 1
+    members="$(getent group "$WEB_USER" | cut -d: -f4)"
+    if [ -n "$members" ]; then
+        say "[warn] the group ${WEB_USER} has members, who read the keys of the web server: ${members}"
     fi
-    say "made the system user ${WEB_USER}, of the web server"
+    shell="$(getent passwd "$WEB_USER" | cut -d: -f7)"
+    case "$shell" in
+        */nologin|*/false)
+            ;;
+        *)
+            say "[warn] the user ${WEB_USER} can log in: its shell is ${shell:-the default one}"
+            ;;
+    esac
 }
 
 if [ "${1:-}" = "add-user" ]; then
@@ -745,6 +859,9 @@ GIVE=0
 case "${1:-}" in
     run)
         GIVE=1
+        if [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = "0" ]; then
+            say "[warn] fs.protected_hardlinks is 0: a hard link that another user makes can give him a file of root. Set it to 1"
+        fi
         decide
         if [ "$MODE" = "$WEB_USER" ]; then
             say "nginx runs as ${WEB_USER}"
@@ -794,6 +911,9 @@ case "${1:-}" in
         as_user_binding "$TEST_USER" "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CANDIDATE" || rc=$?
         if [ "$rc" -eq 0 ] && [ "$TEST_USER" = "$WEB_USER" ]; then
             warn_closed "$CANDIDATE"
+        fi
+        if [ "$TEST_USER" = "$WEB_USER" ]; then
+            open_keys "$CONF"       # the reload opens the new ones, when the candidate is taken
         fi
         exit "$rc"
         ;;

@@ -20,9 +20,13 @@ agent uses it for `webserver-status`, `list-webserver-confs` and the
 4. `webserver_cert_paths()` gives each path once, and for a path of
    `/etc/letsencrypt/live/<name>/` it adds `<store>/<name>.crt`.
 5. `webserver_master()` gives `pid` 0 with no pid file, for a pid that
-   is not an nginx process, and for a fifo, which it does not wait for. `webserver_master_is_managed()` takes a master
-   of `yuneta-web` or of the user of the agent, and never one of root or of
-   another user.
+   is not an nginx process, and for a fifo, which it does not wait for.
+   `webserver_master_of_pid()` finds a process with the name `nginx`, and
+   gives `pid` 0 when it ends. `webserver_pid_file_is_trusted()` believes a
+   pid file, but not in a directory of `yuneta-web` (looked at only when the
+   test runs as root and that user exists). `webserver_master_is_managed()`
+   takes a master of `yuneta-web` or of the user of the agent, and never one
+   of root or of another user.
 6. `gui_fqdn_ok()` takes a host name of `[a-z0-9.-]` of 200 bytes at most,
    and refuses ten others. `webserver_conf_name_ok()` takes `nginx.conf` and
    `conf.d/<[A-Za-z0-9._-]>.conf`, and refuses nine other names (a dot
