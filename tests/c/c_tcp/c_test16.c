@@ -9,13 +9,16 @@
  *              1. the C_TCP (a child of this gclass) starts with the url of
  *                 a host that no DNS can know: the label of its name has
  *                 more than 63 bytes, so the resolver refuses it with no
- *                 question to the network. Each lookup gives ONE WARNING,
- *                 and no ERROR: see main_test16.c
+ *                 question to the network. It is said with ONE WARNING
+ *                 while it lasts, and no ERROR: see main_test16.c
  *              2. 200 ms later it waits in ST_DISCONNECTED, with its
- *                 disconnect_cause, and has published nothing. The test
- *                 writes in its url the address of a listener of the test
- *              3. the next try (timeout_between_connections, 600 ms)
- *                 connects: nobody sends it an EV_CONNECT
+ *                 disconnect_cause, and has published nothing
+ *              3. a try more (timeout_between_connections, 600 ms) fails as
+ *                 the first one, and nothing more is logged. The test sees
+ *                 it in the disconnect_cause, which it changed. Then it
+ *                 writes in the url the address of a listener of the test
+ *              4. the next try connects: nobody sends it an EV_CONNECT. One
+ *                 INFO says that the host resolves now
  *
  *          Up to 7.46.0 each lookup logged an ERROR with a stack
  *          ("getaddrinfo() FAILED"), and each connect one more ("Cannot
@@ -34,6 +37,8 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
+#define CAUSE_OF_THE_TEST   "TEST: written by the test"
+#define MAX_LOOKS           20
 
 /***************************************************************************
  *              Structures
@@ -73,6 +78,7 @@ typedef struct _PRIVATE_DATA {
     int fd_listen;
     char url[64];
     int phase;
+    int looks;
     int connected;
     int disconnected;
 } PRIVATE_DATA;
@@ -237,7 +243,7 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->connected++;
-    if(priv->phase != 1) {
+    if(priv->phase != 2) {
         test_fail(gobj, "TEST: connected before the host resolves");
     }
     if(!empty_string(gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause"))) {
@@ -249,7 +255,7 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "msg",          "%s", "TEST: connected when the host resolves",
         NULL
     );
-    priv->phase = 2;
+    priv->phase = 3;
     clear_timeout(priv->timer);
     set_yuno_must_die();
 
@@ -296,9 +302,21 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(empty_string(gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause"))) {
             test_fail(gobj, "TEST: the C_TCP does not say why it is not connected");
         }
-        gobj_write_str_attr(priv->gobj_tcp, "url", priv->url);      // now it resolves
+        gobj_write_str_attr(priv->gobj_tcp, "disconnect_cause", CAUSE_OF_THE_TEST);
         priv->phase = 1;
-        set_timeout(priv->timer, 3000);
+        set_timeout(priv->timer, 200);
+    } else if(priv->phase == 1) {
+        const char *cause = gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause");
+        if(strcmp(cause, CAUSE_OF_THE_TEST)==0 && ++priv->looks < MAX_LOOKS) {
+            set_timeout(priv->timer, 200);      // the second try is still to come
+        } else {
+            if(priv->looks >= MAX_LOOKS) {
+                test_fail(gobj, "TEST: the C_TCP did not try a second time");
+            }
+            gobj_write_str_attr(priv->gobj_tcp, "url", priv->url);      // now it resolves
+            priv->phase = 2;
+            set_timeout(priv->timer, 3000);
+        }
     } else {
         test_fail(gobj, "TEST: the C_TCP did not try again");
         set_yuno_must_die();

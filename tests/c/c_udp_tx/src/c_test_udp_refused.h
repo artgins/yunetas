@@ -3,7 +3,7 @@
  *
  *          Driver of the C_UDP test of a peer that refuses
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #pragma once
@@ -14,6 +14,16 @@
 #ifdef __cplusplus
 extern "C"{
 #endif
+
+/***************************************************************
+ *              Constants
+ ***************************************************************/
+/*
+ *  A host that no DNS can know: its label has more than 63 bytes, so no
+ *  resolver asks the network for it
+ */
+#define LABEL_16            "abcdefghijklmnop"
+#define URL_WITH_NO_HOST    "udp://" LABEL_16 LABEL_16 LABEL_16 LABEL_16 ".example:4000"
 
 /***************************************************************
  *              FSM

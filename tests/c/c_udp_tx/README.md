@@ -59,6 +59,12 @@ cancel was still to come: that completion failed the new read, and the
 `C_UDP` stopped by itself (*"UDP: read FAILED, the client stops"*) at every
 restart.
 
+Before all of it, another `C_UDP` has the url of a host that no DNS can know (a
+label of 64 bytes). It must not start: `gobj_start()` answers -1, its state is
+`ST_STOPPED`, and one ERROR says *"Cannot open the udp socket: not started"* with
+the url. Up to 7.46.0 the error was *"Cannot start event: connect addr NULL"*, with
+no url (red).
+
 Against SDK 7.29.3 the test does not build (`c_udp.h` declared
 `C_PROT_UDP`, not `C_UDP`), and with that fixed `register_c_udp()` fails
 (*"SMachine: input_list's event NOT in state"*, `EV_STOPPED`). Behind those:

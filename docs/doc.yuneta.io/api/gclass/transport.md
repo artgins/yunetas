@@ -89,9 +89,10 @@ The client's `crypto` gives its own with `ssl_certificate` and
 (tcp_host_does_not_resolve)=
 ### A host that does not resolve
 
-A client looks up the host of its `url` when it starts and before each connect. A name that does not resolve is the state of the
-network, for example a node that starts before its DNS. It is not a defect of the yuno, so each failed lookup writes ONE WARNING with
-no stack, and the client tries again after `timeout_between_connections`:
+A client looks up the host of its `url` when it starts and before each reconnection. A name that does not resolve is the state of the
+network, for example a node that starts before its DNS. It is not a defect of the yuno, and the client tries again after
+`timeout_between_connections`. The log has ONE WARNING with no stack when the host stops resolving, and nothing more about it while
+that lasts:
 
 ```json
 {
@@ -105,8 +106,23 @@ no stack, and the client tries again after `timeout_between_connections`:
 }
 ```
 
-The start makes one lookup and its connect makes another, so a start with no DNS writes two warnings. `disconnect_cause` is
-`Cannot set up the connect`. To write fewer warnings while the DNS is down, make the time between the tries grow:
+When a later try gets an address, ONE INFO says it:
+
+```json
+{
+    "msgset": "Connect Disconnect",
+    "msg": "The host to connect resolves now",
+    "url": "tcp://data.example.com:5000",
+    "host": "data.example.com"
+}
+```
+
+While it lasts, `disconnect_cause` is `Cannot set up the connect`. Two things start again the count, and the next failure writes a new
+WARNING: a change of `url`, and a stop and start of the client.
+
+A DNS that does not answer is a different problem, because each lookup stops the yuno until its time ends. So each try that takes more
+than 1 second also writes the WARNING *"getaddrinfo() BLOCKED the event loop"*. To stop the yuno fewer times while the DNS is down, make
+the time between the tries grow:
 
 ```C
 json_t *kw_tcp = json_pack("{s:s, s:i, s:i}",
@@ -117,7 +133,8 @@ json_t *kw_tcp = json_pack("{s:s, s:i, s:i}",
 ```
 
 Up to 7.46.0 each failed lookup was an ERROR with a stack, *"getaddrinfo() FAILED"*, and each connect wrote a second one, *"Cannot
-connect tcp gobj"*. The other failures of the resolver, for example no memory, continue as the ERROR *"getaddrinfo() FAILED"*. A server
+connect tcp gobj"*. The other failures of the resolver, for example no memory or no more files to open, continue as the ERROR
+*"getaddrinfo() FAILED"*, and its `strerror` has the cause. So does a `url` with no host, in a build that is not static. A server
 whose host does not resolve continues as an ERROR too, see [A listen that fails](#tcp_s_listen_fails).
 
 ### A bound for a peer that does not read
@@ -1160,6 +1177,19 @@ gobj_start(priv->gobj_udp);
 
 A host of `C_UDP` (it is a CHILD: its parent hears it unless a `subscriber`
 is given) declares the three output events in its FSM.
+
+`C_UDP` looks up its host when it starts. If the host does not resolve,
+`gobj_start()` answers -1 and the gobj does not run. The log has the WARNING of
+[a host that does not resolve](#tcp_host_does_not_resolve) and the ERROR *"Cannot
+open the udp socket: not started"*. `C_UDP` does not try again by itself, unlike
+`C_TCP`, so its host starts it later:
+
+```C
+if(gobj_start(priv->gobj_udp) < 0) {
+    // Error already logged
+    set_timeout(priv->timer, 10*1000);      // start it again in ac_timeout()
+}
+```
 
 ### Key attributes
 

@@ -393,12 +393,12 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 
 ```json
 {
-    "Global Counters": { "Alert": 0, "Critical": 0, "Error": 1, "Warning": 40, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0, "Lost": 0 },
+    "Global Counters": { "Alert": 0, "Critical": 0, "Error": 1, "Warning": 2, "Info": 1185, "Debug": 1937, "Audit": 0, "Monitor": 0, "Lost": 0 },
     "Since": "2026-12-30T00:00:01.0+0100",
     "Node Owner": "artgins",
     "Global Errors":   { "App": { "email NOT sent": 1 } },
-    "Global Warnings": { "Info": { "No authz db, authz only to local access": 1 }, "Connect Disconnect": { "Cannot resolve the host to connect": 39 } },
-    "Global Infos":    { "Connect Disconnect": { "Connected": 295, "Disconnected": 386 } }
+    "Global Warnings": { "Info": { "No authz db, authz only to local access": 1 }, "Connect Disconnect": { "Cannot resolve the host to connect": 1 } },
+    "Global Infos":    { "Connect Disconnect": { "Connected": 295, "Disconnected": 386, "The host to connect resolves now": 1 } }
 }
 ```
 

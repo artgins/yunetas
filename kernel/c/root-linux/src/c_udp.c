@@ -47,7 +47,7 @@
  *          stopped by itself. Each start has a new read now, as in C_UDP_S.
  *
  *          Copyright (c) 2020 Niyamaka.
- *          Copyright (c) 2025-2026, ArtGins.
+ *          Copyright (c) 2025-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
@@ -377,6 +377,21 @@ PRIVATE int open_the_socket(hgobj gobj)
             "url",          "%s", url,
             NULL
         );
+        return -1;
+    }
+    if(yev_get_fd(priv->yev_connect) < 0) {
+        /*
+         *  The cause is said before this (a host that does not resolve, by
+         *  a WARNING). This gclass does not try again.
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+            "msg",          "%s", "Cannot open the udp socket: not started",
+            "url",          "%s", url,
+            NULL
+        );
+        EXEC_AND_RESET(yev_destroy_event, priv->yev_connect)
         return -1;
     }
     if(yev_start_event(priv->yev_connect) < 0) {

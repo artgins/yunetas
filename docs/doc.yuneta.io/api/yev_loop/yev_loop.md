@@ -423,6 +423,11 @@ Two things follow from that rule:
   for 5 minutes, and 5 minutes more from its cache. In such a network, write only
   nameservers that give the same answers.
 
+When the process cannot ask, because it has no more files to open or no memory,
+the answer is `EAI_SYSTEM` with its `errno`, as in glibc. Up to 7.46.0 it was
+`EAI_NONAME`, the answer for a name that does not exist. No nameserver is taken as
+silent for it.
+
 A nameserver that is not an address (`fe80::1%eth0`) cannot be asked, and the
 warning says so. A name that is not one of DNS (a label of more than 63 bytes, or
 an empty one, as in `a..b`) is not asked to any nameserver: `EAI_NONAME`.
@@ -606,11 +611,25 @@ yev_event_h ev = yev_create_connect_event(
 );
 if(yev_get_fd(ev) < 0) {
     // bad url or src_url, or a host that does not resolve: already logged
+    yev_destroy_event(ev);
+    return -1;
 }
 yev_start_event(ev);
 ```
 
-A destination whose name does not resolve is a WARNING with no stack, *"Cannot resolve the host to connect"*, with `url`, `host`, `port`, `gai_ret` and `gai_strerror`. The event has no socket: call [`yev_rearm_connect_event()`](#yev_rearm_connect_event) later to try again. Any other failure of the resolver is an ERROR, *"getaddrinfo() FAILED"*. Up to 7.46.0 the two cases were that ERROR.
+A destination whose name does not resolve is a WARNING with no stack, *"Cannot resolve the host to connect"*, with `url`, `host`, `port`, `gai_ret` and `gai_strerror`. The function returns the event, with no socket: `yev_get_fd()` gives -1. To try again, call [`yev_rearm_connect_event()`](#yev_rearm_connect_event) later. Any other failure of the resolver is an ERROR, *"getaddrinfo() FAILED"*, with `strerror` when the answer is `EAI_SYSTEM`. Up to 7.46.0 the two cases were that ERROR.
+
+```C
+yev_event_h ev = yev_create_connect_event(
+    yev_loop, callback, "tcp://data.example.com:5000", NULL, AF_UNSPEC, 0, gobj
+);
+if(yev_get_fd(ev) < 0) {
+    // Already logged: no socket. Try again later with yev_rearm_connect_event()
+    set_timeout(priv->gobj_timer, 2000);
+    return -1;
+}
+yev_start_event(ev);
+```
 
 ---
 
@@ -1594,7 +1613,7 @@ Returns the file descriptor on success, or `-1` on error. The addresses of the d
 
 **Notes**
 
-Every failure is already logged when the function returns `-1`. A destination whose name does not resolve is a WARNING, the other failures are an ERROR. A client tries again later:
+Every failure is already logged when the function returns `-1`. A destination whose name does not resolve is a WARNING, the other failures are an ERROR. The event remembers that WARNING: the next tries with the same `dst_url` do not write it again, and the first one that gets an address writes the INFO *"The host to connect resolves now"*. A client tries again later:
 
 ```C
 if(yev_rearm_connect_event(ev, "tcp://data.example.com:5000", NULL, AF_UNSPEC, 0) < 0) {

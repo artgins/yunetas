@@ -4,7 +4,7 @@
  *          NSS-free replacement for getaddrinfo(3) and freeaddrinfo(3)
  *          used in CONFIG_FULLY_STATIC builds to avoid glibc NSS/dlopen.
  *
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <yuneta_config.h>  /* must precede CONFIG_FULLY_STATIC guard */
@@ -208,8 +208,9 @@ static void parse_resolv_conf(
     char nameservers[][YUNETA_NS_ADDRLEN], int *count, int maxns)
 {
     *count = 0;
+    errno = 0;
     FILE *f = fopen(YUNETA_RESOLV_CONF, "r");
-    if(!f) return;
+    if(!f) return;      /* errno: the caller looks at it */
 
     char line[256];
     while(fgets(line, sizeof(line), f) && *count < maxns) {
@@ -226,6 +227,15 @@ static void parse_resolv_conf(
         }
     }
     fclose(f);
+}
+
+/*
+ * A failure of this process, not of the DNS: no more files, or no memory.
+ * As glibc, it is answered with EAI_SYSTEM and its errno.
+ */
+static int is_own_failure(int err)
+{
+    return err == EMFILE || err == ENFILE || err == ENOMEM || err == ENOBUFS;
 }
 
 /*
@@ -766,7 +776,9 @@ static uint16_t dns_random_id(void)
  *      Numeric of the other family → EAI_ADDRFAMILY; AI_NUMERICHOST
  *      and not numeric → EAI_NONAME (no lookup, as glibc)
  *   4. /etc/hosts lookup
- *   5. DNS query (UDP, /etc/resolv.conf nameservers)
+ *   5. DNS query (UDP, /etc/resolv.conf nameservers). EAI_NONAME when no
+ *      nameserver gives an address, EAI_SYSTEM with errno when this process
+ *      could not ask (no more files, no memory)
  */
 int yuneta_getaddrinfo(
     const char *node, const char *service,
@@ -994,9 +1006,10 @@ int yuneta_getaddrinfo(
         int ns_count = 0;
         int order[YUNETA_MAX_NS] = {0};
         parse_resolv_conf(nameservers, &ns_count, YUNETA_MAX_NS);
+        int own_err = (ns_count == 0 && is_own_failure(errno))? errno : 0;
         dns_order_to_ask(nameservers, ns_count, order);
 
-        if(ns_count == 0) {
+        if(ns_count == 0 && !own_err) {
             resolv_warn(LOG_ERR,
                 "no usable 'nameserver' line in /etc/resolv.conf, cannot resolve '%s'",
                 node);
@@ -1063,7 +1076,9 @@ int yuneta_getaddrinfo(
                 }
             }
 
-            if(answered) {
+            if(!answered && is_own_failure(err)) {
+                own_err = err;      /* the nameserver was not asked */
+            } else if(answered) {
                 dns_unmark_silent(ns);
             } else if(asked && dns_mark_silent(ns) && !last) {
                 if(err == EAGAIN || err == EWOULDBLOCK || err == 0) {
@@ -1104,6 +1119,10 @@ int yuneta_getaddrinfo(
                 yuneta_freeaddrinfo(head);
                 return EAI_MEMORY;
             }
+        }
+        if(!head && own_err) {
+            errno = own_err;
+            return EAI_SYSTEM;
         }
     }
 

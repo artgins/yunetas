@@ -43,7 +43,13 @@
  *                 memory check at the end catches a leaked event or
  *                 gbuffer.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Before all of it, another C_UDP has the url of a host that no
+ *          DNS can know (a label of more than 63 bytes: no question goes to
+ *          the network). It must not start: gobj_start() answers -1, and ONE
+ *          ERROR says it with the url. Up to 7.46.0 the error was "Cannot
+ *          start event: connect addr NULL", with no url.
+ *
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
@@ -69,6 +75,7 @@
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
+PRIVATE void check_host_that_does_not_resolve(hgobj gobj);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -196,6 +203,8 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    check_host_that_does_not_resolve(gobj);
+
     gobj_start(priv->gobj_udp);
     set_timeout(priv->timer, SETTLE_MS);
 
@@ -230,6 +239,36 @@ PRIVATE int mt_pause(hgobj gobj)
 
 
 
+
+/***************************************************************************
+ *  A C_UDP whose host does not resolve does not start
+ ***************************************************************************/
+PRIVATE void check_host_that_does_not_resolve(hgobj gobj)
+{
+    hgobj gobj_no_host = gobj_create(
+        "udp_no_host",
+        C_UDP,
+        json_pack("{s:s}",
+            "url", URL_WITH_NO_HOST
+        ),
+        gobj
+    );
+    int ret = gobj_start(gobj_no_host);
+    if(ret >= 0 || !gobj_in_this_state(gobj_no_host, ST_STOPPED)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: a C_UDP started with no host",
+            "ret",          "%d", ret,
+            "state",        "%s", gobj_current_state(gobj_no_host),
+            NULL
+        );
+    }
+    if(gobj_is_running(gobj_no_host)) {
+        gobj_stop(gobj_no_host);
+    }
+    gobj_destroy(gobj_no_host);
+}
 
 /***************************************************************************
  *  A stop of a C_UDP with its read in flight must wait in ST_WAIT_STOPPED

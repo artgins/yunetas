@@ -25,10 +25,12 @@
  *       one): no nameserver is asked, and none is marked for it
  *    8. a first nameserver that is not an address (fe80::1%eth0): the
  *       warning says that it cannot be asked, not that it did not answer
+ *    9. the process has no more files: the lookup answers EAI_SYSTEM with
+ *       its errno, as glibc, and not "no such name". No nameserver is marked
  *
  *  Self-contained: libc only, no io_uring, no kernel libs, no root.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <stdio.h>
@@ -40,6 +42,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -199,6 +202,40 @@ static void look_up(
     }
 }
 
+/*
+ *  A lookup of a process that cannot open one more file: EAI_SYSTEM
+ */
+static void look_up_with_no_files(const char *what, const char *host)
+{
+    struct rlimit before;
+    getrlimit(RLIMIT_NOFILE, &before);
+    int next_fd = dup(0);
+    close(next_fd);
+    struct rlimit few = {(rlim_t)next_fd, before.rlim_max};
+    setrlimit(RLIMIT_NOFILE, &few);
+
+    struct addrinfo hints = {0};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    errno = 0;
+    int ret = yuneta_getaddrinfo(host, "80", &hints, &res);
+    int err = errno;
+    setrlimit(RLIMIT_NOFILE, &before);
+    if(res) {
+        yuneta_freeaddrinfo(res);
+    }
+
+    int marked = dns_silent_slot("127.0.0.2") || dns_silent_slot("127.0.0.3");
+    int ok = (ret == EAI_SYSTEM && err == EMFILE && !marked);
+    printf("%s ... %s: answer %d (expected %d), errno %d (expected %d)%s\n",
+        what, ok? "PASS" : "FAIL", ret, EAI_SYSTEM, err, EMFILE,
+        marked? ", and a nameserver is marked" : "");
+    if(!ok) {
+        failed++;
+    }
+}
+
 int main(void)
 {
     alarm(30);  /* watchdog: never hang the suite */
@@ -273,6 +310,17 @@ int main(void)
         printf("8. ... FAIL: the warning is \"%s\"\n", last_warning);
         failed++;
     }
+
+    conf = "nameserver 127.0.0.2\nnameserver 127.0.0.3\n";
+    fd_conf = open(resolv_conf, O_WRONLY|O_TRUNC);
+    if(fd_conf < 0 || write(fd_conf, conf, strlen(conf)) != (ssize_t)strlen(conf)) {
+        printf("9. ... FAIL: cannot write %s\n", resolv_conf);
+        failed++;
+    }
+    close(fd_conf);
+    dns_unmark_silent("127.0.0.2");
+    dns_unmark_silent("127.0.0.3");
+    look_up_with_no_files("9. no more files              ", "nofiles.test");
 
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);

@@ -4,7 +4,7 @@
  *          Yunetas Event Loop
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #pragma once
@@ -119,6 +119,7 @@ typedef struct {
     socklen_t addrlen;
     int ai_family;              // default: AF_UNSPEC,  Allow IPv4 or IPv6
     int ai_flags;               // default: AI_V4MAPPED | AI_ADDRCONFIG
+    char *unresolved_url;       // YEV_CONNECT_TYPE: url of the last lookup that failed (its WARNING is logged)
 } sock_info_t;
 
 typedef int (*yev_callback_t)(

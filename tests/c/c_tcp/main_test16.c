@@ -2,7 +2,7 @@
  *          MAIN.C
  *
  *          Test: C_TCP, a client whose host does not resolve says it with
- *          one WARNING in each try, and connects when the host resolves.
+ *          one WARNING while it lasts, and connects when the host resolves.
  *          See c_test16.c.
  *
  *          Copyright (c) 2027, ArtGins.
@@ -98,16 +98,24 @@ static int register_yuno_and_more(void)
     set_auto_kill_time(10);
 
     /*------------------------------*
-     *  Two lookups fail: the one of the start, and the one of its first
-     *  connect. Nothing else is logged, and no ERROR.
+     *  Three lookups fail (the one of the start, and the ones of two
+     *  connects), and they are said once. Nothing else is logged, and no
+     *  ERROR.
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s, s:s, s:s}, {s:s, s:s, s:s}]",
+    json_t *errors_list = json_pack(
+        "[{s:s}, {s:s, s:s, s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        "msg", "Starting yuno",
         "msg", "Cannot resolve the host to connect",
         "__priority__", "WARNING",
         "host", HOST_THAT_DOES_NOT_RESOLVE,
-        "msg", "Cannot resolve the host to connect",
-        "__priority__", "WARNING",
-        "host", HOST_THAT_DOES_NOT_RESOLVE
+        "msg", "Playing yuno",
+        "msg", "The host to connect resolves now",
+        "__priority__", "INFO",
+        "host", "127.0.0.1",
+        "msg", "TEST: connected when the host resolves",
+        "msg", "Exit to die",
+        "msg", "Pausing yuno",
+        "msg", "Yuno stopped, gobj end"
     );
 
     set_expected_results(
@@ -153,7 +161,7 @@ int main(int argc, char *argv[])
         capture_log_write,  // write_fn
         0                   // fwrite_fn
     );
-    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
+    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
 
     /*------------------------------------------------*
      *      To check memory loss

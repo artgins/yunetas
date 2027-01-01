@@ -63,7 +63,7 @@ Cancel CQE: res = 0    (success)
 
 
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <liburing.h>
@@ -598,6 +598,9 @@ PRIVATE void really_free_yev_event(yev_event_t *yev_event)
     forget_kept(yev_loop, yev_event);
 
     GBUFFER_DECREF(yev_event->gbuf)
+    if(yev_event->sock_info) {
+        GBMEM_FREE(yev_event->sock_info->unresolved_url)
+    }
     GBMEM_FREE(yev_event->sock_info)
     GBMEM_FREE(yev_event->msghdr)
 
@@ -3667,6 +3670,64 @@ PRIVATE void warn_if_slow_resolution(
 }
 
 /***************************************************************************
+ *  The host of a connect event does not resolve. Said once, and again when
+ *  the url is another one: a client tries every few seconds while it lasts.
+ ***************************************************************************/
+PRIVATE void say_host_not_resolved(
+    hgobj gobj,
+    yev_event_t *yev_event,
+    const char *url,
+    const char *host,
+    const char *port,
+    int gai_ret
+)
+{
+    sock_info_t *sock_info = yev_event->sock_info;
+    if(sock_info->unresolved_url && strcmp(sock_info->unresolved_url, url)==0) {
+        return;
+    }
+    GBMEM_STRDUP(sock_info->unresolved_url, url)
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+        "msg",          "%s", "Cannot resolve the host to connect",
+        "url",          "%s", url,
+        "host",         "%s", host,
+        "port",         "%s", port,
+        "gai_ret",      "%d", gai_ret,
+        "gai_strerror", "%s", gai_strerror(gai_ret),
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  The host of a connect event resolves: the end of what was said before
+ ***************************************************************************/
+PRIVATE void say_host_resolved(
+    hgobj gobj,
+    yev_event_t *yev_event,
+    const char *url,
+    const char *host
+)
+{
+    sock_info_t *sock_info = yev_event->sock_info;
+    if(!sock_info->unresolved_url) {
+        return;
+    }
+    GBMEM_FREE(sock_info->unresolved_url)
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+        "msg",          "%s", "The host to connect resolves now",
+        "url",          "%s", url,
+        "host",         "%s", host,
+        NULL
+    );
+}
+
+/***************************************************************************
  *  Is this failure of getaddrinfo() the state of the network, for who wants
  *  to connect? A DNS that does not answer, or a name that it does not know
  *  (yet): the client tries again. Not a broken call nor a lack of memory.
@@ -3758,6 +3819,7 @@ PUBLIC int yev_rearm_connect_event( // create the socket to connect in yev_event
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_LIBURING,
             "msg",          "%s", "yev_event NULL",
+            "url",          "%s", dst_url?dst_url:"",
             NULL
         );
         return -1;
@@ -3837,19 +3899,10 @@ PUBLIC int yev_rearm_connect_event( // create the socket to connect in yev_event
         &hints,
         &results
     );
+    int gai_errno = errno;
     warn_if_slow_resolution(gobj, __FUNCTION__, dst_host, t_resolv);
-    if(ret != 0 && name_does_not_resolve(ret)) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
-            "msg",          "%s", "Cannot resolve the host to connect",
-            "url",          "%s", dst_url,
-            "host",         "%s", dst_host,
-            "port",         "%s", dst_port,
-            "gai_ret",      "%d", ret,
-            "gai_strerror", "%s", gai_strerror(ret),
-            NULL
-        );
+    if(ret != 0 && name_does_not_resolve(ret) && !empty_string(dst_host)) {
+        say_host_not_resolved(gobj, yev_event, dst_url, dst_host, dst_port, ret);
         return -1;
     }
     if(ret != 0) {
@@ -3862,10 +3915,12 @@ PUBLIC int yev_rearm_connect_event( // create the socket to connect in yev_event
             "port",         "%s", dst_port,
             "gai_ret",      "%d", ret,
             "gai_strerror", "%s", gai_strerror(ret),
+            "strerror",     "%s", ret==EAI_SYSTEM? strerror(gai_errno):"",
             NULL
         );
         return -1;
     }
+    say_host_resolved(gobj, yev_event, dst_url, dst_host);
 
     int fd = -1;
     for (rp = results; rp; rp = rp->ai_next) {

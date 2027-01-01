@@ -4,14 +4,14 @@
 
 ### Before you use it
 
-- **Build every yuno again.** The kernel has one change, in the log of a client whose host does not resolve. A yuno takes it with its next build.
+- **Build every yuno again.** The kernel has one change, in what a client does and logs when its host does not resolve. A yuno takes it with its next build.
   The external libraries are the ones of 7.46.0. A node of packages needs only the package.
 - **The web server of a node changes its user**, from `yuneta` to `yuneta-web`, at the update of the package. No configuration of nginx changes. If
   something that a site serves is closed to the other users of the node, nginx continues as `yuneta`, and the journal says which path. To see
   the answer of a node, before or after:
 
   ```bash
-  sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>" or "root: <reason>"
+  sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>", "root: <reason>" or "none: <reason>"
   ```
 
 - **On a node that builds from source**, build and restart the agent first. Then run `sudo packages/install-yuneta-root-programs.sh`, and restart the web server
@@ -19,7 +19,9 @@
 - **If you changed the certbot hook of a node** (`/etc/letsencrypt/renewal-hooks/deploy/reload-certs`), the update keeps your file. While it runs `nginx -s reload`,
   nginx continues as `yuneta`. Use `/usr/libexec/yuneta/yuneta-webserver reload` there.
 - **If a script of yours runs `nginx -s reload`**, change it to `sudo systemctl reload yuneta-webserver`. A new site can name a key that is still closed
-  to the web server, and that command opens it first.
+  to the web server, and that command opens it first. Do not run the nginx of `/yuneta` as root, not even `nginx -t`: use `yuneta-webserver test`.
+- **If `/yuneta/bin/nginx/logs` is a link to another disk**, nginx continues as `yuneta`. Mount that directory instead, see
+  [The logs in another disk](https://doc.yuneta.io/files-outside-yuneta#files-outside-yuneta-webserver-logs).
 
 ### Added
 
@@ -32,8 +34,8 @@
 - **`yuneta-webserver reload`** opens the keys of the sites, tests the configuration and reloads nginx. When the test fails, nginx continues as it was and
   the command says why. `systemctl reload yuneta-webserver`, the certbot hook and the agent use it. Before, the certbot hook ran `nginx -s reload` of
   `/yuneta` as root.
-- **`yuneta-webserver` does not trust what it finds in the directory of the logs.** `yuneta-web` owns it. Before each start the program removes what nginx never
-  makes, for example a link, and says it in the journal with the word `ATTENTION`. logrotate, the agent and `webstats` read there only plain files. The agent asks
+- **`yuneta-webserver` does not trust what it finds in the directory of the logs.** `yuneta-web` owns it. Before each start the program stops every process of
+  that user, removes what nginx never makes, for example a link, and says it in the journal with the word `ATTENTION`. logrotate, the agent and `webstats` read there only plain files. The agent asks
   systemd for the process of nginx, and does not believe the pid file.
 - **The agent: `webserver-status`, `reload-webserver`, `write-webserver-conf` and the other commands of the web server work with a nginx of `yuneta-web`.** A
   change of the configuration is tested as that user. The sync of certificates reloads it too.
@@ -44,13 +46,17 @@
 
 - **`webstats` does not read a log that is a symbolic link.** It logs the warning *"Cannot open log file"*. If a log of your node is a link, put the path of the file
   that it names in `access_log_paths` or `error_log_paths`.
-- **A link in `/yuneta/bin/nginx/logs/`** keeps nginx as `yuneta`, and the journal says it. Write the path of the log in `access_log` or `error_log`, and remove the
-  link. While nginx runs as `yuneta-web`, its next start removes a link that somebody puts there.
-
-- **A client whose host does not resolve writes one WARNING, and no ERROR.** It is the state of the network, for example a node that starts before its DNS, and
-  the client tries again. Before, each try wrote two errors with a stack, *"getaddrinfo() FAILED"* and *"Cannot connect tcp gobj"*. Now it writes *"Cannot
-  resolve the host to connect"*, with the host and the cause. If you have an alert on the first text, look for the new one too. A server whose host does not
-  resolve continues as an error. See [A host that does not resolve](https://doc.yuneta.io/transport#tcp_host_does_not_resolve).
+- **A link in `/yuneta/bin/nginx/logs/`** keeps nginx as `yuneta`, and the journal says it. Remove the link. While nginx runs as `yuneta-web`, its next start
+  removes a link that somebody puts there.
+- **nginx does not start when it writes in a directory of `yuneta-web` that the program does not clean**, and it cannot run as `yuneta-web`. Nobody has such a directory
+  before this release. Do not give another directory to that user.
+- **A client whose host does not resolve writes one WARNING while that lasts, and no ERROR.** It is the state of the network, for example a node that starts
+  before its DNS, and the client tries again. Before, each try wrote two errors with a stack, *"getaddrinfo() FAILED"* and *"Cannot connect tcp gobj"*. Now the
+  first try writes *"Cannot resolve the host to connect"*, with the host and the cause, and the next ones write nothing. When the host resolves, one INFO says *"The
+  host to connect resolves now"*. If you have an alert on the first text, look for the new one too. A server whose host does not resolve continues as an error. See
+  [A host that does not resolve](https://doc.yuneta.io/transport#tcp_host_does_not_resolve).
+- **`yuneta_getaddrinfo()` answers `EAI_SYSTEM`, with its `errno`, when the process has no more files to open or no memory.** It is the resolver of the static
+  binaries. Before, it answered `EAI_NONAME`, as for a name that does not exist. So a yuno with no more files writes the ERROR *"getaddrinfo() FAILED"* with the cause.
 
 ### Fixed
 
@@ -63,6 +69,8 @@
   not count.
 - **`tr2restore --test` of a copy that is not good wrote an error of its own**, with a stack, before the cause. In the log of `archive_keeper` that stack left
   little room for the cause.
+- **A `C_UDP` whose host does not resolve says its url in the error**: *"Cannot open the udp socket: not started"*. Before, the error was *"Cannot start event:
+  connect addr NULL"*, and nothing named the client.
 - **An upgrade with the web server running** does not change the owner of its temporary files. Between that step and the restart, a request with a large
   body failed.
 

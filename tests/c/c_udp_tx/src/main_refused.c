@@ -4,7 +4,7 @@
  *          Main of test_c_udp_tx_refused: a C_UDP whose read fails stops
  *          by itself, ends its stop with a send in flight, and starts again
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <yunetas.h>
@@ -101,7 +101,9 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results( // only the ERRORs are captured (see main())
         APP_NAME, // test name
-        json_pack("[{s:s}]", // errors_list
+        json_pack("[{s:s, s:s}, {s:s}]", // errors_list
+            "msg", "Cannot open the udp socket: not started",
+            "url", URL_WITH_NO_HOST,
             "msg", "UDP: read FAILED, the client stops"
         ),
         NULL,   // expected, NULL: we want to check only the logs
