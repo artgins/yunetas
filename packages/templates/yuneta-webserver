@@ -658,7 +658,7 @@ dir_of_web() {    # "all", "logs" or "root", path of a nginx.conf
                     ;;
             esac
         fi
-        if [ "$GIVE" != "1" ] && is_given "$path"; then
+        if [ "$ASKS_FOR_A_START" = "1" ] && is_given "$path"; then
             continue    # the start takes it back
         fi
         if through_web "$path" "$parents"; then
@@ -1278,6 +1278,7 @@ if [ ! -x "$BIN" ]; then
 fi
 
 GIVE=0
+ASKS_FOR_A_START=0
 case "${1:-}" in
     run)
         GIVE=1
@@ -1304,6 +1305,7 @@ case "${1:-}" in
         exec "$BIN" -g 'daemon off;'
         ;;
     test)
+        ASKS_FOR_A_START=1
         decide
         if [ "$MODE" = "$WEB_USER" ]; then
             line "${WEB_USER}"
@@ -1378,6 +1380,9 @@ case "${1:-}" in
             not_trusted="$(dir_of_web "$what" "$CONF")"
             if [ -n "$not_trusted" ]; then
                 say "not reloaded: ${not_trusted} goes through a directory that ${WEB_USER} can change, and the web server runs as ${RUNS_AS}"
+                if is_given "$not_trusted"; then
+                    say "restart the web server instead: a start takes that directory back first"
+                fi
                 exit 1
             fi
         fi

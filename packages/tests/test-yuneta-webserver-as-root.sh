@@ -797,6 +797,24 @@ check "a cache inside a directory of yuneta-web, as root: nothing of root is giv
     "$(stat -c %U /etc/of-root)" "root"
 stop
 as yuneta-web rm /yuneta/data/cache/inside
+# The same inside proxy_temp/, which nginx of root gives to its workers
+rm "$CACHE"
+start
+"$PROGRAM" reload > "$OUT" 2>&1
+check "a server of root with workers of yuneta-web: reload" "$? $(runs_as)" "0 root yuneta-web"
+echo "proxy_cache_path $NGINX/proxy_temp/cache keys_zone=z:1m;" > "$CACHE"
+as yuneta-web ln -s /etc/of-root "$NGINX/proxy_temp/cache"
+"$PROGRAM" reload > "$OUT" 2>&1
+check "a cache inside proxy_temp/, as root: no reload, and said" \
+    "$? $(grep -c -e "not reloaded: $NGINX/proxy_temp/cache goes through" -e 'restart the web server instead' "$OUT")" "1 2"
+sleep 0.5
+check "a cache inside proxy_temp/, as root: nothing of root is given" "$(stat -c %U /etc/of-root)" "root"
+stop
+start
+check "a cache inside proxy_temp/, as root: a start removes the link" \
+    "$(runs_as) $(stat -c '%F %U' "$NGINX/proxy_temp/cache") $(stat -c %U /etc/of-root)" \
+    "root yuneta-web directory yuneta-web root"
+stop
 mkdir /yuneta/data/link-cache
 ln -s /yuneta/data/cache /yuneta/data/link-cache/c
 echo 'proxy_cache_path /yuneta/data/link-cache/c keys_zone=z:1m;' > "$CACHE"

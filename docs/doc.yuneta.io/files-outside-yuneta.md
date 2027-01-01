@@ -471,7 +471,9 @@ runs as another user fails for the same reason.
 There is one exception. If nginx runs as root with `user yuneta-web;`, nginx
 itself gives each cache to that user. The program accepts it when `yuneta-web`
 cannot write in the directories above the cache. Else that user can put a link
-in place of the cache, and nginx gives it the directory of the link.
+in place of the cache, and nginx gives it the directory of the link. For the same
+reason, `reload` fails for such a server when its cache is inside `proxy_temp/`.
+Restart it instead, because a start cleans that directory first.
 
 A log can be in a directory inside `logs/`, for example
 `access_log logs/app/access.log;`. The program gives those directories too.
