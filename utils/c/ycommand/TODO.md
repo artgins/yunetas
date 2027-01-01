@@ -1,74 +1,48 @@
-# ycommand — TODO
+# ycommand: ideas
 
-Ideas para mejorar la experiencia de usuario, ordenadas por alcance.
-Todas son complementarias a lo que ya hay (ver README.md y `!help`).
+Ideas to make ycommand easier to use, by size. They add to what is there
+(see [README.md](README.md) and `!help`). What is done leaves this file.
 
-## Pequeñas (polish)
+## Small
 
-- [ ] **Highlight del match en Ctrl+R**
-  En `refreshSearchLine()` de `modules/c/console/src/c_editline.c`, resaltar
-  en bold el trozo del match que coincide con el patrón:
-  `(reverse-i-search)'yuno': kill-`**`yuno`**` id=foo`.
+- **Show the match of Ctrl+R in bold.** In `refreshSearchLine()` of
+  `modules/c/console/src/c_editline.c`, the part of the line that matches the
+  pattern: `(reverse-i-search)'yuno': kill-`**`yuno`**` id=foo`.
+- **Ctrl+C stops the wait of a remote command.** When a remote command is
+  slow, Ctrl+C returns to the prompt, and nobody has to kill the process. Take
+  Ctrl+C (`0x03`) in `on_read_cb()` of `c_ycommand.c` only while a command
+  waits for its answer.
+- **A command in more than one line, with `\`.** If the line ends in `\`, do
+  not run it: read the next line and join them. It is useful for a long
+  `kw={...}`. It goes in `ac_enter` of editline, or in `ac_command`.
 
-- [ ] **Ctrl+C cancela el wait asíncrono**
-  Si un comando remoto tarda, Ctrl+C debería abortar el wait y devolver
-  al prompt en vez de obligar a matar el proceso. Requiere interceptar
-  Ctrl+C (`0x03`) en `c_ycommand.c::on_read_cb` solo cuando hay un comando
-  asíncrono en vuelo (`priv->pending_commands` / estado `ST_WAIT_*`).
+## Medium
 
-- [ ] **Multi-línea con `\`**
-  Si la línea termina en `\`, no ejecutar; seguir leyendo y concatenar.
-  Útil para `kw={...}` largos. Tratarlo en `ac_enter` de editline o en
-  `ac_command` tras leer el texto.
+- **`!connect <role>[^<name>]` and `!disconnect`.** Change of yuno without a
+  restart of ycommand. It destroys the `C_IEVENT_CLI`, makes a new one with the
+  new `yuno_role`, `yuno_name` and `yuno_service`, and loads the cache of
+  commands again.
+- **`!set var=value` and `$var`.** Variables of the session, with `!vars` to
+  list them and `!unset var` to remove one. `exec_one_command()` puts the
+  values before `replace_cli_vars`. It is useful with `!source`.
+- **`!echo <text>` and `!sleep <seconds>`**, for scripts: one prints its
+  text, the other waits before the next command of the queue.
 
-## Medianas
+## Large
 
-- [ ] **`!connect <role>[^<name>]` / `!disconnect`**
-  Cambiar de yuno en mitad de la sesión sin reiniciar ycommand. Requiere
-  destruir el `C_IEVENT_CLI` actual, crear uno nuevo con los atributos
-  actualizados (`yuno_role`, `yuno_name`, `yuno_service`), resetear el
-  prompt y re-warmar el commands cache.
+- **Suggestions while you type, as the fish shell does.** The newest line of
+  the history that starts with what you typed shows in gray, and the right
+  arrow takes it. It shares the space at the right of the cursor with the hint
+  of the parameters.
+- **JSON with colors.** In the form mode (`*cmd`), a color for the keys, one
+  for the strings and one for the numbers. `print_json` prints it plain today.
+- **`!diff`.** Compare an answer with the previous one of the same command,
+  and show only what changed. It is useful with `stats` and `list-yunos`.
 
-- [ ] **`!set var=value` + expansión `$var`**
-  Variables simples de sesión. `!vars` para listarlas, `!unset var` para
-  quitarlas. La expansión se aplica en `exec_one_command()` antes de
-  `replace_cli_vars`. Útil con `!source` para templates.
+## Discarded
 
-- [ ] **`!echo <texto>`** y **`!sleep <segundos>`**
-  Utilities para scripts: `!echo` imprime el argumento (útil como
-  progress output), `!sleep` pausa antes de despachar el siguiente
-  comando de la cola.
-
-## Grandes
-
-- [ ] **Auto-suggestion fish-shell style**
-  Mientras tecleas, mostrar en gris al final la entrada más reciente del
-  historial que coincide con el prefijo actual; Right-arrow la acepta.
-  Hay que coordinar con el hint de parámetros actual para no pelearse
-  por el mismo espacio a la derecha del cursor.
-
-- [ ] **JSON pretty-print coloreado**
-  En modo `*cmd` (form), colorear keys en cyan, strings en verde,
-  números en amarillo. `print_json` actualmente escupe JSON plano.
-  Hay que envolver un formateador propio.
-
-- [ ] **`!diff`**
-  Comparar la respuesta del comando actual con la del comando anterior
-  del mismo nombre, mostrando solo los cambios. Útil para monitorizar
-  `stats`, `list-yunos`, etc. en loop manual.
-
-## Rechazadas / ya cubiertas
-
-- `!source <file>` — hecho.
-- Ejecución batch desde stdin / `;` chaining / `-cmd` ignore-fail — hecho.
-- Scripting con formato JSON — ya cubierto por `ybatch`, no duplicar.
-- Comandos del yuno (`__yuno__`) en el caché de completion — descartado:
-  requieren `service=__yuno__` explícito, confundirían la completion.
-- Persistencia en disco del commands cache — descartado: cada yuno tiene
-  comandos distintos y queremos que ycommand pueda saltar entre agent,
-  controlcenter, etc. sin invalidaciones.
-
----
-
-Consultar `!help` dentro de ycommand para la lista de atajos de teclado y
-comandos locales actualmente soportados.
+- Scripts with a JSON format: `ybatch` does it.
+- The commands of `__yuno__` in the completion: they need
+  `service=__yuno__`, so they would confuse it.
+- The cache of commands on disk: each yuno has other commands, and ycommand
+  goes from one yuno to another.

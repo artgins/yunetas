@@ -977,8 +977,10 @@ The event loop delivers them: `yev_loop_run` calls
 calls it.
 
 The call is not exclusive to C: `gobj-js` has had `gobj_post_event()` for
-years, and so has the ESP32 port, with the same signature. What the three do
-not agree on yet is written down in `TODO.md`.
+years, and so has the ESP32 port, with the same signature. C and JS have the
+same contract. The code of the ESP32 port is frozen and has a contract of its
+own: it uses an `esp_event` loop, and it does not drop an event whose
+destination was destroyed.
 
 ### 8.15 An absent `DTP_JSON` is `json_null()`, so `if(!jn)` is dead code
 

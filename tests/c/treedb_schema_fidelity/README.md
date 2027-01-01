@@ -16,10 +16,9 @@ them they use `enum`, `template`, scalar defaults, hooks, fkeys and `pkey2s`.
 The schemas of the application repos cannot be reached from here, and must
 not be: the SDK does not depend on projects.
 
-Each schema gets its own store, on purpose. `__system__` keys its `topics`
-topic by the bare topic name, so two treedbs sharing one (`users` is in three
-of these four) collide in a single store. This is a real limit, recorded in
-`TODO.md`, and not what this sweep measures.
+Each schema gets its own store, so that each one is measured alone. Three of
+these four have a topic `users`. `__system__` keys its `topics` by the
+qualified name `<treedb>.<topic>`, so they do not collide in one store either.
 
 The log capture is at WARNING and above: opening four treedbs is noisy, and
 what matters is that a clean sweep says nothing at all.

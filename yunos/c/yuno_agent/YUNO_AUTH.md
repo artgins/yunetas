@@ -1247,7 +1247,7 @@ The three pieces that make it safe:
   every dispatched wire command. **Internal `gobj_command()` calls carry no kw
   `__username__` and are never gated**. Without that rule a yuno denies its own
   startup commands, for example the agent's `open-treedb`, and then it exits.
-  (The 2026-06-08 pilot found this. See `TODO.md`.)
+  (The 2026-06-08 pilot found this.)
 - **The self-bypass — `src == gobj`.** This is a second guard. A command that
   a gobj issues to itself is also bypassed, for example the `c_yuno`
   cert-reload walk `gobj_command(child, …, child)`.
@@ -1273,8 +1273,8 @@ roles.
 > `__username__` marker, and a global authz resolves on any gobj through the
 > `authzs_list` global fallback. The gate therefore no longer denies the
 > internal startup commands of a yuno. The fail-open-without-`C_AUTHZ` posture
-> and the strict-always-enforce posture are still available. See `TODO.md`
-> § *Security: re-enable per-command authorization*. The regression test is
+> and the strict-always-enforce posture are still available. What a node needs
+> before you turn the gate on is in `TODO.md` §6. The regression test is
 > [`tests/c/command_authz/test_command_authz.c`](https://github.com/artgins/yunetas/blob/7.47.0/tests/c/command_authz/test_command_authz.c). It covers six cases:
 > gate-off runs, external+deny → -403, internal-command bypass, self-bypass,
 > external+granted runs, and global authz resolves.

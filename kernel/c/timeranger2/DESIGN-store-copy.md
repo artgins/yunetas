@@ -2,8 +2,8 @@
 
 Status: **IMPLEMENTED** (2026-12-25), off by default: `copy_directory` of `C_TRANGER`, or
 `tranger2_open_copy()`. The shipping of §7 is **IMPLEMENTED** too: `tr2_ship.h`, `C_COPY_SENDER` of
-`archive_sender` and `C_COPY_KEEPER` of `archive_keeper`. The live replica of the entry
-*"A replica that is live, in another machine"* of `TODO.md` §5 is not here.
+`archive_sender` and `C_COPY_KEEPER` of `archive_keeper`. The live replica is not here:
+it has a design of its own, `DESIGN-live-replica.md`.
 
 ## 1. The problem
 

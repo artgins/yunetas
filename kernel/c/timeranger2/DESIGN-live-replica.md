@@ -1,8 +1,7 @@
 # Design: a live replica of a store, in another machine
 
 Status: **IN PROGRESS** (2026-12-26). The journal (§4), the two sides and their gclasses (§5 to §7), the promotion (§8), the lists and the alerts (§9)
-are made. It answers the entry
-*"A replica that is live, in another machine"* of `TODO.md` §5. The copy of a store
+are made. What comes later is in §12 and in `TODO.md` §5. The copy of a store
 (`DESIGN-store-copy.md`) stays as it is, and a replica does not replace it (§2).
 
 ## 1. The problem

@@ -1445,8 +1445,8 @@ PUBLIC int gobj_send_event_to_children_tree( // same as gobj_send_event_to_child
  *
  *  The call is not new to Yuneta and not new to C: gobj-js has had
  *  gobj_post_event() for years, and so has the ESP32 port. This is the same
- *  contract on Linux. What still differs between the three is written down
- *  in TODO.md -- align them there, do not fork a fourth meaning here.
+ *  contract on Linux. C and JS agree; the code of the ESP32 port is frozen
+ *  and keeps its own (GOBJ.md 8.14): do not fork a fourth meaning here.
  *
  *  Contract:
  *

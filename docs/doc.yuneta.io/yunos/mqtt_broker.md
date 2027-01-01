@@ -699,8 +699,9 @@ tenant's devices on a broker of their own, not tenants sharing a broker.
 ```
 
 ```{note}
-The A/B/C model choice and a future default-deny flip remain a deployment
-decision — see `TODO.md` § *Security: MQTT broker — open follow-ups* (F-005).
+`enable_acl` is off by default, and to turn it on is a decision of each
+deployment. A group with no patterns allows all the topics, so give patterns
+to each group that you want to limit.
 ```
 
 ### Authoring an ACL

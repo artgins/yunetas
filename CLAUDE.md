@@ -1029,9 +1029,10 @@ subsystem, e.g. `tools/agent/`); repo-dev helpers stay in `scripts/`. Test:
 - **MQTT:** `C_PROT_MQTT2` (`c_prot_mqtt2.c`) is the MQTT protocol: the
   broker's, a gate's with no broker (`allow_anonymous`, no queues, the decoder
   as its upper level; see the MQTT doc page), and a client's. The deprecated
-  `C_PROT_MQTT` was removed after 7.30.26. The protocol does not implement
-  publish/subscribe ACL (open design item, see `TODO.md`) — don't assume
-  topic-level permissions exist.
+  `C_PROT_MQTT` was removed after 7.30.26. The permissions by topic are of the
+  broker, not of the protocol: `enable_acl` of `C_MQTT_BROKER`, off by default,
+  with the patterns in `client_groups` (the MQTT broker doc page,
+  *Authorization*). They separate topics, not users.
 
 ## ⚠️ GClass templates and skeletons
 

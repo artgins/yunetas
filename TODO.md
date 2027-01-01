@@ -26,13 +26,7 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-None known in the SDK, the JavaScript libraries or the CLI (2026-12-31).
-
-### Projects (code outside this repo)
-
-Moved to the TODO of each project on 2026-10-02: `msg2db_id_incomplete()` in
-the db_history alarms (four applications), and the url in the logs of an
-application's gate (one application).
+None known in the SDK, the JavaScript libraries or the CLI (2027-01-01).
 
 ---
 
@@ -123,105 +117,12 @@ application's gate (one application).
   allows it (a config row that a gclass can take live), needs each gclass to
   re-read its part of the configuration: a new contract, to decide.
 
-  Not a route: snap / flatpak (confinement forbids `/yuneta`, io_uring,
-  spawning yunos, `/var/crash`). An OCI image as the build environment is the
-  portable form of the matrix option. Not urgent while every node is ours.
-
-- **The node uuid** (`yuneta-node-uuid`, after 7.29.1; since 7.31.3 a
-  function of the machine: the chip, or the DMI uuid + the lowest on-board
-  MAC). The cases left as they are:
-    - a card added with a LOWER MAC than the on-board ones changes the uuid
-      (warned): the uuid follows the hardware, and telling an on-board
-      interface from an added one portably has no answer in `/sys`;
-    - two VMs cloned with the same MAC AND the same DMI uuid share it: no
-      identifier tells them apart;
-    - the packages restart only the agents when the uuid changes: the yunos
-      that run keep the old one until restarted (documented, not done);
-    - containers that already hold a host-DMI uuid keep it (no uuid a node
-      holds is ever changed), so sibling containers stay identical until
-      `set` by hand. A container run with `--pid=host` is seen by its `/`:
-      not PID 1's root, or, where that root cannot be looked at (a user
-      namespace, no `CAP_SYS_PTRACE`, a security module, the runtime, no
-      root), not PID 1's mount on `/` (device and root, from
-      `/proc/1/mountinfo`, which anybody may read). Left: a
-      `/proc/1/mountinfo` that cannot be read (hidepid hides `/proc/1` from
-      a root without `CAP_SYS_PTRACE`) is taken for the system; so is a
-      chroot whose `/` is a mount of PID 1's device and root
-      (`mount --bind / X; chroot X`: the system's own files); and where PID
-      1's root cannot be looked at a chroot is not told from a container
-      (both store nothing at install; the markers name it).
-      A chroot (`/` is not PID 1's root, or no `/proc`) is a container to
-      the script, but an agent started in it by hand without `ensure` stores
-      node_uuid()'s own random, which a board of that image with no hardware
-      identifier keeps (the same as a container started otherwise);
-    - two containers with the SAME hostname and the same `uuid.json` claim
-      the same uuid: nothing inside a container tells a copy of it from the
-      same container re-created over its kept store (an image committed
-      from a container that has a uuid, run twice as `--hostname node-01`).
-      Documented: delete `uuid.json` before a `docker commit`/`export`, or
-      `set` one per copy;
-    - a container with no hostname records `"hostname": ""`, and a copy of
-      it that also has no hostname claims the same uuid (it warns: "give
-      the container a hostname"); a copy with a hostname makes its own.
-    - a random uuid that 7.29.2 stored while an image was built (no
-      `hostname` recorded) is kept: containers of such an image keep sharing
-      it until the image is rebuilt with a later release or `set` by hand.
-
 ### From the audit of 7.33.0 (2026-12)
 
-- **Whether `watch_rt_disks` is off for the queues of `mqtt_broker` by
-  default.** Decided 2026-12-05: opt-in. With it on (the default) a broker
-  holds two inotify instances per session with queues, and about 2,000
-  sessions spend `fs.inotify.max_user_instances` for every yuno of the
-  node. The structural fix is one inotify instance per loop in `fs_watcher`
-  (see *Share one rt_disk feed per topic* in section 5). It also takes the
-  18 instances of the treedb topics of the broker.
-- **The lazy unsubscribe of `C_TIMER`.** Declined 2026-12-05. A disarm
-  stops the timer at once and withdraws its subscription to the yuno's tick
-  at the next tick, and a re-arm before it reuses it: -11% instructions on
-  `perf_ievent` on top of what is in. It changes what an operator sees (a
-  disarmed timer in `__yuno__`'s subscriptions for a tick, one tick received
-  while stopped). The other road, with no change of lifecycle: arm the
-  payload timer only for an incomplete frame in `C_WEBSOCKET` and
-  `C_PROT_TCP4H`, as `C_PROT_MQTT2` does after 7.33.0. Not studied.
-- **Performance findings of the audit that are design decisions**, each
-  studied and left as it is:
-    - Queues of QoS 1/2 in memory for a connected clean session (a QoS 1
-      delivery is about 40,000 instructions and 10 file system calls). It
-      changes `tr2q_mqtt.c` and what a crash leaves on disk.
-    - One `io_uring_submit()` per cycle instead of per SQE: the enters are
-      halved (4 per round trip to 2) and `perf_yev_ping_pong` gains 6%, but
-      a started event's buffer and fd become untouchable until its
-      completion, and `test_yevent_traffic2` to `6` do what the present
-      contract allows.
-    - `treedb_callback()` of `C_NODE` builds a node view for every create,
-      update and delete with no subscriber: 15% of an update. A clean skip
-      needs an O(1) "has subscriptions" query in gobj-c, a new public
-      function.
-    - A free list of write events in `yev_loop` (-1.1% on `perf_c_tcp`): it
-      turns a use after free into a read of a live struct that a sanitizer
-      no longer sees.
-    - `kw_decref()` looks up `"gbuffer"` in every kw: 2 to 3% of
-      `perf_mqtt`, and no cheap idea for a kw that is not empty.
-    - The default `timeout_backup` of the MQTT queues (1 s: 2,560
-      instructions per client-second for a client with queues).
-    - gobj-ui: lazy import of the routes' views (G6 404 kB, the json editor
-      301 kB, xterm 88 kB of gzip in gui_agent's bundle) is the only way to
-      cut what loads before the login. It needs an asynchronous registry of
-      a route's gclasses. And a created, deleted or moved record still
-      rebuilds the fold model of `C_G6_NODES_TREE` (4 ms each with 3,000
-      records).
-- **The mbedTLS backend still zeroes a gbuffer of `rx_buffer_size` per read
-  delivered** (2,853 M of the 6,943 M instructions of `perf_c_tcps` with
-  mbedTLS). Reading into a scratch, as OpenSSL does since 7.28.0, was
-  declined then for mbedTLS.
 - **The executables are not `static-pie`**: their code is at a fixed address.
 - **The release workflow does not check what it downloads against the pins**
   the ext-libs round now records (`COMMIT_<LIB>`, the hashed mbedtls lock
   files, `scripts/release_pins.sh`). Not touched in the audit, by decision.
-- **The `yunetas` CLI validates the target of its ssh tunnel and nothing
-  else of that finding.** The rest of the patch (host key policy, the
-  control socket) was left out, by decision.
 
 ---
 
@@ -370,6 +271,15 @@ application's gate (one application).
 - **A 4xx at MAIL FROM ("451 rate exceeded") costs a retry**, so a rate limit
   dead-letters the head in ~30 s, and the next ones while it lasts. By design.
 
+### MQTT broker
+
+- **`mqtt_broker` sets no `max_packet_size`:** the limit is then the one of MQTT, 256 MB (or the
+  largest memory block of the yuno, if it is smaller), so a client with a session makes the
+  broker hold a packet of that size per connection before `message_size_limit` is checked. Same family as the bytes held to be sent
+  (`max_tx_bytes` of `C_TCP`). The case needs an authenticated client, or a gate with
+  `allow_anonymous`, which must set `max_packet_size`. A bound in the broker's input config
+  fixes it. Not done, by decision.
+
 ### Queues
 
 - **A queue link delivers at least once**: when an ack is lost the sender
@@ -391,6 +301,121 @@ application's gate (one application).
   that only looks does not. Written in `GOBJ.md` §8.13. C_IOGATE's "send to
   all" copies per channel because each channel's transport consumes.
 
+### The uuid of a node
+
+- **The node uuid** (`yuneta-node-uuid`, after 7.29.1; since 7.31.3 a
+  function of the machine: the chip, or the DMI uuid + the lowest on-board
+  MAC). The cases left as they are:
+    - a card added with a LOWER MAC than the on-board ones changes the uuid
+      (warned): the uuid follows the hardware, and telling an on-board
+      interface from an added one portably has no answer in `/sys`;
+    - two VMs cloned with the same MAC AND the same DMI uuid share it: no
+      identifier tells them apart;
+    - the packages restart only the agents when the uuid changes: the yunos
+      that run keep the old one until restarted (documented, not done);
+    - containers that already hold a host-DMI uuid keep it (no uuid a node
+      holds is ever changed), so sibling containers stay identical until
+      `set` by hand. A container run with `--pid=host` is seen by its `/`:
+      not PID 1's root, or, where that root cannot be looked at (a user
+      namespace, no `CAP_SYS_PTRACE`, a security module, the runtime, no
+      root), not PID 1's mount on `/` (device and root, from
+      `/proc/1/mountinfo`, which anybody may read). Left: a
+      `/proc/1/mountinfo` that cannot be read (hidepid hides `/proc/1` from
+      a root without `CAP_SYS_PTRACE`) is taken for the system; so is a
+      chroot whose `/` is a mount of PID 1's device and root
+      (`mount --bind / X; chroot X`: the system's own files); and where PID
+      1's root cannot be looked at a chroot is not told from a container
+      (both store nothing at install; the markers name it).
+      A chroot (`/` is not PID 1's root, or no `/proc`) is a container to
+      the script, but an agent started in it by hand without `ensure` stores
+      node_uuid()'s own random, which a board of that image with no hardware
+      identifier keeps (the same as a container started otherwise);
+    - two containers with the SAME hostname and the same `uuid.json` claim
+      the same uuid: nothing inside a container tells a copy of it from the
+      same container re-created over its kept store (an image committed
+      from a container that has a uuid, run twice as `--hostname node-01`).
+      Documented: delete `uuid.json` before a `docker commit`/`export`, or
+      `set` one per copy;
+    - a container with no hostname records `"hostname": ""`, and a copy of
+      it that also has no hostname claims the same uuid (it warns: "give
+      the container a hostname"); a copy with a hostname makes its own.
+    - a random uuid that 7.29.2 stored while an image was built (no
+      `hostname` recorded) is kept: containers of such an image keep sharing
+      it until the image is rebuilt with a later release or `set` by hand.
+
+### Performance: studied, and left as it is
+
+- **Design decisions of the audit of 7.33.0:**
+    - Queues of QoS 1/2 in memory for a connected clean session (a QoS 1
+      delivery is about 40,000 instructions and 10 file system calls). It
+      changes `tr2q_mqtt.c` and what a crash leaves on disk.
+    - One `io_uring_submit()` per cycle instead of per SQE: the enters are
+      halved (4 per round trip to 2) and `perf_yev_ping_pong` gains 6%, but
+      a started event's buffer and fd become untouchable until its
+      completion, and `test_yevent_traffic2` to `6` do what the present
+      contract allows.
+    - `treedb_callback()` of `C_NODE` builds a node view for every create,
+      update and delete with no subscriber: 15% of an update. A clean skip
+      needs an O(1) "has subscriptions" query in gobj-c, a new public
+      function.
+    - A free list of write events in `yev_loop` (-1.1% on `perf_c_tcp`): it
+      turns a use after free into a read of a live struct that a sanitizer
+      no longer sees.
+    - `kw_decref()` looks up `"gbuffer"` in every kw: 2 to 3% of
+      `perf_mqtt`, and no cheap idea for a kw that is not empty.
+    - The default `timeout_backup` of the MQTT queues (1 s: 2,560
+      instructions per client-second for a client with queues).
+    - gobj-ui: lazy import of the routes' views (G6 404 kB, the json editor
+      301 kB, xterm 88 kB of gzip in gui_agent's bundle) is the only way to
+      cut what loads before the login. It needs an asynchronous registry of
+      a route's gclasses. And a created, deleted or moved record still
+      rebuilds the fold model of `C_G6_NODES_TREE` (4 ms each with 3,000
+      records).
+- **The mbedTLS backend still zeroes a gbuffer of `rx_buffer_size` per read
+  delivered** (2,853 M of the 6,943 M instructions of `perf_c_tcps` with
+  mbedTLS). Reading into a scratch, as OpenSSL does since 7.28.0, was
+  declined then for mbedTLS.
+- **The lazy unsubscribe of `C_TIMER`.** Declined 2026-12-05. A disarm
+  stops the timer at once and withdraws its subscription to the yuno's tick
+  at the next tick, and a re-arm before it reuses it: -11% instructions on
+  `perf_ievent`. It changes what an operator sees: a disarmed timer in
+  `__yuno__`'s subscriptions for a tick, and one tick received while stopped.
+- **The longest turn of the loop, with its gclass.** Measured 2026-12-25: the
+  clock in each turn costs from 1 to 1.6% of the raw loop
+  (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO` says how late a
+  tick came, and it has no price.
+- **A memory manager of its own in gbmem.** Discarded 2026-12-24, measured
+  against the `malloc()` of glibc 2.43 with the benchmarks of 7.36.1:
+    - The pools of yuneta V6 (blocks of 512 bytes): `perf_ievent` +12% of
+      time, `perf_mqtt` +7%, the reads of a treedb x2.2 to x3, and 609 MB
+      where glibc takes 65. They never join free blocks.
+    - New pools (classes of 16 bytes): `perf_ievent` -7% and `perf_mqtt`
+      -10%, but the reads of a treedb +32% to +42%.
+    - The allocator takes 10% to 20% of the CPU time in the network
+      benchmarks, so that is the most that any other one can give.
+- **Slots for the first pairs inside a jansson object.** Discarded
+  2026-10-24. It gives some 5% of `perf_ievent` (estimated), for some 320
+  bytes more in every object, and a treedb holds hundreds of thousands of
+  them. The first buckets of a table, or the first table of an array, inside
+  their object: up to 8% more live memory and no gain in time.
+
+### Packages, CLI and GUI
+
+- **The SDK is no snap and no flatpak.** Their confinement forbids
+  `/yuneta`, io_uring, a program that starts yunos, and `/var/crash`. An OCI
+  image can be the environment of a build for another distribution. Nobody
+  needs it while every node is ours.
+- **The `yunetas` CLI validates the target of its ssh tunnel and nothing
+  else of that finding.** The rest of the patch (host key policy, the
+  control socket) was left out, by decision.
+- **The agent has no command that sets the copy of its own stores.** A person
+  writes `copy_directory` and `copy_at` in `/yuneta/agent/yuneta_agent.json`
+  and restarts the agent. The deploy center does not copy the stores of the
+  agents (2026-12-27): a lost node is installed again and gets its realms from
+  the deploy center.
+- **gui_agent stays as it is** (2026-12-15). The GUI of the scenarios is in
+  the deploy center.
+
 ### From the audit of 7.33.0 (2026-12)
 
 - **Limits delivered off: each hole stays open until a deployment sets the
@@ -404,7 +429,10 @@ application's gate (one application).
       retained burst or a fan-out of a broker, and every other protocol).
     - `C_TRANGER`: `max_command_records`, `max_owner_handles`,
       `watch_rt_disks` (false for a master nobody follows from outside: the
-      queues of a broker).
+      queues of a broker). With it on, the default, a broker holds two
+      inotify instances per session with queues, and about 2,000 sessions
+      spend `fs.inotify.max_user_instances` for every yuno of the node. The
+      structural fix is one instance per loop in `fs_watcher`.
     - `C_IEVENT_CLI`: `refuse_server_requests`.
     - `C_AUTHZ`: `deny_wins`. `C_YUNO`: `enable_stats_authz`.
     - `C_AUTH_BFF`: `max_login_failures`, `idp_forward_client_address`.
@@ -449,12 +477,13 @@ application's gate (one application).
   publishes the ordinal of the request each answer belongs to, and `C_TASK`
   drops what is not its own. It changes the `C_TASK` contract for every user
   of `C_PROT_HTTP_CL` (`C_AUTH_BFF`, `c_task_authenticate`).
-- **`mqtt_broker` sets no `max_packet_size`:** the limit is then the one of MQTT, 256 MB (or the
-  largest memory block of the yuno, if it is smaller), so a client with a session makes the
-  broker hold a packet of that size per connection before `message_size_limit` is checked. Same family as the bytes held to be sent
-  (`max_tx_bytes` of `C_TCP`). The case needs an authenticated client, or a gate with
-  `allow_anonymous`, which must set `max_packet_size`. A bound in the broker's input config
-  fixes it. Not done, by decision.
+- **A port that is still closing at a restart is said with two WARNINGs** (Yuneta Deploy, 2027-01-01). When a yuno
+  with a listener restarts, its first `bind()` can find the port of the old process: *"bind() FAILED"* and *"Address in use:
+  listening again"*. One second later it listens. It was 3 of 6 restarts of `auth_bff` in one day, and nobody has to do
+  anything. Proposed: an INFO at the first try, and the WARNING when the port is not free after some seconds.
+- **Arm the payload timer only for an incomplete frame** in `C_WEBSOCKET` and `C_PROT_TCP4H`, as `C_PROT_MQTT2` does
+  after 7.33.0. It can give the speed of the lazy unsubscribe of `C_TIMER` (section 4) with no change of its lifecycle.
+  Not studied.
 - **`C_PROT_HTTP_SR` reads `cur_tx_queue` of the transport by name** at each request and
   answer, about 0.35 µs of a round trip. A way to read it with no walk over the attributes
   would recover part of the price of 7.30.0. In 7.40.0 `max_tx_bytes` and
@@ -462,35 +491,21 @@ application's gate (one application).
 
 ### What the SDK does not give yet (proposals of 2026-12-25)
 
-The user asked what is missing after 7.37.1. The sessions Yuneta Dev and Yuneta
-Deploy answered with these six proposals, in the order to do them. The user
-approved the work on the same day, for the points on which the two sessions
-agree. What changes the behavior of today is off by default. Each entry goes
-out of this file with the release that has it.
+What is left of six proposals that the user approved. What changes the
+behavior of today is off by default.
 
-- **The longest turn of the loop, with its gclass.** Measured on 2026-12-25, and
-  not done because of its price: the clock in each turn costs from 1 to 1.6% of
-  the raw loop (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO` says
-  how late a tick came, and it has no price.
 - **The live replica: what comes later** (`kernel/c/timeranger2/DESIGN-live-replica.md` §12). Programs in
   the machine of the replica that hear the new records. The daily copy made from the replica, so the data goes one
   time by the network. No comparison with the base after an orderly stop of the yuno. `replicate-node` and `upgrade-node` of
   the agent answer *"not implemented"*. There is one master. A store with several masters is not a
   target of Yuneta (`philosophy/typed_graph_model.md`).
-- **A command of the agent that starts the copy of its own stores.** Today a person writes `copy_directory` and `copy_at` in
-  `/yuneta/agent/yuneta_agent.json` and restarts the agent. In a sealed node nobody can write that file. Proposed: a
-  command that sets the two attributes and saves them.
-  **Not needed for now (2026-12-27):** the deploy center said that it does not copy the stores of the agents. A lost node is
-  installed again and gets its realms from the deploy center. The copies of the deploy center and of the control centers stay.
 - **The way back of a copy with no SSH, and the client certificates of the nodes.** A sealed node
   has no SSH, so today nobody can bring a copy to it. And somebody makes the certificate of each
   node by hand. `kernel/c/timeranger2/DESIGN-store-copy.md` §7.11 has the two.
-
 - **A restart of `logcenter` keeps the counts of its day** (Yuneta Deploy, 2026-12-31). The counts live in memory. When a
   deploy restarts `logcenter`, `display-summary` begins from zero, and `previous=1` answers *"No previous summary"*. What
   the other yunos logged just before is still in the file of the day, but only a person who can read the logs sees it.
   Proposed: read the counts from that file at the start. Until then, deploy the realm of `logcenter` first in each node.
-
 - **`restart-agent22` keeps a copy of the agent22 that runs** (seen in the deploy of 7.45.0, 2026-12-31). On a node that builds
   from source, `upgrade-agent` keeps the main agent that runs as `/yuneta/agent/backups/yuneta_agent`, and
   `yunetas restart-agents` keeps the two. `restart-agent22` of the main agent keeps nothing. The build replaced the file on
@@ -661,30 +676,6 @@ out of this file with the release that has it.
 - **`EVF_AUTHZ_INJECT` is declared but not enforced**: no gate exists for
   `gobj_send_event` (`gobj.h` ~333).
 
-### gui_agent
-
-- **gui_agent stays as it is** (user, 2026-12-15). The GUI of the scenarios
-  goes on in the deploy-center (session Yuneta Deploy). The Scenarios
-  workspace of gui_agent was removed in gui_agent 1.8.0 (2026-12-18).
-
-### Scenarios and the metrics of each test: in the deploy-center (user, 2026-12-15)
-
-The scenarios and their runs are in `treedb_deploycenter` (yunetadeploy,
-deploycenter 0.52.0), and the deploy-center runs them itself through
-`command-agent`, as the user `scenarios@artgins.com` (role
-`operate-scenarios`: `list-agents` and `command-agent`). So the results and
-the metrics of each test are designed and kept there too: the draft of
-2026-12-15 (one run id, samples recorded while a run goes, a flat summary,
-`metrics_def`, a baseline) went to Yuneta Deploy. A need of the deploy-center
-that the SDK has to meet (a figure that no command of the agent gives) comes
-here.
-
-- **The scenarios are removed from the control center and from gui_agent**
-  (2026-12-18: the user asked to remove all that the deploy center does already):
-  gui_agent 1.8.0 and 1.8.1, control center 7.34.38. What stays:
-  `command-agent`, its relay of `EV_YUNO_STATS`, and `watch-yuno-stats` of
-  the agent. The deploy-center uses them.
-
 ### The email account of many nodes (user, 2026-12-27)
 
 Today a person gives each `emailsender` its account by hand, with
@@ -710,16 +701,7 @@ configurations of the agent too. Two parts:
 
 ### The closed system of the deploy center (decision 41, user 2026-12-19)
 
-Decision 41 of the deploy center (`projects/yunetadeploy/TODO.md`, §5.1)
-makes a closed system: a leaf node takes everything from its root through the
-deploy center, and nobody else installs anything on it. Its SDK side, agreed
-with the session Yuneta Deploy and approved by the user, shipped in 7.34.39
-(`create-yuno` refuses an id of another yuno, the card of agent22) and 7.34.40
-(the gate of a closed leaf and `set-leaf`, the sha256 of the binaries and
-`check-binaries`, `check-yunos`), with CLI 1.7.3 (`upgrade-yunos
---check-after`). The docs: the agent page (*A closed leaf*, *The bytes of a
-binary*, *Checking that a deploy went well*) and the agent22 page (*Closing a
-leaf*). What remains:
+The SDK side shipped in 7.34.39 and 7.34.40. What remains:
 
 - The local user `yuneta` (a peer of `127.0.0.*`) keeps root. The seal of
   the node (`NODE_SEALING.md`) closes that door, not the gate. Until the
@@ -736,6 +718,23 @@ leaf*). What remains:
   `jtree`, whose ready-made tree with `__path__` is ignored in favour of a
   flat `nodes` list).
 
+### Memory
+
+- **Fewer allocations.** One round trip of `perf_ievent` makes some 326 of
+  them, and one of `perf_mqtt` some 230. To make fewer helps the network and
+  the treedb, with any allocator.
+- **A larger cache of glibc**, for a node that only carries traffic. It needs
+  no code: `GLIBC_TUNABLES=glibc.malloc.tcache_count=200` in the environment
+  of the process. On a node (glibc 2.41, 8 rounds) `perf_ievent` gains 4% and
+  `perf_mqtt` 3%, and the reads of a treedb go from -6% to +18%. A yuno must
+  inherit it from the agent (`run_process2()` keeps the environment). That is
+  read in the code, not tested.
+- **The ESP32 copy of jansson is the upstream 2.14** with the lexer fix by
+  hand (`kernel/c/root-esp32/components/esp_jansson`). To make it Yuneta's
+  jansson: a build setting for the size of the dump buffer (on the stack, and
+  the task of the yuno has 8 KB), a measure of the 64-bit words on its 32-bit
+  cores, and a build and a run on a device.
+
 ### gobj-ui and gobj-js (found from two media-player apps, 2026-10-18)
 
 Seen while reviewing two app SPAs; the apps were fixed on their side, the
@@ -750,67 +749,9 @@ kernel was not touched.
   (named module, level, briefed arguments) would keep every app from copying
   it.
 
-### Memory and jansson (from the performance round of 7.28.0)
-
-Three decisions of the user (2026-10-24), each one with doubts: kept here to
-be weighed again, not as settled. The first one was measured and settled on
-2026-12-24.
-
-- **gbmem's own memory manager, the pools of yuneta V6.** **DISCARDED**
-  (user, 2026-12-24). V6 had pools of blocks by size and v7 does not carry
-  the code. What was left of it in `gbmem.c` and `gbmem.h` is removed. The
-  algorithm of V6 was written again for a test and linked with the
-  benchmarks of 7.36.1. The table compares three options with the `malloc()`
-  of glibc 2.43. It gives the change of the time of one operation, so a plus
-  is slower:
-
-  | | V6 (blocks of 512 bytes) | New pools (classes of 16 bytes) | `tcache_count=200` |
-  |---|---|---|---|
-  | `perf_ievent` | +12% | -7% | -4% |
-  | `perf_mqtt` | +7% | -10% | -7% |
-  | `perf_tr_treedb_read`, views | x2.2 to x3 (one round) | +32% to +42% | -15% to -22% |
-  | Memory of the network benchmarks (8 MB) | 212 MB | 9 MB | 8 MB |
-  | Memory of `perf_tr_treedb_read` (65 MB) | 609 MB | 66 MB | 65 MB |
-
-    - **V6 loses** because it gives 512 bytes to a request of 75 bytes, sets
-      the whole block to zero and takes a mutex. With blocks of 32 bytes it
-      loses too. It never joins free blocks: buffers that grow, with 20 MB
-      alive, took 5 GB (34 MB with glibc). It takes a superblock at the
-      start, 200 MB to 1 GB with the values of the `main.c` files. And it
-      comes from `zmalloc.c` of MAWK (GPL-2.0).
-    - **New pools** win in the network and lose in the reads of a treedb,
-      with fewer instructions and more cycles. The probable cause is that the
-      nodes end up scattered in memory.
-    - **The limit of any allocator** is its part of the CPU time: 10% to 20%
-      in the network benchmarks, 7% in `perf_tr_treedb`, 25% in
-      `perf_c_treedb`.
-
-  Two alternatives, **FUTURE**:
-
-    - **A larger cache of glibc**, for a node that only carries traffic. It
-      needs no code: `GLIBC_TUNABLES=glibc.malloc.tcache_count=200` in the
-      environment of the process. With glibc 2.41, the one of the nodes
-      (wattyzer, 8 rounds), it gains less: `perf_ievent` -4%, `perf_mqtt`
-      -3%, and the reads of a treedb go from -6% to +18%. A yuno must inherit
-      it from the agent (`run_process2()` keeps the environment). That is
-      read in the code, not tested.
-    - **Fewer allocations.** One round trip of `perf_ievent` makes some 326
-      of them, and one of `perf_mqtt` some 230. To make fewer helps the
-      network and the treedb, with any allocator.
-- **The ESP32 copy of jansson stays as it is** (2.14 with the lexer fix by
-  hand, `kernel/c/root-esp32/components/esp_jansson`). **FUTURE.** To make
-  it Yuneta's jansson: a build setting for the size of the dump buffer (on
-  the stack, and the yuno's task has 8 KB), a measure of the 64-bit words
-  on its 32-bit cores, a build and a run on a device.
-- **Slots for the first pairs inside a jansson object.** **Discarded for
-  now.** Most pairs of a message would take no block of their own (some 5%
-  of `perf_ievent`, estimated), for some 320 bytes more in every object,
-  used or not -- and a treedb holds hundreds of thousands of them. The two
-  smaller cousins of this idea (the first buckets of a table and the first
-  table of an array inside their object) were measured and left out of
-  `2.15.1-yuneta.1`: up to 8% more live memory, no gain in time.
-
 ---
+
+## 6. Operations and deployment
 
 - **ncurses stays at 6.4** (checked before 7.33.0). The build takes it from the git
   mirror `github.com/mirror/ncurses`, whose last tag is 6.4. Upstream has 6.5
@@ -818,9 +759,6 @@ be weighed again, not as settled. The first one was measured and settled on
   (CVE-2023-29491) needs a setuid program, and no Yuneta tool is one. Moving
   to 6.6 means a tarball with a pinned sha256 in `extrae.sh`, and a new
   `VERSION` of `configure-libs.sh`.
-
-## 6. Operations and deployment
-
 - **The cert-sync tick of the agent is synchronous.** `cert_sync_tick` runs
   `cert_sync_copy_cmd` with `run_process2_timeout()`, which waits, so the event
   loop of the agent stops for the whole run of `copy-certs.sh`: tens of ms per
@@ -849,10 +787,8 @@ be weighed again, not as settled. The first one was measured and settled on
      `/usr/bin/sudo -n /usr/libexec/yuneta/copy-certs`. Decide what happens to
      `/yuneta/store/certs/copy-certs.sh`: remove it, or keep a wrapper and say
      that a sudo grant on the wrapper is not safe.
-  2. DONE: nginx runs as `yuneta-web`, a user of its own with no `sudo`
-     (7.47.0; as `yuneta` from 7.34.48), and the certbot hook runs no nginx
-     of `/yuneta` (files-outside-yuneta.md, "The user of the web server").
-     LEFT:
+  2. What is left of the user of the web server (`yuneta-web`, 7.47.0;
+     files-outside-yuneta.md, "The user of the web server"):
      - one node still runs nginx as root, because its vhosts read
        `/etc/letsencrypt/live/`: move them to `/yuneta/store/certs/` in its
        own repository;
@@ -920,37 +856,7 @@ be weighed again, not as settled. The first one was measured and settled on
   `alg:none` and EC key check after 7.31.28).
 - **Memory-safety review not done yet**: `modules/postgres` (libpq wrapper;
   delegated to libpq, lower priority).
-
-### From the audit of 7.33.0 (2026-12)
-
-The audit shipped in 7.34.0 (2026-12-06), with `gobj-js` 7.33.0, `gobj-ui`
-7.33.2, `yunos-js` (gui_agent 1.6.2 and gui_treedb 1.5.6) and `tui_yunetas`
-1.1.2, all published, and the performance study of 7.34.0. What remains:
-
-- **Every node that builds from source runs the ext-libs round again**
-  (`VERSION` 1.34: each library at a recorded commit. 1.35: openresty
-  removed. 1.36: the Python requirements install on riscv64 again.)
-- **The first start of the new `mqtt_broker`:** stop the broker of 7.33.0 in
-  order (`kill-yuno`) before `deactivate-snap`, which kills with SIGKILL (with
-  no `timeout_orderly_stop`, 7.38.0+). The
-  start says one INFO, *"Sessions with no time of close (connected when the
-  broker died): closed now"*. The sessions that a broker up to 7.33.0 left
-  with time 0 expire their Session Expiry after that start.
-- **The first start of the new `logcenter`:** it waits up to 5 s for its UDP
-  port, held by the socket of the old one. After a rollback to 7.33.0 the
-  old binary does not wait: if logcenter is down, `run-yuno` it.
-- **Restart the agents to take the open-files fix** (a hard limit above
-  `fs.nr_open` is lowered to it), then check from the console of the control
-  center: `ulimit -Hn; ulimit -Sn 1024`.
 - **Set the limits that were delivered off** where they matter (the list in
   section 4), at least on a broker open to clients:
   `max_queued_messages`, `max_retained_messages`,
   `max_qos0_unwritten_bytes` and `"tranger_queues.watch_rt_disks": false`.
-- **`allowed_origins` for a vite dev server on `http://localhost`.** A
-  backend whose SPA runs in a dev server (`http://localhost:5173`) and logs
-  in with the session cookie refuses the card until the batch of the backend
-  names that origin: `"yuno": {"allowed_origins": ["http://localhost:5173"]}`
-  (and the port of a preview server, when it is another one).
-- **`CLAUDE.md` of yunetas** still says the protocol implements no
-  publish/subscribe ACL (*Module notes*, MQTT). Not touched in the audit, by
-  decision.
