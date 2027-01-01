@@ -1,0 +1,439 @@
+#!/bin/bash
+#
+#   Test of packages/templates/yuneta-webserver, copy-certs.sh and
+#   reload-certs AS ROOT, with the users, the permissions, the capabilities
+#   and the nginx of a node. test-yuneta-webserver.sh runs the program with
+#   stubs and as a normal user: it cannot see what a user can read.
+#
+#   It makes users, and /yuneta: only for a container that is thrown away.
+#   It refuses a machine with /yuneta/agent, and it wants to be told:
+#
+#       docker run --rm --network none \
+#           -v "$PWD/packages:/packages:ro" -v <nginx of the package>:/nginx:ro \
+#           -e YUNETA_THROWAWAY_CONTAINER=1 <image> \
+#           bash /packages/tests/test-yuneta-webserver-as-root.sh
+#
+#   <nginx of the package> is the directory yuneta/bin/nginx of the .deb or
+#   of the .rpm of that distribution. The image has the libraries of that
+#   nginx, curl, openssl, cmp, find, setpriv, ps and logrotate. Not privileged, no systemd.
+#
+#   Copyright (c) 2027, ArtGins.
+#
+set -u
+
+if [ "$(id -u)" != "0" ] || [ "${YUNETA_THROWAWAY_CONTAINER:-}" != "1" ]; then
+    echo "FAIL - run it as root in a container that is thrown away (see its header)" >&2
+    exit 1
+fi
+if [ -e /yuneta/agent ] || [ ! -x /nginx/sbin/nginx ]; then
+    echo "FAIL - this machine has /yuneta/agent, or there is no /nginx/sbin/nginx" >&2
+    exit 1
+fi
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TEMPLATES="${HERE}/../templates"
+NGINX="/yuneta/bin/nginx"
+CERTS="/yuneta/store/certs"
+PROGRAM="/usr/libexec/yuneta/yuneta-webserver"
+OUT="$(mktemp)"
+SERVER=""
+FAILED=0
+
+#
+#   Helpers
+#
+check() {
+    local what="$1" got="$2" expected="$3"
+    if [ -z "$got" ] || [ -z "$expected" ]; then
+        echo "FAIL - $what: got '$got', expected '$expected' (an empty value proves nothing)"
+        FAILED=1
+    elif [ "$got" = "$expected" ]; then
+        echo "ok   - $what"
+    else
+        echo "FAIL - $what: got '$got', expected '$expected'"
+        FAILED=1
+    fi
+}
+
+as() {    # user command...
+    local user="$1"
+    shift
+    setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups --reset-env -- "$@"
+}
+
+owner_mode() {
+    stat -c '%U:%G %a' "$1"
+}
+
+reads() {    # user path: yes or no
+    if as "$1" test -r "$2"; then
+        echo "yes"
+    else
+        echo "no"
+    fi
+}
+
+make_cert() {    # name: as certbot leaves it
+    local d="/etc/letsencrypt/live/$1"
+    mkdir -p "$d"
+    chmod 0700 /etc/letsencrypt/live
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$1" \
+        -keyout "${d}/privkey.pem" -out "${d}/fullchain.pem" 2>/dev/null
+    cp "${d}/fullchain.pem" "${d}/chain.pem"
+    chmod 0600 "${d}/privkey.pem"
+}
+
+start() {    # starts the server: its words in OUT
+    "$PROGRAM" run > "$OUT" 2>&1 &
+    SERVER=$!
+    for _i in $(seq 1 30); do
+        if ! kill -0 "$SERVER" 2>/dev/null; then
+            break
+        fi
+        if curl -sk -o /dev/null https://127.0.0.1/; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    echo "the server does not answer:"
+    cat "$OUT"
+}
+
+stop() {
+    if [ -n "$SERVER" ]; then
+        kill -QUIT "$SERVER" 2>/dev/null
+        wait "$SERVER" 2>/dev/null
+        SERVER=""
+    fi
+}
+
+runs_as() {    # user of the master, and of the workers
+    ps -o user:20= -p "$SERVER" --ppid "$SERVER" | sort -u | xargs
+}
+
+serial() {    # of the certificate that the server gives for a name
+    echo | openssl s_client -connect 127.0.0.1:443 -servername "$1" 2>/dev/null |
+        openssl x509 -noout -fingerprint -sha256
+}
+
+serial_of() {
+    openssl x509 -noout -fingerprint -sha256 -in "$1"
+}
+
+code() {    # curl arguments
+    curl -sk -o /dev/null -w '%{http_code}' "$@"
+}
+
+#
+#   A node
+#
+useradd -m -s /bin/bash yuneta
+useradd -m -s /bin/bash other
+WEB_SHELL="$(command -v nologin || echo /usr/sbin/nologin)"
+mkdir -p /yuneta/agent /yuneta/bin "$CERTS/private" /yuneta/gui/a /yuneta/gui/b /usr/libexec/yuneta
+cp -r /nginx "$NGINX"
+mkdir -p "$NGINX/logs"
+install -m 0755 "${TEMPLATES}/yuneta-webserver" "$PROGRAM"
+install -m 0755 "${TEMPLATES}/copy-certs.sh" "$CERTS/copy-certs.sh"
+make_cert a.example.com
+make_cert b.example.com
+echo "site a" > /yuneta/gui/a/index.html
+echo "site b" > /yuneta/gui/b/index.html
+head -c 3000000 /dev/zero > /yuneta/gui/a/big
+mkdir -p "$NGINX/conf/conf.d"
+cat > "$NGINX/conf/nginx.conf" <<'CONF'
+user yuneta;
+worker_processes 1;
+events { worker_connections 64; }
+http {
+    client_max_body_size 10m;
+    access_log logs/access.log;    # ssl_certificate_key /of/a/comment;
+    include conf.d/*.conf;
+    server { listen 127.0.0.1:8081; location / { return 200; } }
+}
+CONF
+cat > "$NGINX/conf/conf.d/a.conf" <<'CONF'
+server {
+    listen 443 ssl; server_name a.example.com; #a comment ; with a semicolon
+    ssl_certificate     /yuneta/store/certs/a.example.com.crt;
+    ssl_certificate_key /yuneta/store/certs/private/a.example.com.key;#another
+    root /yuneta/gui/a;
+    location /up { proxy_pass http://127.0.0.1:8081; }
+}
+CONF
+cat > "$NGINX/conf/conf.d/b.conf" <<'CONF'
+server {
+    listen 443 ssl;
+    server_name b.example.com;
+    ssl_certificate     "/yuneta/store/certs/b.example.com.crt";
+    ssl_certificate_key "/yuneta/store/certs/private/b-link.key";
+    location / {
+        root /yuneta/gui/b;
+    }
+}
+CONF
+chown -R yuneta:yuneta /yuneta
+chmod 0700 "$CERTS/private"
+as yuneta sh -c "echo '{\"k\":1}' > $CERTS/private/assertion.jwk; chmod 0664 $CERTS/private/assertion.jwk"
+as yuneta sh -c "echo key > $CERTS/private/agent.key; chmod 0600 $CERTS/private/agent.key"
+as yuneta ln -s b.example.com.key "$CERTS/private/b-link.key"
+"$CERTS/copy-certs.sh" > "$OUT" 2>&1
+check "copy-certs: a key is closed when nobody asked for it" \
+    "$(owner_mode $CERTS/private/a.example.com.key)" "yuneta:yuneta 600"
+: > "$NGINX/logs/access.log"
+
+#
+#   1. No user yuneta-web: as yuneta, and it says why
+#
+check "no user yuneta-web: test" "$("$PROGRAM" test)" "yuneta: there is no user yuneta-web"
+start
+check "no user yuneta-web: nginx runs" "$(runs_as)" "yuneta"
+check "no user yuneta-web: said" \
+    "$(grep -c 'nginx runs as yuneta, not as yuneta-web: there is no user yuneta-web' "$OUT")" "1"
+check "no user yuneta-web: serves" "$(code --resolve a.example.com:443:127.0.0.1 https://a.example.com/)" "200"
+stop
+
+#
+#   2. The user: `test` while the server runs as yuneta changes nothing of it
+#
+"$PROGRAM" add-user > "$OUT" 2>&1
+check "add-user: exit 0" "$?" "0"
+check "add-user: no login, no home" "$(getent passwd yuneta-web | cut -d: -f6,7)" "/nonexistent:$WEB_SHELL"
+check "add-user: no password" "$(getent shadow yuneta-web | cut -d: -f2 | tr -d '*!')." "."
+check "add-user: a system user, in no other group" \
+    "$([ "$(id -u yuneta-web)" -lt 1000 ] && echo system) $(id -Gn yuneta-web)" "system yuneta-web"
+"$PROGRAM" add-user > "$OUT" 2>&1
+check "add-user again: nothing to do" "$? $(wc -c < "$OUT")" "0 0"
+start_old() {
+    as yuneta mkdir -p "$NGINX/proxy_temp"
+    setpriv --reuid=yuneta --regid=yuneta --init-groups --inh-caps=+net_bind_service \
+        --ambient-caps=+net_bind_service -- "$NGINX/sbin/nginx" -g 'daemon off;' > "$OUT" 2>&1 &
+    SERVER=$!
+    sleep 1
+}
+start_old
+chown -R yuneta:yuneta "$NGINX/logs"
+check "test beside a server of yuneta: the answer" "$("$PROGRAM" test)" "yuneta-web"
+check "test beside a server of yuneta: logs/ stays" "$(stat -c %U "$NGINX/logs" "$NGINX/logs/access.log" | sort -u)" "yuneta"
+check "test beside a server of yuneta: nothing left in /tmp" "$(find /tmp -user yuneta-web | wc -l)" "0"
+stop
+
+#
+#   3. As yuneta-web
+#
+start
+check "yuneta-web: master and workers" "$(runs_as)" "yuneta-web"
+check "yuneta-web: said" "$(grep -c 'nginx runs as yuneta-web$' "$OUT")" "1"
+check "yuneta-web: its groups" "$(grep '^Groups' "/proc/$SERVER/status" | xargs)" "Groups: $(id -g yuneta-web)"
+CAP="0000000000000400"      # net_bind_service
+check "yuneta-web: the only capability" \
+    "$(awk '/^Cap(Inh|Prm|Eff|Bnd|Amb)/{print $2}' "/proc/$SERVER/status" | sort -u)" "$CAP"
+check "yuneta-web: no new privileges" "$(awk '/^NoNewPrivs/{print $2}' "/proc/$SERVER/status")" "1"
+for site in a b; do
+    check "yuneta-web: serves $site" \
+        "$(curl -sk --resolve $site.example.com:443:127.0.0.1 https://$site.example.com/)" "site $site"
+    check "yuneta-web: the certificate of $site" \
+        "$(serial $site.example.com)" "$(serial_of $CERTS/$site.example.com.crt)"
+done
+head -c 1000000 /dev/zero > /tmp/body
+check "yuneta-web: a body that needs a temporary file" \
+    "$(code --resolve a.example.com:443:127.0.0.1 --data-binary @/tmp/body https://a.example.com/up)" "200"
+check "the keys: private/" "$(owner_mode $CERTS/private)" "yuneta:yuneta-web 710"
+check "the keys: one that a vhost names" "$(owner_mode $CERTS/private/a.example.com.key)" "yuneta:yuneta-web 640"
+check "the keys: one behind a link" "$(owner_mode $CERTS/private/b.example.com.key)" "yuneta:yuneta-web 640"
+check "the keys: one that was open to every user" "$(owner_mode $CERTS/private/assertion.jwk)" "yuneta:yuneta 660"
+check "the keys: yuneta-web reads its own" "$(reads yuneta-web $CERTS/private/a.example.com.key)" "yes"
+check "the keys: yuneta-web does not read the others" \
+    "$(reads yuneta-web $CERTS/private/assertion.jwk) $(reads yuneta-web $CERTS/private/agent.key)" "no no"
+check "the keys: yuneta-web does not list them" \
+    "$(as yuneta-web ls $CERTS/private >/dev/null 2>&1 && echo yes || echo no)" "no"
+check "the keys: another user reads none" "$(reads other $CERTS/private/a.example.com.key)" "no"
+check "the keys: yuneta reads them" "$(reads yuneta $CERTS/private/a.example.com.key)" "yes"
+check "yuneta-web writes nothing of /yuneta but logs and temporary files" \
+    "$(as yuneta-web find /yuneta -writable ! -type l 2>/dev/null |
+        grep -v -E "^$NGINX/(logs|(client_body|proxy|fastcgi|uwsgi|scgi)_temp)(/|\$)" | wc -l)" "0"
+check "logs: readable by yuneta (webstats)" "$(reads yuneta "$NGINX/logs/access.log")" "yes"
+check "logs: logrotate takes the directory" "$(stat -c %A "$NGINX/logs" | cut -c6,9)" "--"
+check "test beside a server of yuneta-web" "$("$PROGRAM" test)" "yuneta-web"
+
+#
+#   4. A reload
+#
+"$PROGRAM" reload > "$OUT" 2>&1
+check "reload: exit 0" "$?" "0"
+check "reload: said" "$(grep -c "^reloaded (pid $SERVER, as yuneta-web)$" "$OUT")" "1"
+make_cert a.example.com
+"$CERTS/copy-certs.sh" > "$OUT" 2>&1
+check "a renewed key keeps its reader" "$(owner_mode $CERTS/private/a.example.com.key)" "yuneta:yuneta-web 640"
+check "a key that did not change keeps its reader" \
+    "$(owner_mode $CERTS/private/b.example.com.key)" "yuneta:yuneta-web 640"
+check "copy-certs: nothing left beside the keys" "$(ls $CERTS/private | xargs)" \
+    "a.example.com.key agent.key assertion.jwk b-link.key b.example.com.key"
+kill -HUP "$SERVER"
+sleep 1
+check "a renewed certificate after a plain HUP" \
+    "$(serial a.example.com)" "$(serial_of $CERTS/a.example.com.crt)"
+"$CERTS/copy-certs.sh" > "$OUT" 2>&1
+check "copy-certs again: nothing copied" "$(grep -c Copied "$OUT")$(echo .)" "0."
+
+echo "broken" > "$NGINX/conf/conf.d/z.conf"
+"$PROGRAM" reload > "$OUT" 2>&1
+check "reload of a broken configuration: exit 1" "$?" "1"
+check "reload of a broken configuration: the reason" "$(grep -c 'not reloaded.*\[emerg\]' "$OUT")" "1"
+rm "$NGINX/conf/conf.d/z.conf"
+
+#
+#   The rotation of the package: root rotates, and nginx goes on in a file
+#   of its user
+#
+awk '/etc\/logrotate.d\/yuneta" <</{f=1; next} f && /^EOF$/{exit} f' \
+    "${HERE}/../deb/make-yuneta-agent-deb.sh" > /etc/logrotate-yuneta
+chmod 0644 /etc/logrotate-yuneta
+code --resolve a.example.com:443:127.0.0.1 https://a.example.com/before > /dev/null
+logrotate -f /etc/logrotate-yuneta > "$OUT" 2>&1
+check "logrotate: exit 0, nothing said" "$? $(wc -c < "$OUT")" "0 0"
+sleep 1
+code --resolve a.example.com:443:127.0.0.1 https://a.example.com/after > /dev/null
+check "logrotate: the old file" "$(grep -c '/before' "$NGINX/logs/access.log.1")" "1"
+check "logrotate: the new file" \
+    "$(grep -c '/after' "$NGINX/logs/access.log") $(owner_mode "$NGINX/logs/access.log")" "1 yuneta-web:yuneta 644"
+
+#
+#   The install scripts of the .deb and of the .rpm give /yuneta to yuneta
+#   while the server runs: not its logs, not its temporary files. The keys
+#   are closed until the server starts again (or reloads)
+#
+for script in deb/make-yuneta-agent-deb.sh rpm/make-yuneta-agent-rpm.sh; do
+    block="$(awk '/^# Ownership\/perms for Yuneta dirs/{f=1} /^# Node uuid:/{f=0} f' "${HERE}/../${script}")"
+    mkdir -p /yuneta/new/dir
+    touch /yuneta/new/dir/file
+    (
+        warn() { echo "warn $*"; }
+        eval "$block"
+    ) > "$OUT" 2>&1
+    check "$script: the block found, nothing said" "$(echo "$block" | grep -c execdir) $(wc -c < "$OUT")" "1 0"
+    check "$script: what root made" \
+        "$(owner_mode /yuneta/new/dir) $(stat -c %U:%G /yuneta/new/dir/file)" "yuneta:yuneta 2775 yuneta:yuneta"
+    check "$script: the files of the server stay" \
+        "$(stat -c %U "$NGINX/logs" "$NGINX"/logs/* "$NGINX"/*_temp | sort -u)" "yuneta-web"
+    check "$script: nothing else is of yuneta-web" \
+        "$(find /yuneta -user yuneta-web ! -path "$NGINX/logs*" ! -path "$NGINX/*_temp*" | wc -l)" "0"
+    check "$script: private/ closed" "$(owner_mode $CERTS/private)" "yuneta:yuneta 700"
+    check "$script: a body that needs a temporary file" \
+        "$(code --resolve a.example.com:443:127.0.0.1 --data-binary @/tmp/body https://a.example.com/up)" "200"
+    "$PROGRAM" reload > "$OUT" 2>&1
+    check "$script: a reload opens the keys again" \
+        "$? $(owner_mode $CERTS/private) $(reads yuneta-web $CERTS/private/a.example.com.key)" \
+        "0 yuneta:yuneta-web 710 yes"
+    rm -r /yuneta/new
+done
+
+#
+#   5. A candidate: a vhost more, and one less
+#
+CAND="/yuneta/agent/candidate/conf"
+as yuneta mkdir -p "$CAND"
+as yuneta cp -r "$NGINX/conf/." "$CAND/"
+make_cert c.example.com
+"$CERTS/copy-certs.sh" > /dev/null 2>&1
+as yuneta sh -c "sed 's/a\.example/c.example/g' $CAND/conf.d/a.conf > $CAND/conf.d/c.conf; rm $CAND/conf.d/a.conf"
+"$PROGRAM" test-conf "$CAND/nginx.conf" > "$OUT" 2>&1
+check "test-conf: passes" "$?" "0"
+check "test-conf: the key of the new vhost open" "$(reads yuneta-web $CERTS/private/c.example.com.key)" "yes"
+check "test-conf: the key of the old vhost too, its server runs" \
+    "$(reads yuneta-web $CERTS/private/a.example.com.key)" "yes"
+as yuneta mkdir -p /yuneta/gui/c
+as yuneta chmod 0750 /yuneta/gui/c
+as yuneta sed -i 's#root /yuneta/gui/a#root /yuneta/gui/c#' "$CAND/conf.d/c.conf"
+"$PROGRAM" test-conf "$CAND/nginx.conf" > "$OUT" 2>&1
+check "test-conf: a closed site passes, with a warning" \
+    "$? $(grep -c 'warn.*yuneta-web cannot read or use /yuneta/gui/c, and yuneta can' "$OUT")" "0 1"
+"$PROGRAM" reload > /dev/null 2>&1
+check "reload: a key that no vhost names is closed again" \
+    "$(reads yuneta-web $CERTS/private/c.example.com.key)" "no"
+stop
+"$PROGRAM" reload > "$OUT" 2>&1
+check "reload with no server: exit 3" "$?" "3"
+
+#
+#   6. What yuneta-web cannot read: as yuneta, and the reason
+#
+chmod 0750 /yuneta/gui/b
+start
+check "a closed site: nginx runs" "$(runs_as)" "yuneta"
+check "a closed site: the reason" \
+    "$(grep -c 'not as yuneta-web: yuneta-web cannot read or use /yuneta/gui/b, and yuneta can' "$OUT")" "1"
+check "a closed site: serves" "$(curl -sk --resolve b.example.com:443:127.0.0.1 https://b.example.com/)" "site b"
+check "a closed site: logs/ and the temporary files back to yuneta" \
+    "$(stat -c %U "$NGINX/logs" "$NGINX"/logs/* "$NGINX"/*_temp | sort -u)" "yuneta"
+check "a closed site: a body that needs a temporary file" \
+    "$(code --resolve a.example.com:443:127.0.0.1 --data-binary @/tmp/body https://a.example.com/up)" "200"
+"$PROGRAM" reload > "$OUT" 2>&1
+check "reload of a server of yuneta" "$? $(grep -c 'as yuneta)' "$OUT")" "0 1"
+stop
+chmod 0755 /yuneta/gui/b
+
+as yuneta sh -c "echo secret > /yuneta/gui/a/notes; chmod 0600 /yuneta/gui/a/notes"
+check "a closed file of a site" "$("$PROGRAM" test)" \
+    "yuneta: yuneta-web cannot read or use /yuneta/gui/a/notes, and yuneta can"
+chown root:root /yuneta/gui/a/notes
+check "a file that yuneta cannot read either is no reason" "$("$PROGRAM" test)" "yuneta-web"
+rm /yuneta/gui/a/notes
+
+echo "root::0:0" > /root/only
+ln -s /root/only "$NGINX/logs/evil.log"
+as yuneta ln -s /root/only "$CERTS/private/evil.key"
+printf 'x' > "$CERTS/private/of-other.key"
+chmod 0644 "$CERTS/private/of-other.key"
+chown other:other "$CERTS/private/of-other.key"
+check "an open file of another user among the keys: private/ is closed" \
+    "$("$PROGRAM" test 2> "$OUT" | grep -c '^yuneta: .*Permission denied') $(grep -c 'of-other.key stays open' "$OUT")" "1 1"
+check "an open file of another user among the keys: yuneta-web reads none" \
+    "$(reads yuneta-web "$CERTS/private/of-other.key")" "no"
+chown root:root "$CERTS/private/of-other.key"
+check "an open file of root among the keys: the answer" "$("$PROGRAM" test 2>&1)" "yuneta-web"
+check "an open file of root among the keys: closed" "$(owner_mode "$CERTS/private/of-other.key")" "yuneta:yuneta 640"
+rm "$CERTS/private/of-other.key"
+start
+check "links in logs/ and private/: nothing of root given" "$(owner_mode /root/only)" "root:root 644"
+check "links in logs/ and private/: nginx runs" "$(runs_as)" "yuneta-web"
+stop
+rm "$NGINX/logs/evil.log" "$CERTS/private/evil.key"
+
+#
+#   7. A certificate of /etc/letsencrypt: as root, as before
+#
+sed -i 's#/yuneta/store/certs/private/a.example.com.key#/etc/letsencrypt/live/a.example.com/privkey.pem#' \
+    "$NGINX/conf/conf.d/a.conf"
+check "a key of root: test" "$("$PROGRAM" test | cut -d: -f1)" "root"
+start
+check "a key of root: master and workers" "$(runs_as)" "root yuneta"
+check "a key of root: serves" "$(curl -sk --resolve a.example.com:443:127.0.0.1 https://a.example.com/)" "site a"
+check "a key of root: a body that needs a temporary file" \
+    "$(code --resolve a.example.com:443:127.0.0.1 --data-binary @/tmp/body https://a.example.com/up)" "200"
+"$PROGRAM" reload > "$OUT" 2>&1
+check "reload of a server of root" "$? $(grep -c 'as root)' "$OUT")" "0 1"
+stop
+sed -i 's#/etc/letsencrypt/live/a.example.com/privkey.pem#/yuneta/store/certs/private/a.example.com.key#' \
+    "$NGINX/conf/conf.d/a.conf"
+start
+check "the key of the store again: yuneta-web again" "$(runs_as)" "yuneta-web"
+check "the key of the store again: a body that needs a temporary file" \
+    "$(code --resolve a.example.com:443:127.0.0.1 --data-binary @/tmp/body https://a.example.com/up)" "200"
+
+#
+#   8. The hook of certbot
+#
+make_cert b.example.com
+bash "${TEMPLATES}/reload-certs"
+sleep 1
+check "the hook: the new certificate is served" \
+    "$(serial b.example.com)" "$(serial_of /etc/letsencrypt/live/b.example.com/fullchain.pem)"
+check "the hook: said" "$(grep -c 'web server reload OK' /var/log/yuneta/deploy-hook.log)" "1"
+stop
+
+if [ "$FAILED" -ne 0 ]; then
+    echo "FAILED"
+    exit 1
+fi
+echo "all ok"

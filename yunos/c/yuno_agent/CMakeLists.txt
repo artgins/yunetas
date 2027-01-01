@@ -224,6 +224,18 @@ install(CODE [[
                 endif()
             endif()
         endforeach()
+        #   An older copy-certs.sh closes again the keys that the web server
+        #   opened to its user (7.47.0+)
+        if(EXISTS "/yuneta/store/certs/copy-certs.sh")
+            execute_process(
+                COMMAND "${CMAKE_COMMAND}" -E compare_files
+                    "/yuneta/store/certs/copy-certs.sh" "${_yuneta_templates}/copy-certs.sh"
+                RESULT_VARIABLE _same_rc
+            )
+            if(NOT _same_rc EQUAL 0)
+                list(APPEND _root_stale "/yuneta/store/certs/copy-certs.sh is not this tree's")
+            endif()
+        endif()
     endif()
     execute_process(
         COMMAND systemctl show -p FragmentPath --value yuneta-webserver.service

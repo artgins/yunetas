@@ -137,7 +137,11 @@ The `postinst` script runs automatically after file extraction. It does these ac
 - Runs `locale-gen` and sets `LANG=en_US.UTF-8`
 
 #### 2.4. Ownership and Permissions
-- Sets `/yuneta/` tree ownership recursively to `yuneta:yuneta`
+- Makes the system user `yuneta-web`, for the web server (7.47.0+): no
+  password, no shell, no home, no other group
+- Sets `/yuneta/` tree ownership recursively to `yuneta:yuneta`. The logs and
+  the temporary files of a web server that runs as `yuneta-web` keep their
+  owner
 - Makes every directory of `/yuneta/` setgid (7.34.6+). A directory that the
   group can enter also becomes writable by the group: `drwxrwsr-x`. A file or
   a directory made in it takes the group `yuneta`, so a user of that group
@@ -150,7 +154,10 @@ The `postinst` script runs automatically after file extraction. It does these ac
   no `su`, and it skips a log whose directory a group other than root can
   write. 7.34.6 made them writable by the group, and the step removes that
   write access again.
-- Sets `/yuneta/store/certs/private/` to mode `0700` (only the owner can access private keys)
+- Sets `/yuneta/store/certs/private/` to mode `0700` (only the owner can access private keys).
+  The web server, when it starts, opens to `yuneta-web` only the keys that its
+  vhosts name: the directory becomes `yuneta:yuneta-web 0710`, and each of those
+  keys `0640` (7.47.0+)
 - Sets `/var/crash/` to mode `0775` with group `yuneta` (for core dumps). It
   also installs `/usr/lib/tmpfiles.d/yuneta-crash.conf`, so systemd applies it
   again on every boot. Another package can co-own `/var/crash` (`kexec-tools`
@@ -229,8 +236,9 @@ The `postinst` script runs automatically after file extraction. It does these ac
   again. The second master died with *"Address already in use"*, while the
   first one kept serving.
 - The unit runs the server with `daemon off`, so `$MAINPID` is the real master,
-  and stop and reload reach it. `systemctl reload` sends HUP, which reloads the
-  configuration. The signal to reopen the log files is USR1. It stays where it
+  and stop and reload reach it. `systemctl reload` runs `yuneta-webserver
+  reload` (7.47.0+): it opens the keys of the vhosts, tests the configuration,
+  and sends HUP, which reloads it. The signal to reopen the log files is USR1. It stays where it
   was, in the `postrotate` of `/etc/logrotate.d/yuneta`.
 - On upgrade, the scriptlet asks the old, daemonized server to finish before it
   starts the unit. The reason is that the unit cannot take `:80` and `:443`
@@ -430,7 +438,7 @@ The `.deb` installs the following tree:
 ├── store/
 │   ├── certs/                           <- SSL certificates
 │   │   ├── copy-certs.sh                <- run by the certbot deploy hook
-│   │   └── private/                     <- private keys (mode 0700)
+│   │   └── private/                     <- private keys (mode 0700, or 0710 when nginx runs as yuneta-web)
 │   └── queues/gate_msgs2/              <- message queue persistence
 ├── share/                               <- shared resources
 └── development/

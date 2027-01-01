@@ -768,8 +768,8 @@ the configuration is root: `load_module` loads a library into the master,
 `error_log` makes root create a file at any path, and `nginx -t` prints a
 line of a file of root in its error. A command that writes the
 configuration gives root to every operator with that permission. With
-the master as `yuneta`, the configuration gives no more than `yuneta`
-already has.
+the master as `yuneta` or `yuneta-web`, the configuration gives no more than
+`yuneta` already has.
 
 Phase B changes three things:
 
@@ -777,26 +777,35 @@ Phase B changes three things:
   root in the package (not a file of `/yuneta`). On a node that builds from
   source, `packages/install-yuneta-root-programs.sh` installs it and adds a
   drop-in to the unit.
-- That program tests the configuration as `yuneta`. When the test passes,
-  it starts nginx as `yuneta`, with only the capability
-  `CAP_NET_BIND_SERVICE` for the ports 80 and 443. When the test fails (a
-  vhost reads a file of root, such as `/etc/letsencrypt/live/...`), it
-  starts nginx as root, as before, and writes the reason to the journal.
-  `webserver-status` shows `runs_as`.
+- That program tests the configuration as `yuneta-web`, a user that only the
+  web server has (7.47.0), and then as `yuneta`. It starts nginx as the first
+  user that passes, with only the capability `CAP_NET_BIND_SERVICE` for the
+  ports 80 and 443. When both tests fail (a vhost reads a file of root, such
+  as `/etc/letsencrypt/live/...`), it starts nginx as root, as before. The
+  journal has the reason. `webserver-status` shows `runs_as`.
 - A vhost reads its certificate from the store:
   `/yuneta/store/certs/<name>.crt` (the fullchain) and
   `/yuneta/store/certs/private/<name>.key`. `copy-certs.sh` keeps them
   current, and the sync reloads them.
 
-So a node changes to `yuneta` when its last vhost reads the store, at the
-next restart of the web server.
+So nginx of a node stops running as root when its last vhost reads the store,
+at the next restart of the web server.
+
+**Why `yuneta-web` and not `yuneta`.** nginx answers the Internet. `yuneta`
+has `sudo` and owns the agents, the stores and the keys, so a process of
+nginx that an attacker takes gets all of it. `yuneta-web` has no
+`sudo`, and it reads only the keys that its vhosts name. The agent cannot
+signal its master, so it reloads it with
+`sudo -n /usr/libexec/yuneta/yuneta-webserver reload`, which opens the keys of
+a new vhost first. The details are in
+[The user of the web server](https://doc.yuneta.io/files-outside-yuneta#files-outside-yuneta-webserver-user).
 
 **Rules of a write (phase C).**
 
 1. The agent refuses a write while the master runs as root.
 2. The agent copies the whole configuration directory, puts the new file in
-   the copy, and runs `nginx -t` as `yuneta` on the copy. A failed test
-   changes nothing, and the answer has the output of nginx.
+   the copy, and runs `nginx -t` on the copy as the user of the web server. A
+   failed test changes nothing, and the answer has the output of nginx.
 3. The file has a name of `nginx.conf` or `conf.d/<name>.conf`. A link is
    refused.
 4. The caller gives the `sha256` of the file that it read (empty for a new

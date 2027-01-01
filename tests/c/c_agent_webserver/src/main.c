@@ -312,6 +312,37 @@ PRIVATE void test_master(void)
 }
 
 /***************************************************************************
+ *  5: the web servers that the agent manages
+ ***************************************************************************/
+PRIVATE void test_managed(void)
+{
+    static const struct {
+        int pid;
+        int uid;
+        const char *user;
+        uid_t agent_uid;
+        BOOL managed;
+        const char *what;
+    } cases[] = {
+        {10, 1000, "yuneta",       1000, TRUE,  "5 managed: the user of the agent"},
+        {10, 990,  WEBSERVER_USER, 1000, TRUE,  "5 managed: yuneta-web"},
+        {10, 0,    "root",         1000, FALSE, "5 not managed: root"},
+        {10, 0,    WEBSERVER_USER, 1000, FALSE, "5 not managed: uid 0, whatever its name"},
+        {10, 33,   "www-data",     1000, FALSE, "5 not managed: another user"},
+        {10, -1,   "",             1000, FALSE, "5 not managed: a user that is not read"},
+        {0,  990,  WEBSERVER_USER, 1000, FALSE, "5 not managed: it does not run"},
+        {0,  0,    0,              0,    FALSE, 0}
+    };
+    for(int i=0; cases[i].what; i++) {
+        json_t *jn = json_pack("{s:i, s:i, s:s}",
+            "pid", cases[i].pid, "uid", cases[i].uid, "user", cases[i].user);
+        ok_or_fail(webserver_master_is_managed(jn, cases[i].agent_uid) == cases[i].managed, cases[i].what);
+        JSON_DECREF(jn);
+    }
+    ok_or_fail(!webserver_master_is_managed(NULL, 1000), "5 not managed: no master");
+}
+
+/***************************************************************************
  *  6-8: what the writes of the configuration use
  ***************************************************************************/
 PRIVATE void test_write_helpers(void)
@@ -549,6 +580,7 @@ int main(int argc, char *argv[])
     test_directives();
     test_confs();
     test_master();
+    test_managed();
     if(is_directory(TMP_DIR)) {
         rmrdir(TMP_DIR);
     }

@@ -644,6 +644,27 @@ PUBLIC json_t *webserver_master(const char *pid_file)
 }
 
 /***************************************************************************
+ *  A web server that the agent manages
+ ***************************************************************************/
+PUBLIC BOOL webserver_master_is_managed(
+    json_t *jn_master,      // not owned
+    uid_t agent_uid
+)
+{
+    json_int_t pid = json_integer_value(json_object_get(jn_master, "pid"));
+    json_t *jn_uid = json_object_get(jn_master, "uid");
+    if(pid <= 0 || !json_is_integer(jn_uid)) {
+        return FALSE;
+    }
+    json_int_t uid = json_integer_value(jn_uid);
+    if(uid == (json_int_t)agent_uid) {
+        return TRUE;
+    }
+    const char *user = json_string_value(json_object_get(jn_master, "user"));
+    return uid > 0 && user && strcmp(user, WEBSERVER_USER) == 0;
+}
+
+/***************************************************************************
  *  A configuration file that the agent writes
  ***************************************************************************/
 PUBLIC BOOL webserver_conf_name_ok(const char *name, char *why, size_t why_size)

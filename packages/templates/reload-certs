@@ -8,21 +8,24 @@
 #
 # What it runs: copy-certs.sh as root (it reads the keys of
 # /etc/letsencrypt, which are root's, and writes nothing in /yuneta as
-# root); the reload of the web server as root (its master runs as root);
+# root); the reload of the web server as root, through yuneta-webserver,
+# the program of root that started it (it opens the new keys to the user of
+# the web server, tests the configuration and signals the master: up to
+# 7.46.0 root ran the nginx of /yuneta, a file of yuneta);
 # ycommand and restart-yuneta as the user yuneta (restart-yuneta in a
 # transient unit of its own, which outlives the unit of certbot).
 #
-# THE LIMIT: copy-certs.sh and the web server are files of /yuneta, which
-# yuneta owns, and root runs them (see the page "Files outside /yuneta",
-# the root features). Removing sudo from yuneta does not make yuneta a
-# privilege boundary while that is so.
+# THE LIMIT: copy-certs.sh is a file of /yuneta, which yuneta owns, and
+# root runs it (see the page "Files outside /yuneta", the root features).
+# Removing sudo from yuneta does not make yuneta a privilege boundary while
+# that is so.
 #
 # For tests only: run by a user that is not root, with
 # YUNETA_RELOAD_CERTS_TEST_ROOT set, every path is under that directory,
 # the user is that user, and YUNETA_RELOAD_CERTS_TEST_SETPRIV names the
 # setpriv to call. As root both are ignored.
 #
-# Copyright (c) 2024-2026, ArtGins.
+# Copyright (c) 2024-2027, ArtGins.
 #######################################################################
 set -u    # fail on unset vars, but NOT on individual command failures
 
@@ -103,16 +106,29 @@ else
     log "copy-certs.sh NOT FOUND — skipping"
 fi
 
-# 2) Reload the web server to pick updated certs
-if [ -x "${ROOT}/yuneta/bin/nginx/sbin/nginx" ]; then
-    if "${ROOT}/yuneta/bin/nginx/sbin/nginx" -s reload >>"$LOG_DIR/deploy-hook.log" 2>&1; then
-        log "nginx reload OK"
-    else
-        log "nginx reload FAILED (rc=$?)"
-    fi
-else
-    log "nginx binary NOT FOUND"
+# 2) Reload the web server to pick updated certs. Exit 2: a program of
+#    before 7.47.0, which has no `reload`
+WEBSERVER="${ROOT}/usr/libexec/yuneta/yuneta-webserver"
+rc=2
+if [ -x "$WEBSERVER" ]; then
+    rc=0
+    "$WEBSERVER" reload >>"$LOG_DIR/deploy-hook.log" 2>&1 || rc=$?
 fi
+if [ "$rc" -eq 2 ]; then
+    rc=0
+    systemctl reload yuneta-webserver.service >>"$LOG_DIR/deploy-hook.log" 2>&1 || rc=$?
+fi
+case "$rc" in
+    0)
+        log "web server reload OK"
+        ;;
+    3)
+        log "the web server does not run: nothing to reload"
+        ;;
+    *)
+        log "web server reload FAILED (rc=$rc)"
+        ;;
+esac
 
 # 3) Hot-reload TLS certs in every running yuno via ycommand
 #    ycommand must run as the yuneta user so it can authenticate with its

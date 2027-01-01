@@ -842,10 +842,10 @@ be weighed again, not as settled. The first one was measured and settled on
   output and log it capped, as a fallback for a script without `logger`; the
   agent's WARNING can then point to `journalctl -t copy-certs`.
 - **A package without sudo: root runs no file of `/yuneta`.** Today root runs
-  `/yuneta/bin/yuneta-webserver` and nginx at boot
-  (`yuneta-webserver.service` has no `User=`), their `-s reload` in the
-  certbot hook, and `/yuneta/store/certs/copy-certs.sh` (the hook, and the
-  agent's `cert_sync_copy_cmd` with `sudo`). `install.sh` runs two more after each
+  nginx only when its configuration needs root, `/yuneta/store/certs/copy-certs.sh`
+  (the hook, and the agent's `cert_sync_copy_cmd` with `sudo`), and
+  `/yuneta/bin/yuneta-webserver type|quit|stop` (the SysV status and the
+  install). `install.sh` runs two more after each
   install: `/yuneta/bin/install-certbot.sh` and
   `/yuneta/bin/install-yuneta-dev-deps.sh`. All of them are in the tree that
   `yuneta` owns, so removing `sudo` does not make `yuneta` a privilege
@@ -859,37 +859,27 @@ be weighed again, not as settled. The first one was measured and settled on
      `/usr/bin/sudo -n /usr/libexec/yuneta/copy-certs`. Decide what happens to
      `/yuneta/store/certs/copy-certs.sh`: remove it, or keep a wrapper and say
      that a sudo grant on the wrapper is not safe.
-  2. DONE in 7.34.48 for a node whose vhosts read the store:
-     `/usr/libexec/yuneta/yuneta-webserver run` starts nginx as `yuneta`
-     with only `CAP_NET_BIND_SERVICE` when `nginx -t` passes as `yuneta`,
-     and as root when it does not (files-outside-yuneta.md, "The user of
-     the web server"). wattyzer runs so since 2026-12-21 (its vhosts moved to
-     the store in the artgins, wattyzer and estadodelaire repos). LEFT: move
-     the vhosts of the other nodes (hidraulia, the yunovatios nodes, the
-     company server, deploycenter) to `/yuneta/store/certs/`, after checking
-     that each store has the copies (`certs.list`), and the hook reloads with
-     `systemctl reload yuneta-webserver` instead of `nginx -s reload` as
-     root.
-     Next hardening (security review of 2026-12-21): nginx, its master
-     since 7.34.48 and its workers always, runs as `yuneta`, the user that
-     has `sudo` with NOPASSWD and reads all of `/yuneta` (the keys of the
-     agents, the store, the DNS credentials of certbot). A worker that an
-     attacker takes from the Internet is that user. Give nginx a user of
-     its own with no `sudo` (`yuneta-web`), that reads only the store of
-     certificates (a group, `private/` 0750) and the GUIs, and that writes
-     only its logs and temp dirs. `/usr/libexec/yuneta/yuneta-webserver`
-     then drops to that user.
+  2. DONE: nginx runs as `yuneta-web`, a user of its own with no `sudo`
+     (7.47.0; as `yuneta` from 7.34.48), and the certbot hook runs no nginx
+     of `/yuneta` (files-outside-yuneta.md, "The user of the web server").
+     LEFT:
+     - one node still runs nginx as root, because its vhosts read
+       `/etc/letsencrypt/live/`: move them to `/yuneta/store/certs/` in its
+       own repository;
+     - a board whose web server uses the key of the agent (a link in
+       `private/`), or whose `/yuneta/store` is closed to the other users,
+       stays with `yuneta`: it needs a certificate of its own;
+     - what the other users can read in `/yuneta` and in `/home/yuneta`,
+       because now it is what the web server can read: look at the modes of
+       the configurations, the stores and the logs, and close what has no
+       reason to be open.
   3. Root still runs or works in other places of `/yuneta`:
      `/etc/init.d/yuneta_agent status` runs `/yuneta/bin/yuneta-webserver
      type`; the `postinst` / `%post` runs `yuneta-webserver quit|stop`;
-     logrotate rotates `/yuneta/bin/nginx/logs` as root with no `su`. A plain
-     `su yuneta yuneta` is not enough there (it cannot keep the root owner
-     that the logs have on some nodes, and the `postrotate` signals a root
-     master): it
-     comes with step 2, when the master runs as `yuneta`. With `su`,
-     logrotate does not refuse a log directory that the group can write.
-     Then the postinst / `%post` can give the two log directories of the web
-     server g+w like the other directories (since 7.34.7 they are g+s, g-w).
+     logrotate rotates `/yuneta/bin/nginx/logs` as root with no `su`: one
+     stanza serves the three users that the directory can have
+     (`yuneta-web`, `yuneta`, root), and the `postrotate` signals the master.
+     It can have a `su` when no node runs nginx as root.
   4. Then `files-outside-yuneta.md` can say that a no-sudo site is a
      privilege boundary, with the sudoers lines to grant.
   The test is `packages/tests/test-copy-certs.sh`, extended to the program and

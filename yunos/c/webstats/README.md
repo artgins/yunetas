@@ -538,7 +538,8 @@ its time stamp counts, so that the report shows it.
 
 One `[warn]` is no error either: *the "user" directive makes sense only if the
 master process runs with super-user privileges*. `yuneta-webserver` runs nginx
-as the user of the agents, and nginx says it at each start and reload.
+as a user that is not root (`yuneta-web`, or the user of the agents), and nginx says it at each start and
+reload.
 
 ⚠️ **Count it as one event, not two.** An `error_page 404 /404.html` that points
 at a file that does not exist writes one error line, the one for the failing

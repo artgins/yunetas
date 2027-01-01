@@ -561,8 +561,8 @@ out="$(env -u YUNETA_RELOAD_CERTS_TEST_ROOT "$HOOK" 2>&1)"
 check "hook, not root: refused" "$(echo "$out" | grep -c 'as root')" "1"
 
 reset
-mkdir -p "${ROOT}/yuneta/store/certs" "${ROOT}/yuneta/bin/nginx/sbin"
-for f in yuneta/store/certs/copy-certs.sh yuneta/bin/nginx/sbin/nginx yuneta/bin/restart-yuneta; do
+mkdir -p "${ROOT}/yuneta/store/certs" "${ROOT}/yuneta/bin" "${ROOT}/usr/libexec/yuneta"
+for f in yuneta/store/certs/copy-certs.sh usr/libexec/yuneta/yuneta-webserver yuneta/bin/restart-yuneta; do
     printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$(basename "$f")" "$LOG" > "${ROOT}/$f"
     chmod 0755 "${ROOT}/$f"
 done
@@ -577,7 +577,8 @@ for i in $(seq 1 50); do
 done
 check "hook: copy-certs.sh ran" "$(grep -c '^copy-certs.sh' "$LOG")" "1"
 check "hook: copy-certs.sh waits for the lock (--wait)" "$(grep -c '^copy-certs.sh --wait$' "$LOG")" "1"
-check "hook: nginx reloaded" "$(grep -c '^nginx -s reload' "$LOG")" "1"
+check "hook: the web server reloaded by its program" "$(grep -c '^yuneta-webserver reload$' "$LOG")" "1"
+check "hook: root runs no nginx of /yuneta" "$(grep '^setpriv' "$LOG" | grep -c 'nginx')" "0"
 check "hook: ycommand as the owner" "$(as_me_count 'ycommand')" "1"
 check "hook: restart-yuneta ran" "$(grep -c '^restart-yuneta' "$LOG")" "1"
 check "hook: restart-yuneta as the owner" "$(as_me_count 'restart-yuneta')" "1"
@@ -594,6 +595,10 @@ check "hook: copy-certs.sh OK said" "$(grep -c 'copy-certs.sh OK' "${ROOT}/var/l
 printf '#!/bin/sh\necho "copy-certs.sh $*" >> "%s"\nexit 1\n' "$LOG" > "${ROOT}/yuneta/store/certs/copy-certs.sh"
 printf '#!/bin/sh\necho "systemd-run $*" >> "%s"\n' "$LOG" > "${STUBS}/systemd-run"
 chmod 0755 "${STUBS}/systemd-run"
+# and a yuneta-webserver of before 7.47.0, which has no reload
+printf '#!/bin/sh\nexit 2\n' > "${ROOT}/usr/libexec/yuneta/yuneta-webserver"
+printf '#!/bin/sh\necho "systemctl $*" >> "%s"\n' "$LOG" > "${STUBS}/systemctl"
+chmod 0755 "${STUBS}/systemctl"
 mkdir -p "${ROOT}/run/systemd/system"
 rm -f "${ROOT}/var/lib/yuneta/last-deploy-hook-run"
 chmod 0555 "${ROOT}/var/lib/yuneta"
@@ -604,6 +609,8 @@ HLOG="${ROOT}/var/log/yuneta/deploy-hook.log"
 check "hook, copy-certs fails: FAILED said" "$(grep -c 'copy-certs.sh FAILED (rc=1)' "$HLOG")" "1"
 check "hook, systemd: restart-yuneta in a unit of Type=exec, as the owner" \
     "$(grep -cE "^systemd-run -p Type=exec --unit=yuneta-restart-[0-9]{14} --uid=${ME} --gid=${ME} .* ${ROOT}/yuneta/bin/restart-yuneta\$" "$LOG")" "1"
+check "hook, an older yuneta-webserver: the unit reloads" \
+    "$(grep -c '^systemctl reload yuneta-webserver.service$' "$LOG")" "1"
 check "hook, systemd: it waits for the exec (no --no-block)" "$(grep '^systemd-run' "$LOG" | grep -c -- '--no-block')" "0"
 check "hook, systemd: not in the background" "$(grep -c '^restart-yuneta' "$LOG")" "0"
 check "hook, systemd: the unit said" "$(grep -c 'restart-yuneta started as .* in the unit yuneta-restart-' "$HLOG")" "1"

@@ -1374,7 +1374,7 @@ The script installs these programs, root's, with mode `0755`:
 
 | Program | What runs it |
 |---|---|
-| `yuneta-webserver` | The unit `yuneta-webserver.service` (7.34.48+). It starts nginx as the user of the agents when the configuration of nginx allows it, else as root. |
+| `yuneta-webserver` | The unit `yuneta-webserver.service` (7.34.48+). It starts nginx as its own user, `yuneta-web` (7.47.0+), when the configuration of nginx allows it. Else it starts nginx as the user of the agents, or as root. |
 | `node-certs` | The certificate commands of the agent (7.34.48+): `issue-cert`, `renew-certs`, `delete-cert` and the others. It runs certbot. |
 | `install-package` | `yunetas install-stored-package`, on a node with the mark `allow-package-over-source` (`yunetas node-marks`). agent22 refuses a package on a node that builds from source. |
 | `yuneta-node-label`, `yuneta-label-print` | The operator, by hand: the label of a box. |
@@ -1386,7 +1386,7 @@ Without the first two programs, nginx runs as root, the agent refuses to
 change the configuration of the web server, and the agent cannot run
 certbot. So the script also adds the drop-in
 `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`,
-which makes the unit run `/usr/libexec/yuneta/yuneta-webserver`. It does not
+which makes the unit run and reload `/usr/libexec/yuneta/yuneta-webserver`. It does not
 restart the web server, because a restart cuts the sites for a moment. It
 says which user nginx runs as now, and which user it will run as after the
 restart:
@@ -1397,22 +1397,32 @@ restart:
 [+] install /usr/libexec/yuneta/install-package (root:root 0755)
 [i] /usr/libexec/yuneta/yuneta-node-label is current
 [i] /usr/libexec/yuneta/yuneta-label-print is current
+[+] make the system user yuneta-web (the web server)
+[+] install /yuneta/store/certs/copy-certs.sh (of its user: a file of /yuneta)
 [+] write /etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf
 [i] systemctl daemon-reload
 [i] yuneta-webserver.service runs: /usr/libexec/yuneta/yuneta-webserver run
 [i] nginx runs now as: root
-[i] nginx would run as: yuneta
+[i] nginx would run as: yuneta-web
 [!] The web server runs as before until it restarts. The restart cuts
     the sites for a moment:
       sudo systemctl restart yuneta-webserver.service
 [i] this node builds from source, with no /etc/yuneta/allow-package-over-source: it takes no package
 ```
 
-nginx runs as `yuneta` only when its configuration allows it: every vhost
-reads its certificate from the store (`/yuneta/store/certs/`), and none from
-`/etc/letsencrypt/live/`. Otherwise "would run as" gives `root:` and the
-reason, and nginx stays root after the restart. See
-[The web server of the node](#yuneta-agent-webserver). The script also names
+Since 7.47.0 the script also makes the system user `yuneta-web`, and installs
+the `copy-certs.sh` of the checkout, as the owner of that file. An older
+`copy-certs.sh` closes again the keys that the web server opened. If the
+certbot hook of the node is not the one of the checkout, the script says it
+and gives the two commands: one to see the difference, and one to install it.
+It does not change the hook, because the hook is a configuration file.
+
+nginx runs as `yuneta-web` only when its configuration allows it: every vhost
+reads its certificate from the store (`/yuneta/store/certs/`), and the other
+users can read what it serves. Otherwise "would run as" gives `yuneta:` or
+`root:` with the reason, and nginx runs as that user after the restart. See
+[The user of the web server](#files-outside-yuneta-webserver-user) for what to
+do with each reason. The script also names
 the tools of `install-package` that the node does not have (`systemd-run`,
 `runuser`, `curl`, and `dpkg-deb` with `apt-get`, or `rpm` with `dnf`). It
 installs no package and changes no mark.

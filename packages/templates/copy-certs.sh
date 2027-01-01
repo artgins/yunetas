@@ -17,6 +17,12 @@
 # at all: its mtime stays, and the agent's cert-sync reloads the yunos only
 # when the size or the mtime of a file changes.
 #
+# A key that the web server reads (0640, of the group yuneta-web:
+# yuneta-webserver opens the keys that its configuration names) stays so,
+# also when it is renewed: a reload that does not open the keys first then
+# reads the new one. Root changes that group, and nothing else. Every other
+# key is 0600.
+#
 # What it says goes to its output and to the journal (logger -t
 # copy-certs): the agent's cert-sync runs it with its output on /dev/null,
 # so `journalctl -t copy-certs` is where a Skip or a FAILED of the tick is.
@@ -64,7 +70,7 @@
 # call, and YUNETA_COPY_CERTS_TEST_LOGGER the logger (none by default). As
 # root they are ignored.
 #
-# Copyright (c) 2024-2026, ArtGins.
+# Copyright (c) 2024-2027, ArtGins.
 #######################################################################
 set -euo pipefail
 
@@ -93,6 +99,7 @@ NO_CERTS_MARK="${DEST_BASE}/.no-certificates"
 LOCK_DIR="${ROOT}/run/yuneta-copy-certs"
 LOCK_FILE="${LOCK_DIR}/lock"
 LOCK_WAIT=120
+WEB_GROUP="yuneta-web"
 LOCK_BUSY=75    # EX_TEMPFAIL; the agent's cert-sync reads it as "busy"
 SAY_LOG="${ROOT}/var/log/yuneta/copy-certs.log"
 
@@ -444,8 +451,12 @@ for CERT in "${CERT_NAMES[@]}"; do
         continue
     fi
 
+    key_mode=600
+    if [ "$(stat -c '%G %a' -- "$D_KEY" 2>/dev/null || true)" = "${WEB_GROUP} 640" ]; then
+        key_mode=640
+    fi
     rc=0
-    out="$(as_owner bash -c "$OWNER_PART" copy-certs "$D_CRT" "$D_CHAIN" "$D_KEY" 644 644 600 \
+    out="$(as_owner bash -c "$OWNER_PART" copy-certs "$D_CRT" "$D_CHAIN" "$D_KEY" 644 644 "$key_mode" \
         3<"${REAL[0]}" 4<"${REAL[1]}" 5<"${REAL[2]}" \
         6<"${REAL[0]}" 7<"${REAL[1]}" 8<"${REAL[2]}" 2>&1)" || rc=$?
     if [ "$rc" -ne 10 ] && [ "$rc" -ne 11 ]; then
@@ -455,6 +466,15 @@ for CERT in "${CERT_NAMES[@]}"; do
     fi
     if [ -n "$out" ]; then
         say notice "${CERT}: ${out}"
+    fi
+    if [ "$key_mode" = "640" ]; then
+        # -execdir, chgrp -h, one name: never through a link of yuneta
+        find "$DEST_PRIV" -xdev -mindepth 1 -maxdepth 1 -name "${CERT}.key" -type f -links 1 \
+            -user "$OWNER" ! -group "$WEB_GROUP" -execdir chgrp -h "$WEB_GROUP" {} + || true
+        if [ "$(stat -c %G -- "$D_KEY" 2>/dev/null || true)" != "$WEB_GROUP" ]; then
+            FAILED=1
+            say err "FAILED to give ${D_KEY} to the group ${WEB_GROUP}: the web server cannot read it until 'yuneta-webserver reload'"
+        fi
     fi
     if [ "$rc" -eq 10 ]; then
         CHANGED=1

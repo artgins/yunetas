@@ -2445,7 +2445,7 @@ anything:
 
 ```bash
 ycommand -c 'webserver-status'
-# -> nginx 1.31.11 runs as root (pid 2448, 8 workers), unit active
+# -> nginx 1.31.11 runs as yuneta-web (pid 2448, 8 workers), unit active
 ycommand -c 'list-webserver-confs'
 ```
 
@@ -2488,8 +2488,9 @@ ycommand -c 'test-webserver'
 ycommand -c 'reload-webserver'
 ```
 
-Do not write the configuration while nginx runs as root. The agent refuses
-it, because a configuration of a root nginx is root (see
+The agent changes the configuration only of a nginx that runs as `yuneta-web`
+(7.47.0+) or as the user of the agents. While nginx runs as root, the agent
+refuses it, because a configuration of a root nginx is root (see
 [the user of the web server](#files-outside-yuneta-webserver-user)). Move
 the vhosts to the store first.
 
@@ -2502,15 +2503,19 @@ A write, a delete and a restore follow the same steps:
    agent refuses the change and gives the `sha256` that the file has now.
 3. The agent copies `conf/` to `<webserver_dir>/.candidate-<time>/`, makes
    the change in the copy, and tests the copy with `nginx -t`. The test runs
-   as the user of the agents, through
+   as the user of the web server, through
    `sudo -n /usr/libexec/yuneta/yuneta-webserver test-conf`, which gives it
-   only the capability to bind the ports. A failed test changes nothing,
-   and the answer has the output of nginx. The copy is removed in every
-   case.
+   only the capability to bind the ports. When the web server runs as
+   `yuneta-web`, the program first opens to it the keys of the store that the
+   new configuration names. A failed test changes nothing, and the answer
+   has the output of nginx. The copy is removed in every case.
 4. The agent keeps the old file in `<webserver_dir>/conf-backups/`, as
    `<name>@<UTC time>` (a `/` written as `+`), the last 10 of each file.
-   Then it puts the new file in place in one step, and reloads nginx
-   (`SIGHUP` to its master).
+   Then it puts the new file in place in one step, and reloads nginx:
+   `sudo -n /usr/libexec/yuneta/yuneta-webserver reload` for a nginx of
+   `yuneta-web`, and `SIGHUP` to its master for a nginx of its own user. If
+   the reload fails, the answer says that nginx continues with the
+   configuration it had, and the log has the reason.
 5. With `confirm_within=<seconds>`, the agent puts the old file back and
    reloads, unless `confirm-webserver-conf` comes in time. It logs a
    WARNING *"A change of the web server put back"*. Only one change waits
@@ -2518,8 +2523,9 @@ A write, a delete and a restore follow the same steps:
    restart of the agent in that window forgets the change: it stays.
 
 `test-webserver` and `reload-webserver` are in the role `agent-operate`.
-`reload-webserver` tests first, and reloads only a nginx of the user of the
-agents (a root nginx is reloaded by its unit and by the certbot hook).
+`reload-webserver` tests first, and reloads only a nginx of `yuneta-web` or of
+the user of the agents (a root nginx is reloaded by its unit and by the
+certbot hook).
 `list-webserver-backups` is in `agent-read`. The others are in
 `agent-deploy`.
 

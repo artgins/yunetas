@@ -56,7 +56,7 @@ license text.
 | `/usr/libexec/yuneta/yuneta-agent-cert` | file | file | Script, run as root. It makes the certificate of the agent. |
 | `/usr/libexec/yuneta/yuneta-node-label` | file | file | Script, run by hand. It prints the label of the box. |
 | `/usr/libexec/yuneta/yuneta-label-print` | file | file | Script, run by `yuneta-node-label --print`. It sends a label to a Brother QL label printer through `/dev/bus/usb`. |
-| `/usr/libexec/yuneta/yuneta-webserver` | file | file | Script, run as root by `yuneta-webserver.service` (7.34.48+). It tests the configuration of nginx as `yuneta`. When the test passes, it starts nginx as `yuneta` with the capability `CAP_NET_BIND_SERVICE`, and else as root. |
+| `/usr/libexec/yuneta/yuneta-webserver` | file | file | Script, run as root by `yuneta-webserver.service` (7.34.48+). It starts nginx as the user `yuneta-web` (7.47.0+), or as `yuneta` or root when the configuration of nginx does not allow it (see [the user of the web server](#files-outside-yuneta-webserver-user)). |
 | `/usr/libexec/yuneta/node-certs` | file | file | Script, run as root by the certificate commands of the agent (7.34.48+): `issue-cert`, `renew-certs`, `delete-cert`, `list-certbot-certs`, `set-certbot-account`, `set-certbot-credentials`. It checks the request that the agent wrote and runs certbot in a transient unit. It writes `/etc/yuneta/node-certs.conf`, `/etc/yuneta/certbot/<plugin>.ini`, `/var/lib/yuneta/node-certs/` and `/var/lib/yuneta/acme-webroot/` (the webroot challenge, root's, that the vhosts serve). |
 | `/usr/libexec/yuneta/yuneta-fail2ban` | file | file | Script, run as root by the install (7.43.0+), and by hand. It enables the fail2ban jails of the web server and makes sure that their bans work. |
 | `/usr/libexec/yuneta/install-probe-ban-escalation.sh` | file | file | Script, run by `yuneta-fail2ban`. The copy of `tools/fail2ban/` that root runs. |
@@ -96,6 +96,7 @@ manager does not remove them.
 | The user and the group `yuneta`, with `/home/yuneta`. | yes | yes |
 | The user `yuneta` in a list of groups, only when the script makes the user or when `YUNETA_GROUPS` gives the list (see below). The default list contains `sudo` (`.deb`) or `wheel` (`.rpm`). | yes | yes |
 | The user `yuneta` out of the group `root` (`gpasswd -d yuneta root`), unless `YUNETA_GROUPS` names `root` (see below). | no | yes |
+| The system user and the group `yuneta-web`, for the web server (7.47.0+, see [below](#files-outside-yuneta-webserver-user)). It has no password, no shell, no home and no other group. Nothing removes it at the uninstall. | yes | yes |
 | The group `nogroup`, if it does not exist. The bundled nginx uses it by default. | no | yes |
 | The ports `1993/tcp`, `80/tcp` and `443/tcp` opened in the default zone of firewalld, if firewalld is installed. Nothing closes them at the uninstall. | no | yes |
 | `/home/yuneta/.ssh/authorized_keys`, from `/etc/yuneta/authorized_keys`. | if present | if present |
@@ -246,7 +247,7 @@ what differs, and `-n` tells what it changes without a change:
 |---|---|
 | `install-yuneta-node-uuid.sh` | `/usr/libexec/yuneta/yuneta-node-uuid`, and the drop-in `/etc/systemd/system/<unit>.service.d/yuneta-node-uuid.conf` of both agents. |
 | `install-yuneta-agent-cert.sh` | `/usr/libexec/yuneta/yuneta-agent-cert`, and the drop-in `/etc/systemd/system/<unit>.service.d/zz-yuneta-agent-cert.conf` of both agents. |
-| `install-yuneta-root-programs.sh` (7.34.52) | The other programs of root of the package: `/usr/libexec/yuneta/yuneta-webserver`, `node-certs`, `install-package`, `yuneta-node-label`, `yuneta-label-print` and `yuneta-fail2ban` (7.43.0) with its two scripts. It does not run `yuneta-fail2ban`. And the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`, which makes the unit run the first program, with `OOMPolicy=continue`. In 7.34.50 and 7.34.51 `install-yuneta-webserver.sh` and `install-yuneta-package-installer.sh` did this work. |
+| `install-yuneta-root-programs.sh` (7.34.52) | The system user `yuneta-web` (7.47.0). The other programs of root of the package: `/usr/libexec/yuneta/yuneta-webserver`, `node-certs`, `install-package`, `yuneta-node-label`, `yuneta-label-print` and `yuneta-fail2ban` (7.43.0) with its two scripts. It does not run `yuneta-fail2ban`. And the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`, which makes the unit run and reload the first program, with `OOMPolicy=continue`. In 7.34.50 and 7.34.51 `install-yuneta-webserver.sh` and `install-yuneta-package-installer.sh` did this work. |
 
 A script writes no drop-in when the unit of the package already does the
 same. The build of the agent warns when one of these files is not the one of
@@ -266,6 +267,7 @@ rest of Yuneta works.
 | `install-package-status` of `yuneta_agent22` | `sudo -n /usr/libexec/yuneta/install-package journal <lines>` | The answer shows the error of `sudo` in place of the journal. |
 | The certificate commands of the agent (7.34.48+) | `sudo -n /usr/libexec/yuneta/node-certs start`, `list`, `status`, `journal`, `set-email`, `set-credentials` | The node cannot make, renew or delete a certificate of certbot through the agent. `install-cert` needs no `sudo`. It logs an ERROR, because the agent cannot ask which names certbot has. The delete of a certificate that only the store has needs `force=1`, for the same reason. The answer first says if somebody uses it. |
 | The changes of the configuration of the web server (7.34.48+) | `sudo -n /usr/libexec/yuneta/yuneta-webserver test-conf <path>` | The agent cannot test a change, so it changes nothing. |
+| The reload of a web server of `yuneta-web` (7.47.0+): `reload-webserver`, a change of its configuration, and the certificate sync | `sudo -n /usr/libexec/yuneta/yuneta-webserver reload` | The web server continues with the old certificate or configuration, and the agent logs an ERROR. Root runs `systemctl reload yuneta-webserver`. |
 | `upgrade-agent` of `yuneta_agent22` (source nodes only) | `sudo -n systemctl restart yuneta_agent.service` | The new binary is on disk, but the agent does not restart. |
 | `restart-agent22` of `yuneta_agent` | `sudo -n systemctl restart --no-block yuneta_agent22.service` | `agent22` does not restart, and the command answers `restart-failed`. |
 | `restart-agent` of `yuneta_agent22` | `sudo -n systemctl restart --no-block yuneta_agent.service` | The main agent does not restart, and the command answers `restart-failed`. |
@@ -308,22 +310,21 @@ today. The user `yuneta` owns `/yuneta` (the install scripts run
 
 | File | Run as root by | When |
 |---|---|---|
-| The nginx under `/yuneta/bin/nginx/` | `/usr/libexec/yuneta/yuneta-webserver run`, from `yuneta-webserver.service`, only while the configuration of nginx needs root (7.34.48+). A vhost that reads `/etc/letsencrypt/live/` needs it. Up to 7.34.47 the unit ran `/yuneta/bin/yuneta-webserver`, and nginx always ran as root. | At each boot, and at each start of the unit. |
-| `/yuneta/bin/nginx/sbin/nginx -s reload` | The certbot deploy hook | After each renewal of a certificate. |
+| The nginx under `/yuneta/bin/nginx/` | `/usr/libexec/yuneta/yuneta-webserver run`, from `yuneta-webserver.service`, only while the configuration of nginx needs root (7.34.48+). A vhost that reads `/etc/letsencrypt/live/` needs it. Up to 7.46.0 the certbot deploy hook also ran `nginx -s reload` as root. Up to 7.34.47 the unit ran `/yuneta/bin/yuneta-webserver`, and nginx always ran as root. | At each boot, and at each start of the unit. |
 | `/yuneta/store/certs/copy-certs.sh` | The certbot deploy hook, and `sudo` from the agent's cert sync | After each renewal of a certificate, and every 15 minutes. |
 | `/yuneta/bin/yuneta-webserver type` | `/etc/init.d/yuneta_agent status` | Each time root asks for the status. |
 | `/yuneta/bin/yuneta-webserver quit` and `stop` | The `postinst` (`.deb`) and the `%post` (`.rpm`) | At each install and upgrade of the package. |
 
 Root also works in two places of `yuneta` without running a file there:
 
-- logrotate rotates `/yuneta/bin/nginx/logs/*.log` as root, with no `su`,
-  in a directory that `yuneta` owns (`/etc/logrotate.d/yuneta`). The stanza
-  keeps it that way for now: with `su yuneta yuneta`, logrotate cannot give
-  a rotated file the owner `root` that it has on some nodes, and its
-  `postrotate` signals a master that runs as root. Without `su`, logrotate
-  skips a log whose directory a group other than root can write. Thus the
-  install scripts keep `/yuneta/bin/nginx/logs` setgid, but not writable by
-  the group (7.34.7+).
+- logrotate rotates `/yuneta/bin/nginx/logs/*.log` as root, with no `su`
+  (`/etc/logrotate.d/yuneta`). The directory belongs to the user of the web
+  server, `yuneta-web` or `yuneta`. The stanza has no `su` because a node can
+  have one of three users there, and `postrotate` signals the master. Without
+  `su`, logrotate skips a log whose directory a group other than root can
+  write. Thus the directory stays setgid, but not writable by the group
+  (7.34.7+). A new log has the owner, the group and the mode of the old one,
+  so `webstats` reads it as a member of the group of the agents.
 - A child that `setpriv` (or `su`) starts as `yuneta` keeps the
   controlling terminal of root when root runs the hook from a terminal.
   Where the kernel allows `TIOCSTI`, such a child can type into that
@@ -366,68 +367,51 @@ The full fix is a task for a package without `sudo`, and it is designed:
 - `copy-certs` becomes a program of the package, owned by root, in
   `/usr/libexec/yuneta/`, like `install-package`. It reads `certs.list`
   as data.
-- The web server runs as `yuneta` (7.34.48+, see below) on every node: each
-  `ssl_certificate` line of a vhost reads `/yuneta/store/certs/`, not
-  `/etc/letsencrypt/live/`, which only root can read. The hook then reloads
-  it with `systemctl reload yuneta-webserver`.
+- No web server runs as root: each `ssl_certificate` line of a vhost reads
+  `/yuneta/store/certs/`, not `/etc/letsencrypt/live/`, which only root can
+  read. The web server then runs as `yuneta-web` (7.47.0+, see below).
 - The SysV status, the install scripts and logrotate stop running or
   working as root in `/yuneta`.
 
 (files-outside-yuneta-webserver-user)=
-### The user of the web server (7.34.48+)
+### The user of the web server (7.47.0+)
 
-`yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver run`,
-a program of root. The program decides the user of nginx at each start:
-
-1. The user of the agents is the owner of `/yuneta/agent`: `yuneta` on a
-   node, never root.
-2. It gives to that user the regular files of another user at the top of
-   `/yuneta/bin/nginx/logs/` (the pid file and the logs of a master that
-   ran as root, the logs of its workers). It never follows a symbolic link,
-   and it skips a file with more than one name: a hard link can be a file of
-   root in another directory.
-3. It runs `nginx -t -q` as that user, with the capability
-   `CAP_NET_BIND_SERVICE`, because the test binds the ports too. When the
-   test passes, nothing in the configuration needs root. Then nginx runs as
-   that user, with only that ambient capability, for the ports 80 and 443.
-   nginx ignores its `user` directive and warns about it. Before nginx
-   starts, the program gives to that user the directories of temporary files
-   in `/yuneta/bin/nginx/`, with their content: `client_body_temp`,
-   `proxy_temp`, `fastcgi_temp`, `uwsgi_temp` and `scgi_temp`. The rules
-   about links of step 2 apply.
-4. When the test fails, nginx runs as root, and the journal of the unit has
-   the first error line. The program removes the empty directories inside
-   the directories of temporary files, because the workers of a nginx of
-   root cannot enter them. nginx makes them again.
-
-Up to 7.34.57 the program did not change the directories of temporary files.
-On a node that moved from root to `yuneta`, they stayed with the user of the
-old workers, mode `0700`. A request with a large body, or a large answer of a
-proxied server, then failed with the error 500, although `nginx -t` passed.
-To see their owner, and to correct it on such a node without an upgrade:
+nginx runs as `yuneta-web`, a system user that only the web server uses. To
+see the user of a node, and the reason when it is another one:
 
 ```bash
-ls -ld /yuneta/bin/nginx/*_temp
-sudo chown -R yuneta:yuneta /yuneta/bin/nginx/*_temp   # only when nginx runs as yuneta
-```
-
-`yuneta-webserver test-conf <path of a nginx.conf>` runs `nginx -t` of that
-configuration in the same way, and gives the output and the exit code of
-nginx. The agent tests a change of the configuration with it
-(`write-webserver-conf`, with `sudo -n`). The test reads only what the user
-of the agents can read.
-
-To see the user and the reason:
-
-```bash
-sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta", or "root: <reason>"
+sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>" or "root: <reason>"
+ycommand -c 'webserver-status'                       # runs_as: the user of the server that runs now
 journalctl -u yuneta-webserver -n 5 --no-pager
-ycommand -c 'webserver-status'                       # runs_as
 ```
 
-The usual reason for root is a vhost that reads its certificate from
-`/etc/letsencrypt/live/`. To move a node to `yuneta`, change each such vhost
-to the copy of the store, and restart the web server:
+The web server is the part of a node that the Internet can reach. Up to
+7.46.0 it ran as `yuneta` at best. That user has `sudo`, and it owns the
+agents, the stores and the keys. Somebody who takes a process of nginx gets
+the rights of its user. With `yuneta-web`, those rights are:
+
+| `yuneta-web` can | `yuneta-web` cannot |
+|---|---|
+| Write its logs and its temporary files. | Write any other file of `/yuneta`. |
+| Read the keys that the configuration of nginx names. | Read or list the other keys of the store. |
+| Read what every user of the node can read: the SPAs, the configuration of nginx. | Read a file that is closed to the other users. |
+| Open the ports 80 and 443 (`CAP_NET_BIND_SERVICE`). | Use `sudo` or any other way to become another user (`no_new_privs`). |
+
+#### To move a node to `yuneta-web`
+
+An install or an upgrade of the package makes the user and restarts the web
+server. On a node that builds from source, run
+[`install-yuneta-root-programs.sh`](#installation-source-node-root-programs).
+Then run `yuneta-webserver test`. If the answer is not `yuneta-web`, the
+reason names one path:
+
+| The reason | What to do |
+|---|---|
+| `yuneta-web cannot read or use <path>, and yuneta can` | Open that path to the other users: `chmod -R o+rX <path>`. Each directory above it needs `o+x`. Then run `test` again, because it names one path each time. |
+| `cannot load certificate key "<path>"`, in a directory that is not `/yuneta/store/certs/private/` | Put the certificate in the store, and read it from there (see below). |
+| `root: … "/etc/letsencrypt/live/<name>/…"` | Read the copy of the store. |
+
+A vhost reads its certificate from the store in this way:
 
 ```nginx
 ssl_certificate     /yuneta/store/certs/app.example.com.crt;        # the fullchain
@@ -437,8 +421,89 @@ ssl_certificate_key /yuneta/store/certs/private/app.example.com.key;
 `copy-certs.sh` keeps the copies current (see
 [cert management](#cert_management)). The store has a copy of a certificate
 only when its name is in `/yuneta/store/certs/certs.list`, or when that file
-is not there. After a sync that changed a copy, the agent reloads the web
-server when nginx runs as `yuneta`.
+is not there. Then restart the web server, because a reload does not change
+its user:
+
+```bash
+sudo systemctl restart yuneta-webserver
+```
+
+#### How the program decides
+
+`yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver run`,
+a program of root. At each start it tries three users, in this order:
+
+1. `yuneta-web`. The program gives it the logs and the temporary files of
+   nginx, and opens the keys that the configuration names. Then it runs
+   `nginx -t -q` as that user. The test passes also when nginx cannot read
+   the files that a vhost serves. Thus the program looks at them too: each
+   `root`, `alias`, `auth_basic_user_file` and unix socket that `yuneta` can
+   use and `yuneta-web` cannot is a reason to continue with the next user.
+2. The user of the agents, the owner of `/yuneta/agent`: `yuneta` on a node.
+   nginx ran as this user from 7.34.48 to 7.46.0. The program gives the logs
+   and the temporary files to this user. The journal has the reason of
+   step 1.
+3. Root, when the test also fails as the user of the agents. The journal has
+   the first error line of nginx. The program removes the empty directories
+   inside the directories of temporary files, because the workers of a nginx
+   of root cannot enter them. nginx makes them again.
+
+So a configuration that worked before continues to work, with the user that
+it can have. nginx ignores its `user` directive when it is not root, and warns
+about it.
+
+The program gives these files to the user of nginx, and no other ones:
+
+- `/yuneta/bin/nginx/logs/`, and the regular files at its top. The group is
+  always the group of the agents, so `webstats` and the agent read the logs.
+- The directories of temporary files in `/yuneta/bin/nginx/`, with their
+  content: `client_body_temp`, `proxy_temp`, `fastcgi_temp`, `uwsgi_temp`
+  and `scgi_temp`. When nginx cannot enter them, a request with a large body
+  fails with the error 500, although `nginx -t` passes.
+
+It never follows a symbolic link, and it skips a file with more than one
+name: a hard link can be a file of root in another directory.
+
+#### The keys that the web server reads
+
+The program opens a key of `/yuneta/store/certs/private/` only when an
+`ssl_certificate_key` of the configuration names it. It does this work at each
+start, reload and test:
+
+| Path | Owner | Mode |
+|---|---|---|
+| `private/` | `yuneta:yuneta-web` | `0710`: the web server can enter it, but it cannot list it |
+| A key that a vhost names | `yuneta:yuneta-web` | `0640` |
+| Any other file of `private/` | `yuneta` | closed to the web server and to the other users |
+
+A key that no vhost names any more closes at the next reload.
+`copy-certs.sh` keeps the group and the mode of an open key when it renews
+the certificate. If the program cannot close a file of `private/`, it says
+which one, and closes the directory to the web server. To see the result:
+
+```bash
+ls -la /yuneta/store/certs/private/
+# drwx--x---  yuneta yuneta-web  .
+# -rw-r-----  yuneta yuneta-web  app.example.com.key      # a vhost names it
+# -rw-------  yuneta yuneta      mqtt.example.com.key     # only a yuno uses it
+```
+
+#### Reload and test
+
+| Command | What it does |
+|---|---|
+| `yuneta-webserver reload` (7.47.0+) | Opens the keys that the configuration names, tests the configuration, and sends `SIGHUP` to the master. Exit 0: reloaded. Exit 1: not reloaded, with the reason, and the server continues as it was. Exit 3: the web server does not run. |
+| `yuneta-webserver test-conf <path of a nginx.conf>` | Runs `nginx -t` of that configuration as the user of the server that runs, and gives the output and the exit code of nginx. |
+| `yuneta-webserver add-user` (7.47.0+) | Makes the user `yuneta-web` when it is not there. The install runs it. |
+
+`systemctl reload yuneta-webserver`, the certbot hook and the agent use
+`reload`. Use it too, and not `nginx -s reload`. A new vhost can name a key
+that is still closed, and then nginx does not take the new configuration.
+
+The agent cannot send a signal to a process of `yuneta-web`, so it runs
+`reload` with `sudo -n`. It tests a change of the configuration with
+`test-conf` (`write-webserver-conf`). That test opens the keys of the new
+configuration. It reads only what the user of the web server can read.
 
 (files-outside-yuneta-runtime)=
 ## Files that the software uses at run time

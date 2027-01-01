@@ -1,5 +1,47 @@
 # **Changelog**
 
+## Unreleased
+
+### Before you use it
+
+- **The web server of a node changes its user**, from `yuneta` to `yuneta-web`, at the update of the package. No configuration of nginx changes. If
+  something that a site serves is closed to the other users of the node, nginx continues as `yuneta`, and the journal says which path. To see
+  the answer of a node, before or after:
+
+  ```bash
+  sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>" or "root: <reason>"
+  ```
+
+- **On a node that builds from source**, run `sudo packages/install-yuneta-root-programs.sh`, and restart the web server when the script says so. If the
+  certbot hook of the node is an older one, the script says it and gives the command.
+- **If a script of yours runs `nginx -s reload`**, change it to `sudo systemctl reload yuneta-webserver`. A new site can name a key that is still closed
+  to the web server, and that command opens it first.
+
+### Added
+
+- **The web server has a user of its own, `yuneta-web`, with few rights.** nginx is the part of a node that the Internet can reach, and it ran as `yuneta`,
+  the user that has `sudo` and owns the agents, the stores and the keys. `yuneta-web` has no `sudo`, no password and no shell. It writes only its logs and its
+  temporary files, and it reads only what every user of the node can read. Of the keys of the store of certificates, it reads only the ones that the
+  configuration of nginx names, and a key that no site names any more closes again. The install makes the user. When the configuration does not allow
+  `yuneta-web`, nginx runs as `yuneta` or as root, as before, with the reason in the journal. See
+  [The user of the web server](https://doc.yuneta.io/files-outside-yuneta#files-outside-yuneta-webserver-user).
+- **`yuneta-webserver reload`** opens the keys of the sites, tests the configuration and reloads nginx. When the test fails, nginx continues as it was and
+  the command says why. `systemctl reload yuneta-webserver`, the certbot hook and the agent use it. Before, the certbot hook ran `nginx -s reload` of
+  `/yuneta` as root.
+- **The agent: `webserver-status`, `reload-webserver`, `write-webserver-conf` and the other commands of the web server work with a nginx of `yuneta-web`.** A
+  change of the configuration is tested as that user. The sync of certificates reloads it too.
+- **The test `packages/tests/test-yuneta-webserver-as-root.sh`**: the web server with the real users, permissions and nginx, in a container. It passes in Debian 13 and in
+  Rocky 9.
+
+### Fixed
+
+- **The agent: `reload-webserver` and `write-webserver-conf` said "it does not run" when the reload failed.** Now the answer says that nginx continues with
+  the configuration it had, and that the reason is in the log.
+- **The `.rpm` needs `diffutils`.** On a system without `cmp`, `copy-certs.sh` did not see that a certificate was the same, so it copied every certificate again each
+  15 minutes, and every yuno loaded them again.
+- **An upgrade with the web server running** does not change the owner of its temporary files. Between that step and the restart, a request with a large
+  body failed.
+
 ## v7.46.0 (2026-12-31)
 
 This release completes the encryption at rest. The agents keep a safe copy of the keys of a node in another node. All the classes that make a

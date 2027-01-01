@@ -1,63 +1,99 @@
 #!/bin/sh
 #
 #   yuneta-webserver -- run the web server of the node (nginx) for the unit
-#   yuneta-webserver.service: as the user of the agents (yuneta) when its
-#   configuration allows it, as root when it does not.
+#   yuneta-webserver.service: as its own user (yuneta-web) when it can, as
+#   the user of the agents (yuneta) when it cannot, and as root when the
+#   configuration needs root.
 #
 #   /usr/libexec/yuneta/yuneta-webserver, root's, in the package. The unit
 #   runs it as root. Up to 7.34.47 the unit ran /yuneta/bin/yuneta-webserver,
 #   a file of yuneta, and nginx always ran its master as root: whoever wrote
 #   the configuration of nginx (a file of yuneta) was root, through
 #   load_module, an error_log at any path, or the error of `nginx -t` that
-#   prints a line of a file of root.
+#   prints a line of a file of root. Up to 7.46.0 nginx ran as yuneta at
+#   best, the user that has sudo and that owns /yuneta: who takes a worker of
+#   nginx from the Internet had all that.
 #
-#   `run`:
+#   THE USER yuneta-web has no password, no shell, no sudo, and no other
+#   group than its own: the package makes it. It owns only logs/ and the
+#   directories of temporary files of nginx. It reads what every user of the
+#   node can read (the SPAs, the configuration of nginx), and the keys of
+#   the store that the configuration names, no other one:
 #
-#     1. The files of another user in logs/ (the pid file and the logs of a
-#        master that ran as root, the logs of its workers) are given to the
-#        user of the agents. Only regular files of the top of logs/ with one
-#        name: never through a symbolic link (chown -h, find -type f), never
-#        a hard link (-links 1), which could be a file of root elsewhere.
-#     2. `nginx -t -q` runs as yuneta, with the capability
+#     - private/ of the store is 0710 yuneta:yuneta-web (the web server can
+#       enter it, not list it);
+#     - a key that an `ssl_certificate_key` names, in private/ (or a link
+#       that ends there), is 0640 yuneta:yuneta-web;
+#     - any other file of private/ is closed to it: a key that no vhost
+#       names any more, and a file with permissions for every user, which
+#       the 0700 of the directory used to hide.
+#
+#   `run` tries the three users, in this order:
+#
+#     1. yuneta-web. logs/ (the directory, and the regular files of its top
+#        with one name: never through a symbolic link, never a hard link,
+#        which could be a file of root elsewhere) and the directories of
+#        temporary files are given to it, and the keys opened. Then
+#        `nginx -t -q` runs as yuneta-web, with the capability
 #        CAP_NET_BIND_SERVICE (ambient): the test binds the ports too. When
-#        it passes, nothing in the configuration needs root: nginx runs as
-#        yuneta, with only that capability, for the ports 80 and 443. The
-#        `user` directive is then ignored (nginx warns). Before that, the
-#        directories of temporary files of nginx (client_body_temp,
-#        proxy_temp, fastcgi_temp, uwsgi_temp, scgi_temp) are given to
-#        yuneta, with what they hold, under the rules of step 1. They are
-#        0700, of the user of the workers of a master that ran as root, and
-#        a nginx that is not root does not change them: a request body or an
-#        answer that needs a temporary file then failed (500, "Permission
-#        denied"), while `nginx -t` passed. Up to 7.34.57. Only the ones of
-#        the default paths: a client_body_temp_path elsewhere is the
-#        operator's.
-#     3. When the test fails, nginx runs as root, as before, and the first
-#        error line goes to the journal. The usual reason is a vhost that
-#        reads its certificate from /etc/letsencrypt/live/ (root's, 0700):
-#        a vhost reads it from the store instead, /yuneta/store/certs/<name>.crt
-#        and /yuneta/store/certs/private/<name>.key (copy-certs.sh keeps
-#        them current). So a node moves to yuneta at the restart that
-#        follows its last vhost moved to the store. nginx gives the top of
-#        its temporary directories to its workers, not the levels under it
+#        it passes, what the configuration serves is looked at: a file of a
+#        `root` or an `alias`, an `auth_basic_user_file` or a unix socket
+#        that yuneta can read and yuneta-web cannot. `nginx -t` says nothing
+#        about it, and the site would answer 403 (or 502).
+#     2. yuneta, when something above fails. The first reason goes to the
+#        journal: a file to open to the other users, a key outside of
+#        private/. logs/ and the temporary directories are given back.
+#     3. root, when the test fails as yuneta too. The usual reason is a vhost
+#        that reads its certificate from /etc/letsencrypt/live/ (root's,
+#        0700): a vhost reads it from the store instead,
+#        /yuneta/store/certs/<name>.crt and private/<name>.key (copy-certs.sh
+#        keeps them current). nginx gives the top of its temporary
+#        directories to its workers, not the levels under it
 #        (proxy_temp/1/00), so the empty ones go first: nginx makes them
 #        again.
 #
-#   The agent (webserver-status) says which user the master runs as, and
-#   refuses to write the configuration while it is root.
+#   nginx that is not root ignores its `user` directive, and warns. It runs
+#   with that only capability, for the ports 80 and 443, and with
+#   no_new_privs: no program that it starts gets more (sudo included).
+#   The temporary directories are 0700, of the user of the workers that made
+#   them, and a nginx that is not root does not change them: a request body
+#   or an answer that needs a temporary file then failed (500, "Permission
+#   denied"), while `nginx -t` passed. Up to 7.34.57. Only the ones of the
+#   default paths: a client_body_temp_path elsewhere is the operator's.
 #
-#   Usage (as root: the unit, or the agent with `sudo -n`):
+#   The owner of logs/ says which user the server runs as: only this program
+#   gives it.
+#
+#   The agent (webserver-status) says which user the master runs as, and
+#   refuses to write the configuration while it is root. It cannot signal a
+#   master of yuneta-web: it reloads it with `reload`.
+#
+#   Usage (as root: the unit, the certbot hook, or the agent with `sudo -n`):
 #
 #       yuneta-webserver run        exec nginx in the foreground ('daemon off')
 #       yuneta-webserver test       say which user nginx would run as, and why
+#                                   not a better one. It opens the keys that
+#                                   the configuration names, and changes
+#                                   nothing of a server that runs
 #       yuneta-webserver test-conf <path of a nginx.conf>
-#                                   `nginx -t` of that configuration as yuneta,
+#                                   `nginx -t` of that configuration as the
+#                                   user of the server (the owner of logs/),
 #                                   with only the capability to bind the ports
 #                                   that the test binds. Its output and its
-#                                   exit code are those of nginx. The agent
-#                                   tests a candidate configuration with it
+#                                   exit code are those of nginx; a path that
+#                                   the server could not read is a warning in
+#                                   the output. The agent tests a candidate
+#                                   configuration with it
 #                                   (write-webserver-conf): yuneta can read
 #                                   nothing more than without it.
+#       yuneta-webserver reload     open the keys that the configuration
+#                                   names, test it, and reload it (SIGHUP to
+#                                   the master). Exit 0 reloaded, 1 not
+#                                   reloaded (the reason is said), 3 the
+#                                   server does not run
+#       yuneta-webserver add-user   make the system user yuneta-web when it is
+#                                   not there (the install of the package, and
+#                                   install-yuneta-root-programs.sh)
 #
 #   For tests only: run by a user that is not root, with
 #   YUNETA_WEBSERVER_TEST_ROOT set, every path is under that directory. As
@@ -75,13 +111,18 @@ fi
 
 NGINX_DIR="${ROOT}/yuneta/bin/nginx"
 BIN="${NGINX_DIR}/sbin/nginx"
+CONF="${NGINX_DIR}/conf/nginx.conf"
+LOGS="${NGINX_DIR}/logs"
+PRIVATE_DIR="${ROOT}/yuneta/store/certs/private"
+UNIT="yuneta-webserver.service"
 TAG="yuneta-webserver"
 TEMP_DIRS="client_body_temp proxy_temp fastcgi_temp uwsgi_temp scgi_temp"
+WEB_USER="yuneta-web"
 
 #
 #   The user of the agents: the owner of /yuneta/agent (yuneta on a node,
 #   the developer on a development machine), never root. The agent then
-#   reloads the web server, and writes its configuration, as that user.
+#   writes the configuration of the web server as that user.
 #
 OWNER="$(stat -c %U "${ROOT}/yuneta/agent" 2>/dev/null || true)"
 if [ -z "$OWNER" ] || [ "$OWNER" = "root" ] || [ "$OWNER" = "UNKNOWN" ]; then
@@ -95,42 +136,87 @@ say() {
     echo "${TAG}: $*" >&2
 }
 
-#
-#   as_owner_binding: run a command as yuneta, with a clean environment
-#   and only the capability to bind the ports below 1024
-#
-as_owner_binding() {
-    setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
-        --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
-        --reset-env -- "$@"
+OWNER_GROUP="$(id -gn "$OWNER" 2>/dev/null || echo "$OWNER")"
+
+has_user() {
+    id -u "$1" >/dev/null 2>&1
 }
 
 #
-#   give_logs_to_owner: the regular files of another user at the top of logs/
+#   as_user: run a command as a user, with a clean environment, no
+#   capability and no way to get one, in a session of its own (no terminal
+#   of root's)
 #
-give_logs_to_owner() {
-    if [ -d "${NGINX_DIR}/logs" ] && [ ! -L "${NGINX_DIR}/logs" ]; then
-        find "${NGINX_DIR}/logs" -xdev -mindepth 1 -maxdepth 1 -type f -links 1 ! -user "$OWNER" \
-            -execdir chown -h "${OWNER}:${OWNER}" {} + 2>/dev/null || true
+as_user() {    # user command...
+    _user="$1"
+    shift
+    setsid -w setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+        --inh-caps=-all --bounding-set=-all --no-new-privs --reset-env -- "$@"
+}
+
+#
+#   as_user_binding: the same, with only the capability to bind the ports
+#   below 1024
+#
+BINDING="--inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service
+    --bounding-set=-all,+net_bind_service --no-new-privs --reset-env"
+as_user_binding() {    # user command...
+    _user="$1"
+    shift
+    # shellcheck disable=SC2086  # BINDING is a list of options
+    setsid -w setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+        $BINDING -- "$@"
+}
+
+#
+#   exec_nginx: nginx in the foreground as a user, in place of this program
+#
+exec_nginx() {    # user
+    # shellcheck disable=SC2086  # BINDING is a list of options
+    exec setpriv --reuid="$1" --regid="$(id -g "$1")" --init-groups \
+        $BINDING -- "$BIN" -g 'daemon off;'
+}
+
+logs_owner() {
+    stat -c %U "$LOGS" 2>/dev/null || true
+}
+
+#
+#   give_logs: logs/ and the regular files of its top, to the user that
+#   nginx runs as. The group is always that of the agents (webstats reads
+#   the logs), and does not write in the directory: logrotate, of root,
+#   refuses a directory that a group writes.
+#
+give_logs() {    # user
+    if [ -d "$LOGS" ] && [ ! -L "$LOGS" ]; then
+        if [ "$(logs_owner)" = "$OWNER" ]; then
+            as_user "$OWNER" chmod g+s,g-w -- "$LOGS" || true
+        fi
+        find "$LOGS" -xdev -maxdepth 1 \( -path "$LOGS" -type d -o -type f -links 1 \) ! -user "$1" \
+            -execdir chown -h "${1}:${OWNER_GROUP}" {} + 2>/dev/null || true
     fi
 }
 
 #
-#   give_temp_to_owner: the temporary directories of nginx and what they
-#   hold. Only when nginx is about to run as the owner: the workers of a
-#   nginx that runs now with another user must keep theirs.
+#   give_temp: the temporary directories of nginx and what they hold. Only
+#   when nginx is about to start: the workers of a nginx that runs now with
+#   another user must keep theirs. The directory of nginx is of the agents,
+#   so nginx as yuneta-web cannot make the ones that are not there.
 #   -execdir: yuneta can exchange a directory of the path for a link
 #   between the look of find and the chown, and chown must not follow it.
 #
-give_temp_to_owner() {
+give_temp() {    # user
     for name in $TEMP_DIRS; do
         dir="${NGINX_DIR}/${name}"
+        if [ "$1" != "$OWNER" ] && [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+            as_user "$OWNER" mkdir -m 0700 -- "$dir" || true    # nginx -t says it
+        fi
         if [ ! -d "$dir" ] || [ -L "$dir" ]; then
             continue
         fi
-        if ! find "$dir" -xdev \( -type d -o -type f -links 1 \) ! -user "$OWNER" \
-                -execdir chown -h "${OWNER}:${OWNER}" {} +; then
-            say "cannot give ${dir} to ${OWNER}: a request that needs a temporary file there fails"
+        if ! find "$dir" -xdev \( -type d -o -type f -links 1 \) ! -user "$1" \
+                -execdir chown -h "${1}:${OWNER_GROUP}" {} +; then
+            say "cannot give ${dir} to ${1}: a request that needs a temporary file there fails"
         fi
     done
 }
@@ -152,24 +238,314 @@ drop_empty_temp_levels() {
 }
 
 #
-#   decide: MODE=yuneta, or MODE=root with REASON.
-#   Every test runs with `-e stderr`: without it nginx writes the errors of
-#   the test in logs/error.log, as if the web server had failed.
+#   conf_values: the values that this program needs of a configuration and
+#   of the files that it includes, one line each: <directive> TAB <value>.
+#   Read by the user of the agents, never by root. Not `nginx -T`: it gives
+#   the configuration only when its test passes, and here the test passes
+#   after the keys are open. A value with a blank is cut there: its path is
+#   then not found, and `nginx -t` decides.
 #
-decide() {
-    MODE="root"
+CONF_VALUES_SH='
+dir="$(dirname -- "$1")"
+IFS=""
+files=0
+while [ "$#" -gt 0 ] && [ "$files" -lt 1000 ]; do
+    file="$1"
+    shift
+    files=$((files + 1))
+    if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        continue
+    fi
+    values="$(awk "$AWK_PROGRAM" "$file")"
+    printf "%s\n" "$values"
+    while IFS="	" read -r directive value; do
+        if [ "$directive" != "include" ]; then
+            continue
+        fi
+        case "$value" in
+            /*)
+                ;;
+            *)
+                value="${dir}/${value}"
+                ;;
+        esac
+        for included in $value; do
+            set -- "$@" "$included"
+        done
+    done <<EOT
+$values
+EOT
+done
+'
+CONF_VALUES_AWK='
+{
+    line = $0
+    sub(/^[ \t]*#.*/, "", line)
+    if(match(line, /[ \t;{}]#/)) {
+        line = substr(line, 1, RSTART)
+    }
+    text = text " " line
+}
+END {
+    n = split(text, parts, /[;{}]/)
+    for(i = 1; i <= n; i++) {
+        m = split(parts[i], w, /[ \t\r]+/)
+        k = (w[1] == "")? 2 : 1
+        if(k + 1 > m) {
+            continue
+        }
+        value = w[k + 1]
+        gsub(/["\047]/, "", value)
+        if(w[k] ~ /^(include|ssl_certificate_key|root|alias|auth_basic_user_file)$/) {
+            print w[k] "\t" value
+        } else if(w[k] ~ /^(server|[a-z]+_pass)$/ && value ~ /^(https?:\/\/)?unix:/) {
+            sub(/^(https?:\/\/)?unix:/, "", value)
+            sub(/:.*$/, "", value)
+            print "unix\t" value
+        }
+    }
+}
+'
+conf_values() {    # path of a nginx.conf
+    as_user "$OWNER" env AWK_PROGRAM="$CONF_VALUES_AWK" sh -c "$CONF_VALUES_SH" conf-values "$1"
+}
+
+#
+#   give_group: private/ or a file of it to the group yuneta-web. Closed to
+#   every group first, when its group is another one: no group has a moment
+#   with more than it will have.
+#
+give_group() {    # name in private/ ("" for the directory), f or d, r or x
+    path="${PRIVATE_DIR}${1:+/$1}"
+    mode="u=rw"
+    links="-links 1"
+    if [ "$2" = "d" ]; then
+        mode="u=rwx"
+        links=""
+    fi
+    if [ "$(stat -c %G -- "$path" 2>/dev/null || true)" != "$WEB_USER" ]; then
+        as_user "$OWNER" chmod "${mode},g=,g-s,o=" -- "$path" || true
+        # shellcheck disable=SC2086  # links is an option and its value, or nothing
+        find "$path" -xdev -maxdepth 0 -type "$2" $links -user "$OWNER" \
+            -execdir chgrp -h "$WEB_USER" {} + || true
+    fi
+    if [ "$(stat -c %G -- "$path" 2>/dev/null || true)" = "$WEB_USER" ]; then
+        as_user "$OWNER" chmod "${mode},g=${3},g-s,o=" -- "$path" || true
+    fi
+}
+
+#
+#   open_keys: the keys of private/ that the configurations name, and only
+#   them, to yuneta-web. Root changes only the group, of a regular file of
+#   yuneta with one name; the permissions are changed by yuneta. The other
+#   files are closed BEFORE the directory opens.
+#
+CLOSE_KEYS_SH='
+cd -- "$1" || exit 1
+find . -xdev -mindepth 1 \( -type f -o -type d \) -perm /007 -exec chmod o-rwx {} +
+left="$(find . -xdev -mindepth 1 \( -type f -o -type d \) -perm /007 | head -n 1)"
+if [ -n "$left" ]; then
+    echo "${left#./} stays open to every user" >&2
+    exit 1
+fi
+find . -xdev -mindepth 1 -type f -group "$2" -perm /070 | while IFS= read -r file; do
+    case "
+$3
+" in
+        *"
+${file#./}
+"*)
+            ;;
+        *)
+            chmod g-rwx -- "$file" || exit 1
+            ;;
+    esac
+done
+'
+open_keys() {    # path of a nginx.conf...
+    if [ ! -d "$PRIVATE_DIR" ] || [ -L "$PRIVATE_DIR" ]; then
+        return 0
+    fi
+    private_real="$(as_user "$OWNER" readlink -e -- "$PRIVATE_DIR" || true)"
+    if [ -z "$private_real" ]; then
+        return 0
+    fi
+    names=""
+    for conf in "$@"; do
+        values="$(conf_values "$conf" || true)"
+        while IFS="	" read -r directive value; do
+            if [ "$directive" != "ssl_certificate_key" ]; then
+                continue
+            fi
+            case "$value" in
+                /*)
+                    ;;
+                *)
+                    value="$(dirname -- "$conf")/${value}"
+                    ;;
+            esac
+            key="$(as_user "$OWNER" readlink -e -- "$value" || true)"
+            name="${key#"${private_real}"/}"
+            case "$name" in
+                ""|/*|.*|*[!A-Za-z0-9._-]*)
+                    continue    # not a key of private/: nginx -t says if it can be read
+                    ;;
+            esac
+            names="${names}${name}
+"
+        done <<EOT
+$values
+EOT
+    done
+
+    # A file that root left there and every user can read: given to yuneta,
+    # which closes it
+    find "$PRIVATE_DIR" -xdev -mindepth 1 -type f -links 1 -user root -perm /007 \
+        -execdir chown -h "${OWNER}:${OWNER_GROUP}" {} + || true
+    if ! as_user "$OWNER" sh -c "$CLOSE_KEYS_SH" close-keys "$PRIVATE_DIR" "$WEB_USER" "$names"; then
+        say "cannot close the other keys of ${PRIVATE_DIR}: it is closed to ${WEB_USER}"
+        as_user "$OWNER" chmod u=rwx,go= -- "$PRIVATE_DIR" || true
+        return 0
+    fi
+    while IFS= read -r name; do
+        if [ -n "$name" ]; then
+            give_group "$name" f r
+        fi
+    done <<EOT
+$names
+EOT
+    give_group "" d x
+}
+
+#
+#   closed_to_web: the first path that a configuration serves, that yuneta
+#   can read and yuneta-web cannot. Nothing when there is none.
+#
+CLOSED_SH='
+case "$1" in
+    unix)
+        if [ ! -w "$2" ]; then
+            printf "%s\n" "$2"
+        fi
+        ;;
+    *)
+        if [ ! -e "$2" ]; then
+            printf "%s\n" "$2"
+        else
+            timeout "$3" find -H "$2" -xdev \( ! -readable -o -type d ! -executable \) \
+                -print -prune 2>/dev/null | head -n 100
+        fi
+        ;;
+esac
+'
+READS_SH='
+while IFS= read -r path; do
+    if [ -n "$path" ] && [ -r "$path" ] && { [ ! -d "$path" ] || [ -x "$path" ]; }; then
+        printf "%s\n" "$path"
+        exit 0
+    fi
+done <<EOT
+$1
+EOT
+'
+closed_to_web() {    # path of a nginx.conf, seconds for each directory
+    values="$(conf_values "$1" | sort -u || true)"
+    while IFS="	" read -r directive value; do
+        case "$directive" in
+            root|alias)
+                case "$value" in
+                    /*)
+                        ;;
+                    *)
+                        value="${NGINX_DIR}/${value}"
+                        ;;
+                esac
+                ;;
+            auth_basic_user_file)
+                case "$value" in
+                    /*)
+                        ;;
+                    off)
+                        continue
+                        ;;
+                    *)
+                        value="$(dirname -- "$1")/${value}"
+                        ;;
+                esac
+                ;;
+            unix)
+                ;;
+            *)
+                continue
+                ;;
+        esac
+        case "$value" in
+            *\$*)
+                continue    # a variable: known at each request
+                ;;
+        esac
+        closed="$(as_user "$WEB_USER" sh -c "$CLOSED_SH" closed "$directive" "$value" "$2" || true)"
+        if [ -z "$closed" ]; then
+            continue
+        fi
+        closed="$(as_user "$OWNER" sh -c "$READS_SH" reads "$closed" || true)"
+        if [ -n "$closed" ]; then
+            printf '%s\n' "$closed"
+            return 0
+        fi
+    done <<EOT
+$values
+EOT
+}
+
+#
+#   warn_closed: the same as a warning, for a server that runs. The agent
+#   waits for it: a short time for each directory.
+#
+warn_closed() {    # path of a nginx.conf
+    closed="$(closed_to_web "$1" 3)"
+    if [ -n "$closed" ]; then
+        echo "${TAG}: [warn] ${WEB_USER} cannot read or use ${closed}, and ${OWNER} can" >&2
+    fi
+}
+
+#
+#   nginx_test: `nginx -t` of the configuration of the node as a user.
+#   REASON is the first error line when it fails.
+#   `-e stderr`: without it nginx writes the errors of the test in
+#   logs/error.log, as if the web server had failed.
+#   When logs/ is of another user (a server runs as that user, and `test`
+#   asks about this one), the test has a prefix of its own, with the entries
+#   of the real one but logs/ and the temporary directories.
+#
+SCRATCH_SH='
+scratch="$(mktemp -d)" || exit 1
+mkdir "$scratch/logs" || exit 1
+for entry in "$1"/*; do
+    case "${entry##*/}" in
+        logs|*_temp)
+            ;;
+        *)
+            ln -s "$entry" "$scratch/" || exit 1
+            ;;
+    esac
+done
+printf "%s\n" "$scratch"
+'
+nginx_test() {    # user
     REASON=""
-    if ! id "$OWNER" >/dev/null 2>&1; then
-        REASON="no user ${OWNER}"
-        return 0
+    prefix="$NGINX_DIR"
+    scratch=""
+    if [ "$(logs_owner)" != "$1" ] && [ -d "$LOGS" ]; then
+        scratch="$(as_user "$1" sh -c "$SCRATCH_SH" scratch "$NGINX_DIR" || true)"
+        prefix="${scratch:-$NGINX_DIR}"
     fi
-    if ! command -v setpriv >/dev/null 2>&1; then
-        REASON="no setpriv"
-        return 0
+    rc=0
+    out="$(as_user_binding "$1" "$BIN" -e stderr -t -q -p "${prefix}/" -c "$CONF" 2>&1)" || rc=$?
+    if [ -n "$scratch" ]; then
+        as_user "$1" rm -rf -- "$scratch" || true
     fi
-    give_logs_to_owner
-    if out="$(as_owner_binding "$BIN" -e stderr -t -q 2>&1)"; then
-        MODE="$OWNER"
+    if [ "$rc" -eq 0 ]; then
         return 0
     fi
     REASON="$(printf '%s\n' "$out" | grep -m1 -E '\[(emerg|alert|crit|error)\]' || true)"
@@ -177,24 +553,143 @@ decide() {
         REASON="$(printf '%s\n' "$out" | head -n 1)"
     fi
     if [ -z "$REASON" ]; then
-        REASON="nginx -t failed as ${OWNER}"
+        REASON="nginx -t failed as ${1}"
+    fi
+    return 1
+}
+
+#
+#   can_run_as_web: 0 when nginx can run as yuneta-web. WEB_REASON when not.
+#   GIVE=1 (run) gives it logs/ and the temporary directories first.
+#
+can_run_as_web() {
+    if ! has_user "$WEB_USER"; then
+        WEB_REASON="there is no user ${WEB_USER}"
+        return 1
+    fi
+    open_keys "$CONF"
+    if [ "$GIVE" = "1" ]; then
+        give_logs "$WEB_USER"
+        give_temp "$WEB_USER"
+    fi
+    if ! nginx_test "$WEB_USER"; then
+        WEB_REASON="$REASON"
+        return 1
+    fi
+    closed="$(closed_to_web "$CONF" 20)"
+    if [ -n "$closed" ]; then
+        WEB_REASON="${WEB_USER} cannot read or use ${closed}, and ${OWNER} can"
+        return 1
+    fi
+    return 0
+}
+
+#
+#   decide: MODE, the user that nginx runs as. WEB_REASON when it is not
+#   yuneta-web, REASON when it is root.
+#
+decide() {
+    MODE="root"
+    REASON=""
+    WEB_REASON=""
+    if ! command -v setpriv >/dev/null 2>&1; then
+        REASON="no setpriv"
+        WEB_REASON="$REASON"
+        return 0
+    fi
+    if ! has_user "$OWNER"; then
+        REASON="no user ${OWNER}"
+        WEB_REASON="$REASON"
+        return 0
+    fi
+    if can_run_as_web; then
+        MODE="$WEB_USER"
+        return 0
+    fi
+    if [ "$GIVE" = "1" ] || [ "$(logs_owner)" = "$OWNER" ]; then
+        give_logs "$OWNER"
+    fi
+    if nginx_test "$OWNER"; then
+        MODE="$OWNER"
     fi
 }
+
+#
+#   main_pid: the master of the web server that runs. Of the unit; with no
+#   systemd, of the pid file, which the user of the server writes: only a
+#   process named nginx of that user, or of root when it is not yuneta-web.
+#
+main_pid() {
+    pid=""
+    if [ -z "$ROOT" ] && [ -d /run/systemd/system ]; then
+        pid="$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null || true)"
+    fi
+    if [ -n "$pid" ] && [ "$pid" != "0" ]; then
+        echo "$pid"
+        return 0
+    fi
+    if [ ! -f "${LOGS}/nginx.pid" ] || [ -L "${LOGS}/nginx.pid" ]; then
+        return 0
+    fi
+    pid="$(head -c 20 "${LOGS}/nginx.pid" | head -n 1)"
+    case "$pid" in
+        ""|0*|*[!0-9]*)
+            return 0
+            ;;
+    esac
+    if [ "$(cat "/proc/${pid}/comm" 2>/dev/null)" != "nginx" ]; then
+        return 0
+    fi
+    pid_user="$(stat -c %U "/proc/${pid}" 2>/dev/null || true)"
+    if [ "$pid_user" = "$(logs_owner)" ] ||
+            { [ "$pid_user" = "root" ] && [ "$(logs_owner)" != "$WEB_USER" ]; }; then
+        echo "$pid"
+    fi
+}
+
+#
+#   add_user: the user of the web server, when it is not there
+#
+add_user() {
+    if has_user "$WEB_USER"; then
+        return 0
+    fi
+    group="--user-group"
+    if getent group "$WEB_USER" >/dev/null 2>&1; then
+        group="--gid=${WEB_USER}"
+    fi
+    shell="$(command -v nologin || echo /usr/sbin/nologin)"
+    if ! useradd --system "$group" --no-create-home --home-dir /nonexistent \
+            --shell "$shell" --comment "Yuneta web server" "$WEB_USER"; then
+        say "cannot make the user ${WEB_USER}"
+        return 1
+    fi
+    say "made the system user ${WEB_USER}, of the web server"
+}
+
+if [ "${1:-}" = "add-user" ]; then
+    add_user
+    exit $?
+fi
 
 if [ ! -x "$BIN" ]; then
     say "nginx binary not found: $BIN"
     exit 1
 fi
 
+GIVE=0
 case "${1:-}" in
     run)
+        GIVE=1
         decide
+        if [ "$MODE" = "$WEB_USER" ]; then
+            say "nginx runs as ${WEB_USER}"
+            exec_nginx "$WEB_USER"
+        fi
         if [ "$MODE" = "$OWNER" ]; then
-            give_temp_to_owner
-            say "nginx runs as ${OWNER}"
-            exec setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
-                --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
-                --reset-env -- "$BIN" -g 'daemon off;'
+            give_temp "$OWNER"
+            say "nginx runs as ${OWNER}, not as ${WEB_USER}: ${WEB_REASON}"
+            exec_nginx "$OWNER"
         fi
         drop_empty_temp_levels
         say "nginx runs as root: ${REASON}"
@@ -202,15 +697,17 @@ case "${1:-}" in
         ;;
     test)
         decide
-        if [ "$MODE" = "$OWNER" ]; then
-            echo "${OWNER}"
+        if [ "$MODE" = "$WEB_USER" ]; then
+            echo "${WEB_USER}"
+        elif [ "$MODE" = "$OWNER" ]; then
+            echo "${OWNER}: ${WEB_REASON}"
         else
             echo "root: ${REASON}"
         fi
         ;;
     test-conf)
-        CONF="${2:-}"
-        case "$CONF" in
+        CANDIDATE="${2:-}"
+        case "$CANDIDATE" in
             /*.conf)
                 ;;
             *)
@@ -218,18 +715,51 @@ case "${1:-}" in
                 exit 2
                 ;;
         esac
-        case "$CONF" in
+        case "$CANDIDATE" in
             *[!A-Za-z0-9._/-]*|*..*)
                 echo "${TAG}: test-conf: a path of [A-Za-z0-9._/-] only, with no '..'" >&2
                 exit 2
                 ;;
         esac
-        exec setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
-            --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
-            --reset-env -- "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CONF"
+        TEST_USER="$OWNER"
+        if [ "$(logs_owner)" = "$WEB_USER" ] && has_user "$WEB_USER"; then
+            TEST_USER="$WEB_USER"
+            open_keys "$CONF" "$CANDIDATE"
+        fi
+        rc=0
+        as_user_binding "$TEST_USER" "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CANDIDATE" || rc=$?
+        if [ "$rc" -eq 0 ] && [ "$TEST_USER" = "$WEB_USER" ]; then
+            warn_closed "$CANDIDATE"
+        fi
+        exit "$rc"
+        ;;
+    reload)
+        PID="$(main_pid)"
+        if [ -z "$PID" ]; then
+            echo "${TAG}: the web server does not run: nothing to reload" >&2
+            exit 3
+        fi
+        RUNS_AS="$(stat -c %U "/proc/${PID}" 2>/dev/null || true)"
+        if [ "$RUNS_AS" = "$WEB_USER" ]; then
+            open_keys "$CONF"
+        fi
+        if [ "$RUNS_AS" = "$WEB_USER" ] || [ "$RUNS_AS" = "$OWNER" ]; then
+            if ! nginx_test "$RUNS_AS"; then
+                echo "${TAG}: not reloaded, the configuration does not pass its test: ${REASON}" >&2
+                exit 1
+            fi
+        fi
+        if ! kill -HUP "$PID"; then
+            echo "${TAG}: not reloaded: cannot signal the master (pid ${PID})" >&2
+            exit 1
+        fi
+        echo "reloaded (pid ${PID}, as ${RUNS_AS})"
+        if [ "$RUNS_AS" = "$WEB_USER" ]; then
+            warn_closed "$CONF"
+        fi
         ;;
     *)
-        echo "Usage: $0 {run|test|test-conf <path>}" >&2
+        echo "Usage: $0 {run|test|test-conf <path>|reload|add-user}" >&2
         exit 2
         ;;
 esac

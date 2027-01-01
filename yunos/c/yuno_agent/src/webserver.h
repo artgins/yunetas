@@ -8,7 +8,7 @@
  *          that info-certs names. Nothing here runs as root or changes a
  *          file.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #pragma once
@@ -88,6 +88,20 @@ PUBLIC json_t *webserver_cert_paths(
  *  not nginx: then the web server does not run.
  */
 PUBLIC json_t *webserver_master(const char *pid_file);
+
+/*
+ *  Does the agent, of uid `agent_uid`, manage the web server whose master
+ *  is `jn_master` (the answer of webserver_master())? TRUE when it runs as
+ *  WEBSERVER_USER, the user that the package makes for it, or as the user
+ *  of the agent. Never when it runs as root, or as somebody else: who
+ *  writes the configuration of a nginx of root is root. FALSE when it does
+ *  not run.
+ */
+#define WEBSERVER_USER  "yuneta-web"
+PUBLIC BOOL webserver_master_is_managed(
+    json_t *jn_master,      // not owned
+    uid_t agent_uid
+);
 
 /*
  *  Is `name` a configuration file that the agent writes: `nginx.conf`, or

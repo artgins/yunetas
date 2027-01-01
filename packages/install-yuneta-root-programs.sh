@@ -9,8 +9,9 @@
 #   them from the checkout, as the package of this release does:
 #
 #     yuneta-webserver    what the unit yuneta-webserver.service runs (7.34.48):
-#                         nginx as the user of the agents when its
-#                         configuration allows it, else as root
+#                         nginx as its own user yuneta-web (7.47.0), or as
+#                         the user of the agents, when its configuration
+#                         allows it, else as root
 #     node-certs          the root half of the certificate commands of the
 #                         agent (7.34.48): issue-cert, renew-certs, ...
 #     install-package     the root half of `yunetas install-stored-package`,
@@ -33,13 +34,17 @@
 #     1. each program as /usr/libexec/yuneta/<name>, root's, 0755
 #        (restorecon where SELinux runs: /usr/libexec is bin_t). A program
 #        that differs from the one of this checkout is replaced;
-#     2. yuneta-webserver.service runs /usr/libexec/yuneta/yuneta-webserver:
-#        a drop-in
+#     2. the system user yuneta-web, of the web server, when it is not there
+#        (7.47.0), and the copy-certs.sh of this checkout in
+#        /yuneta/store/certs, when the node has one: an older one closes
+#        again the keys that the web server opened to yuneta-web;
+#     3. yuneta-webserver.service runs /usr/libexec/yuneta/yuneta-webserver,
+#        to start and to reload: a drop-in
 #        /etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf,
 #        unless the unit itself already does (the unit of a package of
-#        7.34.48+). The drop-in also sets OOMPolicy=continue, as the unit of
+#        7.47.0+). The drop-in also sets OOMPolicy=continue, as the unit of
 #        the package does since 7.34.23;
-#     3. it says which user nginx runs as now, and after a restart
+#     4. it says which user nginx runs as now, and after a restart
 #        (`yuneta-webserver test`); whether the node takes a package (the
 #        mark); and the tools of install-package that the node does not have.
 #
@@ -57,7 +62,7 @@
 #
 #   Exit: 0 done (changed or not), 1 failed, 2 usage.
 #
-#   Copyright (c) 2026, ArtGins.
+#   Copyright (c) 2026-2027, ArtGins.
 #
 set -u
 
@@ -98,12 +103,16 @@ DROPIN_BODY="# Written by packages/install-yuneta-root-programs.sh: what the pac
 [Service]
 ExecStart=
 ExecStart=${WEBSERVER} run
+ExecReload=
+ExecReload=${WEBSERVER} reload
 OOMPolicy=continue
 "
+COPY_CERTS="/yuneta/store/certs/copy-certs.sh"
+HOOK="/etc/letsencrypt/renewal-hooks/deploy/reload-certs"
 MARK="/etc/yuneta/allow-package-over-source"
 SOURCE_DIR="/yuneta/development/yunetas"
 
-for program in $PROGRAMS; do
+for program in $PROGRAMS copy-certs.sh reload-certs; do
     if [ ! -s "${TEMPLATES}/${program}" ]; then
         echo "[-] Missing ${TEMPLATES}/${program}: run this from a yunetas checkout of 7.43.0 or later" >&2
         exit 1
@@ -170,7 +179,35 @@ if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled &&
 fi
 
 #
-#   2. The unit of the web server runs its program
+#   2. The user of the web server, and the copy of the certificates
+#
+if id -u yuneta-web >/dev/null 2>&1; then
+    say "the user yuneta-web is there"
+elif act "make the system user yuneta-web (the web server)"; then
+    "$WEBSERVER" add-user || exit 1
+fi
+if [ ! -f "$COPY_CERTS" ] || [ -L "$COPY_CERTS" ]; then
+    say "no $COPY_CERTS: this node copies no certificate of certbot"
+elif cmp -s "${TEMPLATES}/copy-certs.sh" "$COPY_CERTS"; then
+    say "$COPY_CERTS is current"
+elif act "install $COPY_CERTS (of its user: a file of /yuneta)"; then
+    # As the owner of the file: root writes nothing in /yuneta
+    owner="$(stat -c %U "$COPY_CERTS")"
+    if ! setsid -w setpriv --reuid="$owner" --regid="$(id -g "$owner")" --init-groups --reset-env -- \
+            install -m 0755 /dev/stdin "$COPY_CERTS" < "${TEMPLATES}/copy-certs.sh"; then
+        echo "[-] cannot write $COPY_CERTS as $owner" >&2
+        exit 1
+    fi
+fi
+if [ -f "$HOOK" ] && ! cmp -s "${TEMPLATES}/reload-certs" "$HOOK"; then
+    echo "[!] $HOOK (the hook of certbot, a configuration of this node) is not the"
+    echo "    one of this checkout. Look at the difference, and install it:"
+    echo "      diff $HOOK ${TEMPLATES}/reload-certs"
+    echo "      sudo install -m 0755 ${TEMPLATES}/reload-certs $HOOK"
+fi
+
+#
+#   3. The unit of the web server runs its program
 #
 UNIT_CHANGED=0
 HAS_UNIT=0
@@ -186,7 +223,8 @@ else
         say "$UNIT: no such unit on this node (see doc.yuneta.io/installation): the unit is left alone"
     else
         HAS_UNIT=1
-        if grep -q "^ExecStart=${WEBSERVER} " "$fragment"; then
+        if grep -q "^ExecStart=${WEBSERVER} " "$fragment" &&
+                grep -q "^ExecReload=${WEBSERVER} " "$fragment"; then
             say "$UNIT: its unit already runs $WEBSERVER ($fragment)"
             if [ -f "$DROPIN" ] && act "remove $DROPIN (the unit does it)"; then
                 rm -f "$DROPIN" || exit 1
@@ -214,7 +252,7 @@ else
 fi
 
 #
-#   3. What the operator must know
+#   4. What the operator must know
 #
 if [ "$HAS_UNIT" = "1" ]; then
     NOW="$(running_user)"

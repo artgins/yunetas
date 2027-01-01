@@ -231,7 +231,9 @@ by a shorter road.
 ## What `%post` does (in order)
 
 1. Creates the `yuneta` login user (locked password) if it does not exist.
-   Makes sure that `/home/yuneta` exists.
+   Makes sure that `/home/yuneta` exists. Later it makes the system user
+   `yuneta-web`, for the web server (7.47.0+): no password, no shell, no home,
+   no other group.
 2. If step 1 made the user, adds `yuneta` to a broad set of access groups
    (`wheel`, `dialout`, `tty`, `kvm`, `libvirt`, `docker`, …). It skips the
    groups that do not exist. To change the set, or to add groups to a user
@@ -246,12 +248,14 @@ by a shorter road.
    never overwrites a file. The optional `YUNETA_OWNER=` substitutes
    `node_owner`.
 4. Sets `LANG=en_US.UTF-8` in `/etc/locale.conf` if it is not set.
-5. Runs `chown -R yuneta:yuneta /yuneta`. Then, as `yuneta`, it makes every
+5. Gives all of `/yuneta` to `yuneta:yuneta`, but not the logs and the
+   temporary files of a web server that runs as `yuneta-web`. Then, as `yuneta`, it makes every
    directory of `/yuneta` setgid, and writable by the group when the group
    can enter it (7.34.6+, as the `.deb`). The two log directories of the web
    server stay setgid, but not writable by the group (7.34.7+). logrotate
    skips a log whose directory the group can write. Sets the private keys
-   directory to `0700` and `/var/crash` to `0775 root:yuneta`. Then runs
+   directory to `0700` (the web server opens to `yuneta-web` only the keys of its
+   vhosts, when it starts) and `/var/crash` to `0775 root:yuneta`. Then runs
    `systemd-tmpfiles --create` on the bundled
    `/usr/lib/tmpfiles.d/yuneta-crash.conf`. `kexec-tools` (kdump) also owns
    `/var/crash`, and it declares the directory `root:root 0755`. A later

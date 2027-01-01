@@ -116,7 +116,11 @@ certbot `deploy-hook` at
       the journal once, not at each tick of the sync. A mark
       `/yuneta/store/certs/.no-certificates` remembers that it said it, and
       goes when a certificate comes.
-2. Reload the web server (`nginx -s reload`), as root.
+2. Reload the web server: `/usr/libexec/yuneta/yuneta-webserver reload`
+   (7.47.0+, before it was `nginx -s reload` as root). It tests the
+   configuration first. The log has `web server reload OK`, or
+   `web server reload FAILED` with the reason. When the web server does not
+   run, the log says that there is nothing to reload.
 3. Broadcast the yuno-level `reload-certs` command to every running
    yuno, as `yuneta`:
    ```bash
@@ -305,9 +309,19 @@ ycommand -c 'command-yuno command=view-cert    gobj=my_tcp_server'
 | `/yuneta/store/certs/<domain>.crt` | `yuneta:yuneta` | `0644` | `copy-certs.sh` |
 | `/yuneta/store/certs/<domain>.chain` | `yuneta:yuneta` | `0644` | `copy-certs.sh` |
 | `/yuneta/store/certs/private/<domain>.key` | `yuneta:yuneta` | `0600` | `copy-certs.sh` |
+| The same key, when a vhost of the web server names it (7.47.0+) | `yuneta:yuneta-web` | `0640` | `yuneta-webserver`, at each start and reload. `copy-certs.sh` keeps them |
 | `/yuneta/store/certs/private/` | `yuneta:yuneta` | `0700` | postinst, or `copy-certs.sh` (as `yuneta`) |
+| The same directory, when the web server runs as `yuneta-web` (7.47.0+) | `yuneta:yuneta-web` | `0710` | `yuneta-webserver`, at each start and reload |
 | `/var/lib/yuneta/last-deploy-hook-run` | `root:root` | `0644` | deploy hook |
 | `/var/log/yuneta/deploy-hook.log` | `root:root` | `0644` | deploy hook |
+
+The web server has a user of its own, `yuneta-web`, which reads only the keys
+of its vhosts (see [The user of the web
+server](#files-outside-yuneta-webserver-user)). To see which keys it can read:
+
+```bash
+ls -la /yuneta/store/certs/private/      # the group yuneta-web: open to the web server
+```
 
 The yuno never reads `/etc/letsencrypt/`. The privileged bridge is the
 `copy-certs.sh` script, run as root by the deploy hook, and with `sudo` by

@@ -304,8 +304,10 @@ fail2ban together, and fail2ban after the package.
 
 ## The web server
 
-`templates/yuneta-webserver` decides the user of nginx at each start.
-`tests/test-yuneta-webserver.sh` tests it in a fake root, with stubs of
+`templates/yuneta-webserver` decides the user of nginx at each start:
+`yuneta-web`, the user of the agents, or root (see
+[The user of the web server](https://doc.yuneta.io/files-outside-yuneta#files-outside-yuneta-webserver-user)).
+`tests/test-yuneta-webserver.sh` tests it in a fake root, with stubs of `id`,
 nginx, `setpriv`, `stat` and `chown`: which files it gives to the user of the
 agents, and which it does not touch. If this machine has a nginx in
 `/yuneta/bin/nginx`, one check runs a second copy of that nginx in the fake
@@ -314,6 +316,11 @@ root, on two free ports of the loopback address:
 ```bash
 packages/tests/test-yuneta-webserver.sh
 ```
+
+`tests/test-yuneta-webserver-as-root.sh` tests it as root, with the real
+users, permissions and nginx. It makes users, so it runs only in a container
+that is thrown away. After a change of `yuneta-webserver`, `copy-certs.sh` or
+`reload-certs`, run it in Debian and in Rocky. Its header has the command.
 
 ## The certificate of the agent
 
@@ -335,12 +342,15 @@ package, after `install-yuneta-node-uuid.sh` ran. The packages carry no agent
 pair. They carry only `certs/controlcenter.crt`.
 
 `install-yuneta-root-programs.sh` (7.34.52) installs by hand, on a node that
-builds from source, the other programs of root of the package:
+builds from source, the system user `yuneta-web` of the web server (7.47.0) and
+the other programs of root of the package:
 `templates/yuneta-webserver`, `node-certs`, `install-package`,
 `yuneta-node-label`, `yuneta-label-print` and `yuneta-fail2ban` (7.43.0) with
 its two scripts, in `/usr/libexec/yuneta`. It does not run `yuneta-fail2ban`. It
-adds a drop-in to `yuneta-webserver.service` so that the unit runs
-`yuneta-webserver`, unless the unit of the package already does. It does
+adds a drop-in to `yuneta-webserver.service` so that the unit runs and reloads
+`yuneta-webserver`, unless the unit of the package already does. It also
+installs the `copy-certs.sh` of the checkout as the owner of that file, and
+says when the certbot hook of the node is another one (7.47.0). It does
 not restart the web server, installs no package and changes no mark. It says
 which user nginx will run as after the restart, and the command. The build
 of the agent warns when one of these programs is not the one of the

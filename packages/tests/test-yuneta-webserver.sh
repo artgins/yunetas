@@ -1,18 +1,20 @@
 #!/bin/bash
 #
 #   Test of packages/templates/yuneta-webserver against a fake root, with
-#   stubs for nginx, setpriv, chown and stat. Runs as a NORMAL user, never
-#   as root: the program takes its test root only from a user that is not
-#   root. The stub of stat names another user as the owner of the agents, so
-#   every file of the fake root is of "another user", and the stub of chown
-#   writes down what root would give away.
+#   stubs for nginx, setpriv, chown, stat and id. Runs as a NORMAL user,
+#   never as root: the program takes its test root only from a user that is
+#   not root. The stub of stat names another user as the owner of the agents,
+#   so every file of the fake root is of "another user", and the stub of
+#   chown writes down what root would give away. There is no user yuneta-web
+#   here: what it can read, and the keys, need root and real users, and are
+#   in test-yuneta-webserver-as-root.sh.
 #
 #   With a nginx of this machine (/yuneta/bin/nginx/sbin/nginx), one more
 #   check runs the real server in the fake root.
 #
 #   PROGRAM=<path> tests another copy of the program.
 #
-#   Copyright (c) 2026, ArtGins.
+#   Copyright (c) 2026-2027, ArtGins.
 #
 set -u
 
@@ -68,6 +70,8 @@ reset() {    # the owner of the agents, the exit code of nginx -t
     chmod 0755 "${NGINX}/sbin/nginx"
     stub stat "echo '$1'"
     stub chown "for a in \"\$@\"; do last=\"\$a\"; echo \"chown \$PWD \$a\" >> '$LOG'; done"
+    # no user yuneta-web, also on a node that has it
+    stub id 'for a in "$@"; do if [ "$a" = "yuneta-web" ]; then exit 1; fi; done; exec /usr/bin/id "$@"'
     # setpriv: runs what is after "--"
     stub setpriv 'while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift; exec "$@"'
 }
@@ -94,7 +98,8 @@ ln -s "${WORK}/outside" "${NGINX}/uwsgi_temp"
 : > "${NGINX}/logs/error.log"
 out="$(ws run)"
 check "run as the owner: exit 0" "$?" "0"
-check "run as the owner: said" "$(echo "$out" | grep -c "nginx runs as ${OTHER}$")" "1"
+check "run as the owner: said" \
+    "$(echo "$out" | grep -c "nginx runs as ${OTHER}, not as yuneta-web: there is no user yuneta-web$")" "1"
 check "run as the owner: nginx started" "$(grep -c -x 'nginx -g daemon off;' "$LOG")" "1"
 check "run as the owner: client_body_temp given" "$(given "$NGINX" client_body_temp)" "1"
 check "run as the owner: proxy_temp given" "$(given "$NGINX" proxy_temp)" "1"
@@ -106,7 +111,7 @@ check "run as the owner: a symbolic link not given" "$(grep -c '/soft$' "$LOG")"
 check "run as the owner: a link in place of a temporary directory not followed" \
     "$(grep -c -e 'outside' -e 'uwsgi_temp' "$LOG")" "0"
 check "run as the owner: chown never follows a link" "$(grep -c -- ' -h$' "$LOG")" \
-    "$(grep -c -- " ${OTHER}:${OTHER}\$" "$LOG")"
+    "$(grep -c -- " ${OTHER}:$(id -gn "$OTHER")\$" "$LOG")"
 check "run as the owner: the rest of the prefix not given" "$(grep -c -e './conf$' -e './sbin$' "$LOG")" "0"
 check "run as the owner: a log given" "$(grep -c '/error.log$' "$LOG")" "1"
 check "run as the owner: given before nginx starts" \
@@ -129,7 +134,7 @@ check "of the owner already: the levels stay" "$( [ -d "${NGINX}/proxy_temp/1/00
 reset "$OTHER" 0
 mkdir -p "${NGINX}/client_body_temp" "${NGINX}/proxy_temp/1/00"
 out="$(ws test)"
-check "test: the user said" "$out" "$OTHER"
+check "test: the user said" "$out" "${OTHER}: there is no user yuneta-web"
 check "test: the temporary directories stay" "$(grep -c '_temp' "$LOG")" "0"
 check "test: their levels stay" "$( [ -d "${NGINX}/proxy_temp/1/00" ] && echo there)" "there"
 

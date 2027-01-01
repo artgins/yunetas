@@ -598,7 +598,7 @@ cat > "${STAGE}/etc/logrotate.d/yuneta" <<'EOF'
     sharedscripts
 
     #   Take mode and ownership from the file that is rotated: they are not
-    #   the same on all nodes (root on some, yuneta on others).
+    #   the same on all nodes (yuneta-web on most, yuneta or root on others).
     #
     #   Do not be surprised if the owner changes on the first rotation. The
     #   file logrotate creates here inherits the old owner, and then nginx
@@ -1282,7 +1282,7 @@ Wants=network-online.target
 [Service]
 Type=exec
 ExecStart=/usr/libexec/yuneta/yuneta-webserver run
-ExecReload=/bin/kill -s HUP $MAINPID
+ExecReload=/usr/libexec/yuneta/yuneta-webserver reload
 
 #   SIGQUIT is the graceful shutdown of nginx: it finishes the requests in
 #   flight. The default SIGTERM is the fast one, which cuts them.
@@ -1321,8 +1321,8 @@ cat > "${STAGE}/yuneta/bin/yuneta-webserver" <<'EOF'
 #   yuneta-webserver: run the node's web server in the foreground.
 #
 #   'run'  exec the server with 'daemon off', as root. The unit runs
-#          /usr/libexec/yuneta/yuneta-webserver since 7.34.48: as yuneta
-#          when the configuration allows it.
+#          /usr/libexec/yuneta/yuneta-webserver since 7.34.48: as
+#          yuneta-web (7.47.0+) or yuneta when the configuration allows it.
 #   'quit' ask a server started the old way to finish and go
 #   'type' print which server this node runs: always nginx. Kept for the
 #          scripts that ask it, from the time of two servers.
@@ -1966,6 +1966,9 @@ AutoReqProv:    no
 
 Requires:       shadow-utils, rsync, rsyslog, chkconfig, initscripts, sudo, gdb
 Requires:       logrotate
+# cmp: without it copy-certs.sh takes every certificate for a new one, and
+# the yunos reload them every 15 minutes. A minimal EL9 image has none
+Requires:       diffutils
 # The libraries of nginx (webserver_requires)
 ${WEBSERVER_REQUIRES}
 # setpriv is in util-linux; logger, setsid and flock in util-linux-core,
@@ -2269,6 +2272,11 @@ fi
 
 install -d -o yuneta -g yuneta -m 0755 /home/yuneta || true
 
+# The user of the web server (7.47.0+), before the web server starts below:
+# no password, no shell, no sudo, no group but its own
+/usr/libexec/yuneta/yuneta-webserver add-user \
+    || warn "no user yuneta-web: the web server runs as yuneta"
+
 # Add 'yuneta' to a broad set of system-access groups (missing ones skipped),
 # when this script created the user, or when YUNETA_GROUPS gives a list. The
 # groups of a user that was here before are the site's: up to 7.34.57 every
@@ -2365,7 +2373,14 @@ fi
 
 # Ownership/perms for Yuneta dirs
 if [ -d /yuneta ]; then
-    chown -R yuneta:yuneta /yuneta || true
+    # All of it is of yuneta, but the logs and the temporary files of the web
+    # server when it runs as yuneta-web: it runs until its restart below, and
+    # a request that needs a temporary file failed in between.
+    _web_uid="$(id -u yuneta-web 2>/dev/null)" || _web_uid=""
+    if [ -z "$_web_uid" ] || ! find /yuneta -user "$_web_uid" -prune -o \
+            \( ! -user yuneta -o ! -group yuneta \) -execdir chown -h yuneta:yuneta {} +; then
+        chown -R yuneta:yuneta /yuneta || true
+    fi
     # Every directory setgid, and writable by the group when the group can
     # enter it: what is made below takes the group yuneta, and a user of that
     # group (the developer's own user on a development node) works in /yuneta
@@ -2376,9 +2391,12 @@ if [ -d /yuneta ]; then
     # rotates them as root with no 'su' (/etc/logrotate.d/yuneta), and it
     # skips every log whose directory a group other than root can write.
     # 7.34.6 gave them g+w; this takes it away again.
-    if ! runuser -u yuneta -- find /yuneta -type d \( \
+    # The keys stay closed to every group: the web server opens the ones of
+    # its vhosts to yuneta-web when it starts.
+    if ! runuser -u yuneta -- find /yuneta ! -user yuneta -prune -o -type d \( \
             \( -path /yuneta/bin/nginx/logs -o -path /yuneta/bin/openresty/nginx/logs \) \
                 -exec chmod g+s,g-w {} + \
+            -o -path /yuneta/store/certs/private -exec chmod g-rwxs,o= {} + \
             -o -perm -g=x -exec chmod g+ws {} + \
             -o -exec chmod g+s {} + \); then
         warn "cannot set the group bits (g+s, g+w) of every directory of /yuneta"

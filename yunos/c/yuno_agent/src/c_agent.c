@@ -69,6 +69,7 @@
 #define YUNO_SECRETS_MAX        1000    // the saved secrets of a yuno, the same
 #define YUNO_STATUS_TEXT_MAX    512 // a text of the status of a yuno (busy_detail, ...), kept capped
 #define ANSWER_NAME_SHOWN       129 // a requester's name of an answer, as a log shows it: masked, capped
+#define WEBSERVER_EXIT_NOT_RUNNING 3 // yuneta-webserver reload: the web server does not run
 #define CERT_SYNC_EXIT_BUSY     75  // copy-certs.sh: another run holds its lock, nothing copied (EX_TEMPFAIL)
 #define CERT_SYNC_BUSY_WARN_TICKS 3 // ticks in a row with the lock taken before ONE WARNING (45 min at 900 s)
 
@@ -1597,10 +1598,10 @@ SDATACM2 (DTP_SCHEMA,   "delete-held-key",  SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nWeb server\n----------"),
 SDATACM2 (DTP_SCHEMA,   "webserver-status", SDF_AUTHZ_X,        0,                  0,              cmd_webserver_status,"The web server of the node (nginx of webserver_dir): its version, its unit, and its master process: pid, the user it runs as, its start, its workers"),
 SDATACM2 (DTP_SCHEMA,   "list-webserver-confs",SDF_AUTHZ_X,     0,                  0,              cmd_list_webserver_confs,"The configuration files of the web server (nginx.conf and conf.d/*.conf): size, mtime, sha256, and their server names, listens, certificates and roots"),
-SDATACM2 (DTP_SCHEMA,   "test-webserver",   SDF_AUTHZ_X,        0,                  0,              cmd_test_webserver,"nginx -t of the configuration of the web server, as the user of the agents (" "/usr/libexec/yuneta/yuneta-webserver test-conf)"),
-SDATACM2 (DTP_SCHEMA,   "reload-webserver", SDF_AUTHZ_X,        0,                  0,              cmd_reload_webserver,"Test the configuration of the web server and reload it (SIGHUP). Only when nginx runs as the user of the agents"),
+SDATACM2 (DTP_SCHEMA,   "test-webserver",   SDF_AUTHZ_X,        0,                  0,              cmd_test_webserver,"nginx -t of the configuration of the web server, as the user it runs as, yuneta-web or the user of the agents (/usr/libexec/yuneta/yuneta-webserver test-conf)"),
+SDATACM2 (DTP_SCHEMA,   "reload-webserver", SDF_AUTHZ_X,        0,                  0,              cmd_reload_webserver,"Test the configuration of the web server and reload it (SIGHUP). Only when nginx runs as yuneta-web or as the user of the agents"),
 SDATACM2 (DTP_SCHEMA,   "read-webserver-conf",SDF_AUTHZ_X,      0,                  pm_webserver_conf_name,cmd_read_webserver_conf,"A configuration file of the web server, in base64 (content64), with its sha256 to write it back"),
-SDATACM2 (DTP_SCHEMA,   "write-webserver-conf",SDF_AUTHZ_X,     0,                  pm_write_webserver_conf,cmd_write_webserver_conf,"Write a configuration file of the web server: tested in a copy (nginx -t as the user of the agents), the old one kept in conf-backups/, then reloaded. Only when nginx runs as the user of the agents"),
+SDATACM2 (DTP_SCHEMA,   "write-webserver-conf",SDF_AUTHZ_X,     0,                  pm_write_webserver_conf,cmd_write_webserver_conf,"Write a configuration file of the web server: tested in a copy (nginx -t as the user of the web server), the old one kept in conf-backups/, then reloaded. Only when nginx runs as yuneta-web or as the user of the agents"),
 SDATACM2 (DTP_SCHEMA,   "delete-webserver-conf",SDF_AUTHZ_X,    0,                  pm_delete_webserver_conf,cmd_delete_webserver_conf,"Delete a conf.d/<name>.conf of the web server: tested in a copy, kept in conf-backups/, then reloaded"),
 SDATACM2 (DTP_SCHEMA,   "restore-webserver-conf",SDF_AUTHZ_X,   0,                  pm_restore_webserver_conf,cmd_restore_webserver_conf,"Put back a backup of a configuration file of the web server: tested in a copy, the current one kept, then reloaded"),
 SDATACM2 (DTP_SCHEMA,   "confirm-webserver-conf",SDF_AUTHZ_X,   0,                  0,              cmd_confirm_webserver_conf,"Confirm the change of the web server that waits for it (confirm_within): it stays"),
@@ -14085,7 +14086,7 @@ PRIVATE BOOL quotable_path(const char *path)
 
 /***************************************************************************
  *  `nginx -t` of the configuration whose nginx.conf is `nginx_conf`, as the
- *  user of the agents, by the program of root of the package (the test
+ *  user of the web server, by the program of root of the package (the test
  *  binds the ports too: only it gives the capability). Returns the exit
  *  code of nginx, -1 when it did not run; the output in `out`.
  ***************************************************************************/
@@ -14107,9 +14108,9 @@ PRIVATE int test_webserver_conf(hgobj gobj, const char *nginx_conf, char *out, s
 }
 
 /***************************************************************************
- *  The user that the master of the web server runs as, when it runs and it
- *  is not the user of the agents: the agent changes the configuration only
- *  of a nginx of its own user (with root, the configuration is root)
+ *  Does the web server run as a user that the agent does not manage? The
+ *  agent changes the configuration only of a nginx of yuneta-web or of its
+ *  own user (with root, the configuration is root). The user in `user`.
  ***************************************************************************/
 PRIVATE BOOL webserver_master_is_other(hgobj gobj, char *user, size_t user_size)
 {
@@ -14122,10 +14123,10 @@ PRIVATE BOOL webserver_master_is_other(hgobj gobj, char *user, size_t user_size)
     }
     json_t *jn_master = webserver_master(pid_file);
     json_int_t pid = kw_get_int(gobj, jn_master, "pid", 0, 0);
-    json_int_t uid = kw_get_int(gobj, jn_master, "uid", -1, 0);
+    BOOL managed = webserver_master_is_managed(jn_master, getuid());
     snprintf(user, user_size, "%s", kw_get_str(gobj, jn_master, "user", "", 0));
     JSON_DECREF(jn_master)
-    return pid > 0 && uid != (json_int_t)getuid();
+    return pid > 0 && !managed;
 }
 
 /***************************************************************************
@@ -14187,6 +14188,19 @@ PRIVATE void utc_stamp(char *bf, size_t bfsize)
 }
 
 /***************************************************************************
+ *  What reload_webserver_if_ours() did, for an answer
+ ***************************************************************************/
+PRIVATE const char *reload_webserver_text(int reloaded)
+{
+    if(reloaded == 0) {
+        return "nginx reloaded";
+    }
+    return reloaded > 0?
+        "nginx not reloaded (it does not run)" :
+        "nginx NOT reloaded, it goes on with the configuration it had (the reason is in the log)";
+}
+
+/***************************************************************************
  *  Change a configuration file of the web server: write `content` (NULL:
  *  delete the file), tested in a copy of the configuration, the old file
  *  kept, then reloaded. NODE_SEALING.md 5.6, the rules of a write.
@@ -14205,13 +14219,13 @@ PRIVATE json_t *webserver_change(
     char why[512] = "";
 
     /*
-     *  1. Only a nginx of the user of the agents
+     *  1. Only a nginx of yuneta-web or of the user of the agents
      */
     char user[64];
     if(webserver_master_is_other(gobj, user, sizeof(user))) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: nginx runs as %s. The agent changes its configuration only when it runs "
-                "as the user of the agents: move the vhosts to /yuneta/store/certs and restart it "
+                "as yuneta-web or as the user of the agents: move the vhosts to /yuneta/store/certs and restart it "
                 "(files-outside-yuneta: The user of the web server)",
                 gobj_yuno_role_plus_name(), cmd, empty_string(user)? "another user" : user),
             0, 0, kw);
@@ -14422,7 +14436,7 @@ PRIVATE json_t *webserver_change(
     return msg_iev_build_response(gobj, 0,
         json_sprintf("%s: %s %s: tested, the old one kept, %s%s",
             gobj_yuno_role_plus_name(), cmd, name,
-            reloaded == 0? "nginx reloaded" : "nginx not reloaded (it does not run)",
+            reload_webserver_text(reloaded),
             confirm_within > 0? ". Confirm it with confirm-webserver-conf, or it is put back" : ""),
         0,
         json_pack("{s:s, s:s, s:s, s:b, s:I, s:s}",
@@ -14541,7 +14555,7 @@ PRIVATE json_t *cmd_reload_webserver(hgobj gobj, const char *cmd, json_t *kw, hg
     int reloaded = reload_webserver_if_ours(gobj, "reload-webserver");
     return msg_iev_build_response(gobj, reloaded == 0? 0 : -1,
         json_sprintf("%s: %s", gobj_yuno_role_plus_name(),
-            reloaded == 0? "nginx reloaded" : "nginx does not run: nothing to reload"),
+            reload_webserver_text(reloaded)),
         0, 0, kw);
 }
 
@@ -26247,9 +26261,9 @@ PRIVATE int cert_sync_broadcast_reload(hgobj gobj)
     JSON_DECREF(resp_local);
 
     /*
-     *  The web server, when it runs as the user of the agent: then it reads
-     *  its certificates from the store (7.34.48+). One that runs as root is
-     *  reloaded by the certbot hook, as before.
+     *  The web server, when it runs as yuneta-web or as the user of the
+     *  agent: then it reads its certificates from the store (7.34.48+). One
+     *  that runs as root is reloaded by the certbot hook, as before.
      */
     reload_webserver_if_ours(gobj, "cert-sync: a certificate of the store changed");
 
@@ -26257,9 +26271,11 @@ PRIVATE int cert_sync_broadcast_reload(hgobj gobj)
 }
 
 /***************************************************************************
- *  Reload the web server (SIGHUP to its master) when its master runs as the
- *  user of this agent. Returns 0 when reloaded, 1 when it does not run or
- *  runs as another user (nothing done), -1 when the signal fails (logged).
+ *  Reload the web server when its master runs as the user of this agent
+ *  (SIGHUP to it) or as yuneta-web (by the program of root of the package:
+ *  the agent cannot signal it, and the program opens the keys of a new
+ *  vhost to it first). Returns 0 when reloaded, 1 when it does not run or
+ *  runs as another user (nothing done), -1 when it fails (logged).
  ***************************************************************************/
 PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why)
 {
@@ -26271,22 +26287,45 @@ PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why)
     json_t *jn_master = webserver_master(pid_file);
     pid_t pid = (pid_t)kw_get_int(gobj, jn_master, "pid", 0, 0);
     json_int_t uid = kw_get_int(gobj, jn_master, "uid", -1, 0);
+    BOOL managed = webserver_master_is_managed(jn_master, getuid());
     JSON_DECREF(jn_master)
-    if(pid <= 0 || uid != (json_int_t)getuid()) {
+    if(pid <= 0 || !managed) {
         return 1;
     }
-    if(kill(pid, SIGHUP) != 0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot reload the web server: kill(SIGHUP) failed",
-            "pid",          "%d", (int)pid,
-            "why",          "%s", why,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-        return -1;
+
+    char out[WEBSERVER_OUTPUT_MAX] = "";
+    if(uid == (json_int_t)getuid()) {
+        if(kill(pid, SIGHUP) != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot reload the web server: kill(SIGHUP) failed",
+                "pid",          "%d", (int)pid,
+                "why",          "%s", why,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            return -1;
+        }
+    } else {
+        int rc = run_shell_rc(gobj, "/usr/bin/sudo -n " WEBSERVER_PROGRAM " reload", out, sizeof(out));
+        if(rc == WEBSERVER_EXIT_NOT_RUNNING) {
+            return 1;
+        }
+        if(rc != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot reload the web server: " WEBSERVER_PROGRAM " reload failed",
+                "pid",          "%d", (int)pid,
+                "why",          "%s", why,
+                "rc",           "%d", rc,
+                "output",       "%s", out,
+                NULL
+            );
+            return -1;
+        }
     }
     gobj_log_info(gobj, 0,
         "function",     "%s", __FUNCTION__,
@@ -26294,6 +26333,7 @@ PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why)
         "msg",          "%s", "Web server reloaded",
         "pid",          "%d", (int)pid,
         "why",          "%s", why,
+        "output",       "%s", out,
         NULL
     );
     return 0;
