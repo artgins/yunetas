@@ -8,6 +8,9 @@
   node. `doccenter` keeps a copy in an encrypted store, and a role names the sources that a user reads. A repository is brought to memory and never
   to the disk. It is the first yuno that encrypts by default: with no file of keys it does not start, and its page shows the code that a yuno needs for
   an encrypted store. See [`doccenter`](https://doc.yuneta.io/doccenter).
+- **`gui_doccenter`, the page to read those documents in a browser**, in the submodule `yunos/js`. It has a home with the last documents of each section, the tree
+  of a source with a filter, and the document with its index, also on a phone. One build serves every installation. No document stays in the
+  browser after the logout. See [The page for the browser](https://doc.yuneta.io/doccenter#doccenter-page).
 
 ## v7.47.0 (2027-01-01)
 

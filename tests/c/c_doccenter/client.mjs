@@ -11,7 +11,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
     copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync,
-    renameSync, rmSync, symlinkSync, writeFileSync,
+    renameSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -50,10 +50,18 @@ function sleep(ms)
 /***************************************************************
  *      The repository
  ***************************************************************/
+const FIRST_DATE = "2026-12-01T10:00:00Z";
+const SECOND_DATE = "2026-12-02T11:00:00Z";
+const epoch = (date) => Date.parse(date) / 1000;
+let commit_date = "";       // of the next commits, "" for now
+
 function git(...args)
 {
     return execFileSync("git", ["-C", TREE, "-c", "user.name=x", "-c", "user.email=x@x", ...args], {
-        env: {PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: "/"},
+        env: {
+            PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: "/",
+            ...(commit_date ? {GIT_COMMITTER_DATE: commit_date} : {})
+        },
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -98,8 +106,10 @@ function make_sources()
 
     mkdirSync("/yuneta/manual/part", {recursive: true});
     writeFileSync("/yuneta/manual/start.md", "# Start here\n\nManual.\n");
+    utimesSync("/yuneta/manual/start.md", epoch(SECOND_DATE), epoch(SECOND_DATE));
     writeFileSync("/yuneta/manual/part/two.txt", "Two\n");
     symlinkSync("/etc/passwd", "/yuneta/manual/link.md");
+    commit_date = FIRST_DATE;
     return push("first");
 }
 
@@ -514,7 +524,9 @@ async function what_changes(ana, bob)
     write("states/travel.md", `# Travel\n\nA ${MARK} change.\n`);
     write("new.md", `# New ${MARK}\n`);
     git("rm", "-q", "requests/one.md");
+    commit_date = SECOND_DATE;
     const commit = push("second");
+    commit_date = "";
     u = await refresh(ana, "team");
     check("a commit: the event says it", u.changed === true && u.commit === commit && u.result === "");
     const after = (await ask(ana, "list-documents", {source: "team"})).data;
@@ -529,9 +541,13 @@ async function what_changes(ana, bob)
             return document.path === path;
         }).changed_at;
     };
-    check("the ones that did not change keep their date",
-        changed_at(after, "README.md") === changed_at(before, "README.md") &&
-        changed_at(after, "states/travel.md") > changed_at(before, "states/travel.md"));
+    check("a document has the date of the commit that changed it",
+        changed_at(before, "states/travel.md") === epoch(FIRST_DATE) &&
+        changed_at(after, "README.md") === epoch(FIRST_DATE) &&
+        changed_at(after, "states/travel.md") === epoch(SECOND_DATE) &&
+        changed_at(after, "new.md") === epoch(SECOND_DATE));
+    r = await ask(bob, "list-documents", {source: "manual"});
+    check("or the date of its file", changed_at(r.data, "start.md") === epoch(SECOND_DATE));
 
     renameSync(REPO, REPO + ".away");
     u = await refresh(ana, "team");

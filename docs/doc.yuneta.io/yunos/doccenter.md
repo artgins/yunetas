@@ -24,7 +24,8 @@ You need `git` on the node, and `ssh` for a repository that is read by ssh.
    [A new installation, step by step](#encryption-new-installation).
 3. Write the configuration of the yuno, with its sources and its roles ([below](#doccenter-sources)).
 4. Install the yuno as any other. See [Deploying yunos](../deploying-yunos.md).
-5. Make sure that each source is read:
+5. Install the page and its login ([below](#doccenter-page)).
+6. Make sure that each source is read:
 
    ```bash
    ycommand -c 'command-yuno yuno_role=doccenter service=doccenter command=list-sources'
@@ -119,6 +120,7 @@ and a role for each one:
 | `max_source_size` | 64 MB | The biggest download, and the most bytes of one read |
 | `max_documents` | 5000 | The most documents of a source |
 | `net_timeout` | 60 | Seconds of each request to the remote of git |
+| `history_commits` | 1000 | For git: the last commits that are looked at for the date of each document. A document that did not change in them has the date of the oldest one. With 0 there is no look, and the date is the time of the read |
 
 A pattern has three forms:
 
@@ -152,9 +154,10 @@ asks. Two reads of one source are at least `min_refresh_seconds` apart
 (30 by default), whoever asks.
 
 For a git repository, a read asks for the last commit first. If the commit is the one of
-the store, the read ends there. If not, git brings one commit to `/dev/shm`, a
-file system in memory, and only the documents that changed go to the store. Then
-the yuno removes what it brought. The repository is never in clear on the disk:
+the store, the read ends there. If not, git brings that commit to `/dev/shm`, a
+file system in memory, with the dates of the commits before it
+(`history_commits`). Only the documents that changed go to the store. Then the
+yuno removes what it brought. The repository is never in clear on the disk:
 if `memory_path` is not a file system in memory, the read fails.
 
 A directory of the node is read where it is. Its files are in clear, and only the
@@ -205,12 +208,172 @@ ycommand -c 'command-yuno yuno_role=doccenter service=doccenter command=get-docu
  "changed_at": 1798840923, "content": "# The first news\n\n…"}
 ```
 
-The title is the first heading `# ` of the document. `changed_at` is the time when
-`doccenter` saw the change, not the time of the commit.
+The title is the first heading `# ` of the document. The `changed_at` of a
+document is the date of the last commit that changed it, or the date of its file
+in a source of type `directory`. The `changed_at` of a source is the time when
+`doccenter` read its last change.
 
 The event `EV_SOURCE_UPDATED` says the end of each read to every session that
 subscribed and that can read that source. It has the fields of
 `list-sources`, and `changed`. If `changed` is `true`, ask for the documents again.
+
+(doccenter-page)=
+## The page for the browser
+
+`gui_doccenter` is the page: a home with the sections of each source, the tree of
+its documents with a filter, and the document with its index. It is in
+[`yunos-js`](https://github.com/artgins/yunos-js), the submodule `yunos/js` of the SDK. The same
+build serves every installation, because the page, the login and the yuno have one
+host name:
+
+| Path | What answers |
+|---|---|
+| `/` | The files of the page |
+| `/auth/` | [`auth_bff`](#yuno-auth_bff), the login |
+| `/ws` | `doccenter` |
+
+1. Build the page and send it to the node:
+
+   ```bash
+   cd /yuneta/development/yunetas/yunos/js/gui_doccenter
+   npm ci && npm run build
+   yunetas publish-gui dist --fqdn docs.example.com --exclude '*.map' --node prod
+   ```
+
+2. Add the site to nginx. The `Host` must keep the name that the browser wrote, because
+   the yuno and the BFF compare it with the `Origin`:
+
+   ```nginx
+   server {
+       listen      443 ssl;
+       listen      [::]:443 ssl;
+       http2       on;
+       server_name docs.example.com;
+       root        /yuneta/gui/docs.example.com;
+
+       ssl_certificate     /yuneta/store/certs/docs.example.com.crt;
+       ssl_certificate_key /yuneta/store/certs/private/docs.example.com.key;
+
+       add_header Strict-Transport-Security "max-age=31536000" always;
+       add_header X-Content-Type-Options    "nosniff" always;
+       add_header X-Frame-Options           "DENY" always;
+       add_header Referrer-Policy           "no-referrer" always;
+
+       location / {
+           try_files $uri $uri/ =404;
+           expires -1;
+       }
+       location /assets/ {
+           expires 1y;
+       }
+       location /auth/ {
+           proxy_pass http://127.0.0.1:1840;
+           proxy_set_header Host $http_host;
+           proxy_set_header X-Real-IP $remote_addr;
+       }
+       location /ws {
+           proxy_pass http://127.0.0.1:1640;
+           proxy_http_version 1.1;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection "upgrade";
+           proxy_set_header Host $http_host;
+           proxy_read_timeout 1h;
+       }
+   }
+   ```
+
+3. Give `doccenter` its port, in its configuration. It listens on `127.0.0.1` only, and
+   `__range__` is the number of sessions at the same time:
+
+   ```json
+   "services": [
+       {
+           "name": "__input_side__",
+           "gclass": "C_IOGATE",
+           "autostart": false,
+           "autoplay": false,
+           "children": [
+               {
+                   "name": "server_port",
+                   "gclass": "C_TCP_S",
+                   "kw": {
+                       "url": "ws://127.0.0.1:1640",
+                       "child_tree_filter": {
+                           "kw": {"__gclass_name__": "C_CHANNEL", "__disabled__": false, "connected": false}
+                       }
+                   }
+               }
+           ],
+           "[^^children^^]": {
+               "__range__": [1, 50],
+               "__vars__": {},
+               "__content__": {
+                   "name": "input-(^^__range__^^)",
+                   "gclass": "C_CHANNEL",
+                   "children": [
+                       {
+                           "name": "input-(^^__range__^^)",
+                           "gclass": "C_IEVENT_SRV",
+                           "children": [
+                               {
+                                   "name": "input-(^^__range__^^)",
+                                   "gclass": "C_WEBSOCKET",
+                                   "kw": {"iamServer": true},
+                                   "children": [
+                                       {"name": "input-(^^__range__^^)", "gclass": "C_TCP"}
+                                   ]
+                               }
+                           ]
+                       }
+                   ]
+               }
+           }
+       }
+   ]
+   ```
+
+4. Say which tokens `doccenter` takes: the key of the identity provider, and the one client that
+   can bring a user. See [The login keys](#authz-jwks):
+
+   ```json
+   "global": {
+       "Authz.jwks": [
+           {
+               "kid": "https://auth.example.com/realms/example",
+               "use": "sig", "kty": "RSA", "alg": "RS256",
+               "n": "…", "e": "AQAB"
+           }
+       ],
+       "Authz.accepted_clients": ["docs.example.com"]
+   }
+   ```
+
+5. Install an `auth_bff` on port 1840, with the same client. In the `kw` of its `C_AUTH_BFF`:
+
+   ```json
+   "issuer": "https://auth.example.com/realms/example/",
+   "client_id": "docs.example.com",
+   "allowed_origin": "https://docs.example.com",
+   "client_address_header": "X-Real-IP",
+   "max_login_failures": 5
+   ```
+
+The id of each user in `Authz.initial_load` is the email of its token.
+
+(doccenter-browser)=
+### What stays in the browser
+
+| What | Where | Until when |
+|---|---|---|
+| The documents, their titles and the list | In the memory of the page | The logout, or the page is closed |
+| The session | Two cookies that no script of the page can read | The logout, or they expire |
+| The address of each page, with the path of the document | The history of the browser | The user deletes it |
+| The language, the theme and the form of the menu | `localStorage` | The user deletes them |
+
+A document travels in the websocket, so it is never in the cache of the browser. The
+policy of the page lets it connect to its own host and to no other. A document is
+data: its HTML is shown as text, an image of another site is shown as a link, and
+a link to another site opens in another tab.
 
 (doccenter-encryption)=
 ## The encryption, as an example
@@ -300,10 +463,6 @@ next read brings the documents of today.
 |---|---|---|
 | `enable_command_authz`, `enable_subscription_authz`, `enable_stats_authz` | `true` | Each command, event and statistic asks for a permission |
 | `Authz.trust_peer_ip` | `false` | nginx is on the same host, so the address of every browser is `127.0.0.1`. With `true`, each one enters as `yuneta`, who is root |
-
-Put the port in the configuration, in a service `__input_side__`, as in any yuno that a
-browser uses. Listen on `127.0.0.1` only, behind nginx. The login goes through
-[`auth_bff`](#yuno-auth_bff).
 
 To see what each read does, set the trace levels `reads` of `C_DOCCENTER` and `read`
 of `C_DOCUMENT_SOURCE`. They never show a content.

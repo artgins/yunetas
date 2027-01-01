@@ -38,7 +38,7 @@ repositories** and is embedded here as **git submodules** (the same model as
 - `kernel/js/gobj-ui/` → `github.com/artgins/gobj-ui.js` (tracks `main`/v2) — the
   UI library.
 - `yunos/js/` → `github.com/artgins/yunos-js` (tracks `main`) — the JS **yunos**
-  (browser SPAs: `gui_agent`, `gui_treedb`). Extracted from `yunetas/yunos/js`
+  (browser SPAs: `gui_agent`, `gui_treedb`, `gui_doccenter`). Extracted from `yunetas/yunos/js`
   at 7.6.8 as a fresh snapshot (history stays in yunetas); it is the most
   active-changing JS layer, so it evolves on its own line with its own
   `CHANGELOG.md`.

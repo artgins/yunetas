@@ -17,8 +17,9 @@
  *              unchanged   true: nothing is new, and there is no more to read
  *              commit      the commit that was read ("" in a directory)
  *              paths       {path: digest} of every document of the source now
- *              documents   [{path, digest, content}], the ones that the host
- *                          does not have, or has with another digest
+ *              documents   [{path, digest, changed_at, content}], the ones that
+ *                          the host does not have, or has with another digest.
+ *                          changed_at is 0 when its date is not known
  *              skipped     [{path, cause}] not served: too-big, not-text
  *
  *          A git repository never touches the disk in clear. git runs in a
@@ -31,6 +32,10 @@
  *          in one file, and the directory is removed. Two steps, two scripts:
  *
  *              ST_IDLE -> ST_FETCHING -> ST_READING_CONTENTS -> ST_IDLE
+ *
+ *          The files come from the last commit alone. When each one changed is
+ *          in the commits before it: `history_commits` of them are brought in a
+ *          second clone, with the names of the files and no content.
  *
  *          A directory of the node is read at once. Its files stay where they
  *          are, in clear.
@@ -88,6 +93,7 @@ SDATA (DTP_LIST,        "include",              SDF_RD,     "[\"*.md\"]", "Patte
 SDATA (DTP_LIST,        "exclude",              SDF_RD,     "[]",       "Patterns of what is not served although `include` takes it. Hidden files and directories are never served"),
 SDATA (DTP_STRING,      "memory_path",          SDF_RD,     "/dev/shm", "git: the memory file system (tmpfs) where a repository is for the seconds of its read. Another file system is refused: the documents would be in clear on the disk"),
 SDATA (DTP_INTEGER,     "net_timeout",          SDF_RD,     "60",       "git: seconds of each request to the remote"),
+SDATA (DTP_INTEGER,     "history_commits",      SDF_RD,     "1000",     "git: the last commits that are looked at for the date of each document. One that did not change in them has the date of the oldest. 0: none, and the date of a document is when its change was read"),
 SDATA (DTP_INTEGER,     "max_documents",        SDF_RD,     "5000",     "Most documents of the source: with more, the read fails"),
 SDATA (DTP_INTEGER,     "max_document_size",    SDF_RD,     "4194304",  "Bytes of the biggest document, a bigger one is skipped"),
 SDATA (DTP_INTEGER,     "max_source_size",      SDF_RD,     "67108864", "Bytes of the biggest download, and of all the contents of one read: with more, the read fails"),
@@ -119,6 +125,7 @@ typedef struct _PRIVATE_DATA {
     json_t *documents;      // [{path, digest, content}] to give
     json_t *wanted;         // [{path, digest}] whose content is asked to git, in the order asked
     json_t *skipped;        // [{path, cause}]
+    json_t *dates;          // {path: changed_at} of `wanted`
     char known_commit[NAME_MAX];
     char commit[NAME_MAX];
     BOOL timed_out;
@@ -166,6 +173,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->documents)
     JSON_DECREF(priv->wanted)
     JSON_DECREF(priv->skipped)
+    JSON_DECREF(priv->dates)
 }
 
 /***************************************************************************
@@ -264,6 +272,10 @@ PRIVATE const char *fault_of_config(hgobj gobj)
         }
     }
 
+    if(gobj_read_integer_attr(gobj, "history_commits") < 0) {
+        return "history_commits must be 0 or greater";
+    }
+
     const char *type = gobj_read_str_attr(gobj, "type");
     if(strcmp(type, "directory")==0) {
         return safe_path(gobj_read_str_attr(gobj, "directory"))?
@@ -322,6 +334,7 @@ PRIVATE void add_document(
     hgobj gobj,
     const char *path,
     const char *digest,
+    json_int_t changed_at,
     const char *content,
     size_t size
 )
@@ -333,9 +346,10 @@ PRIVATE void add_document(
         skip_document(gobj, path, "not-text");
         return;
     }
-    json_array_append_new(priv->documents, json_pack("{s:s, s:s, s:o}",
+    json_array_append_new(priv->documents, json_pack("{s:s, s:s, s:I, s:o}",
         "path", path,
         "digest", digest,
+        "changed_at", changed_at,
         "content", jn_content
     ));
 }
@@ -591,12 +605,13 @@ PRIVATE int write_fetch_script(hgobj gobj, gbuffer_t *gbuf)
     }
     gbuffer_printf(gbuf,
         "'\n"
-        "URL='%s' BRANCH='%s' KNOWN='%s' NET=%d MAX=%lld\n",
+        "URL='%s' BRANCH='%s' KNOWN='%s' NET=%d MAX=%lld HISTORY=%lld\n",
         gobj_read_str_attr(gobj, "url"),
         gobj_read_str_attr(gobj, "branch"),
         priv->known_commit,
         (int)gobj_read_integer_attr(gobj, "net_timeout"),
-        (long long)gobj_read_integer_attr(gobj, "max_document_size") + 1
+        (long long)gobj_read_integer_attr(gobj, "max_document_size") + 1,
+        (long long)gobj_read_integer_attr(gobj, "history_commits")
     );
     gbuffer_append_string(gbuf,
         "remote() {\n"
@@ -622,6 +637,12 @@ PRIVATE int write_fetch_script(hgobj gobj, gbuffer_t *gbuf)
         "cd ..\n"
         "git -C repository rev-parse --verify HEAD > commit 2> error || end git-failed\n"
         "git -C repository ls-tree -r -z --full-tree HEAD > tree 2> error || end git-failed\n"
+        "if [ \"$HISTORY\" -gt 0 ]; then\n"
+        "    remote clone --quiet --bare --depth \"$HISTORY\" --single-branch --no-tags --filter=blob:none"
+                " --branch \"$BRANCH\" -- \"$URL\" history > /dev/null || end fetch-failed\n"
+        "    git -C history log --format=%x00%ct --name-only --no-renames -z HEAD > dates 2> error"
+                " || end git-failed\n"
+        "fi\n"
         "end done\n"
     );
     return 0;
@@ -786,6 +807,56 @@ PRIVATE int read_tree(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
+ *  The date of the last commit that changed each wanted document. git writes
+ *  the commits from the last to the first, each one as \0<date>\0 and, when it
+ *  has files, \n<path>\0<path>\0...
+ ***************************************************************************/
+PRIVATE void read_dates(hgobj gobj, gbuffer_t *gbuf)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_wanted_paths = json_object();
+    size_t idx; json_t *jn_wanted;
+    json_array_foreach(priv->wanted, idx, jn_wanted) {
+        json_object_set_new(
+            jn_wanted_paths, json_string_value(json_object_get(jn_wanted, "path")), json_true()
+        );
+    }
+
+    enum {IN_NAMES, IN_DATE, IN_FIRST_NAME} at = IN_NAMES;
+    json_int_t date = 0;
+    char *p = gbuffer_cur_rd_pointer(gbuf);
+    char *end = p + gbuffer_leftbytes(gbuf);
+    while(p < end) {
+        char *nul = memchr(p, 0, (size_t)(end - p));
+        if(!nul) {
+            break;
+        }
+        const char *entry = p;
+        p = nul + 1;
+        if(*entry == 0) {
+            at = IN_DATE;
+            continue;
+        }
+        if(at == IN_DATE) {
+            date = atoll(entry);
+            at = IN_FIRST_NAME;
+            continue;
+        }
+        if(at == IN_FIRST_NAME) {
+            at = IN_NAMES;
+            if(*entry == '\n') {
+                entry++;
+            }
+        }
+        if(json_object_get(jn_wanted_paths, entry) && !json_object_get(priv->dates, entry)) {
+            json_object_set_new(priv->dates, entry, json_integer(date));
+        }
+    }
+    JSON_DECREF(jn_wanted_paths)
+}
+
+/***************************************************************************
  *  Ask git for the contents, one digest in each line
  ***************************************************************************/
 PRIVATE int write_wanted(hgobj gobj)
@@ -849,7 +920,9 @@ PRIVATE int read_contents(hgobj gobj, gbuffer_t *gbuf)
         if(size > max_document_size) {
             skip_document(gobj, path, "too-big");
         } else {
-            add_document(gobj, path, digest, p, (size_t)size);
+            add_document(
+                gobj, path, digest, json_integer_value(json_object_get(priv->dates, path)), p, (size_t)size
+            );
         }
         p += size + 1;
     }
@@ -905,7 +978,8 @@ PRIVATE BOOL directory_file_cb(
     if(json_object_set_new(priv->paths, path, json_string(digest)) == 0) {
         const char *known = json_string_value(json_object_get(priv->digests, path));
         if(!known || strcmp(known, digest)!=0) {
-            add_document(gobj, path, digest, content, size);
+            struct stat st;     // a file deleted just now has no date: 0
+            add_document(gobj, path, digest, stat(fullpath, &st)==0? st.st_mtime : 0, content, size);
         }
     }
     GBUFFER_DECREF(gbuf)
@@ -966,6 +1040,7 @@ PRIVATE void finish_read(hgobj gobj, const char *result, const char *comment)
     priv->skipped = 0;
     JSON_DECREF(priv->digests)
     JSON_DECREF(priv->wanted)
+    JSON_DECREF(priv->dates)
 
     if(gobj_trace_level(gobj) & TRACE_READ) {
         gobj_trace_msg(gobj, "source '%s': end of the read, result '%s', unchanged %d, documents %d",
@@ -1007,6 +1082,7 @@ PRIVATE int ac_read_source(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     priv->documents = json_array();
     priv->wanted = json_array();
     priv->skipped = json_array();
+    priv->dates = json_object();
     KW_DECREF(kw)
 
     const char *fault = fault_of_config(gobj);
@@ -1030,7 +1106,7 @@ PRIVATE int ac_read_source(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         return 0;
     }
     gobj_change_state(gobj, ST_FETCHING);
-    if(run_script(gobj, "fetch", write_fetch_script, gobj_read_integer_attr(gobj, "net_timeout")*2 + 30) < 0) {
+    if(run_script(gobj, "fetch", write_fetch_script, gobj_read_integer_attr(gobj, "net_timeout")*3 + 30) < 0) {
         finish_read(gobj, "job-error", "the script does not run, see the log");
     }
     return 0;
@@ -1112,6 +1188,15 @@ PRIVATE int ac_fetched(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(json_array_size(priv->wanted)==0) {
         finish_read(gobj, "", "");
         return 0;
+    }
+    if(gobj_read_integer_attr(gobj, "history_commits") > 0) {
+        gbuf = read_memory_file(gobj, "dates");
+        if(!gbuf) {
+            finish_read(gobj, "git-failed", "no dates of the files of the commit");
+            return 0;
+        }
+        read_dates(gobj, gbuf);
+        GBUFFER_DECREF(gbuf)
     }
 
     gobj_change_state(gobj, ST_READING_CONTENTS);

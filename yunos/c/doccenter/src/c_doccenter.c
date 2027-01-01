@@ -1103,13 +1103,14 @@ PRIVATE int save_document(hgobj gobj, const char *source, json_t *jn_read)
     json_t *jn_opening = 0;
     title_and_opening(json_string_value(jn_content), &jn_title, &jn_opening);
     JSON_DECREF(jn_opening)
+    json_int_t changed_at = kw_get_int(gobj, jn_read, "changed_at", 0, KW_REQUIRED);
 
     json_t *kw_node = json_pack("{s:s, s:o, s:O, s:I, s:I, s:O}",
         "path", path,
         "title", jn_title,
         "digest", json_object_get(jn_read, "digest"),
         "size", (json_int_t)json_string_length(jn_content),
-        "changed_at", (json_int_t)time_in_seconds(),
+        "changed_at", changed_at > 0? changed_at : (json_int_t)time_in_seconds(),
         "content", jn_content
     );
     json_t *jn_options = NULL;
