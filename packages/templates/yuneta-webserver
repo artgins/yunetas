@@ -97,9 +97,10 @@
 #                                   It kills every process of yuneta-web first
 #       yuneta-webserver test       say which user nginx would run as, and why
 #                                   not a better one ("none": it would not
-#                                   start, "unknown": only a start says it). It opens the keys that
-#                                   the configuration names, and changes
-#                                   nothing of a server that runs
+#                                   start, "unknown": only a start says it).
+#                                   It opens the keys that the configuration
+#                                   names, and changes nothing of a server
+#                                   that runs
 #       yuneta-webserver test-conf <path of a nginx.conf>
 #                                   `nginx -t` of that configuration as the
 #                                   user of the server (the owner of logs/),

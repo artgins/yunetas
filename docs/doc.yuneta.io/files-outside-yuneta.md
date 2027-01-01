@@ -428,7 +428,7 @@ reason names one path:
 | `cannot load certificate key "<path>"`, in a directory that is not `/yuneta/store/certs/private/` | Put the certificate in the store, and read it from there (see below). |
 | `root: … "/etc/letsencrypt/live/<name>/…"` | Read the copy of the store. |
 | `none: <path> goes through a directory that yuneta-web can change` | nginx does not start. Give that directory to `yuneta`, with no write permission for `yuneta-web` (see [below](#files-outside-yuneta-webserver-logs)). |
-| `unknown: … names <path> by its whole path` | This is not a defect. The server runs as `yuneta-web` now, and a test as another user would open that log. Restart the web server, and the journal says the user. |
+| `unknown: … names <path> by its whole path` | This is not a defect. The server runs as `yuneta-web` now, so the program does not open that log as another user. Restart the web server, and the journal says the user. |
 
 A vhost reads its certificate from the store in this way:
 
