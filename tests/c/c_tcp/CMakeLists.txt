@@ -97,3 +97,10 @@ foreach(test ${SRCS})
     add_test("${current_directory_name}/${test}" ${binary})
 
 endforeach()
+
+# the answers of the resolver for one host are of the test
+if(CONFIG_FULLY_STATIC)
+    target_link_options(test_tcp_test16 PRIVATE "-Wl,--wrap=yuneta_getaddrinfo")
+else()
+    target_link_options(test_tcp_test16 PRIVATE "-Wl,--wrap=getaddrinfo")
+endif()

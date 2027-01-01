@@ -113,9 +113,13 @@ When a later try gets an address, ONE INFO says it:
     "msgset": "Connect Disconnect",
     "msg": "The host to connect resolves now",
     "url": "tcp://data.example.com:5000",
-    "host": "data.example.com"
+    "host": "data.example.com",
+    "unresolved_url": "tcp://data.example.com:5000"
 }
 ```
+
+`unresolved_url` is the one of the WARNING. If the `url` changed to another host in between, and that one resolves, the text of the INFO is
+*"The host to connect is another one, and it resolves"*. Then the log says nothing more about the first host.
 
 While it lasts, `disconnect_cause` is `Cannot set up the connect`. Two things start again the count, and the next failure writes a new
 WARNING: a change of `url`, and a stop and start of the client.
@@ -134,7 +138,8 @@ json_t *kw_tcp = json_pack("{s:s, s:i, s:i}",
 
 Up to 7.46.0 each failed lookup was an ERROR with a stack, *"getaddrinfo() FAILED"*, and each connect wrote a second one, *"Cannot
 connect tcp gobj"*. The other failures of the resolver, for example no memory or no more files to open, continue as the ERROR
-*"getaddrinfo() FAILED"*, and its `strerror` has the cause. So does a `url` with no host, in a build that is not static. A server
+*"getaddrinfo() FAILED"*. The cause is in `gai_strerror`. When that is *"System error"*, the cause is in `strerror`, for example *"Too many
+open files"*. So does a `url` with no host, in a build that is not static. A server
 whose host does not resolve continues as an ERROR too, see [A listen that fails](#tcp_s_listen_fails).
 
 ### A bound for a peer that does not read

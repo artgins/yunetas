@@ -24,6 +24,11 @@ extern "C"{
 #define LABEL_16    "abcdefghijklmnop"
 #define HOST_THAT_DOES_NOT_RESOLVE  LABEL_16 LABEL_16 LABEL_16 LABEL_16 ".example"
 
+/*
+ *  The answers for this one are of the test (--wrap)
+ */
+#define HOST_THAT_RESOLVES_LATER    "later.example"
+
 /***************************************************************
  *              FSM
  ***************************************************************/

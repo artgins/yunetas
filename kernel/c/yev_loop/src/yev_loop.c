@@ -3702,7 +3702,8 @@ PRIVATE void say_host_not_resolved(
 }
 
 /***************************************************************************
- *  The host of a connect event resolves: the end of what was said before
+ *  The host of a connect event resolves: the end of what was said before. Of
+ *  another url, the one that was said is not used any more.
  ***************************************************************************/
 PRIVATE void say_host_resolved(
     hgobj gobj,
@@ -3715,16 +3716,19 @@ PRIVATE void say_host_resolved(
     if(!sock_info->unresolved_url) {
         return;
     }
-    GBMEM_FREE(sock_info->unresolved_url)
 
     gobj_log_info(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
-        "msg",          "%s", "The host to connect resolves now",
+        "msg",          "%s", strcmp(sock_info->unresolved_url, url)==0?
+                                "The host to connect resolves now":
+                                "The host to connect is another one, and it resolves",
         "url",          "%s", url,
         "host",         "%s", host,
+        "unresolved_url","%s", sock_info->unresolved_url,
         NULL
     );
+    GBMEM_FREE(sock_info->unresolved_url)
 }
 
 /***************************************************************************
@@ -4197,6 +4201,7 @@ PUBLIC yev_event_h yev_create_accept_event( // create the socket listening in ye
         &hints,
         &results
     );
+    int gai_errno = errno;
     warn_if_slow_resolution(gobj, __FUNCTION__, host, t_resolv);
     if(ret != 0) {
         gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
@@ -4208,6 +4213,7 @@ PUBLIC yev_event_h yev_create_accept_event( // create the socket listening in ye
             "port",         "%s", port,
             "gai_ret",      "%d", ret,
             "gai_strerror", "%s", gai_strerror(ret),
+            "strerror",     "%s", ret==EAI_SYSTEM? strerror(gai_errno):"",
             NULL
         );
         errno = 0;  // not a socket failure
@@ -4903,6 +4909,7 @@ PRIVATE int bind_src_url(
         &hints,
         &res
     );
+    int gai_errno = errno;
     warn_if_slow_resolution(gobj, __FUNCTION__, src_host, t_resolv_src);
     BOOL not_in_family = (ret == EAI_NONAME || ret == EAI_FAMILY);
 #ifdef EAI_ADDRFAMILY
@@ -4937,6 +4944,7 @@ PRIVATE int bind_src_url(
             "ai_family",    "%d", ai_family,
             "gai_ret",      "%d", ret,
             "gai_strerror", "%s", gai_strerror(ret),
+            "strerror",     "%s", ret==EAI_SYSTEM? strerror(gai_errno):"",
             NULL
         );
         return -1;

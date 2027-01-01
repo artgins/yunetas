@@ -8,6 +8,8 @@
  *          Copyright (c) 2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <errno.h>
+#include <string.h>
 #include <yunetas.h>
 #include "c_test16.h"
 
@@ -98,20 +100,34 @@ static int register_yuno_and_more(void)
     set_auto_kill_time(10);
 
     /*------------------------------*
-     *  Three lookups fail (the one of the start, and the ones of two
-     *  connects), and they are said once. Nothing else is logged, and no
-     *  ERROR.
+     *  Each host that does not resolve is said once, although many lookups
+     *  fail. The only ERROR is the failure of this machine.
      *------------------------------*/
     json_t *errors_list = json_pack(
-        "[{s:s}, {s:s, s:s, s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        "[{s:s}, {s:s, s:s, s:s}, {s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s},"
+        " {s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Cannot resolve the host to connect",
         "__priority__", "WARNING",
         "host", HOST_THAT_DOES_NOT_RESOLVE,
         "msg", "Playing yuno",
+        "msg", "Cannot resolve the host to connect",
+        "__priority__", "WARNING",
+        "host", HOST_THAT_RESOLVES_LATER,
+        "msg", "getaddrinfo() FAILED",
+        "__priority__", "ERROR",
+        "strerror", strerror(ENFILE),
         "msg", "The host to connect resolves now",
         "__priority__", "INFO",
+        "host", HOST_THAT_RESOLVES_LATER,
+        "msg", "TEST: connected when the host resolves",
+        "msg", "Cannot resolve the host to connect",
+        "__priority__", "WARNING",
+        "host", HOST_THAT_DOES_NOT_RESOLVE,
+        "msg", "The host to connect is another one, and it resolves",
+        "__priority__", "INFO",
         "host", "127.0.0.1",
+        "unresolved_url", "tcp://" HOST_THAT_DOES_NOT_RESOLVE ":4000",
         "msg", "TEST: connected when the host resolves",
         "msg", "Exit to die",
         "msg", "Pausing yuno",

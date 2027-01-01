@@ -26,7 +26,11 @@
  *    8. a first nameserver that is not an address (fe80::1%eth0): the
  *       warning says that it cannot be asked, not that it did not answer
  *    9. the process has no more files: the lookup answers EAI_SYSTEM with
- *       its errno, as glibc, and not "no such name". No nameserver is marked
+ *       its errno, as glibc, and not "no such name". So does one that reads
+ *       the nameservers and cannot open a socket to ask them, and no
+ *       nameserver is marked
+ *   10. the first nameserver cannot be asked for a failure of ours, and the
+ *       second says "no such name": that is the answer, not EAI_SYSTEM
  *
  *  Self-contained: libc only, no io_uring, no kernel libs, no root.
  *
@@ -64,6 +68,20 @@ static char last_warning[2048];
             snprintf(last_warning, sizeof(last_warning), __VA_ARGS__); \
         } \
     } while(0)
+
+/* The next sockets that fail, with their errno */
+static int sockets_that_fail = 0;
+static int socket_errno = 0;
+static int test_socket(int domain, int type, int protocol)
+{
+    if(sockets_that_fail > 0) {
+        sockets_that_fail--;
+        errno = socket_errno;
+        return -1;
+    }
+    return socket(domain, type, protocol);
+}
+#define socket(domain, type, protocol) test_socket((domain), (type), (protocol))
 
 /* Pull in the unit under test, with the static helpers visible. */
 #include "static_resolv.c"
@@ -236,6 +254,38 @@ static void look_up_with_no_files(const char *what, const char *host)
     }
 }
 
+/*
+ *  A lookup where the next `fail` sockets fail with `err`. `tried`: how many
+ *  of them the lookup must ask for
+ */
+static void look_up_with_no_sockets(
+    const char *what, const char *host, int fail, int err, int expected_ret, int tried)
+{
+    struct addrinfo hints = {0};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    sockets_that_fail = fail;
+    socket_errno = err;
+    errno = 0;
+    int ret = yuneta_getaddrinfo(host, "80", &hints, &res);
+    int its_errno = errno;
+    int failed_sockets = fail - sockets_that_fail;
+    sockets_that_fail = 0;
+    if(res) {
+        yuneta_freeaddrinfo(res);
+    }
+
+    int marked = dns_silent_slot("127.0.0.2") || dns_silent_slot("127.0.0.3");
+    int ok = (ret == expected_ret && (ret != EAI_SYSTEM || its_errno == err) && failed_sockets == tried && !marked);
+    printf("%s ... %s: answer %d (expected %d), errno %d, sockets %d (expected %d)%s\n",
+        what, ok? "PASS" : "FAIL", ret, expected_ret, its_errno, failed_sockets, tried,
+        marked? ", and a nameserver is marked" : "");
+    if(!ok) {
+        failed++;
+    }
+}
+
 int main(void)
 {
     alarm(30);  /* watchdog: never hang the suite */
@@ -321,6 +371,9 @@ int main(void)
     dns_unmark_silent("127.0.0.2");
     dns_unmark_silent("127.0.0.3");
     look_up_with_no_files("9. no more files              ", "nofiles.test");
+    look_up_with_no_sockets("9. no more sockets            ", "nosockets.test", 100, ENOBUFS, EAI_SYSTEM, 3);
+    servers->mode[1] = NO_SUCH_NAME;
+    look_up_with_no_sockets("10. the second one says no     ", "nobody.test", 1, ENOBUFS, EAI_NONAME, 1);
 
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);

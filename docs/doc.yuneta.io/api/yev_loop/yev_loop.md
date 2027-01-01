@@ -423,10 +423,11 @@ Two things follow from that rule:
   for 5 minutes, and 5 minutes more from its cache. In such a network, write only
   nameservers that give the same answers.
 
-When the process cannot ask, because it has no more files to open or no memory,
-the answer is `EAI_SYSTEM` with its `errno`, as in glibc. Up to 7.46.0 it was
-`EAI_NONAME`, the answer for a name that does not exist. No nameserver is taken as
-silent for it.
+When the process can ask no nameserver, because it has no more files to open or no
+memory, the answer is `EAI_SYSTEM` with its `errno`, as in glibc. Up to 7.46.0 it
+was `EAI_NONAME`, the answer for a name that does not exist. No nameserver is taken
+as silent for it. One nameserver that answers is enough: when it says that the name
+does not exist, the answer is `EAI_NONAME`.
 
 A nameserver that is not an address (`fe80::1%eth0`) cannot be asked, and the
 warning says so. A name that is not one of DNS (a label of more than 63 bytes, or

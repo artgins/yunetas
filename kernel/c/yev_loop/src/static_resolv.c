@@ -1018,6 +1018,7 @@ int yuneta_getaddrinfo(
         struct in_addr  addrs4[16];
         struct in6_addr addrs6[16];
         int naddrs4 = 0, naddrs6 = 0;
+        int any_answer = 0;
         uint32_t ttl = YUNETA_DNS_CACHE_MAX_TTL;
         uint64_t t0 = monotonic_msec();
 
@@ -1079,6 +1080,7 @@ int yuneta_getaddrinfo(
             if(!answered && is_own_failure(err)) {
                 own_err = err;      /* the nameserver was not asked */
             } else if(answered) {
+                any_answer = 1;
                 dns_unmark_silent(ns);
             } else if(asked && dns_mark_silent(ns) && !last) {
                 if(err == EAGAIN || err == EWOULDBLOCK || err == 0) {
@@ -1120,7 +1122,7 @@ int yuneta_getaddrinfo(
                 return EAI_MEMORY;
             }
         }
-        if(!head && own_err) {
+        if(!head && own_err && !any_answer) {
             errno = own_err;
             return EAI_SYSTEM;
         }

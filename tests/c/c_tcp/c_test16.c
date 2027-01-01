@@ -13,12 +13,21 @@
  *                 while it lasts, and no ERROR: see main_test16.c
  *              2. 200 ms later it waits in ST_DISCONNECTED, with its
  *                 disconnect_cause, and has published nothing
- *              3. a try more (timeout_between_connections, 600 ms) fails as
+ *              3. a try more (timeout_between_connections, 300 ms) fails as
  *                 the first one, and nothing more is logged. The test sees
  *                 it in the disconnect_cause, which it changed. Then it
- *                 writes in the url the address of a listener of the test
- *              4. the next try connects: nobody sends it an EV_CONNECT. One
- *                 INFO says that the host resolves now
+ *                 writes the url of another host, whose answers are of the
+ *                 test
+ *              4. that one does not resolve either: one WARNING more, of it.
+ *                 A failure of this machine in the middle (EAI_SYSTEM) is an
+ *                 ERROR with its errno, and a try after it is not said again
+ *              5. it resolves, and the client connects to a listener of the
+ *                 test: nobody sends it an EV_CONNECT. One INFO says that the
+ *                 host resolves now
+ *              6. the test drops the connection and writes the url of 1: one
+ *                 WARNING again. Then the url is the address of the listener:
+ *                 the INFO says that it is another host, and not that the one
+ *                 of 1 resolves
  *
  *          Up to 7.46.0 each lookup logged an ERROR with a stack
  *          ("getaddrinfo() FAILED"), and each connect one more ("Cannot
@@ -29,6 +38,8 @@
  ***********************************************************************/
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
+#include <netdb.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -38,7 +49,40 @@
  *              Constants
  ***************************************************************************/
 #define CAUSE_OF_THE_TEST   "TEST: written by the test"
-#define MAX_LOOKS           20
+#define MAX_LOOKS           40
+#define LOOK_MS             100
+
+/***************************************************************************
+ *  The resolver of the yuno (--wrap): for HOST_THAT_RESOLVES_LATER, one
+ *  answer for each lookup, and the last one for the rest
+ ***************************************************************************/
+#ifdef CONFIG_FULLY_STATIC
+#define REAL_GETADDRINFO    __real_yuneta_getaddrinfo
+#define WRAP_GETADDRINFO    __wrap_yuneta_getaddrinfo
+#else
+#define REAL_GETADDRINFO    __real_getaddrinfo
+#define WRAP_GETADDRINFO    __wrap_getaddrinfo
+#endif
+int REAL_GETADDRINFO(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
+int WRAP_GETADDRINFO(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
+
+PRIVATE const int answers[] = {EAI_AGAIN, EAI_AGAIN, EAI_SYSTEM, EAI_AGAIN, 0};
+PRIVATE int answered = 0;
+
+int WRAP_GETADDRINFO(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res)
+{
+    if(!node || strcmp(node, HOST_THAT_RESOLVES_LATER)!=0) {
+        return REAL_GETADDRINFO(node, service, hints, res);
+    }
+    int last = (int)ARRAY_SIZE(answers) - 1;
+    int answer = answers[answered < last? answered: last];
+    answered++;
+    if(answer == 0) {
+        return REAL_GETADDRINFO("127.0.0.1", service, hints, res);
+    }
+    errno = ENFILE;
+    return answer;
+}
 
 /***************************************************************************
  *              Structures
@@ -76,7 +120,7 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj gobj_tcp;
     int fd_listen;
-    char url[64];
+    int port;
     int phase;
     int looks;
     int connected;
@@ -122,7 +166,7 @@ PRIVATE void mt_create(hgobj gobj)
             NULL
         );
     } else {
-        snprintf(priv->url, sizeof(priv->url), "tcp://127.0.0.1:%d", (int)ntohs(addr.sin_port));
+        priv->port = (int)ntohs(addr.sin_port);
     }
 
     priv->gobj_tcp = gobj_create(
@@ -130,7 +174,7 @@ PRIVATE void mt_create(hgobj gobj)
         C_TCP,
         json_pack("{s:s, s:i}",
             "url", "tcp://" HOST_THAT_DOES_NOT_RESOLVE ":4000",
-            "timeout_between_connections", 600
+            "timeout_between_connections", 300
         ),
         gobj
     );
@@ -225,6 +269,17 @@ PRIVATE void test_fail(hgobj gobj, const char *what)
     );
 }
 
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void next_phase(hgobj gobj, int phase)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->phase = phase;
+    priv->looks = 0;
+}
+
 
 
 
@@ -236,14 +291,15 @@ PRIVATE void test_fail(hgobj gobj, const char *what)
 
 
 /***************************************************************************
- *  The next try connected: the end, when nothing else came before
+ *  A try connected by itself: of the host that resolves now, and at the end
+ *  of the address of the listener
  ***************************************************************************/
 PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->connected++;
-    if(priv->phase != 2) {
+    if(priv->phase != 2 && priv->phase != 5) {
         test_fail(gobj, "TEST: connected before the host resolves");
     }
     if(!empty_string(gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause"))) {
@@ -255,24 +311,34 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "msg",          "%s", "TEST: connected when the host resolves",
         NULL
     );
-    priv->phase = 3;
-    clear_timeout(priv->timer);
-    set_yuno_must_die();
+    if(priv->phase == 2) {
+        if(answered != (int)ARRAY_SIZE(answers)) {
+            test_fail(gobj, "TEST: the lookups of the second host are not the ones of the test");
+        }
+        next_phase(gobj, 3);
+    } else {
+        priv->phase = 6;
+        clear_timeout(priv->timer);
+        set_yuno_must_die();
+    }
 
     KW_DECREF(kw)
     return 0;
 }
 
 /***************************************************************************
- *  Only the end of the yuno disconnects it
+ *  The test drops the first connection, and the end of the yuno the second
  ***************************************************************************/
 PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->disconnected++;
-    if(priv->connected != 1) {
+    if(priv->disconnected > priv->connected) {
         test_fail(gobj, "TEST: EV_DISCONNECTED of a client that never connected");
+    }
+    if(priv->phase == 4) {
+        gobj_write_str_attr(priv->gobj_tcp, "disconnect_cause", CAUSE_OF_THE_TEST);
     }
 
     KW_DECREF(kw)
@@ -295,32 +361,55 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->phase == 0) {
-        if(!gobj_in_this_state(priv->gobj_tcp, ST_DISCONNECTED)) {
-            test_fail(gobj, "TEST: the C_TCP does not wait in ST_DISCONNECTED for its next try");
-        }
-        if(empty_string(gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause"))) {
-            test_fail(gobj, "TEST: the C_TCP does not say why it is not connected");
-        }
-        gobj_write_str_attr(priv->gobj_tcp, "disconnect_cause", CAUSE_OF_THE_TEST);
-        priv->phase = 1;
-        set_timeout(priv->timer, 200);
-    } else if(priv->phase == 1) {
-        const char *cause = gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause");
-        if(strcmp(cause, CAUSE_OF_THE_TEST)==0 && ++priv->looks < MAX_LOOKS) {
-            set_timeout(priv->timer, 200);      // the second try is still to come
-        } else {
-            if(priv->looks >= MAX_LOOKS) {
-                test_fail(gobj, "TEST: the C_TCP did not try a second time");
-            }
-            gobj_write_str_attr(priv->gobj_tcp, "url", priv->url);      // now it resolves
-            priv->phase = 2;
-            set_timeout(priv->timer, 3000);
-        }
-    } else {
+    const char *cause = gobj_read_str_attr(priv->gobj_tcp, "disconnect_cause");
+    BOOL waiting = strcmp(cause, CAUSE_OF_THE_TEST)==0? TRUE: FALSE;
+    char url[PATH_MAX];
+
+    if(++priv->looks > MAX_LOOKS) {
         test_fail(gobj, "TEST: the C_TCP did not try again");
         set_yuno_must_die();
+        KW_DECREF(kw)
+        return 0;
     }
+
+    switch(priv->phase) {
+        case 0:
+            if(!gobj_in_this_state(priv->gobj_tcp, ST_DISCONNECTED)) {
+                test_fail(gobj, "TEST: the C_TCP does not wait in ST_DISCONNECTED for its next try");
+            }
+            if(empty_string(cause)) {
+                test_fail(gobj, "TEST: the C_TCP does not say why it is not connected");
+            }
+            gobj_write_str_attr(priv->gobj_tcp, "disconnect_cause", CAUSE_OF_THE_TEST);
+            next_phase(gobj, 1);
+            break;
+
+        case 1:     // until the second try
+            if(!waiting) {
+                snprintf(url, sizeof(url), "tcp://%s:%d", HOST_THAT_RESOLVES_LATER, priv->port);
+                gobj_write_str_attr(priv->gobj_tcp, "url", url);
+                next_phase(gobj, 2);
+            }
+            break;
+
+        case 3:     // connected, and out of the publication of it
+            gobj_write_str_attr(priv->gobj_tcp, "url", "tcp://" HOST_THAT_DOES_NOT_RESOLVE ":4000");
+            next_phase(gobj, 4);
+            gobj_send_event(priv->gobj_tcp, EV_DROP, 0, gobj);
+            break;
+
+        case 4:     // until a try after the drop
+            if(priv->disconnected == 1 && !waiting) {
+                snprintf(url, sizeof(url), "tcp://127.0.0.1:%d", priv->port);
+                gobj_write_str_attr(priv->gobj_tcp, "url", url);
+                next_phase(gobj, 5);
+            }
+            break;
+
+        default:    // 2 and 5: until EV_CONNECTED
+            break;
+    }
+    set_timeout(priv->timer, LOOK_MS);
 
     KW_DECREF(kw)
     return 0;
