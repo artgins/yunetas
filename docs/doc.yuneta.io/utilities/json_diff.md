@@ -22,4 +22,4 @@ Files are passed via flags — `json_diff` takes **no positional arguments**.
 
 ## See also
 
-- [`utils/c/json_diff/README.md`](https://github.com/artgins/yunetas/blob/7.47.0/utils/c/json_diff/README.md).
+- [`utils/c/json_diff/README.md`](https://github.com/artgins/yunetas/blob/7.48.0/utils/c/json_diff/README.md).
