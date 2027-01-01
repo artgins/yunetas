@@ -161,6 +161,14 @@ act() {
     return 0
 }
 
+#   The hook of the node is one of an earlier package. A sha256 that could not
+#   be made is an empty text, which is a line of HOOKS_BEFORE: no
+is_hook_of_before() {
+    local sum
+    sum="$(sha256sum < "$HOOK" | cut -d' ' -f1)"
+    [ "${#sum}" -eq 64 ] && printf '%s' "$HOOKS_BEFORE" | grep -qxF -- "$sum"
+}
+
 #   The user of the master of nginx, as the unit runs it now
 running_user() {
     local pid
@@ -224,9 +232,19 @@ if [ ! -f "$HOOK" ]; then
     say "no $HOOK: certbot tells nothing to this node"
 elif cmp -s "${TEMPLATES}/reload-certs" "$HOOK"; then
     say "$HOOK is current"
-elif printf '%s' "$HOOKS_BEFORE" | grep -qxF -- "$(sha256sum < "$HOOK" | cut -d' ' -f1)"; then
+elif is_hook_of_before; then
     if act "install $HOOK (the one there is of an earlier package, not changed)"; then
-        install -o root -g root -m 0755 "${TEMPLATES}/reload-certs" "$HOOK" || exit 1
+        # In a directory of its own, and then a rename: a full disk does not
+        # leave the node with no hook, and certbot runs each file that it
+        # finds in deploy/
+        new="$(mktemp -d "$(dirname "$(dirname "$HOOK")")/.yuneta-XXXXXX")" || exit 1
+        if ! install -o root -g root -m 0755 "${TEMPLATES}/reload-certs" "${new}/reload-certs" ||
+                ! mv -f "${new}/reload-certs" "$HOOK"; then
+            echo "[-] cannot install $HOOK: the one there stays" >&2
+            rm -rf "$new"
+            exit 1
+        fi
+        rmdir "$new"
     fi
 else
     echo "[!] $HOOK (the hook of certbot, a configuration of this node) is not the"

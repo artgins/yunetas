@@ -85,7 +85,9 @@ PUBLIC json_t *webserver_cert_paths(
  *  The master process of the web server, from its pid file: {"pid",
  *  "uid", "user", "started" (unix time), "workers"}. "pid" is 0 when the
  *  pid file is not there, does not hold a pid, or its process is gone or is
- *  not nginx: then the web server does not run.
+ *  not nginx: then the web server does not run. Also when the pid file
+ *  cannot be believed (webserver_pid_file_is_trusted()) and the process is
+ *  not of WEBSERVER_USER: another nginx of the node is not this web server.
  */
 PUBLIC json_t *webserver_master(const char *pid_file);
 

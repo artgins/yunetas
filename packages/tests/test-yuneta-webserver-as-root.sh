@@ -86,11 +86,12 @@ make_cert() {    # name: as certbot leaves it
 start() {    # starts the server: its words in OUT
     "$PROGRAM" run > "$OUT" 2>&1 &
     SERVER=$!
-    for _i in $(seq 1 30); do
+    for _i in $(seq 1 100); do
         if ! kill -0 "$SERVER" 2>/dev/null; then
             break
         fi
-        if curl -sk -o /dev/null https://127.0.0.1/; then
+        # Not a worker of the server before, whose master was killed
+        if [ "$(cat "/proc/$SERVER/comm" 2>/dev/null)" = "nginx" ] && curl -sk -o /dev/null https://127.0.0.1/; then
             return 0
         fi
         sleep 0.1
@@ -211,6 +212,15 @@ check "add-user, a user with more than it needs: three warnings" \
     "$? $(grep -c 'warn.*in other groups than its own: yuneta-web yuneta$' "$OUT") $(
         grep -c 'warn.*has members, .*: other$' "$OUT") $(
         grep -c 'warn.*can log in: its shell is /bin/bash$' "$OUT")" "0 1 1 1"
+echo 'yuneta-web:secret' | chpasswd
+check "add-user, a user with a password: said" \
+    "$("$PROGRAM" add-user 2>&1 | grep -c 'warn.*the user yuneta-web has a password$')" "1"
+usermod -L yuneta-web
+cp /etc/passwd /tmp/passwd      # not usermod: it does not change a user with processes
+sed -i 's/^\(yuneta-web:[^:]*\):[0-9]*:/\1:0:/' /etc/passwd
+check "another name of root is not the user of the web server" \
+    "$("$PROGRAM" test)" "yuneta: yuneta-web is another name of a user: it has to be one of its own"
+cat /tmp/passwd > /etc/passwd
 usermod -s "$WEB_SHELL" -G "" yuneta-web
 gpasswd -d other yuneta-web > /dev/null
 "$PROGRAM" add-user > "$OUT" 2>&1
@@ -373,6 +383,24 @@ rm "$NGINX/conf/conf.d/c.conf"
 "$PROGRAM" reload > /dev/null 2>&1
 check "reload: a key that no vhost names is closed again" \
     "$(reads yuneta-web $CERTS/private/c.example.com.key)" "no"
+as yuneta cp "$NGINX/conf/conf.d/a.conf" "$CAND/conf.d/a.conf"
+"$PROGRAM" test-conf "$CAND/nginx.conf" 2>&1 | true
+sleep 0.5
+check "test-conf, nobody reads what it says: the key of the candidate closes" \
+    "$(reads yuneta-web $CERTS/private/c.example.com.key) $(reads yuneta-web $CERTS/private/a.example.com.key)" "no yes"
+
+#
+#   A fifo with the name of a log: `nginx -t` would wait for it for ever
+#
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && mv access.log real && mkfifo access.log'
+timeout 10 "$PROGRAM" reload > "$OUT" 2>&1
+check "a fifo as a log: reload says it at once" \
+    "$? $(grep -c "not reloaded.*$NGINX/logs/access.log is a fifo" "$OUT")" "1 1"
+timeout 10 "$PROGRAM" test-conf "$CAND/nginx.conf" > "$OUT" 2>&1
+check "a fifo as a log: test-conf says it at once" "$? $(grep -c "$NGINX/logs/access.log is a fifo" "$OUT")" "1 1"
+timeout 10 "$PROGRAM" test > "$OUT" 2>&1
+check "a fifo as a log: test says it at once" "$? $(grep -c "$NGINX/logs/access.log is a fifo" "$OUT")" "0 1"
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && rm access.log && mv real access.log'
 stop
 "$PROGRAM" reload > "$OUT" 2>&1
 check "reload with no server: exit 3" "$?" "3"
@@ -446,6 +474,15 @@ mv "$HOOKS/mine" /root/reload.sh
 ln -s /root/reload.sh "$HOOKS/linked"
 hook_of_root "a link to a script" "$HOOKS/linked"
 rm "$HOOKS/linked" /root/reload.sh
+echo 'cd /yuneta/bin/nginx/sbin && ./nginx -s reload' > "$HOOKS/mine"
+hook_of_root "a hook that enters the directory" "$HOOKS/mine"
+echo 'PATH=/yuneta/bin/nginx/sbin:$PATH; nginx -s reload' > "$HOOKS/mine"
+hook_of_root "a hook with the PATH" "$HOOKS/mine"
+rm "$HOOKS/mine"
+mkdir -p /etc/cron.d
+echo '0 4 * * * root /yuneta/bin/nginx/sbin/nginx -s reopen' > /etc/cron.d/web
+hook_of_root "a job of cron" "/etc/cron.d/web"
+rm /etc/cron.d/web
 echo 'renew_hook = /yuneta/bin/nginx/sbin/nginx -s reload' >> /etc/letsencrypt/renewal/a.example.com.conf
 hook_of_root "the configuration of a certificate" "/etc/letsencrypt/renewal/a.example.com.conf"
 rm -r "$HOOKS/of-another-nginx" /etc/letsencrypt/renewal
@@ -516,7 +553,7 @@ attack() {    # the server of yuneta-web runs: its logs/ with traps, then it die
     SERVER=""
 }
 traps_left() {
-    find "$NGINX/logs" "$NGINX/client_body_temp" "$NGINX/proxy_temp" \( -type l -o -type p -o -name dir.log \
+    find "$NGINX/logs" "$NGINX/client_body_temp" "$NGINX/proxy_temp" \( -type l -o -type p \
         -o -type f -links +1 \) | wc -l
 }
 kept() {    # what a start never removes: a directory of somebody else
@@ -576,6 +613,178 @@ check "traps, and the configuration needs root: none is left" "$(traps_left) $(k
 stop
 sed -i 's#/etc/letsencrypt/live/a.example.com/privkey.pem#/yuneta/store/certs/private/a.example.com.key#' \
     "$NGINX/conf/conf.d/a.conf"
+
+#
+#   6c. A directory of logs inside logs/. It goes with logs/, and it is never
+#   removed
+#
+as yuneta mkdir "$NGINX/logs/site"
+sed -i 's#root /yuneta/gui/a;#root /yuneta/gui/a; access_log logs/site/access.log;#' "$NGINX/conf/conf.d/a.conf"
+check "a directory of logs: test" "$("$PROGRAM" test)" "yuneta-web"
+start
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/first" > /dev/null
+check "a directory of logs: yuneta-web writes in it" \
+    "$(runs_as) $(grep -c /first "$NGINX/logs/site/access.log")" "yuneta-web 1"
+stop
+start
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/second" > /dev/null
+check "a directory of logs: it stays at the next start" \
+    "$(runs_as) $(grep -c -e /first -e /second "$NGINX/logs/site/access.log")" "yuneta-web 2"
+
+names_attack() {    # the names of the logs are of what is not one, and nobody can enter site/
+    mkdir "$NGINX/logs/old-logs"
+    echo kept > "$NGINX/logs/old-logs/a.log"
+    as yuneta-web sh -c '
+        cd /yuneta/bin/nginx/logs || exit 1
+        rm -f access.log error.log
+        mv old-logs access.log
+        mkdir -p error.log/in
+        mkfifo "error.log/in/\\033[2J"
+        if [ "$1" = "file" ]; then
+            mv site was && echo x > site
+        else
+            chmod 0 site
+        fi
+    ' names "$1"
+    kill -KILL "$SERVER"
+    wait "$SERVER" 2>/dev/null
+    SERVER=""
+}
+renamed() {    # the directory of root, renamed: nothing of it is lost
+    cat "$NGINX"/logs/access.log.not-a-log.*/a.log
+    rm -r "$NGINX"/logs/*.not-a-log.*
+}
+names_attack closed
+start
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/third" > /dev/null
+check "the names of the logs: yuneta-web again" \
+    "$(runs_as) $(grep -c -e /first -e /second -e /third "$NGINX/logs/site/access.log")" "yuneta-web 3"
+check "the names of the logs: said" "$(grep -c "ATTENTION: renamed in $NGINX/logs " "$OUT")" "1"
+check "the names of the logs: a name with an escape is said as it is" \
+    "$(grep -c -F 'error.log/in/\033[2J (of yuneta-web)' "$OUT")" "1"
+check "the names of the logs: the directory of root is renamed" "$(renamed)" "kept"
+names_attack file
+start
+check "a file in place of a directory of logs: yuneta-web again" "$(runs_as)" "yuneta-web"
+check "a file in place of a directory of logs: what was there stays" \
+    "$(grep -c -e /first "$NGINX/logs/was/access.log") $(renamed)" "1 kept"
+names_attack closed
+chmod 0750 /yuneta/gui/b
+start
+check "the names of the logs, and the configuration needs yuneta: not root" "$(runs_as)" "yuneta"
+check "the names of the logs, and the configuration needs yuneta: renamed" "$(renamed)" "kept"
+stop
+chmod 0755 /yuneta/gui/b
+sed -i 's# access_log logs/site/access.log;##' "$NGINX/conf/conf.d/a.conf"
+rm -r "$NGINX/logs/site" "$NGINX/logs/was"
+
+#
+#   A process of yuneta-web that lives when a server starts (no systemd)
+#
+start
+as yuneta-web sh -c 'i=0; while :; do i=$((i + 1)); ln /yuneta/bin/nginx/logs/access.log "/tmp/name$i" 2>/dev/null; sleep 0.01; done' &
+LIVE=$!
+sleep 0.3
+kill -KILL "$SERVER"
+wait "$SERVER" 2>/dev/null
+check "a live process: it is there" "$(pgrep -c -u yuneta-web -x sh)" "1"
+start
+check "a live process: yuneta-web again" "$(runs_as)" "yuneta-web"
+check "a live process: it is killed" "$(pgrep -u yuneta-web -x sh | wc -l)" "0"
+kill -KILL "$LIVE" 2>/dev/null
+wait "$LIVE" 2>/dev/null
+find /tmp -maxdepth 1 -name 'name*' -user yuneta-web -delete
+stop
+
+#
+#   6d. What the configuration writes in another place
+#
+add_to_a() {    # a line in the server a
+    sed -i "s#root /yuneta/gui/a;#root /yuneta/gui/a; $1#" "$NGINX/conf/conf.d/a.conf"
+}
+remove_from_a() {
+    sed -i "s#root /yuneta/gui/a; .*#root /yuneta/gui/a;#" "$NGINX/conf/conf.d/a.conf"
+}
+as yuneta mkdir -p /yuneta/data/logs /yuneta/data/cache
+add_to_a "access_log /yuneta/data/logs/a.log;"
+check "a log in another place, of yuneta: test" \
+    "$("$PROGRAM" test | grep -c '^yuneta: .*open() "/yuneta/data/logs/a.log" failed (13')" "1"
+chown -R yuneta-web:yuneta /yuneta/data/logs
+check "a log in another place, of yuneta-web: test" "$("$PROGRAM" test)" "yuneta-web"
+start
+check "a log in another place, of yuneta-web: nginx runs" "$(runs_as)" "yuneta-web"
+stop
+chmod 0750 /yuneta/gui/b
+printf '# mine\n' > /home/yuneta/target
+as yuneta-web sh -c 'rm -f /yuneta/data/logs/a.log; ln -s /home/yuneta/target /yuneta/data/logs/a.log'
+check "a log in another place, and the configuration needs yuneta: test" \
+    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/logs/a.log goes through a directory of yuneta-web')" "1"
+"$PROGRAM" run > "$OUT" 2>&1
+check "a log in another place, and the configuration needs yuneta: it does not start" \
+    "$? $(grep -c 'nginx does not start: /yuneta/data/logs/a.log goes through' "$OUT")" "1 1"
+check "a log in another place, and the configuration needs yuneta: no file is written" \
+    "$(cat /home/yuneta/target)" "# mine"
+chmod 0755 /yuneta/gui/b
+rm -r /yuneta/data/logs
+remove_from_a
+
+add_to_a "access_log $NGINX/logs/whole.log;"
+check "a log of logs/ by its whole path, logs/ of yuneta: test" \
+    "$("$PROGRAM" test | grep -c '^yuneta: the configuration names a log of .* by its whole path: only a start says more')" "1"
+start
+check "a log of logs/ by its whole path: nginx runs" "$(runs_as)" "yuneta-web"
+check "a log of logs/ by its whole path, logs/ of yuneta-web: test" "$("$PROGRAM" test)" "yuneta-web"
+stop
+remove_from_a
+
+CACHE="$NGINX/conf/conf.d/cache.conf"
+echo 'proxy_cache_path /yuneta/data/cache keys_zone=z:1m;' > "$CACHE"
+check "a cache that yuneta-web cannot write" "$("$PROGRAM" test)" \
+    "yuneta: yuneta-web cannot write in /yuneta/data/cache, and yuneta can"
+chown yuneta-web:yuneta /yuneta/data/cache
+check "a cache of yuneta-web" "$("$PROGRAM" test)" "yuneta-web"
+sed -i 's#^user yuneta;#user yuneta-web;#' "$NGINX/conf/nginx.conf"
+sed -i 's#/yuneta/store/certs/private/a.example.com.key#/etc/letsencrypt/live/a.example.com/privkey.pem#' \
+    "$NGINX/conf/conf.d/a.conf"
+start
+check "a cache of yuneta-web, a key of root and workers of yuneta-web: as root" "$(runs_as)" "root yuneta-web"
+stop
+sed -i 's#^user yuneta-web;#user yuneta;#' "$NGINX/conf/nginx.conf"
+check "a cache of yuneta-web, a key of root and workers of yuneta: nobody" \
+    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/cache goes through a directory of yuneta-web')" "1"
+sed -i 's#/etc/letsencrypt/live/a.example.com/privkey.pem#/yuneta/store/certs/private/a.example.com.key#' \
+    "$NGINX/conf/conf.d/a.conf"
+rm "$CACHE"
+
+add_to_a "proxy_store on;"
+check "proxy_store: as yuneta" "$("$PROGRAM" test)" \
+    "yuneta: proxy_store writes in the directories of the sites, and yuneta-web writes only its logs and its temporary files"
+remove_from_a
+add_to_a "location /tls { proxy_pass https://127.0.0.1:8081; proxy_ssl_certificate $CERTS/c.example.com.crt; proxy_ssl_certificate_key $CERTS/private/c.example.com.key; }"
+check "a key for the server behind: test" "$("$PROGRAM" test)" "yuneta-web"
+check "a key for the server behind: open" "$(reads yuneta-web $CERTS/private/c.example.com.key)" "yes"
+remove_from_a
+
+#
+#   logs/ is a link to another disk: as yuneta, which writes there
+#
+mv "$NGINX/logs" /yuneta/data/weblogs
+ln -s /yuneta/data/weblogs "$NGINX/logs"
+chown -R yuneta:yuneta /yuneta/data/weblogs
+check "logs/ is a link: test" "$("$PROGRAM" test)" \
+    "yuneta: $NGINX/logs is a symbolic link: root gives no directory through a link"
+start
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/linked" > /dev/null
+check "logs/ is a link: nginx runs, and writes its log" \
+    "$(runs_as) $(grep -c /linked /yuneta/data/weblogs/access.log)" "yuneta 1"
+stop
+chown yuneta-web /yuneta/data/weblogs
+check "logs/ is a link to a directory of yuneta-web: nobody" \
+    "$("$PROGRAM" test | cut -d: -f1,2 | cut -d' ' -f1,3-)" "none: goes through a directory of yuneta-web, where no other user may write"
+rm "$NGINX/logs"
+mv /yuneta/data/weblogs "$NGINX/logs"
+chown yuneta "$NGINX/logs"
+rm -r /yuneta/data
 
 #
 #   The pid file is read without systemd, and by logrotate: a number of a

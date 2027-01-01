@@ -10,7 +10,7 @@
  *          With arguments, it reads each file given and says its summary
  *          or its error, and tests nothing: a check of real configurations.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #define APP "test_c_agent_webserver"
@@ -360,6 +360,13 @@ PRIVATE void test_master(void)
     jn = webserver_master(TMP_DIR "/child.pid");
     ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == child, "5 the master by its pid file");
     JSON_DECREF(jn);
+    if(pw && getuid() == 0) {
+        write_file(TMP_DIR "/web/nginx.pid", pid);
+        jn = webserver_master(TMP_DIR "/web/nginx.pid");
+        ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == 0,
+            "5 a nginx of another user in a pid file of yuneta-web: pid 0");
+        JSON_DECREF(jn);
+    }
     kill(child, SIGKILL);
     waitpid(child, NULL, 0);
     jn = webserver_master_of_pid(child);

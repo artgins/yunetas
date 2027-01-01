@@ -7,7 +7,7 @@
  *          tests/c/c_agent_webserver can check the reading of a
  *          configuration.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <string.h>
@@ -587,7 +587,19 @@ PUBLIC json_t *webserver_master(const char *pid_file)
     if(!read_small(pid_file, bf, sizeof(bf))) {
         bf[0] = 0;
     }
-    return webserver_master_of_pid((pid_t)atoi(bf));
+    json_t *jn_master = webserver_master_of_pid((pid_t)atoi(bf));
+    if(!webserver_pid_file_is_trusted(pid_file)) {
+        /*
+         *  WEBSERVER_USER wrote this pid: of its own process, or of the
+         *  nginx of somebody else
+         */
+        const char *user = json_string_value(json_object_get(jn_master, "user"));
+        if(!user || strcmp(user, WEBSERVER_USER) != 0) {
+            JSON_DECREF(jn_master)
+            return webserver_master_of_pid(0);
+        }
+    }
+    return jn_master;
 }
 
 /***************************************************************************

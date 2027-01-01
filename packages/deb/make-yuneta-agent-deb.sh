@@ -684,22 +684,39 @@ cat > "${WORKDIR}/yuneta/bin/yuneta-webserver" <<'EOF'
 #######################################################################
 #   yuneta-webserver: run the node's web server in the foreground.
 #
-#   'run'  exec the server with 'daemon off', as root. The unit runs
-#          /usr/libexec/yuneta/yuneta-webserver since 7.34.48: as
-#          yuneta-web (7.47.0+) or yuneta when the configuration allows it.
-#   'quit' ask a server started the old way to finish and go
+#   'run'  exec the server with 'daemon off'. What the unit runs since
+#          7.34.48, /usr/libexec/yuneta/yuneta-webserver, when it is there:
+#          as yuneta-web (7.47.0+) or yuneta when the configuration allows it.
+#   'quit' ask a server started the old way to finish and go. Neither this
+#          nor 'stop' runs nginx when logs/ is of yuneta-web: nginx of root
+#          opens logs/error.log and signals the pid of logs/nginx.pid,
+#          whatever that user left there.
 #   'type' print which server this node runs: always nginx. Kept for the
 #          scripts that ask it, from the time of two servers.
 #
-#           Copyright (c) 2026, ArtGins.
+#           Copyright (c) 2026-2027, ArtGins.
 #           All Rights Reserved.
 #######################################################################
 set -eu
 
 BIN="/yuneta/bin/nginx/sbin/nginx"
+PROGRAM="/usr/libexec/yuneta/yuneta-webserver"
+
+signal_old_server() {    # quit or stop
+    if [ "$(stat -c %U /yuneta/bin/nginx/logs 2>/dev/null)" = "yuneta-web" ]; then
+        echo "yuneta-webserver: the web server runs as yuneta-web: use 'systemctl stop yuneta-webserver'" >&2
+        exit 1
+    fi
+    if [ -x "$BIN" ]; then
+        "$BIN" -s "$1" || true
+    fi
+}
 
 case "${1:-}" in
     run)
+        if [ -x "$PROGRAM" ]; then
+            exec "$PROGRAM" run
+        fi
         if [ ! -x "$BIN" ]; then
             echo "yuneta-webserver: nginx binary not found: $BIN" >&2
             exit 1
@@ -711,18 +728,14 @@ case "${1:-}" in
         exec "$BIN" -g 'daemon off;'
         ;;
     quit)
-        if [ -x "$BIN" ]; then
-            "$BIN" -s quit || true
-        fi
+        signal_old_server quit
         ;;
     stop)
         #
         #   The fast shutdown. 'quit' waits for the requests in flight, which
         #   on a node with websockets means for ever.
         #
-        if [ -x "$BIN" ]; then
-            "$BIN" -s stop || true
-        fi
+        signal_old_server stop
         ;;
     type)
         echo "nginx"
@@ -2018,7 +2031,7 @@ if [ -x /yuneta/agent/yuneta_agent ]; then
 fi
 
 # Optional web reloads (usually handled by the certbot hook already)
-# [ -x /yuneta/bin/nginx/sbin/nginx ] && /yuneta/bin/nginx/sbin/nginx -s reload || true
+# sudo -n /usr/libexec/yuneta/yuneta-webserver reload || true
 EOF
 chmod 0755 "${WORKDIR}/yuneta/bin/restart-yuneta"
 
