@@ -431,12 +431,25 @@ rm "$NGINX/conf/conf.d/v.conf"
 HOOKS="/etc/letsencrypt/renewal-hooks/deploy"
 mkdir -p "$HOOKS"
 install -m 0755 "${TEMPLATES}/reload-certs" "$HOOKS/reload-certs"
-echo '# /yuneta/bin/nginx/sbin/nginx -s reload' > "$HOOKS/with-a-comment"
-check "the hook of this release" "$("$PROGRAM" test)" "yuneta-web"
-echo '[ -x /yuneta/bin/nginx/sbin/nginx ] && /yuneta/bin/nginx/sbin/nginx -s reload' > "$HOOKS/mine"
-check "a hook that runs nginx as root" "$("$PROGRAM" test | cut -d: -f1,2)" \
-    "yuneta: $HOOKS/mine runs the nginx of /yuneta as root"
-rm "$HOOKS/mine" "$HOOKS/with-a-comment"
+printf '%s\n' '# /yuneta/bin/nginx/sbin/nginx -s reload' '/usr/sbin/nginx -s reload' > "$HOOKS/of-another-nginx"
+mkdir -p /etc/letsencrypt/renewal
+echo 'webroot_path = /yuneta/bin/nginx/html,' > /etc/letsencrypt/renewal/a.example.com.conf
+check "the hook of this release, and the nginx of the distribution" "$("$PROGRAM" test)" "yuneta-web"
+hook_of_root() {    # what, the file that it names
+    check "nginx of root, $1" "$("$PROGRAM" test | cut -d: -f1,2)" "yuneta: $2 runs the nginx of /yuneta as root"
+}
+echo '[ $# -eq 0 ] && /yuneta/bin/nginx/sbin/nginx -s reload' > "$HOOKS/mine"
+hook_of_root "a hook" "$HOOKS/mine"
+printf '%s\n' 'dir=/yuneta/bin/nginx' '$dir/sbin/nginx -s reload' > "$HOOKS/mine"
+hook_of_root "a hook with a variable" "$HOOKS/mine"
+mv "$HOOKS/mine" /root/reload.sh
+ln -s /root/reload.sh "$HOOKS/linked"
+hook_of_root "a link to a script" "$HOOKS/linked"
+rm "$HOOKS/linked" /root/reload.sh
+echo 'renew_hook = /yuneta/bin/nginx/sbin/nginx -s reload' >> /etc/letsencrypt/renewal/a.example.com.conf
+hook_of_root "the configuration of a certificate" "/etc/letsencrypt/renewal/a.example.com.conf"
+rm -r "$HOOKS/of-another-nginx" /etc/letsencrypt/renewal
+check "no hook of root any more" "$("$PROGRAM" test)" "yuneta-web"
 
 echo "root::0:0" > /root/only
 ln -s /root/only "$NGINX/logs/of-operator.log"

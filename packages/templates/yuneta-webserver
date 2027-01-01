@@ -687,11 +687,26 @@ nginx_test() {    # user
 #   nginx_of_root: a file of certbot that runs the nginx of /yuneta, as root.
 #   `nginx -s` of root opens logs/error.log and logs/nginx.pid, by any link
 #   that yuneta-web left there. The hook of the package does not since 7.47.0,
-#   but dpkg and rpm keep one that somebody edited.
+#   but dpkg and rpm keep one that somebody edited. As certbot does, it
+#   follows a link to a script. Any line but a whole one of comment counts,
+#   and any path of a nginx but the one of the distribution: the directory can
+#   be in a variable.
 #
+NGINX_OF_ROOT_AWK='
+/^[ \t]*#/ {
+    next
+}
+{
+    gsub("/usr/sbin/nginx", "")
+    if(index($0, "sbin/nginx") && !(FILENAME in said)) {
+        said[FILENAME] = 1
+        print FILENAME
+    }
+}
+'
 nginx_of_root() {
-    find "${CERTBOT_DIR}/renewal-hooks" "${CERTBOT_DIR}/renewal" "${CERTBOT_DIR}/cli.ini" -type f \
-        -exec grep -lE '^[^#]*bin/nginx/sbin/nginx' {} + 2>/dev/null | head -n 1
+    find -L "${CERTBOT_DIR}/renewal-hooks" "${CERTBOT_DIR}/renewal" "${CERTBOT_DIR}/cli.ini" -type f \
+        -exec awk "$NGINX_OF_ROOT_AWK" {} + 2>/dev/null | head -n 1
 }
 
 #
