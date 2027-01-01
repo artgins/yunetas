@@ -853,7 +853,20 @@ if unshare --pid --fork true 2>/dev/null; then
     check "a process of a container with that number: the one of this system does not" \
         "$(runs_as) $(pgrep -u yuneta-web -f 'sleep 2000$' | wc -l)" "yuneta-web 0"
     stop
+    # One that is a new process all the time is not seen, and `kill -1` would reach the container
+    chmod 0700 /yuneta/gui/b
+    start
+    check "a container with that number: nginx does not start as another user" \
+        "$(runs_as | sed 's/^$/nobody/') $(grep -c 'does not start: it cannot run as yuneta-web: yuneta-web cannot read or use /yuneta/gui/b.*while a container' "$OUT")" \
+        "nobody 1"
+    check "a container with that number: it lives after that too" \
+        "$(pgrep -u yuneta-web -f 'sleep 1000$' | wc -l)" "1"
+    stop
     pkill -KILL -u yuneta-web -f 'sleep 1000$'
+    start
+    check "with no container: as yuneta again" "$(runs_as)" "yuneta"
+    stop
+    chmod 0755 /yuneta/gui/b
 else
     echo "skip - cannot make a pid namespace here: the processes of a container"
 fi

@@ -343,7 +343,15 @@ web_processes() {    # "here" or "container"
 #   root signals the ones that it sees, which nobody can stop: but one that is
 #   a new process all the time is never seen. Nobody is left after two looks with
 #   nobody, when that `kill -1` ran to its end. `kill -1` would reach the
-#   processes of a container too: when there is one, only root does it.
+#   processes of a container too: when there is one, only root does it. Then one
+#   that is never seen can live, and with no systemd NOT_SURE says it: what such a
+#   process can do is to make the test of yuneta-web fail, so no other user is
+#   taken (see `run`).
+#
+#   kill_web: the number of a process that ended can be of another one now. So
+#   its user is looked at again just before its signal, with nothing of
+#   another program in between, and with the rule of the kernel: a process of
+#   root that only acts as yuneta-web for a moment is not killed.
 #
 KILL_SH='
 if [ "$(id -u)" != "$1" ]; then
@@ -352,6 +360,19 @@ fi
 kill -KILL -1 2>/dev/null
 exit 0
 '
+kill_web() {    # pid...
+    for pid in "$@"; do
+        while read -r key real _ saved _; do
+            if [ "$key" = "Uid:" ]; then
+                if [ "$real" = "$web_uid" ] || [ "$saved" = "$web_uid" ]; then
+                    kill -KILL "$pid" || true
+                fi
+                break
+            fi
+        done < "/proc/${pid}/status" || true
+    done 2>/dev/null
+}
+NOT_SURE=""
 stop_web_processes() {
     if [ -n "$ROOT" ] || ! has_web_user; then
         return 0
@@ -376,16 +397,23 @@ stop_web_processes() {
             exit 1
         fi
         nobody=$((nobody + 1))
-        if [ -z "$(web_processes container)" ] && ! as_user "$WEB_USER" sh -c "$KILL_SH" kill-all "$web_uid"; then
+        if [ -n "$(web_processes container)" ]; then
+            NOT_SURE="1"
+        elif as_user "$WEB_USER" sh -c "$KILL_SH" kill-all "$web_uid"; then
+            NOT_SURE=""
+        else
             nobody=0
         fi
         here="$(web_processes here)"
         if [ -n "$here" ]; then
             nobody=0
             # shellcheck disable=SC2086  # a list of numbers
-            kill -KILL $here 2>/dev/null || true
+            kill_web $here
         fi
     done
+    if [ -d /run/systemd/system ]; then
+        NOT_SURE=""     # every process of it was of the unit
+    fi
     WEB_SECONDS="$TEST_SECONDS"
 }
 
@@ -1513,6 +1541,12 @@ case "${1:-}" in
         if [ "$MODE" = "$WEB_USER" ]; then
             say "nginx runs as ${WEB_USER}"
             exec_nginx "$WEB_USER"
+        fi
+        if [ -n "$NOT_SURE" ]; then
+            say "nginx does not start: it cannot run as ${WEB_USER}: ${WEB_REASON}. And it runs as no other user" \
+                "while a container has processes with the number of ${WEB_USER} (${web_uid}): one of the web server" \
+                "can hide behind them. Correct that, or stop the container and start again"
+            exit 1
         fi
         if [ "$MODE" = "$OWNER" ]; then
             give_temp "$OWNER"

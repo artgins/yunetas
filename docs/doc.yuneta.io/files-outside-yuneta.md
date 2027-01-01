@@ -492,7 +492,10 @@ A log can be in a directory inside `logs/`, for example
 a program of root. First it stops with `SIGKILL` every process of `yuneta-web`,
 and nginx does not start while one of them lives. So do not use that user for
 another program. It does not stop a process of a container that has the same
-number. If the journal says `cannot stop the processes of yuneta-web`, stop them
+number. On a node with no systemd, a process of the web server can hide behind
+such a container, so nginx then runs as `yuneta-web` or it does not start. The
+journal says `while a container has processes with the number of yuneta-web`.
+If the journal says `cannot stop the processes of yuneta-web`, stop them
 by hand, or restart the machine. Then it tries three users, in this order:
 
 1. `yuneta-web`. The program gives it the logs and the temporary files of
