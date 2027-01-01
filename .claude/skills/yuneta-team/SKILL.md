@@ -56,8 +56,8 @@ another session to do it. Tell the user.
 
 ## The repository of the team
 
-`yuneta-equipo` is a private repository, in
-`/yuneta/development/projects/yuneta-equipo` on each machine. Its `README.md`
+`yuneta-team` is a private repository, in
+`/yuneta/development/projects/yuneta-team` on each machine. Its `README.md`
 has its rules. It has three parts:
 
 - `estado/`: one file for each session, with what it does, what it waits for

@@ -10,7 +10,7 @@ with a test, corrects it and answers. Load `yuneta-team` too.
 
 The reviewer does not change the code, does not compile it and does not run
 the tests. It writes only in the private repository of the team
-(`yuneta-equipo`, see `yuneta-team`): one file for each round,
+(`yuneta-team`, see `yuneta-team`): one file for each round,
 `revisiones/rondas/<number>.md`. The SDK repository is public. A finding about security
 never goes there, in a commit, an issue or a pull request.
 
