@@ -59,7 +59,7 @@ data key. The descriptor holds the data key encrypted, so you can store it on
 the server.
 
 (js_e2e_create_key)=
-### [`e2e_create_key(passphrase, options)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L742)
+### [`e2e_create_key(passphrase, options)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L742)
 
 Makes the key of a user. It returns a promise of `{descriptor, key}`.
 `descriptor` is plain JSON with no secret in clear. `key` is what
@@ -78,7 +78,7 @@ const {descriptor, key} = await e2e_create_key(passphrase, {memory_kib: 19456, p
 ```
 
 (js_e2e_open_key)=
-### [`e2e_open_key(descriptor, passphrase)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L766)
+### [`e2e_open_key(descriptor, passphrase)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L766)
 
 Opens the key of a descriptor with its passphrase. It returns a promise of the
 key. With another passphrase it rejects with `e2e: wrong passphrase`.
@@ -92,7 +92,7 @@ try {
 ```
 
 (js_e2e_change_passphrase)=
-### [`e2e_change_passphrase(descriptor, passphrase, new_passphrase, options)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L798)
+### [`e2e_change_passphrase(descriptor, passphrase, new_passphrase, options)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L798)
 
 Makes a new descriptor of the same data key, with another passphrase. No value
 is encrypted again. Store the new descriptor in the place of the old one. To have
@@ -108,7 +108,7 @@ passphrase leaked, make a new key with `e2e_create_key()`, and encrypt every
 value again with it.
 
 (js_e2e_is_key_descriptor)=
-### [`e2e_is_key_descriptor(descriptor)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L708)
+### [`e2e_is_key_descriptor(descriptor)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L708)
 
 Says whether a JSON has the shape of a descriptor. It tries no passphrase.
 
@@ -117,7 +117,7 @@ const has_key = e2e_is_key_descriptor(node.descriptor);    // false: make the ke
 ```
 
 (js_E2E_MIN_PASSPHRASE_LENGTH)=
-### [`E2E_MIN_PASSPHRASE_LENGTH`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L163)
+### [`E2E_MIN_PASSPHRASE_LENGTH`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L163)
 
 The number of characters that a new passphrase must have, 12. A person who has
 the descriptor can try passphrases with no server in the middle, so a short one
@@ -132,7 +132,7 @@ if(passphrase.length < E2E_MIN_PASSPHRASE_LENGTH) {
 ## The values
 
 (js_e2e_encrypt)=
-### [`e2e_encrypt(key, text, context)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L826)
+### [`e2e_encrypt(key, text, context)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L826)
 
 Encrypts a text. It returns a promise of the value to store. An empty text gives
 `""`.
@@ -146,7 +146,7 @@ const value = await e2e_encrypt(key, JSON.stringify({pin: "4821"}), "cards^c7^se
 ```
 
 (js_e2e_decrypt)=
-### [`e2e_decrypt(key, value, context)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L869)
+### [`e2e_decrypt(key, value, context)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L869)
 
 Decrypts a value. It returns a promise of the text. `""` gives `""`. It rejects
 in these cases:
@@ -166,7 +166,7 @@ that it had before. The server can also empty a value. If your application must
 know, encrypt a JSON that has a counter, and never an empty text.
 
 (js_e2e_is_value)=
-### [`e2e_is_value(value)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L691)
+### [`e2e_is_value(value)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L691)
 
 Says whether a text has the shape of an encrypted value. It needs no key.
 
@@ -175,7 +175,7 @@ e2e_is_value("hello");      // false
 ```
 
 (js_e2e_value_key_id)=
-### [`e2e_value_key_id(value)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L699)
+### [`e2e_value_key_id(value)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L699)
 
 Gives the id of the key that a value names, or `null` when it is not a value. Use
 it to find the values that an old key encrypted.
@@ -209,7 +209,7 @@ The users must compare the two fingerprints by a channel that is not the server,
 for example by telephone.
 
 (js_e2e_create_identity)=
-### [`e2e_create_identity(key)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L927)
+### [`e2e_create_identity(key)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L927)
 
 Makes the pair of keys that the other users share with. It returns a promise of
 `{public_key, private_key, identity}`. Store `public_key` and `private_key` in the
@@ -221,7 +221,7 @@ const {public_key, private_key, identity} = await e2e_create_identity(key);
 ```
 
 (js_e2e_open_identity)=
-### [`e2e_open_identity(key, public_key, private_key)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L967)
+### [`e2e_open_identity(key, public_key, private_key)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L967)
 
 Opens the identity of a user with its key. It returns a promise of the identity.
 It rejects if `private_key` is not the one of `public_key`. So a server that
@@ -232,7 +232,7 @@ const identity = await e2e_open_identity(key, node.public_key, node.private_key)
 ```
 
 (js_e2e_is_public_key)=
-### [`e2e_is_public_key(public_key)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L906)
+### [`e2e_is_public_key(public_key)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L906)
 
 Says whether a JSON has the shape of a public key.
 
@@ -241,7 +241,7 @@ const can_receive = e2e_is_public_key(node.public_key);
 ```
 
 (js_e2e_public_key_fingerprint)=
-### [`e2e_public_key_fingerprint(public_key)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L1014)
+### [`e2e_public_key_fingerprint(public_key)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L1014)
 
 Gives a promise of the fingerprint of a public key, eight groups of four
 hexadecimal digits. Its user reads it to the user who shares.
@@ -252,7 +252,7 @@ const fp = await e2e_public_key_fingerprint(public_key);
 ```
 
 (js_e2e_create_shared_key)=
-### [`e2e_create_shared_key()`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L1063)
+### [`e2e_create_shared_key()`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L1063)
 
 Makes a key that can be given to other users. It returns a promise of the key,
 and `e2e_encrypt()` and `e2e_decrypt()` take it. The key is never stored, so give
@@ -264,7 +264,7 @@ const my_wrap = await e2e_share_key(shared, my_public_key);
 ```
 
 (js_e2e_share_key)=
-### [`e2e_share_key(shared_key, recipient_public_key, options)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L1097)
+### [`e2e_share_key(shared_key, recipient_public_key, options)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L1097)
 
 Encrypts a shared key for the public key of a user. It returns a promise of the
 wrap, plain JSON that you can store on the server. Only that user opens it.
@@ -280,7 +280,7 @@ const wrap = await e2e_share_key(shared, bob_public_key, {
 ```
 
 (js_e2e_open_shared_key)=
-### [`e2e_open_shared_key(wrap, identity)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L1168)
+### [`e2e_open_shared_key(wrap, identity)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L1168)
 
 Opens a shared key that was encrypted for this user. It returns a promise of the
 key. If the wrap is for another user, it rejects with
@@ -291,7 +291,7 @@ const shared = await e2e_open_shared_key(wrap, identity);
 ```
 
 (js_e2e_shared_key_fingerprint)=
-### [`e2e_shared_key_fingerprint(shared_key)`](https://github.com/artgins/gobj-js/blob/7.45.0/src/e2e.js#L1038)
+### [`e2e_shared_key_fingerprint(shared_key)`](https://github.com/artgins/gobj-js/blob/7.45.1/src/e2e.js#L1038)
 
 Gives a promise of the fingerprint of a shared key. The users that have the key
 compare it. If the fingerprints are different, the server gave one of them another
