@@ -17,7 +17,8 @@ patch is lost with the next update, and nobody else has it.
    <https://doc.yuneta.io>.
 2. `CLAUDE.md` of the SDK, section *C API footguns*. Many strange failures are
    there.
-3. `TODO.md` of the SDK. The defect can be known, with its limit explained.
+3. `TODO.md` and `DECISIONS.md` of the SDK. The defect can be known, or it is
+   a limit that stays, with its reason.
 4. `CHANGELOG.md`. The correction can be in a later version than yours.
 
 Make sure of the version that you use before you report. In a node with the

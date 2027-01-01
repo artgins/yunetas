@@ -45,7 +45,9 @@ Moved from the root `CLAUDE.md`, which keeps the prohibitions.
   2. READMEs of touched modules reflect behavior changes (simple isolated bug
      fixes are exempt; BREAKING changes never are).
   3. `docs/doc.yuneta.io/` mirrors them.
-  4. `TODO.md` is pruned of items the commits resolved.
+  4. `TODO.md` is pruned of items the commits resolved. What was decided and
+     is not work (a limit that stays, an idea discarded) goes to
+     `DECISIONS.md` with its reason.
   5. READMEs/docs scanned for stale content (old versions, removed features,
      renamed APIs).
   6. The three checks of the tests pass: `scripts/check_test_ports.py`

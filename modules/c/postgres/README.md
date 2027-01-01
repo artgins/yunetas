@@ -8,7 +8,7 @@ This module gives optional PostgreSQL client GClasses. To enable it, set `CONFIG
 > (`PQconnectPoll()`, `PQconsumeInput()`) was written for libuv. Since the
 > port to `yev_loop`, that code is commented out, so the gclass never gets to
 > `ST_CONNECTED`. The code stays as it is, by decision, until a project needs
-> PostgreSQL. See `TODO.md` §4 and `docs/doc.yuneta.io/modules/postgres.md`.
+> PostgreSQL. See `DECISIONS.md` and `docs/doc.yuneta.io/modules/postgres.md`.
 
 The build host needs the `libpq` client dev headers: `libpq-dev`
 (Debian/Ubuntu) or `libpq-devel` (RHEL/Rocky/Alma). The source includes

@@ -20,8 +20,9 @@ never goes there, in a commit, an issue or a pull request.
 2. Read `CLAUDE.md`. Its rules marked as critical are also what you look for.
 3. Read the private review file: the table of ranges, and the list of what is
    true but not useful.
-4. Read `TODO.md`. Section 1 has the known defects. Section 4 has the accepted
-   limits. Neither one is a finding.
+4. Read section 1 of `TODO.md`, the known defects, and `DECISIONS.md`, the
+   accepted limits and the ideas that were discarded. None of them is a
+   finding.
 5. Read the `DESIGN-*.md` file of the part that you review. The code must do
    what it says. A difference between the two is a finding.
 
