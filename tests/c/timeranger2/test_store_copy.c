@@ -54,7 +54,7 @@
  *  Each step of the job is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <string.h>
@@ -657,6 +657,8 @@ PRIVATE int test_restore_test(void)
     result += expect_int("16. it says it", in_root("grep -q '\"error\": \"no room' result.json"), 0);
     result += expect_int("16. another test", run_restore_test(
         "flock tests/.restore-test.lock", "copies/store/[0-9]*", "not_done"), 2);
+    result += expect_int("16. it says only that, with no error of its own", in_root(
+        "test $(grep -c . said) = 1 && grep -q 'another test works' said || { cat said; exit 1; }"), 0);
     in_root("mkdir tests/.restore-test tests/.restore-test.new; touch tests/.restore-test/a tests/.restore-test.new/b");
     result += expect_int("16. what a test that was cut left", run_restore_test("", "", "good"), 0);
     in_root("mkdir tests/.restore-test tests/.restore-test.new; touch tests/.restore-test/a tests/.restore-test.new/b");

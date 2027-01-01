@@ -28,7 +28,7 @@
  *          room, no memory), and that says nothing of the copy.
  *          Exit code: 0 good or encrypted, 1 bad, 2 not done.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <stdio.h>
@@ -747,11 +747,15 @@ PRIVATE int run_test(const char *copy, const char *directory, int free_percent)
         close(lock);
     }
 
+    const char *kind = copy? "store": "";
+    if(test.jn_manifest) {      // NULL: the copy is not good, or nobody read it
+        kind = kw_get_str(0, test.jn_manifest, "kind", kind, 0);
+    }
     json_t *jn_result = json_pack("{s:s, s:s, s:s, s:s, s:I, s:I, s:I, s:I, s:I, s:I}",
         "result", test.result,
         "error", test.error,
         "copy", copy? copy: "",
-        "kind", kw_get_str(0, test.jn_manifest, "kind", copy? "store": "", 0),
+        "kind", kind,
         "files", test.files,
         "bytes", test.bytes,
         "topics", test.topics,

@@ -416,6 +416,8 @@ If the source is in a test already, the command answers 0 and starts no other te
   *"A test of a copy takes too long: it is killed"*. A disk that does not answer can hold a killed program. The keeper then has another ERROR
   each hour, and it tests no other copy until the program ends.
 - The result is of the source, and all its rows have it. The copy that the test used can go away before the next test.
+- A new copy, or `delete-copy`, can remove a copy in the middle of its test, for example with `copies_kept` 1. That result does not count: `restore_state`
+  goes back to what it was, and there is no alert. The log has the INFO *"A copy is not there at the end of its test: the result does not count"*.
 - An encrypted store has `encrypted`. Its files are the ones of the copy, but the keeper has no keys to read its records. So a record that was
   already damaged in the store when the copy was made is not seen. A store with records of before its encryption has `encrypted` too, and
   the damage of those records is not always seen.

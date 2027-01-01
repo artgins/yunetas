@@ -58,6 +58,11 @@
   the configuration it had, and that the reason is in the log.
 - **The `.rpm` needs `diffutils`.** On a system without `cmp`, `copy-certs.sh` did not see that a certificate was the same, so it copied every certificate again each
   15 minutes, and every yuno loaded them again.
+- **`archive_keeper`: a copy removed in the middle of its restore test is not called bad.** A new copy, or `delete-copy`, can remove the copy that the keeper is
+  testing. The keeper gave no alert, but its log said *"A copy was restored in a test, and it is NOT good"*. Now it has an INFO that says that the result does
+  not count.
+- **`tr2restore --test` of a copy that is not good wrote an error of its own**, with a stack, before the cause. In the log of `archive_keeper` that stack left
+  little room for the cause.
 - **An upgrade with the web server running** does not change the owner of its temporary files. Between that step and the restart, a request with a large
   body failed.
 

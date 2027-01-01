@@ -31,7 +31,9 @@
  *             alert, until a good test. Nothing stays of them. The rows of
  *             list-copies newest=1. The keeper of 6 has its directory of the
  *             tests inside the one of the copies: it tests nothing. A test
- *             that does not end is killed, and the copy is not failed. A
+ *             that does not end is killed, and the copy is not failed. A copy
+ *             removed in the middle of its test is not failed either, and
+ *             the log does not call it bad. A
  *             source with no test that could be done for days has the alert
  *             restore_late, until a good test, also while a newer copy is
  *             arriving, and the one with no known time begins to count. A
@@ -43,7 +45,7 @@
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
@@ -1040,6 +1042,53 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(!is_restore(gobj, "files", "ok")) {
                 break;
             }
+            /*
+             *  A program that waits until the copy is removed, and says then
+             *  what tr2restore says: a file of the copy cannot be read
+             */
+            check(in_base(gobj, "echo '{\"result\": \"bad\", \"error\": \"a file of the copy cannot be read\"}' >removed.json"),
+                "8. what the program says");
+            check(in_base(gobj, "printf '#!/bin/sh\\nfor copy in \"$@\"; do :; done\\nwhile [ -d \"$copy\" ]; do sleep 0.05; done\\n"
+                "cat \"$(dirname \"$0\")/removed.json\"\\nexit 1\\n' >removed && chmod +x removed"), "8. a program that waits");
+            {
+                char removed[PATH_MAX];
+                build_path(removed, sizeof(removed), priv->base, "removed", NULL);
+                write_to_tester(gobj, removed, 0);
+            }
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "db"));
+            next_step(gobj);
+            break;
+
+        case 14:
+            /*
+             *  The newest copy of the store is removed while it is tested:
+             *  the test says nothing of it, and the log does not call it bad
+             *  (main_test3.c expects no warning of this)
+             */
+            if(priv->polls == 2) {
+                check(is_restore(gobj, "db", "testing"), "8. the test of a copy that is there ended");
+                command_ok(priv->keeper, "delete-copy", json_pack("{s:s, s:s, s:s}",
+                    "copy_node", "test_node", "copy_name", "db", "copy_id", priv->db_before));
+            }
+            if(priv->polls < 3 || is_restore(gobj, "db", "testing")) {
+                break;
+            }
+            jn_row = newest_row(gobj, "db");
+            check(strcmp(kw_get_str(0, jn_row, "restore_state", "", 0), "ok") == 0 &&
+                !kw_get_str(0, jn_row, "restore_error", "", KW_REQUIRED)[0] &&
+                strcmp(kw_get_str(0, jn_row, "copy_id", "", 0), priv->db_before) != 0,
+                "8. a copy removed in the middle of its test");
+            JSON_DECREF(jn_row)
+            check(!has_alert("restore_failed", "test_node/db"), "8. a copy removed in the middle has the alert of a bad one");
+            write_to_tester(gobj, TR2RESTORE_BIN, 0);
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "files"));
+            next_step(gobj);
+            break;
+
+        case 15:
+            if(!is_restore(gobj, "files", "ok")) {
+                break;
+            }
             {
                 int result = 0;
                 json_t *jn_data = command(priv->keeper, "test-restore",
@@ -1050,7 +1099,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 14:
+        case 16:
             if(priv->polls < 20) {
                 break;
             }
@@ -1062,7 +1111,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 15:
+        case 17:
             {
                 char daily[32];
                 snprintf(daily, sizeof(daily), "%ld", (long)priv->daily_t - 1);
@@ -1084,7 +1133,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 16:
+        case 18:
             if(!has_alert("copies_disk_low", "other_node/db") || !has_alert("copy_not_shipped", "db")) {
                 break;
             }
@@ -1111,7 +1160,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 17:
+        case 19:
             if(!priv->raw_open[0] || !priv->raw_open[1]) {
                 break;
             }
@@ -1128,7 +1177,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 18:
+        case 20:
             {
                 const char *expected[] = {
                     "1 copy-refused the node is not a plain name",
@@ -1150,7 +1199,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 19:
+        case 21:
             {
                 const char *expected[] = {
                     "2 copy-refused another channel brings a copy of the same source",
@@ -1164,7 +1213,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 20:
+        case 22:
             {
                 const char *expected[] = {
                     "2 copy-want",
@@ -1185,7 +1234,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 21:
+        case 23:
             {
                 const char *expected[] = {
                     "2 copy-refused somebody deleted it in the keeper while it arrived",
@@ -1253,7 +1302,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 22:
+        case 24:
             if(!has_alert("restore_late", "test_node/db") || since_of(gobj, "test_node/files") == 0) {
                 break;
             }
@@ -1262,7 +1311,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 23:
+        case 25:
             if(!is_restore(gobj, "db", "ok")) {
                 break;
             }
@@ -1272,7 +1321,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 24:
+        case 26:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_archive);
                 gobj_stop(priv->sender_full);

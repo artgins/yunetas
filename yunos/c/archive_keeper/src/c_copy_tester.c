@@ -19,7 +19,9 @@
  *          - EV_COPY_TESTED, published for each one: {"source", "copy_id",
  *            "path", "result", "error"}. result: "good", "encrypted", "bad"
  *            or "not_done", as tr2restore says them. A program that did not
- *            say one (it was killed, it is not there) is "not_done".
+ *            say one (it was killed, it is not there) is "not_done". So is
+ *            the one of a copy that was removed in the middle: what failed
+ *            there says nothing of it.
  *
  *          A test that takes more than `timeout` is killed, and it is
  *          "not_done": the others wait for it.
@@ -28,7 +30,7 @@
  *          A pause or a stop kills the test that is on, and forgets the ones
  *          that wait, with no answer.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <stdio.h>
@@ -653,7 +655,21 @@ PRIVATE int ac_test_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     if(gobj_trace_level(gobj) & TRACE_TESTS) {
         gobj_trace_json(gobj, jn_said, "test of a copy, its result (exit code %d, signal %d)", exit_code, signal_number);
     }
-    if(strcmp(result, "good") == 0 || strcmp(result, "encrypted") == 0) {
+    BOOL good = (strcmp(result, "good") == 0 || strcmp(result, "encrypted") == 0)? TRUE: FALSE;
+    if(!good && json_is_object(priv->jn_testing) && !is_directory(text_of(priv->jn_testing, "path"))) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "A copy is not there at the end of its test: the result does not count",
+            "source",       "%s", text_of(priv->jn_testing, "source"),
+            "copy_id",      "%s", text_of(priv->jn_testing, "copy_id"),
+            "result",       "%s", result,
+            "error",        "%s", error,
+            NULL
+        );
+        snprintf(result, sizeof(result), "%s", "not_done");
+        snprintf(error, sizeof(error), "%s", "the copy was removed while it was tested");
+    } else if(good) {
         if(json_is_object(priv->jn_testing)) {
             gobj_log_info(gobj, 0,
                 "function",     "%s", __FUNCTION__,
