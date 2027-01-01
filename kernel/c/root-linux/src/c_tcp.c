@@ -5,7 +5,7 @@
  *          Low level linux with io_uring
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <stdarg.h>
@@ -182,7 +182,8 @@
 
     A drop after what is held is sent. EV_DROP closes at once: what waits in
     the tx queue is lost, and so is what the kernel still holds, because every
-    socket closes with SO_LINGER 0 (a RST). A protocol whose last message must
+    socket closes with SO_LINGER 0 (a RST; the exception is in
+    keep_sending_the_end()). A protocol whose last message must
     arrive (an error answered before the close, a DISCONNECT) asks for it:
 
         gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP,
@@ -288,6 +289,7 @@
 PRIVATE void try_to_stop_yevents(hgobj gobj); // IDEMPOTENT
 PRIVATE void tell_accept_failed(hgobj gobj, int err);
 PRIVATE void bound_the_write_in_flight(hgobj gobj);
+PRIVATE void keep_sending_the_end(hgobj gobj, int fd);
 PRIVATE void log_closing_drops(hgobj gobj);
 PRIVATE void set_connected(hgobj gobj, int fd);
 PRIVATE void set_inactivity_timeout(hgobj gobj);
@@ -354,7 +356,7 @@ SDATA (DTP_INTEGER, "rx_buffer_size",   SDF_PERSIST,    "4096", "Rx buffer size"
 SDATA (DTP_INTEGER, "timeout_between_connections", SDF_RD, "2000", "Idle timeout to wait between attempts of connection, in milliseconds"),
 SDATA (DTP_INTEGER, "timeout_between_connections_max", SDF_RD, "0", "If > timeout_between_connections, reconnect uses exponential backoff from the base up to this cap (ms), resetting to base once a connection is established. 0 = disabled (legacy fixed interval)."),
 SDATA (DTP_INTEGER, "timeout_inactivity", SDF_RD,       "-1", "Inactivity timeout in milliseconds to close the connection. Reconnect when new data arrived. With -1 never close."),
-SDATA (DTP_INTEGER, "timeout_stop_tx",  SDF_RD,         "10000", "A stop (or a drop) waits for the write in flight: a peer that does not take its data for this many ms aborts the connection (TCP_USER_TIMEOUT), so the stop ends. The rest of a write that goes little by little ends too, this many ms after a drop (not in a stop). 0: no bound"),
+SDATA (DTP_INTEGER, "timeout_stop_tx",  SDF_RD,         "10000", "A stop (or a drop) waits for the write in flight: a peer that does not take its data for this many ms aborts the connection (TCP_USER_TIMEOUT), so the stop ends. The rest of a write that goes little by little ends too, this many ms after a drop (not in a stop). And the kernel sends the last segments again for this many ms at most, after the close, to a peer that ended its side first. 0: no bound"),
 SDATA (DTP_INTEGER, "timeout_linger",   SDF_RD,         "2000", "EV_DROP with \"after_tx\": true: once all is sent, how many ms to wait for the peer to close its side, counted from the last byte it took. 0: no wait, the socket closes when the kernel has the last byte, and the peer can lose it"),
 SDATA (DTP_INTEGER, "timeout_after_tx", SDF_RD,         "60000", "EV_DROP with \"after_tx\": true: the most ms it can last, from the event (up to timeout_linger more, once all is written). A peer that takes what is sent too slowly is dropped then, with a warning. 0: no limit"),
 SDATA (DTP_INTEGER, "timeout_tls_handshake", SDF_RD,    "10000", "A TLS handshake that has not ended in this many ms drops the connection, with a warning: a peer that sends nothing, or too little, holds no connection longer. A client then reconnects as after any failed connection. 0: no deadline"),
@@ -883,6 +885,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     // A clisrv destroyed before its stop ended: its socket closed as try_to_stop_yevents() does
     if(priv->fd_clisrv > 0) {
         shutdown(priv->fd_clisrv, SHUT_WR);
+        keep_sending_the_end(gobj, priv->fd_clisrv);
         close(priv->fd_clisrv);
         priv->fd_clisrv = -1;
     }
@@ -2362,6 +2365,75 @@ PRIVATE void bound_the_write_in_flight(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Called just before the close() of a socket. When both sides ended and
+ *  the peer has not acknowledged the end of this one (LAST_ACK, CLOSING), a
+ *  close() with SO_LINGER 0 frees the socket and sends NOTHING, not even a
+ *  RST. If the network lost the last segments, or the kernel left the FIN
+ *  for its next retransmission (it does when it is short of memory), nobody
+ *  sends them again: a peer that closed only its sending side waits for
+ *  ever, and the last data is lost with no trace (up to 7.46.0). Here the
+ *  kernel keeps the socket after the close() until the peer has it all, no
+ *  more than `timeout_stop_tx` ms (0: the time of the kernel for a socket
+ *  that nobody holds). The gobj waits for nothing.
+ *
+ *  In the other states, and with data that the kernel did not send yet (a
+ *  peer that does not read), the close() sends a RST: the peer knows.
+ ***************************************************************************/
+PRIVATE void keep_sending_the_end(hgobj gobj, int fd)
+{
+    struct tcp_info info;
+    socklen_t len = sizeof(info);
+    memset(&info, 0, sizeof(info));
+    if(getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "getsockopt(TCP_INFO) FAILED",
+            "fd",           "%d", fd,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+    if(info.tcpi_state != TCP_LAST_ACK && info.tcpi_state != TCP_CLOSING) {
+        return;
+    }
+
+    int not_sent = 0;
+    if(ioctl(fd, SIOCOUTQNSD, &not_sent) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "ioctl(SIOCOUTQNSD) FAILED",
+            "fd",           "%d", fd,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+    if(not_sent > 0) {
+        return;
+    }
+
+    unsigned int timeout = (unsigned int)gobj_read_integer_attr(gobj, "timeout_stop_tx");
+    struct linger no_linger = {0, 0};
+    if((timeout > 0 && setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &timeout, sizeof(timeout)) < 0) ||
+            setsockopt(fd, SOL_SOCKET, SO_LINGER, &no_linger, sizeof(no_linger)) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "setsockopt() FAILED: the peer can lose the end of the connection",
+            "fd",           "%d", fd,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
  *  A drop writes the rest of the write in flight, and a peer that reads
  *  little by little makes it last: the drop has its own end, timeout_stop_tx
  *  from the event (see ac_timeout_stop_tx()). A stop writes no rest, and has
@@ -2411,7 +2483,9 @@ PRIVATE void cancel_the_write_in_flight(hgobj gobj)
  *  teardown and the peer can end its own. The FIN goes out after what this
  *  side wrote: while that output is still in the send buffer, the close()
  *  of a socket with unread data drops it, and the peer gets a RST and no
- *  FIN. shutdown() is not checked: it can only fail on a connection that is
+ *  FIN. When the peer ended first, the FIN is sent again if it is lost (see
+ *  keep_sending_the_end()).
+ *  shutdown() is not checked: it can only fail on a connection that is
  *  already gone (ENOTCONN once the peer reset it), and then the close()
  *  that follows is all there is to do. mt_destroy() closes the socket of a
  *  clisrv destroyed before its stop ended the same way.
@@ -2472,6 +2546,9 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
      */
     if(priv->yev_connect && priv->tx_in_progress == 0) {
         if(!yev_event_is_stopped(priv->yev_connect)) {
+            if(yev_get_fd(priv->yev_connect) > 0) {
+                keep_sending_the_end(gobj, yev_get_fd(priv->yev_connect));
+            }
             yev_stop_event(priv->yev_connect);
             if(!yev_event_is_stopped(priv->yev_connect)) {
                 to_wait_stopped = TRUE;
@@ -2542,6 +2619,7 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
                 );
             }
             shutdown(priv->fd_clisrv, SHUT_WR);
+            keep_sending_the_end(gobj, priv->fd_clisrv);
             close(priv->fd_clisrv);
             priv->fd_clisrv = -1;
         }

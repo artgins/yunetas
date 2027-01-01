@@ -33,7 +33,7 @@ TCP transport: client and client-of-server. Supports optional TLS/SSL.
 | `timeout_between_connections_max` | `integer` | If `> timeout_between_connections`, the reconnect delay backs off exponentially from the base up to this cap (ms), resetting to base once a connection is established (for a TLS client, only on a successful handshake). `0` (default) = disabled, legacy fixed interval. A peer that keeps failing no longer hammers at the base cadence. |
 | `connect_on_start` | `bool` | A client connects when it starts (default `true`). `false`: it stays in `ST_DISCONNECTED` until its owner sends `EV_CONNECT`. Only that FIRST connection waits for the owner: once a connection ends (an error, a drop by the peer) the client connects again after `timeout_between_connections`, as any client does, unless that is `-1` (no timer: every connection waits for an `EV_CONNECT` of the owner) -- `json_pack("{s:s, s:b, s:i}", "url", url, "connect_on_start", 0, "timeout_between_connections", -1)`. `C_SMTP_SESSION` starts its transport this way, so a yuno with nothing to send logs in to nobody (added after 7.25.20). Example in a gclass that builds its client: `json_pack("{s:s, s:b}", "url", url, "connect_on_start", 0)` |
 | `disconnect_cause` | `string` | Why the last connection, or the last attempt to connect, ended: the error of the socket (`Connection refused`), a TLS failure with the backend's reason when it has one (`TLS handshake failed: SSL - An invalid SSL record was received`, `TLS: decrypt failed: ...`, and up to 7.25.21 the mbedTLS backend gave none), `Local dropping`, `Inactivity timeout`, `Local stop`, a write or a connect that was not able to start. The FIRST cause of an end is kept: the cancel of the read that a drop or an inactivity close makes (`Operation canceled`) does not replace it. Emptied when a connection attempt starts (`EV_CONNECT`, or the reconnect timer, both through `ac_connect`) and when a connection begins (a clisrv gets no `EV_CONNECT`). A cause longer than 512 bytes is truncated with a warning. The `Disconnected` trace says it as its `cause`. A failed attempt publishes no event, only state changes: an owner that wants the cause reads this attr when it sees the change out of `ST_WAIT_CONNECTED` / `ST_WAIT_HANDSHAKE` -- `gobj_read_str_attr(tcp, "disconnect_cause")` -- rather than `gobj_log_last_message()`, which is the last ERROR of the whole process (added after 7.25.20). |
-| `timeout_stop_tx` | `integer` | A stop (or a drop) waits for the write in flight, which ends when the peer takes its data. A peer that never does (it does not read, its window stays at zero) held the stop for ever -- a clisrv in `ST_WAIT_STOPPED`, and its `C_TCP_S`, waiting for it, never listening again (up to 7.25.21). Now the socket gets a `TCP_USER_TIMEOUT` of this many ms when the stop has to wait for a write: data not acknowledged for that long aborts the connection, the write ends with an error (`disconnect_cause`), and the stop ends. A window that stays at zero counts too: the kernel aborts at its first zero-window probe past the timeout, and the probes back off, so the abort can come some seconds later. The abort is said with ONE warning, *"The peer did not take the data in flight in timeout_stop_tx, connection aborted"* (`peername`, `sockname`, `url`). Up to 7.30.16 this bounded a clisrv only: the stop of a CLIENT closed its socket before looking for it, so a client's stop waited for ever for a peer that did not read. Default `10000`. `0`: no bound. A drop writes the rest of that write, and about this many ms after the `EV_DROP` it cancels it (the timer has steps of 1 s), with the same warning. Up to 7.39.0 it had no end: a peer that read slowly one message of 8 MB kept the dropped connection. A stop writes no rest, and it has only the bound of the peer that takes nothing. The write in flight ends when the kernel has taken a part of it, so a peer that reads very slowly can hold a stop for longer than this time, also a stop that comes after a drop. A server sets it on its clisrvs with `clisrv_kw`: `json_pack("{s:s, s:{s:i}}", "url", url, "clisrv_kw", "timeout_stop_tx", 1000)`. |
+| `timeout_stop_tx` | `integer` | A stop (or a drop) waits for the write in flight, which ends when the peer takes its data. A peer that never does (it does not read, its window stays at zero) held the stop for ever -- a clisrv in `ST_WAIT_STOPPED`, and its `C_TCP_S`, waiting for it, never listening again (up to 7.25.21). Now the socket gets a `TCP_USER_TIMEOUT` of this many ms when the stop has to wait for a write: data not acknowledged for that long aborts the connection, the write ends with an error (`disconnect_cause`), and the stop ends. A window that stays at zero counts too: the kernel aborts at its first zero-window probe past the timeout, and the probes back off, so the abort can come some seconds later. The abort is said with ONE warning, *"The peer did not take the data in flight in timeout_stop_tx, connection aborted"* (`peername`, `sockname`, `url`). Up to 7.30.16 this bounded a clisrv only: the stop of a CLIENT closed its socket before looking for it, so a client's stop waited for ever for a peer that did not read. Default `10000`. `0`: no bound. A drop writes the rest of that write, and about this many ms after the `EV_DROP` it cancels it (the timer has steps of 1 s), with the same warning. Up to 7.39.0 it had no end: a peer that read slowly one message of 8 MB kept the dropped connection. A stop writes no rest, and it has only the bound of the peer that takes nothing. The write in flight ends when the kernel has taken a part of it, so a peer that reads very slowly can hold a stop for longer than this time, also a stop that comes after a drop. It is also the time limit of what the kernel sends again after the close to [a peer that ends its side first](#tcp_peer_ends_first). A server sets it on its clisrvs with `clisrv_kw`: `json_pack("{s:s, s:{s:i}}", "url", url, "clisrv_kw", "timeout_stop_tx", 1000)`. |
 | `timeout_tls_handshake` | `integer` | The deadline of the TLS handshake, in ms (default `10000`, `0`: none), on a server and on a client. A handshake that has not ended when it runs out drops the connection with a warning, *"TLS handshake not ended in time, connection dropped"* (`peername`, `sockname`, `url`, `suppressed`): ONE per 10 s for the whole yuno, and `suppressed` is how many deadlines in the 10 s before it wrote none (up to 7.30.17 each one wrote its own: a peer that kept opening mute connections wrote the log at its will). A client then reconnects after `timeout_between_connections`, as after any failed connection. See *The deadline of the TLS handshake* (added in 7.30.17). |
 | `rx_paused` | `bool` | Flow control of the host (default `false`, writable). `true`: no more reads of data are started. The read in flight still ends and publishes its `EV_RX_DATA`, and the reads of a TLS handshake go on. `false`: the read held by the pause starts again. See *Flow control: rx_paused* (added after 7.30.18). |
 | `txBytes` | `integer` | Total bytes written to the socket (stat): what the kernel took, not what the peer received (see *The close resets the connection*). |
@@ -212,7 +212,8 @@ gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 
 
 If the peer closes its side before that, the connection ends, as in every state of
 `C_TCP`. A peer that closes only its sending side (`shutdown(SHUT_WR)`) loses what it did
-not take.
+not take. What was sent and lost in the network is sent again, see
+[A peer that ends its side first](#tcp_peer_ends_first).
 
 `EV_DISCONNECTED` comes at the end, as in every drop. In the meantime:
 
@@ -450,6 +451,37 @@ gobj_send_event(gobj_tcp, EV_DROP, 0, gobj);
 // the write completes into the send buffer; the close discards what the
 // peer has not read yet, and the peer gets a RST
 ```
+
+(tcp_peer_ends_first)=
+#### A peer that ends its side first
+
+A peer can close only its sending side and wait for the end of the other side. A program does it when it
+has nothing more to say but waits for the answer. In C:
+
+```C
+send(fd, request, len, 0);
+shutdown(fd, SHUT_WR);                  // nothing more to say
+while(recv(fd, data, sizeof(data), 0) > 0) {
+    // the answer, until the end of the connection
+}
+```
+
+`C_TCP` reads that end, ends its own side and closes its socket at once. The last segments (the answer and the
+FIN) can be lost in the network. The kernel can also keep the FIN for its next retransmission
+when the system is short of memory. So after the close, the kernel keeps that socket, and sends the segments again until the peer has
+them. The time limit is `timeout_stop_tx` ms. With `0`, the limit is the one of the kernel
+(`net.ipv4.tcp_orphan_retries`). The gobj does not wait: its `EV_DISCONNECTED` comes at the close. `ss` shows such a
+socket with no process:
+
+```bash
+ss -tn state last-ack state closing
+```
+
+This is only for what the kernel sent. When the peer does not read, and a part of the data did not go out, the
+close resets the connection, as the previous section says.
+
+Up to 7.46.0 the kernel freed the socket at its close and sent nothing, not even a RST. If the last segments were lost, the peer
+waited for ever, and the data of the answer was lost with no trace. `tests/c/c_tcp` (`test_tcp_test17`).
 
 A stopped client starts again with `gobj_start()`: a new connect event, a new
 socket. Up to 7.25.4 the stop of a client already disconnected published

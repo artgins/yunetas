@@ -1,10 +1,17 @@
 # **Changelog**
 
-## Unreleased
+## v7.47.0 (2027-01-01)
+
+The web server of a node has a user of its own, `yuneta-web`, with few rights. nginx is the part of a node that the Internet can reach. Up to now it ran as
+`yuneta`, the user that owns the agents, the stores and the keys. The sites do not change, and when a node is not ready for the new user, nginx continues as
+before and says why. Three changes more: a client whose host does not resolve says it once and not at each try, a copy that is removed during its restore
+test is not called bad, and a peer that ends its side of a connection first always gets the end of the other side.
+
+The kernel has two small changes, in the connection of a client and in the close of a connection. No measured figure runs this code, so there is no study.
 
 ### Before you use it
 
-- **Build every yuno again.** The kernel has one change, in what a client does and logs when its host does not resolve. A yuno takes it with its next build.
+- **Build every yuno again.** The kernel has two changes: what a client does and logs when its host does not resolve, and the close of a connection. A yuno takes them with its next build.
   The external libraries are the ones of 7.46.0. A node of packages needs only the package.
 - **The web server of a node changes its user**, from `yuneta` to `yuneta-web`, at the update of the package. No configuration of nginx changes. If
   something that a site serves is closed to the other users of the node, nginx continues as `yuneta`, and the journal says which path. To see
@@ -52,6 +59,8 @@
   `yuneta` started it as root. Now nginx does not start when the configuration has an error, the disk is full or a port is in use, and the journal has the line of nginx.
 - **nginx does not start when it writes in a directory that `yuneta-web` can change and that the program does not clean**, and it cannot run as `yuneta-web`. Nobody
   has such a directory before this release. Do not give another directory to that user or to its group.
+- **On a node with no systemd, a container can have processes with the number of `yuneta-web`.** nginx then runs as `yuneta-web`, or it does not start, because a
+  process of the web server can hide behind them. The journal says why. Correct that reason, or stop the container. A node with systemd has no such limit.
 - **A client whose host does not resolve writes one WARNING while that lasts, and no ERROR.** It is the state of the network, for example a node that starts
   before its DNS, and the client tries again. Before, each try wrote two errors with a stack, *"getaddrinfo() FAILED"* and *"Cannot connect tcp gobj"*. Now the
   first try writes *"Cannot resolve the host to connect"*, with the host and the cause, and the next ones write nothing. When the host resolves, one INFO says *"The
@@ -65,6 +74,11 @@
 
 ### Fixed
 
+- **`C_TCP`: a peer that ends its side first always gets the last data and the end of the connection.** Some peers close only their sending side and then
+  wait for the end of the other one. `C_TCP` answered with its own end and closed the socket at once, and that close freed the socket with no word to the
+  peer. If the network lost the last segments, or the kernel kept the FIN because it was short of memory, nobody sent them again. The peer waited for ever, and
+  an answer of that moment was lost with no trace. Now the kernel sends them again after the close, for `timeout_stop_tx` ms at most, and the yuno does not wait. See
+  [A peer that ends its side first](https://doc.yuneta.io/transport#tcp_peer_ends_first).
 - **The agent: `reload-webserver` and `write-webserver-conf` said "it does not run" when the reload failed.** Now the answer says that nginx continues with
   the configuration it had, and that the reason is in the log.
 - **The `.rpm` needs `diffutils`.** On a system without `cmp`, `copy-certs.sh` did not see that a certificate was the same, so it copied every certificate again each

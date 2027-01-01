@@ -68,6 +68,7 @@ SET(SRCS
     test14
     test15
     test16
+    test17
 )
 
 ##############################################
@@ -94,7 +95,15 @@ foreach(test ${SRCS})
         ${MBEDTLS_LIBS}
         ${DEBUG_LIBS}
     )
-    add_test("${current_directory_name}/${test}" ${binary})
+    if(test STREQUAL "test17")      # in a network namespace of its own
+        add_test(
+            NAME "${current_directory_name}/${test}"
+            COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test17.sh $<TARGET_FILE:${binary}>
+        )
+        set_tests_properties("${current_directory_name}/${test}" PROPERTIES SKIP_RETURN_CODE 77)
+    else()
+        add_test("${current_directory_name}/${test}" ${binary})
+    endif()
 
 endforeach()
 
