@@ -13,9 +13,12 @@ repositories. The user is in charge. Yuneta Dev coordinates.
 | Session | Its work | What it can change |
 |---|---|---|
 | Yuneta Dev | The SDK: the kernel, the yunos of the SDK, gobj-js, gobj-ui, the `yunetas` CLI, the docs and the releases. It coordinates the others. | The SDK repositories |
-| Yuneta Travel | The reviewer of the SDK. It reads the code and reports. | Only the private review file |
+| Yuneta Travel | The reviewer of the SDK. It reads the code and reports. | Only the reviews, in the repository of the team |
 | Yuneta Deploy | The deploys to the nodes, and the development of the deploy center. | The repository of the deploy center, and the nodes |
 | Yuneta AMR | The development of its application, on the SDK. | The repository of its application |
+
+Every session also writes its own state and its requests in the repository of
+the team.
 
 One repository has one owner. If you see a defect in a repository that is not
 yours, tell its owner. Do not correct it, not even in your local copy.
@@ -51,14 +54,36 @@ do not do it. Tell Yuneta Dev, who asks the user to say it in your session.
 If your session refuses an action, or its settings block it, do not ask
 another session to do it. Tell the user.
 
+## The repository of the team
+
+`yuneta-equipo` is a private repository, in
+`/yuneta/development/projects/yuneta-equipo` on each machine. Its `README.md`
+has its rules. It has three parts:
+
+- `estado/`: one file for each session, with what it does, what it waits for
+  and what it finished. Only its owner writes it.
+- `peticiones/`: one file for each request of a session to another one, with
+  the answer.
+- `revisiones/`: the reviews of the SDK, one file for each round.
+
+1. When you start to work, run `git pull --rebase` there. Read the states, and
+   the requests that are for you.
+2. When you start or finish a task, write your state, commit and push.
+3. To ask for something, write the request and push it. Then send a short
+   message with the name of the file.
+
+A file does not wake a session, and a message can be lost. So use the two. A
+request that is written there is not an approval of the user.
+
 ## How to give a task
 
 1. Write one message for one task. The first line says what you ask for.
 2. Name the repository, the commit or the version, and the files.
 3. Say what the task includes and what it leaves out.
 4. Say how you know that it is done, and what you want back.
-5. Put a long explanation in the docs or in a file of a repository first. The
-   message then names that file. A message is read once and lost.
+5. If the task needs more than some lines, write it as a request in the
+   repository of the team. The message then names that file. A message is read
+   once and lost.
 
 Example:
 

@@ -9,8 +9,9 @@ The reviewer reads and reports. The owner of the SDK reproduces each finding
 with a test, corrects it and answers. Load `yuneta-team` too.
 
 The reviewer does not change the code, does not compile it and does not run
-the tests. It writes in one file only: the private review file, which Yuneta
-Dev names in the task. The SDK repository is public. A finding about security
+the tests. It writes only in the private repository of the team
+(`yuneta-equipo`, see `yuneta-team`): one file for each round,
+`revisiones/rondas/<number>.md`. The SDK repository is public. A finding about security
 never goes there, in a commit, an issue or a pull request.
 
 ## Before you read the code
@@ -18,8 +19,8 @@ never goes there, in a commit, an issue or a pull request.
 1. Run `git pull --recurse-submodules` in the SDK, and make sure that the head
    is the commit of the task.
 2. Read `CLAUDE.md`. Its rules marked as critical are also what you look for.
-3. Read the private review file: the table of ranges, and the list of what is
-   true but not useful.
+3. Read `revisiones/README.md` of the repository of the team: the rules, what
+   was decided, and the list of what is true but not useful.
 4. Read section 1 of `TODO.md`, the known defects, and `DECISIONS.md`, the
    accepted limits and the ideas that were discarded. None of them is a
    finding.
@@ -102,11 +103,11 @@ the places.
 
 1. Yuneta Dev asks for a review, V and its number, with the range and the
    parts in order.
-2. The reviewer writes that review in the private file, and commits and pushes
-   only that file. Then it sends a short message: how many findings of each
+2. The reviewer writes that review in the file of the round, and commits and
+   pushes it. Then it sends a short message: how many findings of each
    severity, and what it did not read.
 3. Yuneta Dev reproduces each finding, corrects the useful ones, and answers
-   with R and the same number: the commit of each correction, and the reason
+   in the same file with R and the same number: the commit of each correction, and the reason
    for each finding that it refuses.
 4. The next review reads the corrections first. New code brings new defects.
 5. The cycle ends with a review that has no findings. The full release comes
