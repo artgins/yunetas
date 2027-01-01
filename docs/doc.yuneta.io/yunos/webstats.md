@@ -318,7 +318,13 @@ carries no SDK sources.
 `error.log`, and the `.1` of each. Set `access_log_paths` and
 `error_log_paths` only when the logs of the node are somewhere else. A file
 of the list that is missing is logged as the warning *"Cannot open log
-file"*, and the report lists it under Sources.
+file"*, and the report lists it under Sources. So is a symbolic link, a fifo
+or a directory: the yuno reads only plain files (7.47.0+). If a log of the
+node is a link, put in the list the path of the file that it names:
+
+```json
+{"access_log_paths": ["/var/log/nginx/access.log"]}
+```
 
 Up to 7.34.0 the default read the openresty tree too, and
 `/etc/yuneta/webserver` named the tree that must be there. nginx is now the

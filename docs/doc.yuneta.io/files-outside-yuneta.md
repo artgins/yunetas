@@ -464,6 +464,19 @@ The program gives these files to the user of nginx, and no other ones:
 It never follows a symbolic link, and it skips a file with more than one
 name: a hard link can be a file of root in another directory.
 
+Somebody who takes a process of nginx owns these directories, so the program
+does not trust what it finds there. Before each start it takes them back from
+`yuneta-web`, and removes what `yuneta-web` made there and nginx never makes:
+a symbolic link, a fifo, a socket, or a directory in `logs/`. A link that
+another user made stays. So only the configuration, which `yuneta-web` cannot
+write, decides that nginx runs as `yuneta` or as root. If the journal has this
+line, look at the node, because nginx does not make these files:
+
+```bash
+journalctl -u yuneta-webserver | grep ATTENTION
+# ATTENTION: removed what yuneta-web left in /yuneta/bin/nginx/logs and nginx never makes. ...
+```
+
 #### The keys that the web server reads
 
 The program opens a key of `/yuneta/store/certs/private/` only when an

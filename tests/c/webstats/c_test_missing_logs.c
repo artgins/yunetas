@@ -12,8 +12,13 @@
  *          2) The reader. A C_LOG_READER of a file that does not exist
  *             publishes EV_LOG_ERROR. With `missing_ok` it logs nothing,
  *             without it the WARNING "Cannot open log file".
+ *          3) The reader of a symbolic link, of a fifo and of a directory,
+ *             also with `missing_ok`: EV_LOG_ERROR and a WARNING. The user of
+ *             the web server owns the directory of the logs. Up to 7.46.0 a
+ *             link there gave another file to the report, and a fifo stopped
+ *             the yuno (this test, at its deadline).
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
@@ -26,7 +31,6 @@
  *              Constants
  ***************************************************************************/
 #define BASE            "/tmp/test_webstats_missing_logs"
-#define MISSING_LOG     BASE "/logs/missing.log"
 
 #define NGINX_TREE      "/yuneta/bin/nginx/"
 #define TREE_FILES      4       // access, error, and the '.1' of each
@@ -35,11 +39,36 @@
  *              Structures
  ***************************************************************************/
 
+/*
+ *  The files that the reader must not read. What it logs is checked by the
+ *  expected log of the test.
+ */
+typedef struct {
+    const char *name;
+    const char *path;
+    BOOL missing_ok;
+    const char *done;
+} reader_case_t;
+
+PRIVATE const reader_case_t reader_cases[] = {
+    {"reader_missing_ok",   BASE "/logs/missing.log",   TRUE,
+        "missing_ok: the missing file is published, not logged"},
+    {"reader",              BASE "/logs/missing.log",   FALSE,
+        "no missing_ok: the missing file is published and logged"},
+    {"reader_link",         BASE "/logs/link.log",      TRUE,
+        "a symbolic link is not followed: published and logged"},
+    {"reader_fifo",         BASE "/logs/fifo.log",      TRUE,
+        "a fifo is not waited for: published and logged"},
+    {"reader_directory",    BASE "/logs/directory.log", TRUE,
+        "a directory is not read: published and logged"},
+    {0}
+};
+
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
 PRIVATE int check_default_files(hgobj gobj, const char *what);
-PRIVATE int start_reader(hgobj gobj, BOOL missing_ok);
+PRIVATE int start_reader(hgobj gobj, int reader_case);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -69,7 +98,7 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj webstats;
     hgobj reader;
-    BOOL reader_missing_ok;
+    int reader_case;    // index of reader_cases
 } PRIVATE_DATA;
 
 
@@ -194,19 +223,19 @@ PRIVATE int check_default_files(hgobj gobj, const char *what)
 }
 
 /***************************************************************************
- *  A reader of a file that does not exist
+ *  A reader of a file that it must not read
  ***************************************************************************/
-PRIVATE int start_reader(hgobj gobj, BOOL missing_ok)
+PRIVATE int start_reader(hgobj gobj, int reader_case)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    priv->reader_missing_ok = missing_ok;
+    priv->reader_case = reader_case;
     priv->reader = gobj_create(
-        missing_ok? "reader_missing_ok" : "reader",
+        reader_cases[reader_case].name,
         C_LOG_READER,
         json_pack("{s:s, s:b}",
-            "path", MISSING_LOG,
-            "missing_ok", missing_ok
+            "path", reader_cases[reader_case].path,
+            "missing_ok", reader_cases[reader_case].missing_ok
         ),
         gobj
     );
@@ -243,18 +272,17 @@ PRIVATE int ac_start_checks(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     );
 
     /*
-     *  2) The reader of a missing file, with missing_ok first
+     *  2) and 3) The reader of a file that it must not read
      */
-    start_reader(gobj, TRUE);
+    start_reader(gobj, 0);
 
     KW_DECREF(kw)
     return 0;
 }
 
 /***************************************************************************
- *  The reader of the missing file published its failure. What it logged
- *  is checked by the expected log of the test: nothing with missing_ok,
- *  the WARNING without it.
+ *  The reader published its failure. What it logged is checked by the
+ *  expected log of the test.
  ***************************************************************************/
 PRIVATE int ac_log_error(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -262,9 +290,7 @@ PRIVATE int ac_log_error(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     gobj_log_info(gobj, 0,
         "msgset",       "%s", MSGSET_INFO,
-        "msg",          "%s", priv->reader_missing_ok?
-            "missing_ok: the missing file is published, not logged" :
-            "no missing_ok: the missing file is published and logged",
+        "msg",          "%s", reader_cases[priv->reader_case].done,
         NULL
     );
 
@@ -279,14 +305,15 @@ PRIVATE int ac_log_error(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  The reader of a missing file publishes EV_LOG_ERROR, nothing else
+ *  The reader of these files publishes EV_LOG_ERROR, nothing else
  ***************************************************************************/
 PRIVATE int ac_log_unexpected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     gobj_log_error(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_INTERNAL,
-        "msg",          "%s", "The reader of a missing file published something else",
+        "msg",          "%s", "The reader of a file that it must not read published something else",
+        "case",         "%s", reader_cases[((PRIVATE_DATA *)gobj_priv_data(gobj))->reader_case].name,
         "event",        "%s", event,
         NULL
     );
@@ -296,7 +323,7 @@ PRIVATE int ac_log_unexpected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 }
 
 /***************************************************************************
- *  Destroy the reader: start the one without missing_ok, or end the test
+ *  Destroy the reader: start the one of the next case, or end the test
  ***************************************************************************/
 PRIVATE int ac_next_reader(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -308,8 +335,8 @@ PRIVATE int ac_next_reader(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         priv->reader = 0;
     }
 
-    if(priv->reader_missing_ok) {
-        start_reader(gobj, FALSE);
+    if(reader_cases[priv->reader_case + 1].name) {
+        start_reader(gobj, priv->reader_case + 1);
     } else {
         set_yuno_must_die();
     }

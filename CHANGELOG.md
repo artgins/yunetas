@@ -28,10 +28,18 @@
 - **`yuneta-webserver reload`** opens the keys of the sites, tests the configuration and reloads nginx. When the test fails, nginx continues as it was and
   the command says why. `systemctl reload yuneta-webserver`, the certbot hook and the agent use it. Before, the certbot hook ran `nginx -s reload` of
   `/yuneta` as root.
+- **`yuneta-webserver` does not trust what it finds in the directory of the logs.** `yuneta-web` owns it. Before each start the program removes the links, the fifos
+  and the directories that `yuneta-web` left there, which nginx never makes, and says it in the journal with the word `ATTENTION`. logrotate, the agent and
+  `webstats` read there only plain files.
 - **The agent: `webserver-status`, `reload-webserver`, `write-webserver-conf` and the other commands of the web server work with a nginx of `yuneta-web`.** A
   change of the configuration is tested as that user. The sync of certificates reloads it too.
 - **The test `packages/tests/test-yuneta-webserver-as-root.sh`**: the web server with the real users, permissions and nginx, in a container. It passes in Debian 13 and in
   Rocky 9.
+
+### Changed behavior
+
+- **`webstats` does not read a log that is a symbolic link.** It logs the warning *"Cannot open log file"*. If a log of your node is a link, put the path of the file
+  that it names in `access_log_paths` or `error_log_paths`.
 
 ### Fixed
 

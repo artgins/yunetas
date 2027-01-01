@@ -64,6 +64,16 @@
 #   The owner of logs/ says which user the server runs as: only this program
 #   gives it.
 #
+#   WHAT yuneta-web LEAVES IN logs/ IS NOT TRUSTED: who takes a worker of
+#   nginx owns that directory, and can put there a link named access.log, or
+#   make the test of the next start fail. So `run` takes logs/ and the
+#   temporary directories back before every user that it tries, and removes
+#   what yuneta-web made there that nginx never makes (take_back): with a
+#   link in place, a nginx of yuneta or of root wrote what comes from the
+#   Internet in the file that the link names. What makes `run` use another
+#   user is then only the configuration, which yuneta-web cannot write. And
+#   nobody opens nginx.pid as a link or waits for it (a fifo).
+#
 #   The agent (webserver-status) says which user the master runs as, and
 #   refuses to write the configuration while it is root. It cannot signal a
 #   master of yuneta-web: it reloads it with `reload`.
@@ -182,6 +192,54 @@ logs_owner() {
 }
 
 #
+#   take_back: logs/ and the temporary directories from yuneta-web to the
+#   user of the agents, before a server starts. The unit killed every process
+#   of the server that ran (KillMode=mixed), and the directory goes first:
+#   from there yuneta-web changes nothing in it. What it made there that
+#   nginx never makes is removed and said: a link, a fifo, a socket, a file
+#   with more than one name, and a directory in logs/. A log that it cannot
+#   write any more, nginx could not either.
+#   What another user put there stays: a link of the operator is his.
+#
+take_back() {
+    if ! has_user "$WEB_USER"; then
+        return 0
+    fi
+    for name in logs $TEMP_DIRS; do
+        dir="${NGINX_DIR}/${name}"
+        if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            continue
+        fi
+        depth=""
+        plain="-type d"
+        if [ "$name" = "logs" ]; then
+            depth="-maxdepth 1"
+            plain="-false"
+        fi
+        find "$dir" -xdev -maxdepth 0 -user "$WEB_USER" \
+            -execdir chown -h "${OWNER}:${OWNER_GROUP}" {} + || true
+        # awk reads to the end: a pipe that closes stops find, and its rm
+        # shellcheck disable=SC2086  # depth and plain are lists of options
+        odd="$(find "$dir" -xdev -mindepth 1 $depth -user "$WEB_USER" ! \( $plain \) \
+            \( ! -type f -o -links +1 \) -print -execdir rm -rf -- {} + |
+            tr -c '[:print:]\n' '?' | awk 'NR <= 5 { printf("%s ", substr($0, 1, 200)) }')"
+        if [ -z "$odd" ]; then
+            continue
+        fi
+        say "ATTENTION: removed what ${WEB_USER} left in ${dir} and nginx never makes." \
+            "Look at this node, somebody can have taken its web server: ${odd}"
+        # shellcheck disable=SC2086  # the same lists
+        if [ -n "$(find "$dir" -xdev -mindepth 1 $depth -user "$WEB_USER" ! \( $plain \) \
+                \( ! -type f -o -links +1 \) -print -quit)" ]; then
+            say "cannot remove it: the web server does not start with it"
+            exit 1
+        fi
+    done
+    as_user "$WEB_USER" find "$LOGS" -xdev -mindepth 1 -maxdepth 1 -type f -user "$WEB_USER" \
+        ! -perm -0600 -exec chmod u+rw -- {} + 2>/dev/null || true
+}
+
+#
 #   give_logs: logs/ and the regular files of its top, to the user that
 #   nginx runs as. The group is always that of the agents (webstats reads
 #   the logs), and does not write in the directory: logrotate, of root,
@@ -192,7 +250,9 @@ give_logs() {    # user
         if [ "$(logs_owner)" = "$OWNER" ]; then
             as_user "$OWNER" chmod g+s,g-w -- "$LOGS" || true
         fi
-        find "$LOGS" -xdev -maxdepth 1 \( -path "$LOGS" -type d -o -type f -links 1 \) ! -user "$1" \
+        find "$LOGS" -xdev -mindepth 1 -maxdepth 1 -type f -links 1 ! -user "$1" \
+            -execdir chown -h "${1}:${OWNER_GROUP}" {} + 2>/dev/null || true
+        find "$LOGS" -xdev -maxdepth 0 -type d ! -user "$1" \
             -execdir chown -h "${1}:${OWNER_GROUP}" {} + 2>/dev/null || true
     fi
 }
@@ -569,6 +629,7 @@ can_run_as_web() {
     fi
     open_keys "$CONF"
     if [ "$GIVE" = "1" ]; then
+        take_back
         give_logs "$WEB_USER"
         give_temp "$WEB_USER"
     fi
@@ -606,6 +667,9 @@ decide() {
         MODE="$WEB_USER"
         return 0
     fi
+    if [ "$GIVE" = "1" ]; then
+        take_back
+    fi
     if [ "$GIVE" = "1" ] || [ "$(logs_owner)" = "$OWNER" ]; then
         give_logs "$OWNER"
     fi
@@ -631,7 +695,7 @@ main_pid() {
     if [ ! -f "${LOGS}/nginx.pid" ] || [ -L "${LOGS}/nginx.pid" ]; then
         return 0
     fi
-    pid="$(head -c 20 "${LOGS}/nginx.pid" | head -n 1)"
+    pid="$(dd if="${LOGS}/nginx.pid" iflag=nofollow,nonblock bs=20 count=1 2>/dev/null | head -n 1)"
     case "$pid" in
         ""|0*|*[!0-9]*)
             return 0

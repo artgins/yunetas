@@ -513,16 +513,33 @@ PUBLIC json_t *webserver_cert_paths(
 }
 
 /***************************************************************************
- *  A small text file in `bf`, or FALSE
+ *  A small text file in `bf`, or FALSE. Only a plain file: the pid file is
+ *  in a directory of the user of the web server, and the open of a fifo
+ *  there stopped the agent.
  ***************************************************************************/
 PRIVATE BOOL read_small(const char *path, char *bf, size_t bfsize)
 {
-    FILE *f = fopen(path, "r");
-    if(!f) {
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd < 0) {
         return FALSE;
     }
-    size_t n = fread(bf, 1, bfsize - 1, f);
-    fclose(f);
+    struct stat st;
+    if(fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return FALSE;
+    }
+    size_t n = 0;
+    while(n < bfsize - 1) {
+        ssize_t r = read(fd, bf + n, bfsize - 1 - n);
+        if(r < 0 && errno == EINTR) {
+            continue;
+        }
+        if(r <= 0) {
+            break;
+        }
+        n += (size_t)r;
+    }
+    close(fd);
     bf[n] = 0;
     return TRUE;
 }

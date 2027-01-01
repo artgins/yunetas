@@ -401,6 +401,103 @@ stop
 rm "$NGINX/logs/evil.log" "$CERTS/private/evil.key"
 
 #
+#   6b. What somebody who took nginx leaves in logs/, where yuneta-web is the
+#   owner: no start gives it to a user with more rights, and the server serves
+#
+attack() {    # the server of yuneta-web runs: its logs/ with traps, then it dies
+    printf '# mine\n' > /home/yuneta/target
+    chown yuneta:yuneta /home/yuneta/target
+    chmod 0644 /home/yuneta/target
+    chmod 0755 /home/yuneta
+    printf '# of root\n' > /root/target
+    as yuneta-web sh -c '
+        cd /yuneta/bin/nginx/logs || exit 1
+        mv access.log old && ln -s /home/yuneta/target access.log
+        rm -f error.log && ln -s /etc/profile.d/trap.sh error.log
+        rm -f nginx.pid && ln -s /home/yuneta/target nginx.pid
+        mkfifo fifo.log
+        mkdir -p dir.log/in
+        echo x > two && ln two names
+        echo x > closed.log && chmod 0 closed.log
+        for i in 1 2 3 4 5 6 7 8 9; do ln -s /root/target "many$i"; done
+        ln -s /home/yuneta ../client_body_temp/trap
+        mkfifo ../proxy_temp/fifo
+    '
+    kill -KILL "$SERVER"
+    pkill -KILL -u yuneta-web
+    wait "$SERVER" 2>/dev/null
+    SERVER=""
+}
+traps_left() {
+    find "$NGINX/logs" "$NGINX/client_body_temp" "$NGINX/proxy_temp" \( -type l -o -type p -o -name dir.log \
+        -o -type f -links +1 \) ! -name of-operator.log | wc -l
+}
+untouched() {
+    echo "$(cat /home/yuneta/target) $(cat /root/target) $(test -e /etc/profile.d/trap.sh && echo made || echo not)"
+}
+ln -s /root/only "$NGINX/logs/of-operator.log"
+
+start
+check "traps: the server before" "$(runs_as)" "yuneta-web"
+attack
+check "traps: they are there" "$([ "$(traps_left)" -gt 15 ] && echo yes || traps_left)" "yes"
+start
+check "traps: yuneta-web again" "$(runs_as)" "yuneta-web"
+check "traps: said" "$(grep -c "ATTENTION: removed what yuneta-web left in $NGINX/logs " "$OUT")" "1"
+check "traps: said of the temporary files too" \
+    "$(grep -c "ATTENTION: removed what yuneta-web left in $NGINX/client_body_temp " "$OUT")" "1"
+check "traps: none is left" "$(traps_left)" "0"
+check "traps: a link of the operator stays" "$(readlink "$NGINX/logs/of-operator.log")" "/root/only"
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/id-in-the-log" > /dev/null
+check "traps: no file is written" "$(untouched)" "# mine # of root not"
+check "traps: the log is a file again" \
+    "$(grep -c id-in-the-log "$NGINX/logs/access.log") $(stat -c '%F %U' "$NGINX/logs/access.log")" "1 regular file yuneta-web"
+check "traps: a body that needs a temporary file" \
+    "$(code --resolve a.example.com:443:127.0.0.1 --data-binary @/tmp/body https://a.example.com/up)" "200"
+
+attack
+chmod 0750 /yuneta/gui/b
+start
+check "traps, and the configuration needs yuneta: nginx runs" "$(runs_as)" "yuneta"
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/id-in-the-log" > /dev/null
+check "traps, and the configuration needs yuneta: no file is written" "$(untouched)" "# mine # of root not"
+check "traps, and the configuration needs yuneta: none is left" "$(traps_left)" "0"
+stop
+chmod 0755 /yuneta/gui/b
+
+start
+attack
+sed -i 's#/yuneta/store/certs/private/a.example.com.key#/etc/letsencrypt/live/a.example.com/privkey.pem#' \
+    "$NGINX/conf/conf.d/a.conf"
+start
+check "traps, and the configuration needs root: nginx runs" "$(runs_as)" "root yuneta"
+code --resolve a.example.com:443:127.0.0.1 "https://a.example.com/id-in-the-log" > /dev/null
+check "traps, and the configuration needs root: no file is written" "$(untouched)" "# mine # of root not"
+check "traps, and the configuration needs root: none is left" "$(traps_left)" "0"
+stop
+sed -i 's#/etc/letsencrypt/live/a.example.com/privkey.pem#/yuneta/store/certs/private/a.example.com.key#' \
+    "$NGINX/conf/conf.d/a.conf"
+rm "$NGINX/logs/of-operator.log"
+
+#
+#   The pid file is read without systemd, and by logrotate: a number of a
+#   plain file, or nothing
+#
+start
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && mv nginx.pid real.pid && ln -s real.pid nginx.pid'
+"$PROGRAM" reload > "$OUT" 2>&1
+check "a link as pid file: not followed" "$?" "3"
+echo line >> "$NGINX/logs/access.log"
+logrotate -f /etc/logrotate-yuneta > "$OUT" 2>&1
+check "logrotate, a link as pid file: no signal, and said" \
+    "$(grep -c 'names no live nginx master (0), logs not reopened' "$OUT")" "1"
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && rm nginx.pid && mkfifo nginx.pid'
+timeout 5 "$PROGRAM" reload > "$OUT" 2>&1
+check "a fifo as pid file: not waited for" "$?" "3"
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && rm nginx.pid && mv real.pid nginx.pid'
+stop
+
+#
 #   7. A certificate of /etc/letsencrypt: as root, as before
 #
 sed -i 's#/yuneta/store/certs/private/a.example.com.key#/etc/letsencrypt/live/a.example.com/privkey.pem#' \

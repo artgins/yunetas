@@ -611,7 +611,17 @@ cat > "${STAGE}/etc/logrotate.d/yuneta" <<'EOF'
     postrotate
         pidfile=/yuneta/bin/nginx/logs/nginx.pid
         if [ -s "$pidfile" ]; then
-            pid=$(cat "$pidfile")
+            #
+            #   The directory is of yuneta-web, which whoever takes nginx
+            #   can use: root follows no link here, waits for no fifo, and
+            #   takes nothing but a number (7.47.0).
+            #
+            pid=$(dd if="$pidfile" iflag=nofollow,nonblock bs=20 count=1 2>/dev/null | head -n 1)
+            case "$pid" in
+                ""|*[!0-9]*)
+                    pid="0"
+                    ;;
+            esac
             #
             #   Signal only a master that is really alive, and really
             #   nginx. A pid file outlives a server that was stopped,
@@ -2652,7 +2662,11 @@ if command -v systemctl >/dev/null 2>&1 && [ ! -e /yuneta/bin/nginx/conf/nginx.c
     info "yuneta-webserver.service starts at the end of the transaction, when nginx.conf exists"
 elif command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
-    if ! systemctl is-active --quiet yuneta-webserver.service; then
+    # A server started the old way never had its logs/ of yuneta-web. With
+    # that owner root does not run nginx here: it opens logs/error.log and
+    # signals the pid of logs/nginx.pid, whatever yuneta-web left there.
+    if ! systemctl is-active --quiet yuneta-webserver.service &&
+            [ "$(stat -c %U /yuneta/bin/nginx/logs 2>/dev/null)" != "yuneta-web" ]; then
         # 'quit' is the GRACEFUL shutdown: it waits for the requests in
         # flight, and on a node with long-lived connections -- websockets --
         # that wait does not end. Twenty seconds was not enough on artgins,

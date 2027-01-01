@@ -309,6 +309,15 @@ PRIVATE void test_master(void)
     ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == 0,
         "5 a pid of a process that is not nginx: pid 0");
     JSON_DECREF(jn);
+
+    /*
+     *  The directory of the pid file is of the user of the web server. The
+     *  open of a fifo waits for a writer: up to 7.46.0 the agent stopped.
+     */
+    ok_or_fail(mkfifo(TMP_DIR "/fifo.pid", 0600) == 0, "5 a fifo is made");
+    jn = webserver_master(TMP_DIR "/fifo.pid");
+    ok_or_fail(json_integer_value(json_object_get(jn, "pid")) == 0, "5 a fifo is not waited for: pid 0");
+    JSON_DECREF(jn);
 }
 
 /***************************************************************************

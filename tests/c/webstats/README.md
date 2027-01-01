@@ -125,7 +125,7 @@ to 7.25.20, armed it again. The day ran, and was mailed, twice. Logs and store l
 
 Which missing log files webstats reports. No path of the logs is configured,
 so webstats takes the files of the nginx tree. The driver
-(`C_TEST_MISSING_LOGS`) runs two checks:
+(`C_TEST_MISSING_LOGS`) runs three checks:
 
 1. The default files. `list-sources` must give the four files of the nginx
    tree (`access.log`, `error.log` and the `.1` of each), each one with
@@ -136,6 +136,10 @@ so webstats takes the files of the nginx tree. The driver
    exist, first with `missing_ok` and then without it. Both publish
    `EV_LOG_ERROR`. With `missing_ok` the reader logs nothing. Without it, the
    reader logs the WARNING *"Cannot open log file"*.
+3. The reader of a symbolic link, of a fifo and of a directory, with
+   `missing_ok`. Each one publishes `EV_LOG_ERROR` and logs a WARNING. Up to
+   7.46.0 the reader read the file that the link names, and the open of the
+   fifo stopped the yuno.
 
 `rotation_stall_minutes` is 0, so the test does not look at the logs of the
 web server of the machine. The store lives under

@@ -100,11 +100,16 @@ static int register_yuno_and_more(void)
     /*--------------------*
      *  The store of the test, from scratch. No path of the logs is
      *  configured: webstats takes the files of the nginx tree. The 'logs'
-     *  directory stays empty: the readers of the test read a file that is
-     *  not there.
+     *  directory has no log: a link, a fifo and a directory, which the
+     *  readers of the test must not read.
      *--------------------*/
     rmrdir(BASE);
     mkrdir(BASE "/logs", yuneta_xpermission());
+    mkrdir(BASE "/logs/directory.log", yuneta_xpermission());
+    if(symlink("/etc/passwd", BASE "/logs/link.log") < 0 || mkfifo(BASE "/logs/fifo.log", 0600) < 0) {
+        printf("ERROR --> cannot make the link and the fifo: %s\n", strerror(errno));
+        result += -1;
+    }
 
     /*--------------------*
      *  Register gclass
@@ -125,7 +130,8 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, "
+            "{s:s, s:s, s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
@@ -134,6 +140,12 @@ static int register_yuno_and_more(void)
         "msg", "missing_ok: the missing file is published, not logged",
         "msg", "Cannot open log file", "__priority__", "WARNING", "path", BASE "/logs/missing.log",
         "msg", "no missing_ok: the missing file is published and logged",
+        "msg", "Cannot open log file", "__priority__", "WARNING", "path", BASE "/logs/link.log",
+        "msg", "a symbolic link is not followed: published and logged",
+        "msg", "Cannot read log file: it is not a plain file", "__priority__", "WARNING", "path", BASE "/logs/fifo.log",
+        "msg", "a fifo is not waited for: published and logged",
+        "msg", "Cannot read log file: it is not a plain file", "__priority__", "WARNING", "path", BASE "/logs/directory.log",
+        "msg", "a directory is not read: published and logged",
         "msg", "Exit to die",
         "msg", "Pausing yuno",
         "msg", "Yuno stopped, gobj end"

@@ -11,7 +11,8 @@
  *          does not exist when the parent set `missing_ok` (the tree of a
  *          web server the node does not run): that one is not an error,
  *          and only EV_LOG_ERROR says it. The parent records it as a file
- *          not read, as it does every EV_LOG_ERROR.
+ *          not read, as it does every EV_LOG_ERROR. So is a file that is not
+ *          a plain one: a symbolic link, a fifo, a directory.
  *
  *          The file is read in bounded chunks and each chunk is a new
  *          action, so a log of any size cannot hold the event loop. The
@@ -53,6 +54,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "c_log_reader.h"
 
@@ -213,7 +215,27 @@ PRIVATE int mt_start(hgobj gobj)
     }
     istream_read_until_delimiter(priv->istream, "\n", 1, 0);
 
-    priv->fd = open(priv->path, O_RDONLY|O_CLOEXEC);
+    /*
+     *  Only a plain file: the directory of the logs is of the user of the
+     *  web server, which whoever takes nginx can use. A link there named as
+     *  a log gave a file of this user to the report, and the open of a fifo
+     *  stopped the yuno.
+     */
+    priv->fd = open(priv->path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    struct stat st;
+    if(priv->fd >= 0 && (fstat(priv->fd, &st) < 0 || !S_ISREG(st.st_mode))) {
+        close(priv->fd);
+        priv->fd = -1;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read log file: it is not a plain file",
+            "path",         "%s", priv->path,
+            NULL
+        );
+        gobj_post_event(gobj, EV_READ_CHUNK, 0, gobj);
+        return 0;
+    }
     if(priv->fd < 0) {
         int open_errno = errno;
         if(open_errno == ENOENT && priv->missing_ok) {

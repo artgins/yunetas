@@ -1047,7 +1047,7 @@ EOF
             echo "set(_yuneta_f2b_tools \"${F2B_TOOLS}\")"
             sed -n '/^install(CODE \[\[$/,/^\]\])$/p' "${HERE}/../../yunos/c/yuno_agent/CMakeLists.txt" \
                 | sed '1d;$d' \
-                | sed "s#\"/usr/libexec/#\"${CROOT}/usr/libexec/#g; s#\"/etc/#\"${CROOT}/etc/#g"
+                | sed "s#\"/usr/libexec/#\"${CROOT}/usr/libexec/#g; s#\"/etc/#\"${CROOT}/etc/#g; s#\"/yuneta/store/#\"${CROOT}/yuneta/store/#g"
         } > "${WORK}/warning.cmake"
         PATH="${STUBS_CMAKE}:${PATH}" cmake -P "${WORK}/warning.cmake" 2>&1 | tr -s ' \n' ' '
     }
@@ -1086,6 +1086,14 @@ EOF
         check "build warning: another $p: said" "$(cmake_warning | grep -c "/$p is not this tree")" "1"
         cp "$(root_source "$p")" "${CROOT}/usr/libexec/yuneta/"
     done
+    mkdir -p "${CROOT}/yuneta/store/certs"
+    cp "${TEMPLATES}/copy-certs.sh" "${CROOT}/yuneta/store/certs/"
+    check "build warning: the copy-certs.sh of this tree: quiet" \
+        "$( [ -z "$(cmake_warning)" ] && echo quiet)" "quiet"
+    echo "# another" >> "${CROOT}/yuneta/store/certs/copy-certs.sh"
+    check "build warning: another copy-certs.sh: said" \
+        "$(cmake_warning | grep -c "/copy-certs.sh is not this tree")" "1"
+    rm -rf "${CROOT}/yuneta"
     check "build warning: the unit runs the web server's program: quiet" \
         "$( [ -z "$(WEB_EXEC="${CROOT}/usr/libexec/yuneta/yuneta-webserver" cmake_warning)" ] && echo quiet)" "quiet"
     check "build warning: the unit runs the old wrapper: said" \

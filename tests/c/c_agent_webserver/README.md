@@ -19,8 +19,8 @@ agent uses it for `webserver-status`, `list-webserver-confs` and the
    `sha256`, says why a file is not well formed, and does not read a link.
 4. `webserver_cert_paths()` gives each path once, and for a path of
    `/etc/letsencrypt/live/<name>/` it adds `<store>/<name>.crt`.
-5. `webserver_master()` gives `pid` 0 with no pid file, and for a pid that
-   is not an nginx process. `webserver_master_is_managed()` takes a master
+5. `webserver_master()` gives `pid` 0 with no pid file, for a pid that
+   is not an nginx process, and for a fifo, which it does not wait for. `webserver_master_is_managed()` takes a master
    of `yuneta-web` or of the user of the agent, and never one of root or of
    another user.
 6. `gui_fqdn_ok()` takes a host name of `[a-z0-9.-]` of 200 bytes at most,

@@ -95,7 +95,9 @@ If `access_log_paths` and `error_log_paths` are empty, the yuno reads the
 nginx tree: `access.log`, `error.log`, and the `.1` of each. Every file of
 the list must be there, the default ones and the ones that you configure.
 When one is missing, the yuno logs the warning *"Cannot open log file"*, and
-the report lists the file under Sources. `list-sources` (§11) shows each file
+the report lists the file under Sources. A symbolic link, a fifo or a directory
+in place of a log is not read either (7.47.0+), because the user of the web
+server owns the directory of the logs. `list-sources` (§11) shows each file
 with `missing_ok` false:
 
 ```json
@@ -254,7 +256,8 @@ Turns one file into events. It knows nothing about nginx.
   its chunk (256 KB of lines) and the first line of the next chunk. The yuno
   also dropped a line that is not UTF-8, with no word.
 - If it cannot open the file, it logs the warning *"Cannot open log file"*
-  and publishes `EV_LOG_ERROR`. The attribute `missing_ok` (default `false`)
+  and publishes `EV_LOG_ERROR`. It does the same for a file that is not a plain
+  file (a symbolic link, a fifo, a directory), also with `missing_ok`. The attribute `missing_ok` (default `false`)
   removes the warning for a file that does not exist, and only for that
   cause. `C_WEBSTATS` sets it on the files of the tree that the node does not
   name (§3.2).
