@@ -83,7 +83,9 @@
 #   fifo.
 #   Another directory that somebody gave to yuneta-web, for a log or a cache of
 #   the configuration, is not taken back: nginx then runs as yuneta-web, or it
-#   does not start (dir_of_web).
+#   does not start (dir_of_web). One exception: a nginx of root whose workers
+#   are of yuneta-web has its caches of that user, in directories that it
+#   cannot change.
 #
 #   The agent (webserver-status) says which user the master runs as, and
 #   refuses to write the configuration while it is root. It cannot signal a
@@ -94,7 +96,8 @@
 #       yuneta-webserver run        exec nginx in the foreground ('daemon off').
 #                                   It kills every process of yuneta-web first
 #       yuneta-webserver test       say which user nginx would run as, and why
-#                                   not a better one. It opens the keys that
+#                                   not a better one ("none": it would not
+#                                   start, "unknown": only a start says it). It opens the keys that
 #                                   the configuration names, and changes
 #                                   nothing of a server that runs
 #       yuneta-webserver test-conf <path of a nginx.conf>
@@ -568,25 +571,134 @@ is_given() {    # path
 }
 
 #
-#   dir_of_web: the first path where nginx writes that goes through a
-#   directory of yuneta-web, in another place than the ones that this program
-#   takes back. What is there is not trusted either: no user with more rights
-#   writes in it. "logs": only what the master opens. The workers of a nginx
-#   of root are of the `user` of the configuration.
+#   through_web: 0 when a path goes through what yuneta-web can change: a
+#   directory or a link of that user, or a directory where it can write. Not
+#   one where every user can write: it was so before this user was there. Each
+#   step of a link counts. "parents" is for a directory that the master of root
+#   gives to its workers (nginx does chown to the path of a cache): it can be
+#   of yuneta-web, when that user cannot put a link in its place. So there the
+#   directory itself does not count, and the ones above do, whoever else can
+#   write in them.
 #
-dir_of_web() {    # "all" or "logs"
-    write_paths "$CONF" | while IFS="	" read -r kind path; do
-        if [ "$kind" = "dir" ] && [ "$1" = "logs" ]; then
-            continue
+WRITABLE_SH='
+for path in "$1" "$2"; do
+    while [ -n "$path" ]; do
+        if [ -d "$path" ] && [ -w "$path" ] && { [ "$3" = "parents" ] ||
+                [ -z "$(find -H "$path" -maxdepth 0 -perm -o+w)" ]; }; then
+            printf "%s\n" "$path"
+            exit 0
+        fi
+        case "$path" in
+            */*)
+                path="${path%/*}"
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+done
+'
+THROUGH_WEB_AWK='
+NR > 1 {
+    if(last) {
+        found = 1
+    }
+    last = 0
+    if($1 ~ /^[dl]/ && ($2 == web || ($1 ~ /^d....w/ && $3 == web))) {
+        if($1 ~ /^d/) {
+            last = 1
+        } else {
+            found = 1
+        }
+    }
+}
+END {
+    if(found || (last && parents == "")) {
+        print "yes"
+    }
+}
+'
+through_web() {    # path, "parents" or ""
+    if [ -n "$(namei -l -- "$1" 2>/dev/null |
+            awk -v web="$WEB_USER" -v parents="$2" "$THROUGH_WEB_AWK")" ]; then
+        return 0
+    fi
+    named="$1"
+    real="$(realpath -m -- "$1" 2>/dev/null || true)"
+    if [ "$2" = "parents" ]; then
+        named="$(dirname -- "$named")"
+        real="$(dirname -- "$real")"
+    fi
+    [ -n "$(as_user "$WEB_USER" sh -c "$WRITABLE_SH" writable "$named" "$real" "$2" || true)" ]
+}
+
+#
+#   dir_of_web: the first path where nginx writes that goes through what
+#   yuneta-web can change, in another place than the ones that this program
+#   takes back. What is there is not trusted either: no user with more rights
+#   writes in it.
+#
+#     all     every path
+#     logs    what a test opens: the logs, not the directories of the workers
+#     root    what a master of root touches, when its workers are of yuneta-web:
+#             the logs, and the directories that it gives to them
+#
+dir_of_web() {    # "all", "logs" or "root", path of a nginx.conf
+    write_paths "$2" | while IFS="	" read -r kind path; do
+        parents=""
+        if [ "$kind" = "dir" ]; then
+            case "$1" in
+                logs)
+                    continue
+                    ;;
+                root)
+                    parents="parents"
+                    ;;
+            esac
         fi
         if [ "$GIVE" != "1" ] && is_given "$path"; then
             continue    # the start takes it back
         fi
-        if [ -n "$(namei -l -- "$path" 2>/dev/null |
-                awk -v web="$WEB_USER" 'NR > 1 && $1 ~ /^[dl]/ && $2 == web { print; exit }')" ]; then
+        if through_web "$path" "$parents"; then
             printf '%s\n' "$path"
             break
         fi
+    done
+}
+
+#
+#   workers_of_web: 0 when the workers of a nginx of root are of yuneta-web
+#
+workers_of_web() {
+    [ "$(conf_values "$CONF" | sed -n 's/^user	//p' | head -n 1)" = "$WEB_USER" ]
+}
+
+#
+#   whole_log_of_web: the first log that the configuration names by its whole
+#   path, in a directory that yuneta-web can change now. A test as another user
+#   would open it, by any link that is there. One with a variable is opened by
+#   the workers, not by the test.
+#
+whole_log_of_web() {
+    conf_values "$CONF" | sort -u | while IFS="	" read -r directive value; do
+        case "$directive" in
+            access_log|error_log|pid|lock_file)
+                ;;
+            *)
+                continue
+                ;;
+        esac
+        case "$value" in
+            *\$*)
+                ;;
+            /*)
+                if through_web "$value" ""; then
+                    printf '%s\n' "$value"
+                    break
+                fi
+                ;;
+        esac
     done
 }
 
@@ -1022,8 +1134,10 @@ can_run_as_web() {
 #
 #   decide: MODE, the user that nginx runs as. WEB_REASON when it is not
 #   yuneta-web, REASON when it is root. "none": nobody can, because nginx
-#   writes in a directory of yuneta-web that this program does not take back,
-#   and no user with more rights may write there.
+#   writes in a directory that yuneta-web can change and that this program does
+#   not take back, and no user with more rights may write there. "unknown",
+#   never in a start: a test as another user would write where yuneta-web can
+#   leave a link.
 #
 decide() {
     MODE="root"
@@ -1051,14 +1165,21 @@ decide() {
         give_logs "$OWNER"
     fi
     if has_web_user; then
-        not_trusted="$(dir_of_web all)"
+        not_trusted="$(dir_of_web all "$CONF")"
         if [ -n "$not_trusted" ]; then
-            REASON="${not_trusted} goes through a directory of ${WEB_USER}, where no other user may write: give that directory to ${OWNER}, or correct why nginx does not run as ${WEB_USER}: ${WEB_REASON}"
-            if [ "$(conf_values "$CONF" | sed -n 's/^user	//p' | head -n 1)" != "$WEB_USER" ] ||
-                    [ -n "$(dir_of_web logs)" ]; then
+            REASON="${not_trusted} goes through a directory that ${WEB_USER} can change, where no other user may write: give that directory to ${OWNER}, or correct why nginx does not run as ${WEB_USER}: ${WEB_REASON}"
+            if ! workers_of_web || [ -n "$(dir_of_web root "$CONF")" ]; then
                 MODE="none"
             fi
             return 0
+        fi
+        if [ "$GIVE" != "1" ] && [ "$(logs_owner)" = "$WEB_USER" ]; then
+            whole="$(whole_log_of_web)"
+            if [ -n "$whole" ]; then
+                MODE="unknown"
+                REASON="not ${WEB_USER}: ${WEB_REASON}. Only a start says if it is ${OWNER} or root, because the configuration names ${whole} by its whole path, in a directory of ${WEB_USER}"
+                return 0
+            fi
         fi
     fi
     if nginx_test "$OWNER"; then
@@ -1222,6 +1343,12 @@ case "${1:-}" in
             trap 'exit 1' HUP INT TERM
             trap 'open_keys "$CONF"' EXIT
             open_keys "$CONF" "$CANDIDATE"
+        elif has_web_user; then
+            not_trusted="$(dir_of_web logs "$CANDIDATE")"
+            if [ -n "$not_trusted" ]; then
+                say "[emerg] ${not_trusted} goes through a directory that ${WEB_USER} can change, and the web server runs as another user"
+                exit 1
+            fi
         fi
         rc=0
         as_user_binding "$TEST_USER" "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CANDIDATE" || rc=$?
@@ -1242,6 +1369,16 @@ case "${1:-}" in
         RUNS_AS="$(stat -c %U "/proc/${PID}" 2>/dev/null || true)"
         if [ "$RUNS_AS" = "$WEB_USER" ]; then
             open_keys "$CONF"
+        elif has_web_user; then
+            what="all"
+            if [ "$RUNS_AS" = "root" ] && workers_of_web; then
+                what="root"
+            fi
+            not_trusted="$(dir_of_web "$what" "$CONF")"
+            if [ -n "$not_trusted" ]; then
+                say "not reloaded: ${not_trusted} goes through a directory that ${WEB_USER} can change, and the web server runs as ${RUNS_AS}"
+                exit 1
+            fi
         fi
         if [ "$RUNS_AS" = "$WEB_USER" ] || [ "$RUNS_AS" = "$OWNER" ]; then
             if ! nginx_test "$RUNS_AS"; then

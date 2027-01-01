@@ -427,6 +427,8 @@ reason names one path:
 | `the configuration names a log of /yuneta/bin/nginx/logs by its whole path` | This is not a defect. `test` cannot say more while the server runs as another user. Restart the web server, and run `test` again. |
 | `cannot load certificate key "<path>"`, in a directory that is not `/yuneta/store/certs/private/` | Put the certificate in the store, and read it from there (see below). |
 | `root: … "/etc/letsencrypt/live/<name>/…"` | Read the copy of the store. |
+| `none: <path> goes through a directory that yuneta-web can change` | nginx does not start. Give that directory to `yuneta`, with no write permission for `yuneta-web` (see [below](#files-outside-yuneta-webserver-logs)). |
+| `unknown: … names <path> by its whole path` | This is not a defect. The server runs as `yuneta-web` now, and a test as another user would open that log. Restart the web server, and the journal says the user. |
 
 A vhost reads its certificate from the store in this way:
 
@@ -460,10 +462,16 @@ sudo mount /yuneta/bin/nginx/logs
 sudo systemctl start yuneta-webserver
 ```
 
-Do not give another directory to `yuneta-web`, for a log or for a cache. The
-program does not clean it, so no user with more rights can write there. If
-nginx then cannot run as `yuneta-web`, it does not start, and the answer of
-`test` is `none: <reason>`.
+Do not give another directory to `yuneta-web`, for a log or for a cache, and
+do not let its group write there. The program does not clean it, so no user with
+more rights can write there. If nginx then cannot run as `yuneta-web`, it does not
+start, and the answer of `test` is `none: <reason>`. A `reload` of a server that
+runs as another user fails for the same reason.
+
+There is one exception. If nginx runs as root with `user yuneta-web;`, nginx
+itself gives each cache to that user. The program accepts it when `yuneta-web`
+cannot write in the directories above the cache. Else that user can put a link
+in place of the cache, and nginx gives it the directory of the link.
 
 A log can be in a directory inside `logs/`, for example
 `access_log logs/app/access.log;`. The program gives those directories too.

@@ -48,8 +48,8 @@
   that it names in `access_log_paths` or `error_log_paths`.
 - **A link in `/yuneta/bin/nginx/logs/`** keeps nginx as `yuneta`, and the journal says it. Remove the link. While nginx runs as `yuneta-web`, its next start
   removes a link that somebody puts there.
-- **nginx does not start when it writes in a directory of `yuneta-web` that the program does not clean**, and it cannot run as `yuneta-web`. Nobody has such a directory
-  before this release. Do not give another directory to that user.
+- **nginx does not start when it writes in a directory that `yuneta-web` can change and that the program does not clean**, and it cannot run as `yuneta-web`. Nobody
+  has such a directory before this release. Do not give another directory to that user or to its group.
 - **A client whose host does not resolve writes one WARNING while that lasts, and no ERROR.** It is the state of the network, for example a node that starts
   before its DNS, and the client tries again. Before, each try wrote two errors with a stack, *"getaddrinfo() FAILED"* and *"Cannot connect tcp gobj"*. Now the
   first try writes *"Cannot resolve the host to connect"*, with the host and the cause, and the next ones write nothing. When the host resolves, one INFO says *"The

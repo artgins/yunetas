@@ -718,12 +718,35 @@ chmod 0750 /yuneta/gui/b
 printf '# mine\n' > /home/yuneta/target
 as yuneta-web sh -c 'rm -f /yuneta/data/logs/a.log; ln -s /home/yuneta/target /yuneta/data/logs/a.log'
 check "a log in another place, and the configuration needs yuneta: test" \
-    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/logs/a.log goes through a directory of yuneta-web')" "1"
+    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/logs/a.log goes through a directory that yuneta-web can change')" "1"
 "$PROGRAM" run > "$OUT" 2>&1
 check "a log in another place, and the configuration needs yuneta: it does not start" \
     "$? $(grep -c 'nginx does not start: /yuneta/data/logs/a.log goes through' "$OUT")" "1 1"
 check "a log in another place, and the configuration needs yuneta: no file is written" \
     "$(cat /home/yuneta/target)" "# mine"
+chown -h -R yuneta:yuneta /yuneta/data/logs
+chown yuneta:yuneta-web /yuneta/data/logs
+chmod 0775 /yuneta/data/logs
+check "a log in another place, where the group yuneta-web writes: nobody" \
+    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/logs/a.log goes through a directory that yuneta-web can change')" "1"
+chown yuneta:yuneta /yuneta/data/logs
+chmod 0777 /yuneta/data/logs
+as yuneta sh -c 'rm /yuneta/data/logs/a.log; touch /yuneta/data/logs/a.log'
+check "a log in another place, where every user writes: as before, yuneta" \
+    "$("$PROGRAM" test | cut -d: -f1)" "yuneta"
+chmod 0755 /yuneta/data/logs
+start
+check "a server of yuneta, a log in another place: it runs" "$(runs_as)" "yuneta"
+"$PROGRAM" reload > "$OUT" 2>&1
+check "a server of yuneta, a log in another place: reload" "$?" "0"
+chown yuneta-web /yuneta/data/logs
+"$PROGRAM" reload > "$OUT" 2>&1
+check "a server of yuneta, and the log is now in a directory of yuneta-web: no reload, and said" \
+    "$? $(grep -c 'not reloaded: /yuneta/data/logs/a.log goes through' "$OUT")" "1 1"
+"$PROGRAM" test-conf "$NGINX/conf/nginx.conf" > "$OUT" 2>&1
+check "a server of yuneta, and the log is now in a directory of yuneta-web: test-conf" \
+    "$? $(grep -c '\[emerg\] /yuneta/data/logs/a.log goes through' "$OUT")" "1 1"
+stop
 chmod 0755 /yuneta/gui/b
 rm -r /yuneta/data/logs
 remove_from_a
@@ -734,6 +757,13 @@ check "a log of logs/ by its whole path, logs/ of yuneta: test" \
 start
 check "a log of logs/ by its whole path: nginx runs" "$(runs_as)" "yuneta-web"
 check "a log of logs/ by its whole path, logs/ of yuneta-web: test" "$("$PROGRAM" test)" "yuneta-web"
+chmod 0750 /yuneta/gui/b
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && mv whole.log real && ln -s /home/yuneta/made whole.log'
+check "a log of logs/ by its whole path, and the configuration needs yuneta: only a start says it" \
+    "$("$PROGRAM" test | grep -c '^unknown: not yuneta-web: .* names /yuneta/bin/nginx/logs/whole.log by its whole path')" "1"
+check "a log of logs/ by its whole path: the test makes no file by a link" \
+    "$(stat -c %U /home/yuneta/made 2>/dev/null || echo none)" "none"
+chmod 0755 /yuneta/gui/b
 stop
 remove_from_a
 
@@ -749,9 +779,33 @@ sed -i 's#/yuneta/store/certs/private/a.example.com.key#/etc/letsencrypt/live/a.
 start
 check "a cache of yuneta-web, a key of root and workers of yuneta-web: as root" "$(runs_as)" "root yuneta-web"
 stop
+# nginx of root does chown to the path of a cache, and follows a link
+mkdir /etc/of-root
+echo 'proxy_cache_path /yuneta/data/cache/inside keys_zone=z:1m;' > "$CACHE"
+as yuneta-web ln -s /etc/of-root /yuneta/data/cache/inside
+"$PROGRAM" run > "$OUT" 2>&1 &
+SERVER=$!
+for _i in $(seq 1 30); do
+    if ! kill -0 "$SERVER" 2>/dev/null; then
+        break
+    fi
+    sleep 0.1
+done
+check "a cache inside a directory of yuneta-web, as root: it does not start" \
+    "$(grep -c 'nginx does not start: /yuneta/data/cache/inside goes through' "$OUT")" "1"
+check "a cache inside a directory of yuneta-web, as root: nothing of root is given" \
+    "$(stat -c %U /etc/of-root)" "root"
+stop
+as yuneta-web rm /yuneta/data/cache/inside
+mkdir /yuneta/data/link-cache
+ln -s /yuneta/data/cache /yuneta/data/link-cache/c
+echo 'proxy_cache_path /yuneta/data/link-cache/c keys_zone=z:1m;' > "$CACHE"
+check "a cache by a link of root, a key of root and workers of yuneta-web: as root" \
+    "$("$PROGRAM" test | cut -d: -f1)" "root"
+echo 'proxy_cache_path /yuneta/data/cache keys_zone=z:1m;' > "$CACHE"
 sed -i 's#^user yuneta-web;#user yuneta;#' "$NGINX/conf/nginx.conf"
 check "a cache of yuneta-web, a key of root and workers of yuneta: nobody" \
-    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/cache goes through a directory of yuneta-web')" "1"
+    "$("$PROGRAM" test | grep -c '^none: /yuneta/data/cache goes through a directory that yuneta-web can change')" "1"
 sed -i 's#/etc/letsencrypt/live/a.example.com/privkey.pem#/yuneta/store/certs/private/a.example.com.key#' \
     "$NGINX/conf/conf.d/a.conf"
 rm "$CACHE"
@@ -780,7 +834,7 @@ check "logs/ is a link: nginx runs, and writes its log" \
 stop
 chown yuneta-web /yuneta/data/weblogs
 check "logs/ is a link to a directory of yuneta-web: nobody" \
-    "$("$PROGRAM" test | cut -d: -f1,2 | cut -d' ' -f1,3-)" "none: goes through a directory of yuneta-web, where no other user may write"
+    "$("$PROGRAM" test | cut -d: -f1,2 | cut -d' ' -f1,3-)" "none: goes through a directory that yuneta-web can change, where no other user may write"
 rm "$NGINX/logs"
 mv /yuneta/data/weblogs "$NGINX/logs"
 chown yuneta "$NGINX/logs"
