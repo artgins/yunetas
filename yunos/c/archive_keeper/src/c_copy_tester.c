@@ -286,6 +286,23 @@ PRIVATE const char *text_of(json_t *jn, const char *field)
 }
 
 /***************************************************************************
+ *  Was a copy removed? Its source stays, with no copies in it: a disk that is
+ *  not mounted any more, or that does not answer, is not a copy removed
+ ***************************************************************************/
+PRIVATE BOOL was_removed(const char *path)
+{
+    char source[PATH_MAX];
+    snprintf(source, sizeof(source), "%s", path);
+    char *slash = strrchr(source, '/');
+    if(!slash) {
+        return FALSE;
+    }
+    *slash = 0;
+    struct stat st;
+    return (lstat(path, &st) < 0 && errno == ENOENT && is_directory(source))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  What the program said: the tail of a file of the memory
  ***************************************************************************/
 PRIVATE size_t read_tail(int fd, char *bf, size_t bfsize)
@@ -656,7 +673,7 @@ PRIVATE int ac_test_exited(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         gobj_trace_json(gobj, jn_said, "test of a copy, its result (exit code %d, signal %d)", exit_code, signal_number);
     }
     BOOL good = (strcmp(result, "good") == 0 || strcmp(result, "encrypted") == 0)? TRUE: FALSE;
-    if(!good && json_is_object(priv->jn_testing) && !is_directory(text_of(priv->jn_testing, "path"))) {
+    if(!good && json_is_object(priv->jn_testing) && was_removed(text_of(priv->jn_testing, "path"))) {
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INFO,

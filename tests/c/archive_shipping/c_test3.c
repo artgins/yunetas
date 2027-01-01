@@ -36,7 +36,9 @@
  *             the log does not call it bad. A
  *             source with no test that could be done for days has the alert
  *             restore_late, until a good test, also while a newer copy is
- *             arriving, and the one with no known time begins to count. A
+ *             arriving, and the one with no known time begins to count. So has
+ *             one whose last test was good, when its copies are removed before
+ *             their tests end. A
  *             keeper with its copies, or its batches, where a test restores
  *             one, and removes it, tests nothing, also when the directory of
  *             the batches is not made yet and its path goes through a link,
@@ -332,9 +334,10 @@ PRIVATE BOOL is_restore(hgobj gobj, const char *name, const char *state)
 
 /***************************************************************************
  *  With the keeper stopped. `db`: its good test is old, and the last one was
- *  not done. `files`: no good test, and no time to count from
+ *  not done, or it is that good one. `files`: no good test, and no time to
+ *  count from
  ***************************************************************************/
-PRIVATE void make_tests_old(hgobj gobj)
+PRIVATE void make_tests_old(hgobj gobj, const char *state)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -345,8 +348,8 @@ PRIVATE void make_tests_old(hgobj gobj)
     json_t *jn_files = json_object_get(json_object_get(jn_sources, "test_node/files"), "restore");
     check(json_is_object(jn_db) && json_is_object(jn_files), "8. the known tests of the keeper");
     json_object_set_new(jn_db, "restored_t", json_integer(1));
-    json_object_set_new(jn_db, "state", json_string("not_done"));
-    json_object_set_new(jn_db, "error", json_string("no room"));
+    json_object_set_new(jn_db, "state", json_string(state));
+    json_object_set_new(jn_db, "error", json_string(strcmp(state, "ok") == 0? "": "no room"));
     json_object_del(jn_files, "restored_t");
     json_object_del(jn_files, "since_t");
     json_object_set_new(jn_files, "state", json_string("not_done"));
@@ -1044,11 +1047,13 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             /*
              *  A program that waits until the copy is removed, and says then
-             *  what tr2restore says: a file of the copy cannot be read
+             *  what tr2restore says: a file of the copy cannot be read. With no
+             *  copy it is to remove what a test left: that is for tr2restore
              */
             check(in_base(gobj, "echo '{\"result\": \"bad\", \"error\": \"a file of the copy cannot be read\"}' >removed.json"),
                 "8. what the program says");
-            check(in_base(gobj, "printf '#!/bin/sh\\nfor copy in \"$@\"; do :; done\\nwhile [ -d \"$copy\" ]; do sleep 0.05; done\\n"
+            check(in_base(gobj, "printf '#!/bin/sh\\n[ $# -gt 2 ] || exec " TR2RESTORE_BIN " \"$@\"\\n"
+                "for copy in \"$@\"; do :; done\\nwhile [ -d \"$copy\" ]; do sleep 0.05; done\\n"
                 "cat \"$(dirname \"$0\")/removed.json\"\\nexit 1\\n' >removed && chmod +x removed"), "8. a program that waits");
             {
                 char removed[PATH_MAX];
@@ -1286,7 +1291,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 gobj_destroy(keeper);
                 in_base(gobj, "rm -rf tests/.restore-test-old copies_of_other");
             }
-            make_tests_old(gobj);
+            make_tests_old(gobj, "not_done");
             // a copy cut in the middle, the first row of its source
             check(in_base(gobj, "cp -r kept/test_node/db/$(ls kept/test_node/db | grep '^[0-9]*$' | tail -1) "
                 "kept/test_node/db/.part-1999999999"), "8. a copy that did not end");
@@ -1318,10 +1323,58 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(!has_alert("restore_late", "test_node/db"), "8. the alert of a source that was restored now");
             in_base(gobj, "rm -rf kept/test_node/db/.part-1999999999");
             gobj_pause(priv->keeper);
+            gobj_stop(priv->keeper);
+            make_tests_old(gobj, "ok");
+            // an older copy, for after the one that is removed
+            check(in_base(gobj, "cd kept/test_node/db && last=$(ls | grep '^[0-9]*$' | tail -1) && "
+                "if [ $(ls | grep -c '^[0-9]*$') = 1 ]; then cp -r $last $((last - 1)) && "
+                "sed -i \"s/$last/$((last - 1))/\" $((last - 1))/manifest.json; fi"), "8. an older copy of db");
+            {
+                char removed[PATH_MAX];
+                build_path(removed, sizeof(removed), priv->base, "removed", NULL);
+                write_to_tester(gobj, removed, 0);
+            }
+            gobj_start(priv->keeper);
+            gobj_play(priv->keeper);
+            jn_row = newest_row(gobj, "db");
+            snprintf(priv->db_before, sizeof(priv->db_before), "%s", kw_get_str(0, jn_row, "copy_id", "", KW_REQUIRED));
+            check(kw_get_int(0, jn_row, "copies", 0, KW_REQUIRED) > 1, "8. the two copies of db");
+            JSON_DECREF(jn_row)
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "db"));
             next_step(gobj);
             break;
 
         case 26:
+            /*
+             *  The same as in 14, for days: no test ends, and somebody has to
+             *  know it
+             */
+            if(priv->polls == 2) {
+                check(is_restore(gobj, "db", "testing"), "8. the test of a copy that is there ended, the second time");
+                check(!has_alert("restore_late", "test_node/db"), "8. the alert before the copy is removed");
+                command_ok(priv->keeper, "delete-copy", json_pack("{s:s, s:s, s:s}",
+                    "copy_node", "test_node", "copy_name", "db", "copy_id", priv->db_before));
+            }
+            if(priv->polls < 3 || !has_alert("restore_late", "test_node/db")) {
+                break;
+            }
+            write_to_tester(gobj, TR2RESTORE_BIN, 0);
+            gobj_pause(priv->keeper);       // the test of the copy of before is on, with the program that waits
+            gobj_play(priv->keeper);
+            command_ok(priv->keeper, "test-restore", json_pack("{s:s, s:s}", "copy_node", "test_node", "copy_name", "db"));
+            next_step(gobj);
+            break;
+
+        case 27:
+            if(!is_restore(gobj, "db", "ok")) {
+                break;
+            }
+            check(!has_alert("restore_late", "test_node/db"), "8. the alert after a test that ended");
+            gobj_pause(priv->keeper);
+            next_step(gobj);
+            break;
+
+        case 28:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_archive);
                 gobj_stop(priv->sender_full);

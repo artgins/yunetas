@@ -54,12 +54,13 @@
  *          a source is late. `restore_failed` comes from the last test of a
  *          source, and is over with one that is good. `restore_late` comes
  *          from a source with no good test for days, when the last one could
- *          not be done, and is over with a good one too. `copies_disk_low`
+ *          not be done, or its copy was removed before its end, and is over
+ *          with a good one too. `copies_disk_low`
  *          comes from a copy refused for the room of the disk, and is over
  *          when a copy of its source is whole, or when none was refused for
  *          that in DISK_LOW_S.
  *
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <stdio.h>
@@ -137,6 +138,8 @@ PRIVATE void queue_removals(hgobj gobj);
 PRIVATE void queue_check(hgobj gobj, json_t *jn_row, BOOL newest);
 PRIVATE void queue_removal(hgobj gobj, const char *node, const char *name);
 PRIVATE BOOL can_test(hgobj gobj);
+PRIVATE json_int_t days_of_tests(hgobj gobj);
+PRIVATE BOOL restore_is_late(hgobj gobj, json_t *jn_restore, json_int_t now);
 PRIVATE BOOL is_good_for_tests(hgobj gobj, const char *directory);
 PRIVATE void test_copy(hgobj gobj, json_t *jn_row);
 PRIVATE json_int_t look_at_test(hgobj gobj, json_t *jn_row, json_t *jn_source, json_int_t now);
@@ -1050,14 +1053,8 @@ PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name, 
             t = number_of(json_object_get(priv->jn_sources, source), "first_t");
         }
         json_t *jn_restore = json_object_get(json_object_get(priv->jn_sources, source), "restore");
-        json_int_t restored_t = number_of(jn_restore, "restored_t");
-        if(restored_t == 0) {
-            restored_t = number_of(jn_restore, "since_t");
-        }
-        json_int_t days = can_test(gobj)? MAX(priv->restore_test_days, 0): 0;
-        json_object_set_new(jn_row, "restore_test_days", json_integer(days));
-        json_object_set_new(jn_row, "restore_late", json_boolean(    // a test that was not good has a day for another one
-            days > 0 && restored_t > 0 && (json_int_t)now - restored_t > days*DAY_S + TEST_AGAIN_S));
+        json_object_set_new(jn_row, "restore_test_days", json_integer(days_of_tests(gobj)));
+        json_object_set_new(jn_row, "restore_late", json_boolean(restore_is_late(gobj, jn_restore, (json_int_t)now)));
         json_object_set_new(jn_row, "restore_state",
             json_string(json_object_get(priv->jn_testing, source)? "testing": text_of(jn_restore, "state")));
         json_object_set_new(jn_row, "restore_error", json_string(text_of(jn_restore, "error")));
@@ -1297,6 +1294,30 @@ PRIVATE BOOL can_test(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     return (priv->gobj_tester && gobj_is_running(priv->gobj_tester))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  The days between two tests of a source. 0: the keeper tests none alone
+ ***************************************************************************/
+PRIVATE json_int_t days_of_tests(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    return can_test(gobj)? MAX(priv->restore_test_days, 0): 0;
+}
+
+/***************************************************************************
+ *  Had a source no good test for too long? A test that was not good has a day
+ *  for another one
+ ***************************************************************************/
+PRIVATE BOOL restore_is_late(hgobj gobj, json_t *jn_restore, json_int_t now)
+{
+    json_int_t restored_t = number_of(jn_restore, "restored_t");
+    if(restored_t == 0) {
+        restored_t = number_of(jn_restore, "since_t");
+    }
+    json_int_t days = days_of_tests(gobj);
+    return (days > 0 && restored_t > 0 && now - restored_t > days*DAY_S + TEST_AGAIN_S)? TRUE: FALSE;
 }
 
 /***************************************************************************
@@ -2408,9 +2429,9 @@ PRIVATE int ac_copy_tested(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 
     BOOL good = (strcmp(result, "good") == 0 || strcmp(result, "encrypted") == 0)? TRUE: FALSE;
     json_t *jn_source = json_object_get(priv->jn_sources, source);
+    json_int_t now = (json_int_t)time_in_seconds();
+    json_t *jn_restore = jn_source? restore_of_source(gobj, jn_source, now): NULL;
     if(jn_source && (good || is_directory(kw_get_str(gobj, kw, "path", "", KW_REQUIRED)))) {
-        json_int_t now = (json_int_t)time_in_seconds();
-        json_t *jn_restore = restore_of_source(gobj, jn_source, now);
         json_object_set_new(jn_restore, "tested_t", json_integer(now));     // tried: again in a day
         /*
          *  A test that was not done says nothing of the copy: what failed
@@ -2428,8 +2449,18 @@ PRIVATE int ac_copy_tested(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
             json_object_set_new(jn_restore, "restored_copy_id", json_string(copy_id));
         }
         priv->sources_changed = TRUE;
+    } else if(jn_source && restore_is_late(gobj, jn_restore, now) &&
+            strcmp(text_of(jn_restore, "state"), "failed") != 0) {
+        /*
+         *  A new copy, or delete-copy, took it out in the middle. The result
+         *  does not count, and the look tests the newest one. But if that is
+         *  each time, no test ends: `restore_late` has to be said
+         */
+        json_object_set_new(jn_restore, "state", json_string("not_done"));
+        json_object_set_new(jn_restore, "error", json_string(kw_get_str(gobj, kw, "error", "", 0)));
+        json_object_set_new(jn_restore, "tested_copy_id", json_string(copy_id));
+        priv->sources_changed = TRUE;
     }
-    // else a new copy, or delete-copy, took it out in the middle: the look tests the newest one
 
     char node[NAME_MAX + 1];
     node_of(source, node, sizeof(node));
