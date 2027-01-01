@@ -11,7 +11,7 @@
   the answer of a node, before or after:
 
   ```bash
-  sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>", "root: <reason>" or "none: <reason>"
+  sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", or "yuneta", "root", "none" or "unknown" with a reason
   ```
 
 - **On a node that builds from source**, build and restart the agent first. Then run `sudo packages/install-yuneta-root-programs.sh`, and restart the web server
@@ -48,15 +48,20 @@
   that it names in `access_log_paths` or `error_log_paths`.
 - **A link in `/yuneta/bin/nginx/logs/`** keeps nginx as `yuneta`, and the journal says it. Remove the link. While nginx runs as `yuneta-web`, its next start
   removes a link that somebody puts there.
+- **nginx runs as root only when `yuneta` has no permission for something**, for example a certificate in `/etc/letsencrypt/live/`. Before, any failure of its test as
+  `yuneta` started it as root. Now nginx does not start when the configuration has an error, the disk is full or a port is in use, and the journal has the line of nginx.
 - **nginx does not start when it writes in a directory that `yuneta-web` can change and that the program does not clean**, and it cannot run as `yuneta-web`. Nobody
   has such a directory before this release. Do not give another directory to that user or to its group.
 - **A client whose host does not resolve writes one WARNING while that lasts, and no ERROR.** It is the state of the network, for example a node that starts
   before its DNS, and the client tries again. Before, each try wrote two errors with a stack, *"getaddrinfo() FAILED"* and *"Cannot connect tcp gobj"*. Now the
   first try writes *"Cannot resolve the host to connect"*, with the host and the cause, and the next ones write nothing. When the host resolves, one INFO says *"The
-  host to connect resolves now"*. If you have an alert on the first text, look for the new one too. A server whose host does not resolve continues as an error. See
+  host to connect resolves now"*. When the url changes to a host that resolves, the INFO is *"The host to connect is another one, and it resolves"*. If you have an alert on the first text, look for the new one too. A server whose host does not resolve continues as an error. See
   [A host that does not resolve](https://doc.yuneta.io/transport#tcp_host_does_not_resolve).
-- **`yuneta_getaddrinfo()` answers `EAI_SYSTEM`, with its `errno`, when the process has no more files to open or no memory.** It is the resolver of the static
-  binaries. Before, it answered `EAI_NONAME`, as for a name that does not exist. So a yuno with no more files writes the ERROR *"getaddrinfo() FAILED"* with the cause.
+- **`yuneta_getaddrinfo()` answers `EAI_SYSTEM`, with its `errno`, when the process can ask no nameserver**, because it has no more files to open or no memory. It is
+  the resolver of the static binaries. Before, it answered `EAI_NONAME`, as for a name that does not exist. So a yuno with no more files writes the ERROR
+  *"getaddrinfo() FAILED"* with the cause in `strerror`, in a client and in a server.
+- **`archive_keeper`: a source whose copies are removed before their restore tests end has the alert `restore_late`.** It starts when the source had no good test in the
+  last `restore_test_days` and one day more. Before, the row of the source had `restore_late: true`, and nobody got the alert.
 
 ### Fixed
 

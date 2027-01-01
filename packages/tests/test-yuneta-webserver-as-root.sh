@@ -16,6 +16,10 @@
 #   <nginx of the package> is the directory yuneta/bin/nginx of the .deb or
 #   of the .rpm of that distribution. The image has the libraries of that
 #   nginx, curl, openssl, cmp, find, setpriv, ps and logrotate. Not privileged, no systemd.
+#   Two parts need to mount and to make a pid namespace, and are skipped
+#   without them. To run them too:
+#
+#       --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
 #
 #   Copyright (c) 2027, ArtGins.
 #
@@ -219,6 +223,10 @@ usermod -L yuneta-web
 cp /etc/passwd /tmp/passwd      # not usermod: it does not change a user with processes
 sed -i 's/^\(yuneta-web:[^:]*\):[0-9]*:/\1:0:/' /etc/passwd
 check "another name of root is not the user of the web server" \
+    "$("$PROGRAM" test)" "yuneta: yuneta-web is another name of a user: it has to be one of its own"
+cat /tmp/passwd > /etc/passwd
+echo "second:x:$(id -u yuneta-web):1::/nonexistent:/bin/false" >> /etc/passwd
+check "a number with two names is not the user of the web server" \
     "$("$PROGRAM" test)" "yuneta: yuneta-web is another name of a user: it has to be one of its own"
 cat /tmp/passwd > /etc/passwd
 usermod -s "$WEB_SHELL" -G "" yuneta-web
@@ -464,7 +472,8 @@ mkdir -p /etc/letsencrypt/renewal
 echo 'webroot_path = /yuneta/bin/nginx/html,' > /etc/letsencrypt/renewal/a.example.com.conf
 check "the hook of this release, and the nginx of the distribution" "$("$PROGRAM" test)" "yuneta-web"
 hook_of_root() {    # what, the file that it names
-    check "nginx of root, $1" "$("$PROGRAM" test | cut -d: -f1,2)" "yuneta: $2 runs the nginx of /yuneta as root"
+    check "nginx of root, $1" "$("$PROGRAM" test | cut -d: -f1,2)" \
+        "yuneta: $2 runs as root a nginx that can be the one of /yuneta"
 }
 echo '[ $# -eq 0 ] && /yuneta/bin/nginx/sbin/nginx -s reload' > "$HOOKS/mine"
 hook_of_root "a hook" "$HOOKS/mine"
@@ -569,7 +578,8 @@ attack links
 check "traps: they are there" "$([ "$(traps_left)" -gt 15 ] && echo yes || traps_left)" "yes"
 start
 check "traps: yuneta-web again" "$(runs_as)" "yuneta-web"
-check "traps: said" "$(grep -c "ATTENTION: removed from $NGINX/logs what nginx never makes" "$OUT")" "1"
+check "traps: said, with how many they are" \
+    "$(grep -c "ATTENTION: removed from $NGINX/logs what nginx never makes.*, and [0-9][0-9]* more$" "$OUT")" "1"
 check "traps: said of the temporary files too" \
     "$(grep -c "ATTENTION: removed from $NGINX/client_body_temp .*: trap -> /home/yuneta (of yuneta-web)$" "$OUT")" "1"
 check "traps: none is left" "$(traps_left)" "0"
@@ -640,6 +650,10 @@ names_attack() {    # the names of the logs are of what is not one, and nobody c
         mv old-logs access.log
         mkdir -p error.log/in
         mkfifo "error.log/in/\\033[2J"
+        now="$(date +%s)"       # the names of the next minute, taken before
+        for i in $(seq 0 60); do
+            echo x > "access.log.not-a-log.$((now + i))"
+        done
         if [ "$1" = "file" ]; then
             mv site was && echo x > site
         else
@@ -651,7 +665,7 @@ names_attack() {    # the names of the logs are of what is not one, and nobody c
     SERVER=""
 }
 renamed() {    # the directory of root, renamed: nothing of it is lost
-    cat "$NGINX"/logs/access.log.not-a-log.*/a.log
+    cat "$NGINX"/logs/access.log.not-a-log.*/a.log 2>/dev/null
     rm -r "$NGINX"/logs/*.not-a-log.*
 }
 names_attack closed
@@ -695,6 +709,130 @@ kill -KILL "$LIVE" 2>/dev/null
 wait "$LIVE" 2>/dev/null
 find /tmp -maxdepth 1 -name 'name*' -user yuneta-web -delete
 stop
+
+#
+#   A live process of yuneta-web, while root asks something as that user: it
+#   stops what root runs, and it finds no pipe to keep
+#
+mkdir -p /yuneta/gui/a/many
+(cd /yuneta/gui/a/many && seq -f 'file%g' 1 30000 | xargs touch)
+cp "$(readlink -f "$(command -v bash)")" /tmp/holds
+chmod 0755 /tmp/holds
+start
+: > /tmp/outputs
+chmod 0666 /tmp/outputs
+as yuneta-web /tmp/holds -c '
+    while :; do
+        for name in sh timeout find; do
+            for pid in $(pgrep -u yuneta-web -x "$name"); do
+                if [ "$name" = "sh" ]; then
+                    readlink "/proc/$pid/fd/1" >> /tmp/outputs
+                fi
+                kill -STOP "$pid"
+            done
+        done
+    done' 2> /dev/null &
+LIVE=$!
+sleep 0.3
+timeout 40 "$PROGRAM" reload > "$OUT" 2>&1
+check "a live process that stops what root runs: reload ends" \
+    "$? $(grep -c '^reloaded (pid .*, as yuneta-web)$' "$OUT")" "0 1"
+timeout 40 "$PROGRAM" test-conf "$CAND/nginx.conf" > "$OUT" 2>&1
+check "a live process that stops what root runs: test-conf ends" "$?" "0"
+check "a live process that stops what root runs: it did stop something" \
+    "$([ "$(pgrep -r T -u yuneta-web | wc -l)" -gt 0 ] || [ -s /tmp/outputs ] && echo yes)" "yes"
+check "what root runs as yuneta-web writes in a file of root, not in a pipe" \
+    "$(grep -c '^/run/yuneta-webserver.* (deleted)$' /tmp/outputs | sed 's/^[1-9][0-9]*$/file/') $(grep -c '^pipe:' /tmp/outputs)" \
+    "file 0"
+kill -KILL "$LIVE"
+wait "$LIVE" 2>/dev/null
+pkill -KILL -u yuneta-web -x holds
+as yuneta-web /tmp/holds -c '
+    for i in 1 2 3; do
+        while :; do pkill -KILL -u yuneta-web -f "[n]ginx -e stderr -t"; done &
+    done
+    wait' 2> /dev/null &
+LIVE=$!
+sleep 0.3
+timeout 40 "$PROGRAM" reload > "$OUT" 2>&1
+check "a test of nginx that somebody kills: said as it is" \
+    "$? $(grep -c 'not reloaded, .*: a signal killed nginx -t as yuneta-web$' "$OUT")" "1 1"
+kill -KILL "$LIVE"
+wait "$LIVE" 2>/dev/null
+pkill -KILL -u yuneta-web -x holds
+rm -r /yuneta/gui/a/many /tmp/holds
+check "nothing of it is left in /run" "$(find /run -name 'yuneta-webserver*' | wc -l)" "0"
+stop
+
+#
+#   A process of a container with the number of yuneta-web is not of the web
+#   server, and a start does not kill it
+#
+if unshare --pid --fork true 2>/dev/null; then
+    unshare --pid --fork setpriv --reuid="$(id -u yuneta-web)" --clear-groups sleep 1000 &
+    sleep 0.3
+    as yuneta-web sleep 2000 &
+    sleep 0.2
+    start
+    check "a process of a container with that number: it lives" "$(pgrep -u yuneta-web -f 'sleep 1000$' | wc -l)" "1"
+    check "a process of a container with that number: the one of this system does not" \
+        "$(runs_as) $(pgrep -u yuneta-web -f 'sleep 2000$' | wc -l)" "yuneta-web 0"
+    stop
+    pkill -KILL -u yuneta-web -f 'sleep 1000$'
+else
+    echo "skip - cannot make a pid namespace here: the processes of a container"
+fi
+
+#
+#   A file system mounted inside logs/: as yuneta, which gives nothing there
+#
+mkdir "$NGINX/logs/disk"
+if mount -t tmpfs none "$NGINX/logs/disk" 2>/dev/null; then
+    chown yuneta:yuneta "$NGINX/logs/disk"
+    sed -i 's#root /yuneta/gui/a;#root /yuneta/gui/a; access_log logs/disk/access.log;#' "$NGINX/conf/conf.d/a.conf"
+    start
+    check "a disk inside logs/: nginx runs" "$(runs_as)" "yuneta"
+    check "a disk inside logs/: the reason" \
+        "$(grep -c "not as yuneta-web: another file system is mounted in $NGINX/logs/disk" "$OUT")" "1"
+    stop
+    chown -R yuneta-web "$NGINX/logs/disk"
+    as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs/disk && rm -f access.log && mkfifo access.log'
+    timeout 20 "$PROGRAM" run > "$OUT" 2>&1
+    check "a disk inside logs/ with something of yuneta-web: it does not start" \
+        "$? $(grep -c "yuneta-web has files in another file system, mounted inside $NGINX/logs:" "$OUT")" "1 1"
+    umount "$NGINX/logs/disk"
+    sed -i 's# access_log logs/disk/access.log;##' "$NGINX/conf/conf.d/a.conf"
+else
+    echo "skip - cannot mount here: a file system inside logs/"
+fi
+rmdir "$NGINX/logs/disk"
+
+#
+#   What root does not cure: no start as root, and the line of nginx
+#
+start
+echo "closed" > "$NGINX/logs/closed"
+chmod 0400 "$NGINX/logs/closed"
+as yuneta-web sh -c 'cd /yuneta/bin/nginx/logs && rm access.log && mv closed access.log; echo 1 > nginx.pid'
+kill -KILL "$SERVER"
+wait "$SERVER" 2>/dev/null
+chmod 0750 /yuneta/gui/b
+start
+check "a closed file of root with the name of a log, and the configuration needs yuneta: not root" "$(runs_as)" "yuneta"
+stop
+chmod 0755 /yuneta/gui/b
+start
+kill -KILL "$SERVER"
+pkill -KILL -u yuneta-web
+wait "$SERVER" 2>/dev/null
+echo "broken" > "$NGINX/conf/conf.d/z.conf"
+timeout 20 "$PROGRAM" run > "$OUT" 2>&1
+check "a broken configuration: it does not start as root" \
+    "$? $(grep -c 'nginx does not start: .*\[emerg\]' "$OUT") $(grep -c 'runs as root' "$OUT")" "1 1 0"
+check "a broken configuration: no pid of yuneta-web is left" \
+    "$(test -e "$NGINX/logs/nginx.pid" && echo there || echo none)" "none"
+check "a broken configuration: test" "$("$PROGRAM" test | cut -d: -f1)" "none"
+rm "$NGINX/conf/conf.d/z.conf"
 
 #
 #   6d. What the configuration writes in another place

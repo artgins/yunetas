@@ -49,7 +49,11 @@
 #        link there, logs/ itself a link, and a hook of certbot (or a job of
 #        cron) that runs the nginx of /yuneta as root (`nginx -s reload`, the
 #        hook of the package up to 7.46.0).
-#     3. root, when the test fails as yuneta too. The usual reason is a vhost
+#     3. root, when the test fails as yuneta too, for a permission that yuneta
+#        does not have. Any other failure (an error of the configuration, a full
+#        disk, a port that is taken) is not cured by root, or it is what
+#        yuneta-web can cause: nginx does not start, and the line of nginx
+#        says why. The usual reason is a vhost
 #        that reads its certificate from /etc/letsencrypt/live/ (root's,
 #        0700): a vhost reads it from the store instead,
 #        /yuneta/store/certs/<name>.crt and private/<name>.key (copy-certs.sh
@@ -86,6 +90,8 @@
 #   does not start (dir_of_web). One exception: a nginx of root whose workers
 #   are of yuneta-web has its caches of that user, in directories that it
 #   cannot change.
+#   A command that root runs as yuneta-web while a server of that user lives
+#   can be stopped, or kept waiting, by any process of it: see not_held.
 #
 #   The agent (webserver-status) says which user the master runs as, and
 #   refuses to write the configuration while it is root. It cannot signal a
@@ -94,13 +100,14 @@
 #   Usage (as root: the unit, the certbot hook, or the agent with `sudo -n`):
 #
 #       yuneta-webserver run        exec nginx in the foreground ('daemon off').
-#                                   It kills every process of yuneta-web first
+#                                   It kills every process of yuneta-web first,
+#                                   not one of a container with that number
 #       yuneta-webserver test       say which user nginx would run as, and why
 #                                   not a better one ("none": it would not
 #                                   start, "unknown": only a start says it).
 #                                   It opens the keys that the configuration
-#                                   names, and changes nothing of a server
-#                                   that runs
+#                                   names, and gives to yuneta the files of a
+#                                   logs/ of yuneta. It changes nothing more
 #       yuneta-webserver test-conf <path of a nginx.conf>
 #                                   `nginx -t` of that configuration as the
 #                                   user of the server (the owner of logs/),
@@ -136,6 +143,9 @@ set -eu
 ROOT=""
 if [ "$(id -u)" != "0" ]; then
     ROOT="${YUNETA_WEBSERVER_TEST_ROOT:-}"
+else
+    PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+    export PATH
 fi
 
 NGINX_DIR="${ROOT}/yuneta/bin/nginx"
@@ -180,44 +190,82 @@ has_user() {
 }
 
 #
-#   has_web_user: yuneta-web is there, and it is a user of its own: not
-#   another name of root, or of the user of the agents
+#   has_web_user: yuneta-web is there, and it is a user of its own: its number
+#   is not the one of root, of the user of the agents, or of any other name
 #
 has_web_user() {
     web_uid="$(id -u "$WEB_USER" 2>/dev/null || true)"
-    if [ -z "$web_uid" ] || [ "$web_uid" = "0" ]; then
+    if [ -z "$web_uid" ] || [ "$web_uid" = "0" ] || [ "$web_uid" = "$(id -u "$OWNER" 2>/dev/null)" ]; then
+        return 1
+    fi
+    if [ -n "$(awk -F: -v uid="$web_uid" -v name="$WEB_USER" '$3 == uid && $1 != name { print $1 }' \
+            "${ROOT}/etc/passwd" 2>/dev/null)" ]; then
         return 1
     fi
     [ "$(getent passwd "$web_uid" | cut -d: -f1)" = "$WEB_USER" ]
 }
 
 #
+#   not_held: run a command of yuneta-web, and give its output. Any process of
+#   that user can stop this one, kill it, or take the files that it has open and
+#   keep them. So root keeps the limit of time, and the output is a file of root
+#   with no name, never a pipe: who reads a pipe waits for everybody that
+#   has it. With its errors, or without them.
+#
+not_held() (    # seconds, "errors" or "", command...
+    seconds="$1"
+    errors="$2"
+    shift 2
+    answer="$(mktemp -p /run yuneta-webserver.XXXXXX 2>/dev/null || mktemp)" || exit 1
+    exec 3> "$answer" 4< "$answer"
+    rm -f -- "$answer"
+    rc=0
+    if [ "$errors" = "errors" ]; then
+        setsid -w timeout -k 2 "$seconds" "$@" < /dev/null >&3 2>&1 3>&- 4<&- || rc=$?
+    else
+        setsid -w timeout -k 2 "$seconds" "$@" < /dev/null >&3 2> /dev/null 3>&- 4<&- || rc=$?
+    fi
+    head -c 1000000 <&4
+    exit "$rc"
+)
+
+#
 #   as_user: run a command as a user, with a clean environment, no
 #   capability and no way to get one, in a session of its own (no terminal
-#   of root's)
+#   of root's). As yuneta-web for WEB_SECONDS at most, and with no errors
 #
+TEST_SECONDS=60
+WEB_SECONDS="$TEST_SECONDS"
 as_user() {    # user command...
     _user="$1"
     shift
-    setsid -w setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+    set -- setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
         --inh-caps=-all --bounding-set=-all --no-new-privs --reset-env -- "$@"
+    if [ "$_user" = "$WEB_USER" ]; then
+        not_held "$WEB_SECONDS" "" "$@"
+    else
+        setsid -w "$@"
+    fi
 }
 
 #
 #   as_user_binding: the same for a test of nginx, with only the capability to
-#   bind the ports below 1024. With a limit of time, which root keeps: nginx
-#   waits for ever at the open of a log that is a fifo
+#   bind the ports below 1024. With a limit of time for every user: nginx waits
+#   for ever at the open of a log that is a fifo. Its errors go to its output
 #
-TEST_SECONDS=60
 BINDING="--inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service
     --bounding-set=-all,+net_bind_service --no-new-privs --reset-env"
 as_user_binding() {    # user command...
     _user="$1"
     shift
     # shellcheck disable=SC2086  # BINDING is a list of options
-    setsid -w timeout -k 5 "$TEST_SECONDS" \
-        setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+    set -- setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
         $BINDING -- "$@"
+    if [ "$_user" = "$WEB_USER" ]; then
+        not_held "$TEST_SECONDS" "errors" "$@"
+    else
+        setsid -w timeout -k 2 "$TEST_SECONDS" "$@" 2>&1
+    fi
 }
 
 #
@@ -234,11 +282,49 @@ logs_owner() {
 }
 
 #
+#   web_processes: the processes with the number of yuneta-web that can still
+#   run: not a dead one that nobody waited for, or one with a SIGKILL that
+#   waits for the kernel (a disk that does not answer). Of this system, or of a
+#   container of root, whose users can have the same numbers: a pid
+#   namespace inside this one with the same users as here, which only root makes.
+#
+web_processes() {    # "here" or "container"
+    users="$(cat /proc/self/uid_map || true)"
+    for status in $(grep -s -l -E "^Uid:.*[[:space:]]${web_uid}([[:space:]]|\$)" /proc/[0-9]*/status || true); do
+        process="${status%/status}"
+        if grep -s -q -E -e '^State:[[:space:]]*[ZX]' \
+                -e '^(Sig|Shd)Pnd:[[:space:]]*[0-9a-f]*[13579bdf][0-9a-f][0-9a-f]$' "$status"; then
+            continue
+        fi
+        where="here"
+        if grep -s -q -E '^NSpid:[[:space:]]*[0-9]+[[:space:]]+[0-9]' "$status" &&
+                [ "$(cat "${process}/uid_map" 2>/dev/null)" = "$users" ]; then
+            where="container"
+        fi
+        if [ ! -e "$process" ]; then
+            continue
+        fi
+        if [ "$where" = "$1" ]; then
+            printf '%s\n' "${process#/proc/}"
+        fi
+    done
+}
+
+#
 #   stop_web_processes: every process of yuneta-web, before `run` looks at what
 #   that user left: a live one could change it between the look and the start.
-#   systemd did it already (KillMode=mixed); without it, this does. The user
-#   itself does it: `kill -1` is every process that it can signal.
+#   systemd did it already (KillMode=mixed), for the processes of the unit. The
+#   user itself does it, so no other one is reached. `kill -1` is every
+#   process that it can signal, at once: also the ones of a container, so
+#   they go one by one when there is one.
 #
+KILL_SH='
+uid="$1"
+shift
+if [ "$(id -u)" = "$uid" ]; then
+    kill -KILL "$@"
+fi
+'
 stop_web_processes() {
     if [ -n "$ROOT" ] || ! has_web_user; then
         return 0
@@ -250,9 +336,24 @@ stop_web_processes() {
             exit 1
         fi
     fi
-    # shellcheck disable=SC2016  # the shell of that user expands it
-    as_user "$WEB_USER" sh -c 'if [ "$(id -u)" = "$1" ]; then kill -KILL -1; fi' \
-        kill-all "$web_uid" 2>/dev/null || true
+    WEB_SECONDS=5
+    tries=0
+    here="$(web_processes here)"
+    while [ -n "$here" ]; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 50 ]; then
+            say "cannot stop the processes of ${WEB_USER}: the web server does not start:" \
+                "$(printf '%s\n' "$here" | head -n 5 | xargs)"
+            exit 1
+        fi
+        if [ -z "$(web_processes container)" ]; then
+            here="-1"
+        fi
+        # shellcheck disable=SC2086  # a list of numbers
+        as_user "$WEB_USER" sh -c "$KILL_SH" kill-all "$web_uid" $here || true
+        here="$(web_processes here)"
+    done
+    WEB_SECONDS="$TEST_SECONDS"
 }
 
 #
@@ -270,7 +371,16 @@ drop_odd() {    # directory, "any" or "web"
     # shellcheck disable=SC2086  # whose is an option and its value, or nothing
     odd="$(find "$1" -xdev -mindepth 1 $whose ! -type d \( ! -type f -o -links +1 \) \
         \( -type l -printf '%P -> %l (of %u)\n' -o -printf '%P (of %u)\n' \) -execdir rm -f -- {} + |
-        tr -c '[:print:]\n' '?' | awk 'NR <= 5 { printf("%s%s", sep, substr($0, 1, 200)); sep = ", " }')"
+        tr -c '[:print:]\n' '?' | awk '
+            NR <= 5 {
+                printf("%s%s", sep, substr($0, 1, 200))
+                sep = ", "
+            }
+            END {
+                if(NR > 5) {
+                    printf(", and %d more", NR - 5)
+                }
+            }')"
     if [ -z "$odd" ]; then
         return 0
     fi
@@ -288,8 +398,12 @@ drop_odd() {    # directory, "any" or "web"
 #   from yuneta-web to the user of the agents, before a server starts. No
 #   process of yuneta-web runs now (stop_web_processes). The first look is
 #   before: a start that is cut in the middle leaves the directory as it was,
-#   not trusted. Then the permissions: a directory that yuneta-web closed
-#   would fail the test of yuneta, and not the one of root.
+#   not trusted. What another user left in a directory of yuneta-web goes too:
+#   that user could give it the name of a log. Then the permissions: a file or
+#   a directory that is closed would fail the test of yuneta, and not the one
+#   of root. nginx.pid goes: no server runs. Nothing is done in another file
+#   system that is mounted inside: with something of yuneta-web there,
+#   the web server does not start.
 #
 take_back() {
     if ! has_web_user; then
@@ -297,38 +411,74 @@ take_back() {
     fi
     for name in logs $TEMP_DIRS; do
         dir="${NGINX_DIR}/${name}"
-        if [ ! -d "$dir" ] || [ -L "$dir" ] ||
-                [ -z "$(find "$dir" -xdev -user "$WEB_USER" -print -quit)" ]; then
+        if [ ! -d "$dir" ] || [ -L "$dir" ]; then
             continue
         fi
+        devices="$(find "$dir" -user "$WEB_USER" -printf '%D\n' | sort -u)"
+        if [ -z "$devices" ]; then
+            continue
+        fi
+        if [ "$devices" != "$(stat -c %d -- "$dir")" ]; then
+            say "${WEB_USER} has files in another file system, mounted inside ${dir}: the web server does not start." \
+                "Unmount it, or give what it holds to ${OWNER}"
+            exit 1
+        fi
         from="web"
+        whose="-user ${WEB_USER}"
         if [ "$(stat -c %U -- "$dir")" = "$WEB_USER" ]; then
             from="any"
+            whose="! -user ${OWNER}"
         fi
         drop_odd "$dir" "$from"
-        as_user "$WEB_USER" chmod -R u+rwX -- "$dir" 2>/dev/null || true
-        find "$dir" -xdev \( -type d -o -type f -links 1 \) -user "$WEB_USER" \
+        # shellcheck disable=SC2086  # whose is an option and its value
+        find "$dir" -xdev \( -type d -o -type f -links 1 \) $whose \
             -execdir chown -h "${OWNER}:${OWNER_GROUP}" {} + || true
-        if [ -n "$(find "$dir" -xdev -type d -user "$WEB_USER" -print -quit)" ]; then
+        if [ -n "$(find "$dir" -user "$WEB_USER" -print -quit)" ]; then
             say "cannot take ${dir} back from ${WEB_USER}: the web server does not start"
             exit 1
         fi
+        as_user "$OWNER" chmod -R u+rwX -- "$dir" || true
         # With an ACL, `go-w` is its mask too
         as_user "$OWNER" find "$dir" -xdev -type d -user "$OWNER" -perm /022 -exec chmod go-w -- {} + || true
         drop_odd "$dir" "$from"
+        if [ "$name" = "logs" ]; then
+            as_user "$OWNER" rm -f -- "${dir}/nginx.pid" || true
+        fi
     done
+}
+
+#
+#   other_filesystem: the first directory inside logs/ or inside a temporary
+#   directory where another file system is mounted
+#
+other_filesystem() {
+    for name in logs $TEMP_DIRS; do
+        dir="${NGINX_DIR}/${name}"
+        if [ ! -d "$dir" ]; then
+            continue
+        fi
+        find "$dir" -xdev -mindepth 1 -type d -printf '%D %p\0' 2>/dev/null | tr '\n\000' '?\n' |
+            awk -v device="$(stat -c %d -- "$dir")" '$1 != device { sub(/^[0-9]+ /, ""); print }'
+    done | head -n 1
 }
 
 #
 #   free_log_names: a name of logs/ that the configuration gives to a log, or
 #   to a directory of logs, is free for it. Who owned logs/ can leave a
 #   directory with the name of a log, or a file with the name of a directory:
-#   nginx then starts as no user. It is renamed, never removed.
+#   nginx then starts as no user. It is renamed, never removed: to a name that
+#   mktemp makes, because one that can be guessed can be taken before.
 #
 FREE_NAMES_SH='
 aside() {
-    if mv -T -- "$1" "$1.not-a-log.$(date +%s)"; then
+    made="-d"
+    if [ ! -d "$1" ]; then
+        made=""
+    fi
+    if place="$(mktemp $made -- "$1.not-a-log.XXXXXXXX")" && mv -f -T -- "$1" "$place"; then
         printf "%s\n" "$1"
+    else
+        printf "%s (it cannot be renamed)\n" "$1"
     fi
 }
 while IFS= read -r rest; do
@@ -579,7 +729,7 @@ is_given() {    # path
 #   gives to its workers (nginx does chown to the path of a cache): it can be
 #   of yuneta-web, when that user cannot put a link in its place. So there the
 #   directory itself does not count, and the ones above do, whoever else can
-#   write in them.
+#   write in them. A question that yuneta-web does not answer is a yes.
 #
 WRITABLE_SH='
 for path in "$1" "$2"; do
@@ -599,6 +749,7 @@ for path in "$1" "$2"; do
         esac
     done
 done
+exit 0
 '
 THROUGH_WEB_AWK='
 NR > 1 {
@@ -631,7 +782,7 @@ through_web() {    # path, "parents" or ""
         named="$(dirname -- "$named")"
         real="$(dirname -- "$real")"
     fi
-    [ -n "$(as_user "$WEB_USER" sh -c "$WRITABLE_SH" writable "$named" "$real" "$2" || true)" ]
+    [ -n "$(as_user "$WEB_USER" sh -c "$WRITABLE_SH" writable "$named" "$real" "$2" || echo "no answer")" ]
 }
 
 #
@@ -738,7 +889,7 @@ cd -- "$1" || exit 1
 find . -xdev -mindepth 1 \( -type f -o -type d \) -perm /007 -exec chmod o-rwx {} +
 left="$(find . -xdev -mindepth 1 \( -type f -o -type d \) -perm /007 | head -n 1)"
 if [ -n "$left" ]; then
-    echo "${left#./} stays open to every user" >&2
+    printf "%s stays open to every user\n" "${left#./}" >&2
     exit 1
 fi
 find . -xdev -mindepth 1 -type f -group "$2" -perm /070 | while IFS= read -r file; do
@@ -928,7 +1079,10 @@ $(write_paths "$1" | sed -n 's/^dir/write/p' | sort -u || true)"
         if [ "$left" -gt "$2" ]; then
             left="$2"
         fi
-        closed="$(as_user "$WEB_USER" sh -c "$CLOSED_SH" closed "$directive" "$value" "$left" || true)"
+        closed="$(
+            WEB_SECONDS=$((left + 2))
+            as_user "$WEB_USER" sh -c "$CLOSED_SH" closed "$directive" "$value" "$left" || true
+        )"
         if [ -z "$closed" ]; then
             continue
         fi
@@ -976,7 +1130,9 @@ fifo_of_web() {
 
 #
 #   nginx_test: `nginx -t` of the configuration of the node as a user.
-#   REASON is the first error line when it fails.
+#   REASON is the first error line when it fails. FAILURE is what failed:
+#   "permission" (the user cannot read or write something, or it cannot become
+#   that user), "late" (no answer in the time), or "other".
 #   `-e stderr`: without it nginx writes the errors of the test in
 #   logs/error.log, as if the web server had failed.
 #   When logs/ is of another user (a server runs as that user, and `test`
@@ -1000,8 +1156,18 @@ for entry in "$1"/*; do
 done
 printf "%s\n" "$scratch"
 '
+#   why_cut: what 124 or 137 of a test says: its time passed, or a signal killed
+#   it before (a process of the same user, or the kernel with no memory)
+why_cut() {    # exit code, when it began
+    if [ "$1" -eq 124 ] || [ "$(($(date +%s) - $2))" -ge "$TEST_SECONDS" ]; then
+        printf '%s\n' "nginx -t did not end in ${TEST_SECONDS} s"
+    else
+        printf '%s\n' "a signal killed nginx -t"
+    fi
+}
 nginx_test() {    # user
     REASON=""
+    FAILURE="other"
     prefix="$NGINX_DIR"
     scratch=""
     if [ ! -L "$LOGS" ] && [ -d "$LOGS" ] && [ "$(logs_owner)" != "$1" ]; then
@@ -1015,7 +1181,8 @@ nginx_test() {    # user
         fi
     fi
     rc=0
-    out="$(as_user_binding "$1" "$BIN" -e stderr -t -q -p "${prefix}/" -c "$CONF" 2>&1)" || rc=$?
+    began="$(date +%s)"
+    out="$(as_user_binding "$1" "$BIN" -e stderr -t -q -p "${prefix}/" -c "$CONF")" || rc=$?
     if [ -n "$scratch" ]; then
         as_user "$1" rm -rf -- "$scratch" || true
     fi
@@ -1023,8 +1190,14 @@ nginx_test() {    # user
         return 0
     fi
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-        REASON="nginx -t did not end in ${TEST_SECONDS} s as ${1}"
+        REASON="$(why_cut "$rc" "$began") as ${1}"
+        if [ "$rc" -eq 124 ]; then
+            FAILURE="late"
+        fi
         return 1
+    fi
+    if printf '%s\n' "$out" | grep -q -E 'Permission denied|Operation not permitted|^setpriv: '; then
+        FAILURE="permission"
     fi
     REASON="$(printf '%s\n' "$out" | grep -m1 -E '\[(emerg|alert|crit|error)\]' || true)"
     if [ -z "$REASON" ]; then
@@ -1094,11 +1267,16 @@ can_run_as_web() {
     done
     hook="$(nginx_of_root)"
     if [ -n "$hook" ]; then
-        WEB_REASON="${hook} runs the nginx of /yuneta as root: use '/usr/libexec/yuneta/yuneta-webserver reload' there"
+        WEB_REASON="${hook} runs as root a nginx that can be the one of /yuneta: use '/usr/libexec/yuneta/yuneta-webserver reload' there"
         return 1
     fi
     if [ "$GIVE" = "1" ]; then
         take_back
+    fi
+    mounted="$(other_filesystem)"
+    if [ -n "$mounted" ]; then
+        WEB_REASON="another file system is mounted in ${mounted}: root gives nothing there. Mount it on the whole directory of the logs"
+        return 1
     fi
     if [ "$(logs_owner)" != "$WEB_USER" ]; then     # one of yuneta-web: the start removes it
         odd="$(odd_in_logs)"
@@ -1136,9 +1314,11 @@ can_run_as_web() {
 #   decide: MODE, the user that nginx runs as. WEB_REASON when it is not
 #   yuneta-web, REASON when it is root. "none": nobody can, because nginx
 #   writes in a directory that yuneta-web can change and that this program does
-#   not take back, and no user with more rights may write there. "unknown",
-#   never in a start: a test as another user would write where yuneta-web can
-#   leave a link.
+#   not take back, and no user with more rights may write there; or because the
+#   test fails as yuneta for what is not a permission, which root does not
+#   cure. A test with no answer in its time says nothing: then yuneta, as with
+#   one that passes. "unknown", never in a start: a test as another user would
+#   write where yuneta-web can leave a link.
 #
 decide() {
     MODE="root"
@@ -1183,8 +1363,10 @@ decide() {
             fi
         fi
     fi
-    if nginx_test "$OWNER"; then
+    if nginx_test "$OWNER" || [ "$FAILURE" = "late" ]; then
         MODE="$OWNER"
+    elif [ "$FAILURE" != "permission" ]; then
+        MODE="none"
     fi
 }
 
@@ -1354,9 +1536,10 @@ case "${1:-}" in
             fi
         fi
         rc=0
-        as_user_binding "$TEST_USER" "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CANDIDATE" || rc=$?
+        began="$(date +%s)"
+        as_user_binding "$TEST_USER" "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CANDIDATE" >&2 || rc=$?
         if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-            say "[emerg] nginx -t did not end in ${TEST_SECONDS} s"
+            say "[emerg] $(why_cut "$rc" "$began")"
         fi
         if [ "$rc" -eq 0 ] && [ "$TEST_USER" = "$WEB_USER" ]; then
             warn_closed "$CANDIDATE"

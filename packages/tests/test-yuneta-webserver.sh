@@ -60,13 +60,14 @@ stub() {    # name body
     chmod 0755 "${STUBS}/$1"
 }
 
-reset() {    # the owner of the agents, the exit code of nginx -t
+DENIED="cannot load certificate: Permission denied"
+reset() {    # the owner of the agents, the exit code of nginx -t, its error
     chmod -R u+rwX "$ROOT" 2>/dev/null
     rm -rf "$ROOT" "$STUBS"
     mkdir -p "${ROOT}/yuneta/agent" "${NGINX}/sbin" "${NGINX}/logs" "$STUBS"
     : > "$LOG"
-    printf '#!/bin/sh\necho "nginx $*" >> "%s"\ncase " $* " in\n    *" -t "*)\n        if [ %s -ne 0 ]; then echo "nginx: [emerg] cannot load certificate" >&2; fi\n        exit %s\n        ;;\nesac\n' \
-        "$LOG" "$2" "$2" > "${NGINX}/sbin/nginx"
+    printf '#!/bin/sh\necho "nginx $*" >> "%s"\ncase " $* " in\n    *" -t "*)\n        if [ %s -ne 0 ]; then echo "nginx: [emerg] %s" >&2; fi\n        exit %s\n        ;;\nesac\n' \
+        "$LOG" "$2" "${3:-$DENIED}" "$2" > "${NGINX}/sbin/nginx"
     chmod 0755 "${NGINX}/sbin/nginx"
     stub stat "echo '$1'"
     stub chown "for a in \"\$@\"; do last=\"\$a\"; echo \"chown \$PWD \$a\" >> '$LOG'; done"
@@ -148,7 +149,7 @@ mkdir -p "${NGINX}/client_body_temp" "${NGINX}/proxy_temp/1/00" "${NGINX}/proxy_
 ln -s "${WORK}/outside" "${NGINX}/uwsgi_temp"
 out="$(ws run)"
 check "run as root: said with the reason" \
-    "$(echo "$out" | grep -c 'nginx runs as root: nginx: \[emerg\] cannot load certificate$')" "1"
+    "$(echo "$out" | grep -c 'nginx runs as root: nginx: \[emerg\] cannot load certificate: Permission denied$')" "1"
 check "run as root: nginx started" "$(grep -c -x 'nginx -g daemon off;' "$LOG")" "1"
 check "run as root: no temporary directory given" "$(grep -c '_temp' "$LOG")" "0"
 check "run as root: the empty levels gone" "$( [ -e "${NGINX}/proxy_temp/1" ] && echo there || echo gone)" "gone"
@@ -156,6 +157,22 @@ check "run as root: a level that holds a file stays" "$( [ -e "${NGINX}/proxy_te
 check "run as root: the temporary directories stay" \
     "$( [ -d "${NGINX}/client_body_temp" ] && [ -d "${NGINX}/proxy_temp" ] && echo there)" "there"
 check "run as root: a link not followed" "$( [ -d "${WORK}/outside/1" ] && echo there)" "there"
+
+#
+#   The test fails as the owner for what is not a permission: root does not
+#   cure it, so nginx does not start as root
+#
+FULL="open() \\\"${NGINX}/logs/access.log\\\" failed (28: No space left on device)"
+reset "$OTHER" 1 "$FULL"
+out="$(ws run)"
+check "a full disk: exit 1" "$?" "1"
+check "a full disk: said" \
+    "$(echo "$out" | grep -c 'nginx does not start: nginx: \[emerg\] open() .* failed (28: No space left on device)$')" "1"
+check "a full disk: nginx not started" "$(grep -c 'daemon off' "$LOG")" "0"
+check "a full disk: test" "$(ws test | cut -d: -f1)" "none"
+reset "$OTHER" 137 "killed"
+check "a test that a signal kills: said as it is, and not root" "$(ws test)" \
+    "none: a signal killed nginx -t as ${OTHER}"
 
 #
 #   The real nginx: a request body that needs a temporary file. A directory

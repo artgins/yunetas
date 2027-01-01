@@ -380,7 +380,7 @@ nginx runs as `yuneta-web`, a system user that only the web server uses. To
 see the user of a node, and the reason when it is another one:
 
 ```bash
-sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", "yuneta: <reason>", "root: <reason>" or "none: <reason>"
+sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta-web", or "yuneta", "root", "none" or "unknown" with a reason
 ycommand -c 'webserver-status'                       # runs_as: the user of the server that runs now
 journalctl -u yuneta-webserver -n 5 --no-pager
 ```
@@ -421,12 +421,20 @@ reason names one path:
 | `proxy_store writes in the directories of the sites` | `yuneta-web` does not write in a site. Use `proxy_cache`, or write in `proxy_store` a path inside `/yuneta/bin/nginx/proxy_temp/`. |
 | `yuneta-web cannot read or use <path>, and yuneta can` | Open that path to the other users: `chmod -R o+rX <path>`. Each directory above it needs `o+x`. Then run `test` again, because it names one path each time. |
 | `the path of the key <path> has a variable` | Write the path of the key in each vhost, with no variable. nginx opens such a key at each connection, so the program cannot know which key to open to `yuneta-web`. |
-| `<file> runs the nginx of /yuneta as root` | `<file>` is a hook of certbot, or a job of cron or of logrotate. Up to 7.46.0 the hook of the package ran `nginx -s reload`, and a package does not replace a hook that somebody changed. Use `/usr/libexec/yuneta/yuneta-webserver reload` in that file, or install the hook of the release (`reload-certs`). |
+| `<file> runs as root a nginx that can be the one of /yuneta` | `<file>` is a hook of certbot, or a job of cron or of logrotate. Up to 7.46.0 the hook of the package ran `nginx -s reload`, and a package does not replace a hook that somebody changed. Use `/usr/libexec/yuneta/yuneta-webserver reload` in that file, or install the hook of the release (`reload-certs`). The program looks for `sbin/nginx` in the file, so a nginx of another place counts too. |
 | `<path> is not a plain file with one name`, in `/yuneta/bin/nginx/logs/` | Move that link out of the directory. To keep the logs in another disk, see [below](#files-outside-yuneta-webserver-logs). |
 | `<path> is a symbolic link: root gives no directory through a link` | `<path>` is `logs/` or a directory of temporary files. Put a directory in its place, and mount the other disk on it ([below](#files-outside-yuneta-webserver-logs)). |
+| `another file system is mounted in <path>` | `<path>` is a directory inside `logs/` or inside a directory of temporary files. The program does not enter another file system. Mount the disk on the whole `logs/` ([below](#files-outside-yuneta-webserver-logs)). |
+| `there is no user yuneta-web` | Run `sudo /usr/libexec/yuneta/yuneta-webserver add-user`, and restart the web server. |
+| `yuneta-web is another name of a user` | The number of `yuneta-web` in `/etc/passwd` is also the number of another user. Give `yuneta-web` a number that only it has (`usermod -u`), and restart the web server. |
+| `no setpriv` | Install the package `util-linux`. Without `setpriv`, nginx runs as root. |
+| `<path> is a fifo` | Something made a fifo in `logs/`. nginx waits in it and does not start. Restart the web server, because the start removes it. |
+| `nginx -t did not end in 60 s as <user>` | nginx waits for something, usually a name that no DNS server answers. Correct the name in the configuration. |
+| `a signal killed nginx -t as <user>` | Look at the journal of the system. The kernel kills a program when the memory is full. |
 | `the configuration names a log of /yuneta/bin/nginx/logs by its whole path` | This is not a defect. `test` cannot say more while the server runs as another user. Restart the web server, and run `test` again. |
 | `cannot load certificate key "<path>"`, in a directory that is not `/yuneta/store/certs/private/` | Put the certificate in the store, and read it from there (see below). |
 | `root: … "/etc/letsencrypt/live/<name>/…"` | Read the copy of the store. |
+| `none: <an error of nginx that is not a permission>` | nginx does not start, because the configuration has an error, the disk is full or a port is in use. Root does not cure that. Correct what the line says. |
 | `none: <path> goes through a directory that yuneta-web can change` | nginx does not start. Give that directory to `yuneta`, with no write permission for `yuneta-web` (see [below](#files-outside-yuneta-webserver-logs)). |
 | `unknown: … names <path> by its whole path` | This is not a defect. The server runs as `yuneta-web` now, so the program does not open that log as another user. Restart the web server, and the journal says the user. |
 
@@ -481,9 +489,10 @@ A log can be in a directory inside `logs/`, for example
 #### How the program decides
 
 `yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver run`,
-a program of root. First it stops with `SIGKILL` every process of `yuneta-web`.
-So do not use that user for another program. Then it tries three users, in this
-order:
+a program of root. First it stops with `SIGKILL` every process of `yuneta-web`,
+and nginx does not start while one of them lives. So do not use that user for
+another program. It does not stop a process of a container that has the same
+number. Then it tries three users, in this order:
 
 1. `yuneta-web`. The program gives it the logs and the temporary files of
    nginx, and opens the keys that the configuration names. Then it runs
@@ -497,15 +506,25 @@ order:
    nginx ran as this user from 7.34.48 to 7.46.0. The program gives the logs
    and the temporary files to this user. The journal has the reason of
    step 1.
-3. Root, when the test also fails as the user of the agents. The journal has
-   the first error line of nginx. The program removes the empty directories
-   inside the directories of temporary files, because the workers of a nginx
-   of root cannot enter them. nginx makes them again.
+3. Root, when the test also fails as the user of the agents, and nginx says
+   that it has no permission for something. The journal has the first error
+   line of nginx. The program removes the empty directories inside the
+   directories of temporary files, because the workers of a nginx of root
+   cannot enter them. nginx makes them again.
 
 So a configuration that worked before continues to work, with the user that
-it can have. There is one exception, `none`: nginx writes in a directory of
-`yuneta-web` that the program does not clean (see above). nginx ignores its `user` directive when it is not root, and warns
-about it.
+it can have. There are two exceptions, and the answer is then `none`:
+
+- The test fails for a cause that is not a permission: an error of the
+  configuration, a full disk, a port that is in use. Root does not cure it.
+  Also, `yuneta-web` can cause it: it can fill the disk. So nginx does not
+  start, and the journal has the line of nginx.
+- nginx writes in a directory of `yuneta-web` that the program does not clean
+  (see above).
+
+A test that does not end in 60 seconds is not one of them. nginx then runs as
+the user of the agents. nginx ignores its `user` directive when it is not
+root, and warns about it.
 
 The program gives these files to the user of nginx, and no other ones:
 
@@ -523,23 +542,27 @@ name: a hard link can be a file of root in another directory.
 Somebody who takes a process of nginx owns these directories, so the program
 does not trust what it finds there. Before each start it takes them back from
 `yuneta-web`, and removes what nginx never makes: a symbolic link, a fifo, a
-socket, or a file with more than one name. It removes the link of another user
-too, because `yuneta-web` can give it the name of a log. It removes only the
-link, not the file that the link names. It removes no directory. A directory
-with the name of a log stops the start of nginx, so the program renames it to
-`<name>.not-a-log.<seconds>`. So only what `yuneta-web` cannot write decides that
-nginx runs as `yuneta` or as root: the configuration, and the files of root that
-run nginx. If the journal has one of these lines, and nobody of the node made
-these files, somebody took the web server of the node:
+socket, or a file with more than one name. If `yuneta-web` owns the directory,
+the program removes the link of another user too, because `yuneta-web` can give
+it the name of a log. It removes only the link, not the file that the link names.
+It removes no directory. A directory with the name of a log stops the start of
+nginx, so the program renames it to `<name>.not-a-log.<8 characters>`. So only
+what `yuneta-web` cannot write decides that nginx runs as `yuneta` or as root: the
+configuration, and the files of root that run nginx. If the journal has one of
+these lines, and nobody of the node made these files, somebody took the web server
+of the node:
 
 ```bash
-journalctl -u yuneta-webserver | grep ATTENTION
+journalctl -u yuneta-webserver | grep ATTENTION      # each line names five files, and says how many more there are
 # ATTENTION: removed from /yuneta/bin/nginx/logs what nginx never makes. If nobody of this node put it there, ...
 # ATTENTION: renamed in /yuneta/bin/nginx/logs what had the name of a log and was not one. If nobody of this node ...
 ```
 
 While the server runs, `test`, `test-conf` and `reload` do not wait for a fifo in
 `logs/`. They fail and name it. Restart the web server, and the start removes it.
+A process of `yuneta-web` can stop or kill the commands that these three run as
+that user. So each of those commands has a time limit that root keeps. A command
+that gives no answer counts as a failure.
 
 #### The keys that the web server reads
 
@@ -581,8 +604,13 @@ ls -la /yuneta/store/certs/private/
 that is still closed, and then nginx does not take the new configuration.
 
 The older program `/yuneta/bin/yuneta-webserver` stays in the package. Its
-`run` runs the new program. Its `stop` and `quit` do nothing when the server is
-of `yuneta-web`: use `sudo systemctl stop yuneta-webserver`.
+`run` runs the new program. When `logs/` is of `yuneta-web`, its `stop` and `quit`
+do not stop the server. They say what to use, and their exit code is 1:
+
+```bash
+sudo systemctl stop yuneta-webserver
+sudo pkill -QUIT -o -x -u yuneta-web nginx      # only on a node with no systemd: the oldest nginx is the master
+```
 
 The agent cannot send a signal to a process of `yuneta-web`, so it runs
 `reload` with `sudo -n`. It asks systemd which process is the master, because

@@ -1350,7 +1350,8 @@ PROGRAM="/usr/libexec/yuneta/yuneta-webserver"
 
 signal_old_server() {    # quit or stop
     if [ "$(stat -c %U /yuneta/bin/nginx/logs 2>/dev/null)" = "yuneta-web" ]; then
-        echo "yuneta-webserver: the web server runs as yuneta-web: use 'systemctl stop yuneta-webserver'" >&2
+        echo "yuneta-webserver: the web server runs as yuneta-web: use 'systemctl stop yuneta-webserver'," >&2
+        echo "or with no systemd, as root: pkill -QUIT -o -x -u yuneta-web nginx" >&2
         exit 1
     fi
     if [ -x "$BIN" ]; then
