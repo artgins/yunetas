@@ -33,7 +33,11 @@ The baseline services every node runs.
 ## Data & Infrastructure
 
 - [`dba_postgres`](yunos/dba_postgres.md)
+- [`archive_sender`](yunos/archive_sender.md)
+- [`archive_keeper`](yunos/archive_keeper.md)
+- [`doccenter`](yunos/doccenter.md)
 
 ## Development & Testing
 
 - [`watchfs`](yunos/watchfs.md)
+- [`program_runner`](yunos/program_runner.md)

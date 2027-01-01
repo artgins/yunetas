@@ -1,0 +1,196 @@
+{
+    "environment": {
+        "work_dir": "/yuneta",
+        "domain_dir": "realms/docs/doccenter",
+        "realm_id": "docs",
+        "realm_owner": "sandbox",
+        "realm_role": "doccenter",
+        "realm_name": "docs"
+    },
+    "yuno": {
+        "yuno_name": "sandbox",
+        "autoplay": true
+    },
+    "global": {
+        "doccenter.min_refresh_seconds": 1,
+        "doccenter.sources": [
+            {
+                "id": "team",
+                "title": "The team",
+                "type": "git",
+                "url": "file:///yuneta/repos/team.git",
+                "exclude": [
+                    "excluded/*"
+                ],
+                "max_document_size": 65536,
+                "home": [
+                    {
+                        "title": "States",
+                        "include": [
+                            "/states/*.md"
+                        ],
+                        "exclude": [
+                            "/states/README.md"
+                        ]
+                    },
+                    {
+                        "title": "Requests",
+                        "include": [
+                            "/requests/*.md"
+                        ]
+                    }
+                ]
+            },
+            {
+                "id": "manual",
+                "type": "directory",
+                "directory": "/yuneta/manual",
+                "include": [
+                    "*.md",
+                    "*.txt"
+                ]
+            },
+            {
+                "id": "../bad",
+                "type": "directory",
+                "directory": "/yuneta/manual"
+            }
+        ],
+        "Authz.initial_load": {
+            "roles": [
+                {
+                    "id": "root",
+                    "disabled": false,
+                    "description": "Super-Owner of system",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "*",
+                    "permission": "*"
+                },
+                {
+                    "id": "reader-team",
+                    "disabled": false,
+                    "description": "Reads team",
+                    "realm_id": "*",
+                    "service": "doccenter",
+                    "permissions": [
+                        {
+                            "permission": "__execute_command__"
+                        },
+                        {
+                            "permission": "__subscribe_event__"
+                        },
+                        {
+                            "permission": "read-documents",
+                            "parameters": {
+                                "source": "team"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "reader-manual",
+                    "disabled": false,
+                    "description": "Reads ['manual']",
+                    "realm_id": "*",
+                    "service": "doccenter",
+                    "permissions": [
+                        {
+                            "permission": "__execute_command__"
+                        },
+                        {
+                            "permission": "__subscribe_event__"
+                        },
+                        {
+                            "permission": "read-documents",
+                            "parameters": {
+                                "source": [
+                                    "manual"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "reader-nothing",
+                    "disabled": false,
+                    "description": "Reads None",
+                    "realm_id": "*",
+                    "service": "doccenter",
+                    "permissions": [
+                        {
+                            "permission": "__execute_command__"
+                        },
+                        {
+                            "permission": "__subscribe_event__"
+                        }
+                    ]
+                }
+            ],
+            "users": [
+                {
+                    "id": "yuneta",
+                    "roles": [
+                        "roles^root^users"
+                    ]
+                }
+            ]
+        }
+    },
+    "services": [
+        {
+            "name": "__input_side__",
+            "gclass": "C_IOGATE",
+            "autostart": false,
+            "autoplay": false,
+            "children": [
+                {
+                    "name": "server_port",
+                    "gclass": "C_TCP_S",
+                    "kw": {
+                        "url": "ws://127.0.0.1:1640",
+                        "child_tree_filter": {
+                            "kw": {
+                                "__gclass_name__": "C_CHANNEL",
+                                "__disabled__": false,
+                                "connected": false
+                            }
+                        }
+                    }
+                }
+            ],
+            "[^^children^^]": {
+                "__range__": [
+                    1,
+                    8
+                ],
+                "__vars__": {},
+                "__content__": {
+                    "name": "input-(^^__range__^^)",
+                    "gclass": "C_CHANNEL",
+                    "children": [
+                        {
+                            "name": "input-(^^__range__^^)",
+                            "gclass": "C_IEVENT_SRV",
+                            "children": [
+                                {
+                                    "name": "input-(^^__range__^^)",
+                                    "gclass": "C_WEBSOCKET",
+                                    "kw": {
+                                        "iamServer": true
+                                    },
+                                    "children": [
+                                        {
+                                            "name": "input-(^^__range__^^)",
+                                            "gclass": "C_TCP"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

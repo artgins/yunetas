@@ -1,5 +1,14 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **`doccenter`, a yuno that gives private documents to the people who can read them.** The documents are in git repositories or in directories of the
+  node. `doccenter` keeps a copy in an encrypted store, and a role names the sources that a user reads. A repository is brought to memory and never
+  to the disk. It is the first yuno that encrypts by default: with no file of keys it does not start, and its page shows the code that a yuno needs for
+  an encrypted store. See [`doccenter`](https://doc.yuneta.io/doccenter).
+
 ## v7.47.0 (2027-01-01)
 
 The web server of a node has a user of its own, `yuneta-web`, with few rights. nginx is the part of a node that the Internet can reach. Up to now it ran as

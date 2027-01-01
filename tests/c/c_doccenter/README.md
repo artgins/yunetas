@@ -1,0 +1,36 @@
+# test_c_doccenter
+
+The yuno `doccenter` as an installation has it, in namespaces of their own: the real
+binary, the real agent that makes its keys, and git. The client (`client.mjs`)
+is JavaScript. It makes the sources and it is the users that read.
+
+The sources are a git repository (`team`) and a directory (`manual`). The third
+source of the configuration has a bad id, and it is left out.
+
+1. With no file of keys, `doccenter` ends by itself, and it keeps no document.
+2. The agent makes the keys (`create-store-key`).
+3. Three users get a password and a role each: one reads `team`, one reads
+   `manual`, and one reads nothing. Each one sees only what is theirs. A source of
+   another user has the answer of a source that does not exist. The
+   store, the users and the configuration are closed to them.
+4. A hidden file, an excluded one, a symbolic link, a binary and a big file are
+   not served. Names with spaces, with letters that are not ASCII and with a backtick are.
+5. A commit changes one document, adds one and deletes one. The event of the
+   end of the read says it, only to who can read the source. The repository goes away, and the last
+   documents continue to be served.
+6. The yuno stops in the middle of a read and starts again with its default
+   configuration. A local program with no password does not enter.
+7. The key of the store gets a second version, and the file of keys is then the
+   old one. The yuno ends by itself and says why. It does the same with no
+   `keys_file`, because the store is encrypted.
+
+Then it looks for the text, the titles and the names of the documents in the
+store, in the realm and in the logs. Nothing must be there, and nothing must be left
+in `/dev/shm`. Both programs stop in order, and their memory is checked.
+
+The test is skipped (77) with no git, with no Node.js of version 22 or later, and
+where unprivileged namespaces are not allowed.
+
+```bash
+ctest -R test_c_doccenter --output-on-failure --test-dir build
+```

@@ -5,8 +5,10 @@ This page has all the settings of the encryption of an installation: what each
 one does, where it goes, who sets it, and an example. It also has the steps for a
 new installation, from the first node to the safe copies of the keys.
 
-The encryption is off by default. No node, no control center and no name is
-special for Yuneta. Each installation decides which stores it encrypts, and which
+The encryption is off by default. The one exception is
+[`doccenter`](#yuno-doccenter), a yuno for private documents: it encrypts by
+default, and its page shows the code that a yuno needs. No node, no control
+center and no name is special for Yuneta. Each installation decides which stores it encrypts, and which
 node keeps the copies of the keys. The copies of the keys and
 `encryption-status` need SDK 7.46.0 or later in the agents and in the control
 center. The encrypted stores need 7.36.1 or later. The ones of the
@@ -142,7 +144,7 @@ never goes in a configuration.
 | `keys_file` | [`C_TRANGER`](#c-tranger-keys-file) | Encrypts the store of the tranger |
 | `keys_file` | [`C_TREEDB`](#c-treedb-keys-file) | Encrypts all the treedbs of the service |
 | `keys_file` | [`C_QIOGATE`](#c-qiogate-keys-file) | Encrypts the messages that wait in the queue |
-| `keys_file` | `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`, `webstats`, `program_runner` | Encrypts [the store of that class](#encryption-own-store) |
+| `keys_file` | `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`, `webstats`, `program_runner`, `doccenter` | Encrypts [the store of that class](#encryption-own-store) |
 | `groups_keys_dir` | `C_TRANGER`, `C_QIOGATE` | The directory of the keys of the [groups](#c-tranger-groups): one device or one customer with its own key |
 | `topic_groups` | `C_TRANGER`, `C_QIOGATE` | Which group each topic belongs to |
 | `groups_autocreate` | `C_TRANGER`, `C_QIOGATE` | The yuno makes the keys of a new group by itself |
@@ -179,7 +181,7 @@ The keys of the groups are the one exception. With `groups_autocreate`, off by d
 (encryption-own-store)=
 #### The classes with a store of their own
 
-These classes make their store themselves. Each one has its own `keys_file` (7.46.0+), empty by default:
+These classes make their store themselves. Each one has its own `keys_file` (7.46.0+), empty by default. In `doccenter` (7.48.0+) it has a path by default:
 
 | Class | What it encrypts | The setting, in `global` | `reload-keys` goes to the service |
 |---|---|---|---|
@@ -189,6 +191,7 @@ These classes make their store themselves. Each one has its own `keys_file` (7.4
 | [`emailsender`](#emailsender-keys-file) | The emails that wait, and the failed ones | `"C_EMAILSENDER.keys_file"` | `gobj_tranger_emailsender` |
 | [`webstats`](#webstats-keys-file) | The daily reports | `"webstats.keys_file"` | `tranger_webstats` |
 | [`program_runner`](#program-runner-keys-file) | The records and the archives of the tools | `"program_runner.keys_file"` | `tranger_program_runner` |
+| [`doccenter`](#doccenter-encryption) | The documents | `"doccenter.keys_file"` | `treedbs` |
 
 `<manager>` is the name of the service of the class `C_TASK_MANAGER` in its yuno.
 
@@ -226,13 +229,13 @@ What each one does when its store is encrypted and its keys are not there:
 | `C_TASK_MANAGER` | The yuno stops at its start | It takes no task (`tasks_ready` is `false`) |
 | `emailsender` | It goes on (its `on_critical_error` is 0): it takes no email, it sends none, and the yuno is `degraded` | |
 | The MQTT broker | The yuno stops at its start | With no file of keys, the yuno stops too. With an old copy of it, the yuno goes on and the broker does not play |
-| `webstats`, `program_runner` | The yuno stops at its start | They do not have that setting for their store |
+| `webstats`, `program_runner`, `doccenter` | The yuno stops at its start | They do not have that setting for their store |
 
-`C_AUTHZ`, `C_TASK_MANAGER` and the MQTT broker do the same when the file of keys is an old copy that does not have all the versions of
+`C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker and `doccenter` do the same when the file of keys is an old copy that does not have all the versions of
 the key. A user, a client or a task whose last record is not read is not there, and nobody knows what it was denied. The other classes go on
 with a WARNING, and read the records that they can.
 
-The three do it too when `keys_file` is empty and the store has encrypted records of before, for example after
+The four do it too when `keys_file` is empty and the store has encrypted records of before, for example after
 [the way back to a plain store](#guide-encrypt-store). Keep the setting while the store has such records.
 
 (encryption-secrets)=
@@ -383,6 +386,7 @@ has no key for it ([End-to-End Encrypted Values](api/js/e2e.md)):
     }                                               \n\
 ```
 
+(encryption-new-installation)=
 ## A new installation, step by step
 
 CAUTION: a lost key is lost data. Do steps 1 to 5 before a yuno writes its first encrypted

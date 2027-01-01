@@ -355,6 +355,7 @@ project:
             - file: yunos/dba_postgres.md
             - file: yunos/archive_sender.md
             - file: yunos/archive_keeper.md
+            - file: yunos/doccenter.md
         - title: Development & Testing
           file: yunos/development-and-testing.md
           children:

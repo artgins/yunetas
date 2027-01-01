@@ -1,0 +1,5 @@
+{
+    "global": {
+        "Authz.trust_peer_ip": true
+    }
+}

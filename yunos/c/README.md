@@ -16,6 +16,7 @@ yunos/
     ├── webstats/          # Daily report of the node's web server logs
     ├── archive_sender/     # Ships the batches of a timeranger2 archive to a backup
     ├── archive_keeper/     # Keeps them on the backup machine
+    ├── doccenter/          # Private documents in an encrypted store
     ├── dba_postgres/       # PostgreSQL database adapter
     ├── sgateway/           # Simple gateway: raw TCP relay
     ├── program_runner/     # Runs an external program and handles it as a yuno
@@ -41,6 +42,7 @@ yunos/
 | webstats | `webstats` | `C_WEBSTATS`, `C_LOG_READER` | `${YUNOS_DEST_DIR}` | Daily report of the web server logs, by mail |
 | archive_sender | `archive_sender` | `C_ARCHIVE_SENDER` | `${YUNOS_DEST_DIR}` | Ships the batches of a timeranger2 archive to a backup (native or rsync) |
 | archive_keeper | `archive_keeper` | `C_ARCHIVE_KEEPER` | `${YUNOS_DEST_DIR}` | Keeps the batches that archive_senders ship natively |
+| doccenter | `doccenter` | `C_DOCCENTER`, `C_DOCUMENT_SOURCE` | `${YUNOS_DEST_DIR}` | Gives private documents (git, directories) to who can read them, from an encrypted store |
 | dba_postgres | `dba_postgres` | `C_DBA_POSTGRES` | `${YUNOS_DEST_DIR}` | PostgreSQL adapter |
 | sgateway | `sgateway` | `C_SGATEWAY` | `${YUNOS_DEST_DIR}` | Simple gateway |
 | watchfs | `watchfs` | `C_WATCHFS` | `${YUNOS_DEST_DIR}`, `/yuneta/bin` | Filesystem watcher |

@@ -1,0 +1,7 @@
+{
+    "global": {
+        "doccenter.keys_file": "",
+        "Authz.keys_file": "",
+        "Authz.tranger_path": "/yuneta/store/other_authzs"
+    }
+}
