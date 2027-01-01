@@ -383,8 +383,10 @@ The id of each user in `Authz.initial_load` is the email of its token.
 | The address of each page, with the path of the document | The history of the browser | The user deletes it |
 | The language, the theme and the form of the menu | `localStorage` | The user deletes them |
 
-A logout in one tab ends the session in the other tabs of the browser too, and the
-address bar goes back to the home page. When the session ends by itself, the
+A logout in one tab ends the session in the other tabs of the browser too, also in a
+tab that is still loading, and the address bar goes back to the home page. A new login
+over an open session does the same in the other tabs. If the server did not end the
+session, each tab says so, with the cause. When the session ends by itself, the
 address stays, and the reader goes on in the same document after the next login.
 If a trace wrote to the console of the browser, the logout clears it. A console that the
 user set to keep its lines (*Preserve log*) keeps them.
