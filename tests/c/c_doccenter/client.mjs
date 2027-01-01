@@ -92,8 +92,8 @@ function make_sources()
     write("image.png", `${MARK} png`);
     write(".github/hidden.md", `# ${MARK} hidden\n`);
     write("excluded/one.md", `# ${MARK} excluded\n`);
-    write("big.md", `# ${MARK} big\n` + "x".repeat(100000));
-    write("binary.md", Buffer.from(`# ${MARK}\0binary`));
+    write(`${MARK}-big.md`, `# ${MARK} big\n` + "x".repeat(100000));
+    write(`${MARK}-binary.md`, Buffer.from(`# ${MARK}\0binary`));
     symlinkSync("/etc/passwd", join(TREE, "link.md"));
 
     mkdirSync("/yuneta/manual/part", {recursive: true});
@@ -335,6 +335,40 @@ async function make_keys()
 }
 
 /*
+ *  What the store has is given before the first read, which here fails
+ */
+async function with_another_configuration()
+{
+    const config = JSON.parse(readFileSync(join(WORK, "doccenter.json"), "utf8"));
+    const team = config.global["doccenter.sources"][0];
+    async function list_of_team(what)
+    {
+        writeFileSync(join(WORK, "other.json"), JSON.stringify(config));
+        const doccenter = run("doccenter", "other.log", "other.json");
+        const ana = await user("ana");
+        let row = {};
+        for(let i = 0; i < 300 && !row.result; i++) {
+            await sleep(50);
+            row = (await ask(ana, "list-sources")).data[0];
+        }
+        check(`${what}: its read fails`, row.result === "fetch-failed");
+        const list = (await ask(ana, "list-documents", {source: "team"})).data;
+        await stop("doccenter", doccenter);
+        return paths_of(list.documents);
+    }
+
+    renameSync(REPO, REPO + ".away");
+    team.exclude.push("new.md");
+    let paths = await list_of_team("one more pattern in exclude");
+    check("and the document that it excludes is not given",
+        paths.length === TEAM.length - 1 && !paths.includes("new.md"));
+    team.url = "file:///yuneta/repos/another.git";
+    paths = await list_of_team("the same id with another repository");
+    check("and no document of the last repository is given", same(paths, []));
+    renameSync(REPO + ".away", REPO);
+}
+
+/*
  *  The file of keys is an older one than the store
  */
 async function with_an_old_copy_of_the_keys()
@@ -416,7 +450,9 @@ async function who_reads_what(root, ana, bob, eve, commit)
         title_of(`states/${MARK}-dev.md`) === "State of dev" && title_of("requests/one.md") === "The `one` request" &&
         title_of("states/travel.md") === "");
     check("the ones that are not served, and why",
-        same(list.skipped.map((s) => [s.path, s.cause]).sort(), [["big.md", "too-big"], ["binary.md", "not-text"]]));
+        same(list.skipped.map((s) => [s.path, s.cause]).sort(), [
+            [`${MARK}-big.md`, "too-big"], [`${MARK}-binary.md`, "not-text"],
+        ]));
     check("the home page: its sections, with the start of each document",
         same(list.home.map((s) => [s.title, paths_of(s.documents)]), [
             ["States", [`states/${MARK}-dev.md`, "states/travel.md"].sort()],
@@ -595,12 +631,13 @@ try {
     await make_keys();
     await first_start(commit);
     await second_start();
+    await with_another_configuration();
     await with_an_old_copy_of_the_keys();
 
     clear_text("the store", files_of("/yuneta/store"),
         [MARK, "State of dev", "travel", "Start here", "part/two"]);
     clear_text("the realm, with its scripts", files_of("/yuneta/realms/docs"), [MARK]);
-    clear_text("the logs", ["doccenter.log", "restarted.log"].map((log) => {
+    clear_text("the logs", ["doccenter.log", "restarted.log", "other.log"].map((log) => {
         return join(WORK, log);
     }), [MARK, PASSWORD]);
     rmSync(TREE, {recursive: true});

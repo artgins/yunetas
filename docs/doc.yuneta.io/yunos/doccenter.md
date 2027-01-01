@@ -162,6 +162,13 @@ copy in the store is encrypted.
 
 If a read fails, the last documents continue to be served.
 
+The configuration of now decides what is served, also before the first read. When
+the yuno starts, it removes from its store the documents that `include` and
+`exclude` do not serve now. If the source has another repository, branch or
+directory than before, it removes all the documents of that source. So a
+configuration with an error gives fewer documents, and never the documents that a
+reader must not see.
+
 (doccenter-results)=
 | `result` | What happened | What to do |
 |---|---|---|
@@ -272,6 +279,7 @@ What stays in clear in the disk, and what the design does about it:
 | The key of each record | It is the name of a directory | The `id` of a document is a number. Its path, its title and its content are inside the record |
 | The `id` of each source | It is the key of its record | Choose a name that says nothing private |
 | The name of each user | It is the key of its record in the store of `C_AUTHZ` | |
+| The log | Somebody must read it | It says how many documents are not served, and never the name of one |
 | How many documents there are, when each one changed, and how much it takes | They are the number, the date and the size of the records | |
 
 A document that was deleted from its source stays in the store, encrypted, as

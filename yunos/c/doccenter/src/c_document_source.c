@@ -296,11 +296,9 @@ PRIVATE const char *fault_of_config(hgobj gobj)
  ***************************************************************************/
 PRIVATE BOOL is_served(hgobj gobj, const char *path)
 {
-    if(empty_string(path) || path[0] == '.' || strstr(path, "/.")) {
-        return FALSE;
-    }
-    return path_matches_patterns(gobj_read_json_attr(gobj, "include"), path) &&
-        !path_matches_patterns(gobj_read_json_attr(gobj, "exclude"), path);
+    return path_is_served(
+        gobj_read_json_attr(gobj, "include"), gobj_read_json_attr(gobj, "exclude"), path
+    );
 }
 
 /***************************************************************************

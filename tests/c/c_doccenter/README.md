@@ -20,7 +20,11 @@ source of the configuration has a bad id, and it is left out.
    documents continue to be served.
 6. The yuno stops in the middle of a read and starts again with its default
    configuration. A local program with no password does not enter.
-7. The key of the store gets a second version, and the file of keys is then the
+7. The repository goes away and the configuration changes. With one more pattern in
+   `exclude`, the document that it excludes is not served, although no read ends
+   well. With the same id and another repository, no document of the last
+   repository is served.
+8. The key of the store gets a second version, and the file of keys is then the
    old one. The yuno ends by itself and says why. It does the same with no
    `keys_file`, because the store is encrypted.
 

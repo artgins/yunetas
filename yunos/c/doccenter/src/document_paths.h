@@ -25,6 +25,14 @@ PUBLIC BOOL path_matches_patterns(
     const char *path
 );
 
+//  Is the document served? It is when a pattern of `include` matches it, no
+//  one of `exclude` does, and no part of its path is hidden (.name).
+PUBLIC BOOL path_is_served(
+    json_t *jn_include,     // not owned, a list of strings
+    json_t *jn_exclude,     // not owned, a list of strings
+    const char *path
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -39,3 +39,14 @@ PUBLIC BOOL path_matches_patterns(json_t *jn_patterns, const char *path)
     }
     return FALSE;
 }
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC BOOL path_is_served(json_t *jn_include, json_t *jn_exclude, const char *path)
+{
+    if(empty_string(path) || path[0] == '.' || strstr(path, "/.")) {
+        return FALSE;
+    }
+    return path_matches_patterns(jn_include, path) && !path_matches_patterns(jn_exclude, path);
+}

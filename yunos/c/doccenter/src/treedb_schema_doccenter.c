@@ -21,6 +21,7 @@
                        sources
             ┌───────────────────────────┐
             │* id                       │
+            │  origin                   │
             │  commit                   │
             │  changed_at               │
             │              documents {} │ ◀─┐
@@ -59,6 +60,14 @@ static char treedb_schema_doccenter[]= "\
                     'flag': [                                       \n\
                         'persistent',                               \n\
                         'required'                                  \n\
+                    ]                                               \n\
+                },                                                  \n\
+                'origin': {                                         \n\
+                    'header': 'Origin',                             \n\
+                    'type': 'string',                               \n\
+                    'fillspace': 20,                                \n\
+                    'flag': [                                       \n\
+                        'persistent'                                \n\
                     ]                                               \n\
                 },                                                  \n\
                 'commit': {                                         \n\

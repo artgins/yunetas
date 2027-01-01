@@ -506,6 +506,41 @@ PRIVATE void index_document(hgobj gobj, const char *source, json_t *node)   // n
 }
 
 /***************************************************************************
+ *  Where a source reads its documents. It is kept with them in the store
+ ***************************************************************************/
+PRIVATE json_t *origin_of_source(hgobj gobj, const char *source)
+{
+    hgobj gobj_source = gobj_child_by_name(gobj, source);
+    const char *type = gobj_read_str_attr(gobj_source, "type");
+    if(strcmp(type, "directory")==0) {
+        return json_sprintf("%s %s", type, gobj_read_str_attr(gobj_source, "directory"));
+    }
+    return json_sprintf("%s %s %s", type,
+        gobj_read_str_attr(gobj_source, "url"), gobj_read_str_attr(gobj_source, "branch"));
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int delete_document_node(hgobj gobj, json_t *node)  // node not owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    return gobj_delete_node(
+        priv->gobj_treedb,
+        "documents",
+        json_pack("{s:O}", "id", json_object_get(node, "id")),
+        json_pack("{s:b}", "force", 1),
+        gobj
+    );
+}
+
+/***************************************************************************
+ *  What the store gives is what the configuration of now lets give, before
+ *  any read: the next one can fail. So the documents that its patterns do
+ *  not serve are removed, and all of them when they come from another origin
+ *  (the same id, with another repository or directory).
+ *
  *  The store holds a document more than once only after a write that was cut
  *  in two: the second one is removed.
  ***************************************************************************/
@@ -513,21 +548,31 @@ PRIVATE void load_index(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_t *jn_other_origin = json_object();    // {source: the origin of now}
     const char *source; json_t *jn_source;
     json_object_foreach(priv->sources, source, jn_source) {
         json_object_clear(json_object_get(priv->documents, source));
+        json_t *jn_origin = origin_of_source(gobj, source);
         json_t *node = gobj_get_node(priv->gobj_treedb, "sources",
             json_pack("{s:s}", "id", source), 0, gobj);
         if(!node) {
             node = gobj_create_node(priv->gobj_treedb, "sources",
-                json_pack("{s:s}", "id", source), 0, gobj);
+                json_pack("{s:s, s:O}", "id", source, "origin", jn_origin), 0, gobj);
+        }
+        BOOL same_origin = node && json_equal(json_object_get(node, "origin"), jn_origin);
+        if(!same_origin) {
+            json_object_set(jn_other_origin, source, jn_origin);
         }
         json_object_set_new(jn_source, "commit",
-            json_string(node? kw_get_str(gobj, node, "commit", "", 0) : ""));
+            json_string(same_origin? kw_get_str(gobj, node, "commit", "", 0) : ""));
         json_object_set_new(jn_source, "changed_at",
-            json_integer(node? kw_get_int(gobj, node, "changed_at", 0, 0) : 0));
+            json_integer(same_origin? kw_get_int(gobj, node, "changed_at", 0, 0) : 0));
         JSON_DECREF(node)
+        JSON_DECREF(jn_origin)
     }
+
+    json_t *jn_removed = json_object();     // {source: how many}
+    json_t *jn_failed = json_object();      // {source: how many could not be removed}
 
     json_t *nodes = gobj_list_nodes(priv->gobj_treedb, "documents", 0,
         json_pack("{s:b}", "fkey_only_id", 1), gobj);
@@ -543,6 +588,17 @@ PRIVATE void load_index(hgobj gobj)
             continue;   // of a source that is not in the configuration now
         }
         const char *path = kw_get_str(gobj, node, "path", "", KW_REQUIRED);
+        hgobj gobj_source = gobj_child_by_name(gobj, source);
+        BOOL other_origin = json_object_get(jn_other_origin, source)? TRUE : FALSE;
+        if(other_origin || !path_is_served(
+            gobj_read_json_attr(gobj_source, "include"), gobj_read_json_attr(gobj_source, "exclude"), path
+        )) {
+            json_t *jn_count = delete_document_node(gobj, node) < 0? jn_failed : jn_removed;
+            json_object_set_new(jn_count, source, json_integer(
+                json_integer_value(json_object_get(jn_count, source)) + 1
+            ));
+            continue;
+        }
         if(json_object_get(documents, path)) {
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -552,16 +608,38 @@ PRIVATE void load_index(hgobj gobj)
                 "id",           "%s", kw_get_str(gobj, node, "id", "", 0),
                 NULL
             );
-            gobj_delete_node(priv->gobj_treedb, "documents",
-                json_pack("{s:s}", "id", kw_get_str(gobj, node, "id", "", 0)),
-                json_pack("{s:b}", "force", 1),
-                gobj
-            );
+            delete_document_node(gobj, node);
             continue;
         }
         index_document(gobj, source, node);
     }
     JSON_DECREF(nodes)
+
+    json_t *jn_origin;
+    json_object_foreach(jn_other_origin, source, jn_origin) {
+        if(json_object_get(jn_failed, source)) {
+            continue;   // Error already logged. The next start removes them
+        }
+        json_t *node2 = gobj_update_node(priv->gobj_treedb, "sources",
+            json_pack("{s:s, s:O, s:s}", "id", source, "origin", jn_origin, "commit", ""), 0, gobj);
+        JSON_DECREF(node2)  // Error already logged
+    }
+    json_t *jn_count;
+    json_object_foreach(jn_removed, source, jn_count) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", json_object_get(jn_other_origin, source)?
+                "The source reads from another place now: the documents of the last one are removed" :
+                "The configuration does not serve these documents now: they are removed",
+            "source",       "%s", source,
+            "documents",    "%d", (int)json_integer_value(jn_count),
+            NULL
+        );
+    }
+    JSON_DECREF(jn_other_origin)
+    JSON_DECREF(jn_removed)
+    JSON_DECREF(jn_failed)
 }
 
 /***************************************************************************
@@ -1005,14 +1083,7 @@ PRIVATE int remove_document(hgobj gobj, const char *source, const char *path)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_t *documents = json_object_get(priv->documents, source);
-    json_t *document = json_object_get(documents, path);
-    if(gobj_delete_node(
-        priv->gobj_treedb,
-        "documents",
-        json_pack("{s:O}", "id", json_object_get(document, "id")),
-        json_pack("{s:b}", "force", 1),
-        gobj
-    ) < 0) {
+    if(delete_document_node(gobj, json_object_get(documents, path)) < 0) {
         return -1;  // Error already logged
     }
     json_object_del(documents, path);
@@ -1157,7 +1228,8 @@ PRIVATE void note_result(hgobj gobj, const char *source, json_t *jn_source, cons
 }
 
 /***************************************************************************
- *  Said when the list changes: a document that is not served is a surprise
+ *  Said when the list changes: a document that is not served is a surprise.
+ *  Never its path: the log is in clear
  ***************************************************************************/
 PRIVATE void note_skipped(hgobj gobj, const char *source, json_t *jn_source, json_t *jn_skipped)
 {
@@ -1168,15 +1240,13 @@ PRIVATE void note_skipped(hgobj gobj, const char *source, json_t *jn_source, jso
     if(json_array_size(jn_skipped)==0) {
         return;
     }
-    json_t *jn_first = json_array_get(jn_skipped, 0);
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_APP,
         "msg",          "%s", "Documents of the source are not served (see skipped in list-documents)",
         "source",       "%s", source,
         "skipped",      "%d", (int)json_array_size(jn_skipped),
-        "first",        "%s", kw_get_str(gobj, jn_first, "path", "", 0),
-        "cause",        "%s", kw_get_str(gobj, jn_first, "cause", "", 0),
+        "first_cause",  "%s", kw_get_str(gobj, json_array_get(jn_skipped, 0), "cause", "", 0),
         NULL
     );
 }

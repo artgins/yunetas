@@ -74,7 +74,7 @@ for log in "$WORK"/*.log; do
 done
 #   Everything that a peer, a source or the configuration does here is a WARNING
 EXPECTED='A source with no valid id'
-if grep -aE '^[^{]*(ERROR|CRITICAL)[^{]*: [{]' "$WORK/doccenter.log" "$WORK/restarted.log" |
+if grep -aE '^[^{]*(ERROR|CRITICAL)[^{]*: [{]' "$WORK/doccenter.log" "$WORK/restarted.log" "$WORK/other.log" |
         grep -avE "$EXPECTED" | cut -c1-500 | grep -a .; then
     echo "FAIL  an ERROR in the log of doccenter"
     failed=1
