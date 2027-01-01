@@ -4,6 +4,8 @@
 
 ### Before you use it
 
+- **Build every yuno again.** The kernel has one change, in the log of a client whose host does not resolve. A yuno takes it with its next build.
+  The external libraries are the ones of 7.46.0. A node of packages needs only the package.
 - **The web server of a node changes its user**, from `yuneta` to `yuneta-web`, at the update of the package. No configuration of nginx changes. If
   something that a site serves is closed to the other users of the node, nginx continues as `yuneta`, and the journal says which path. To see
   the answer of a node, before or after:
@@ -44,6 +46,11 @@
   that it names in `access_log_paths` or `error_log_paths`.
 - **A link in `/yuneta/bin/nginx/logs/`** keeps nginx as `yuneta`, and the journal says it. Write the path of the log in `access_log` or `error_log`, and remove the
   link. While nginx runs as `yuneta-web`, its next start removes a link that somebody puts there.
+
+- **A client whose host does not resolve writes one WARNING, and no ERROR.** It is the state of the network, for example a node that starts before its DNS, and
+  the client tries again. Before, each try wrote two errors with a stack, *"getaddrinfo() FAILED"* and *"Cannot connect tcp gobj"*. Now it writes *"Cannot
+  resolve the host to connect"*, with the host and the cause. If you have an alert on the first text, look for the new one too. A server whose host does not
+  resolve continues as an error. See [A host that does not resolve](https://doc.yuneta.io/transport#tcp_host_does_not_resolve).
 
 ### Fixed
 

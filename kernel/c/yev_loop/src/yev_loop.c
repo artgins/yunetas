@@ -3667,6 +3667,27 @@ PRIVATE void warn_if_slow_resolution(
 }
 
 /***************************************************************************
+ *  Is this failure of getaddrinfo() the state of the network, for who wants
+ *  to connect? A DNS that does not answer, or a name that it does not know
+ *  (yet): the client tries again. Not a broken call nor a lack of memory.
+ *  The resolver of the static binaries answers EAI_NONAME in both cases.
+ ***************************************************************************/
+PRIVATE BOOL name_does_not_resolve(int gai_ret)
+{
+    switch(gai_ret) {
+        case EAI_AGAIN:
+        case EAI_NONAME:
+        case EAI_FAIL:
+#ifdef EAI_NODATA
+        case EAI_NODATA:
+#endif
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC yev_event_h yev_create_connect_event( // create the socket to connect in yev_event->fd
@@ -3817,6 +3838,20 @@ PUBLIC int yev_rearm_connect_event( // create the socket to connect in yev_event
         &results
     );
     warn_if_slow_resolution(gobj, __FUNCTION__, dst_host, t_resolv);
+    if(ret != 0 && name_does_not_resolve(ret)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+            "msg",          "%s", "Cannot resolve the host to connect",
+            "url",          "%s", dst_url,
+            "host",         "%s", dst_host,
+            "port",         "%s", dst_port,
+            "gai_ret",      "%d", ret,
+            "gai_strerror", "%s", gai_strerror(ret),
+            NULL
+        );
+        return -1;
+    }
     if(ret != 0) {
         gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
             "function",     "%s", __FUNCTION__,

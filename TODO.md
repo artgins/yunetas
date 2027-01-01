@@ -354,16 +354,6 @@ application's gate (one application).
   host per TTL) and made the cost visible (*"getaddrinfo() BLOCKED the event
   loop"*). A resolution that cannot block would be an async step in the FSM.
   Not urgent while nodes have a working `resolv.conf`.
-- **A name that does not resolve gives two ERRORs with a stack, in a client
-  that tries again.** One failed lookup in a reconnection logs *"getaddrinfo()
-  FAILED"* (`yev_rearm_connect_event()`) and *"Cannot connect tcp gobj"*
-  (`ac_connect()` of `C_TCP`). It is the state of the network, not a broken
-  invariant, and the client connects on its next try. The change: in the
-  connect of a client, one WARNING with the host and the `gai_strerror`, no
-  stack, and no second message. The listen side keeps its ERROR, because a
-  listener whose host does not resolve is a wrong configuration. Seen once
-  on a board (2027-01-01). It goes in the next release that changes the
-  kernel.
 
 ### Auth
 

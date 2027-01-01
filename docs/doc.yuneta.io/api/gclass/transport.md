@@ -86,6 +86,40 @@ On the server, `"ssl_verify_mode": "required"` in the `crypto` of the
 The client's `crypto` gives its own with `ssl_certificate` and
 `ssl_certificate_key`. Example: `archive_keeper`.
 
+(tcp_host_does_not_resolve)=
+### A host that does not resolve
+
+A client looks up the host of its `url` when it starts and before each connect. A name that does not resolve is the state of the
+network, for example a node that starts before its DNS. It is not a defect of the yuno, so each failed lookup writes ONE WARNING with
+no stack, and the client tries again after `timeout_between_connections`:
+
+```json
+{
+    "msgset": "Connect Disconnect",
+    "msg": "Cannot resolve the host to connect",
+    "url": "tcp://data.example.com:5000",
+    "host": "data.example.com",
+    "port": "5000",
+    "gai_ret": -2,
+    "gai_strerror": "Name or service not known"
+}
+```
+
+The start makes one lookup and its connect makes another, so a start with no DNS writes two warnings. `disconnect_cause` is
+`Cannot set up the connect`. To write fewer warnings while the DNS is down, make the time between the tries grow:
+
+```C
+json_t *kw_tcp = json_pack("{s:s, s:i, s:i}",
+    "url", "tcp://data.example.com:5000",
+    "timeout_between_connections", 2000,
+    "timeout_between_connections_max", 60000    // 2 s, 4 s, 8 s... 60 s
+);
+```
+
+Up to 7.46.0 each failed lookup was an ERROR with a stack, *"getaddrinfo() FAILED"*, and each connect wrote a second one, *"Cannot
+connect tcp gobj"*. The other failures of the resolver, for example no memory, continue as the ERROR *"getaddrinfo() FAILED"*. A server
+whose host does not resolve continues as an ERROR too, see [A listen that fails](#tcp_s_listen_fails).
+
 ### A bound for a peer that does not read
 
 A peer that stays connected and does not read makes the yuno hold all that is

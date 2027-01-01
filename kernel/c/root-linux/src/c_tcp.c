@@ -3241,12 +3241,7 @@ PRIVATE int ac_connect(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         0,  // ai_family AF_UNSPEC
         0   // ai_flags AI_V4MAPPED | AI_ADDRCONFIG
     )<0) {
-        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "Cannot connect tcp gobj",
-            NULL
-        );
+        // Error already logged
         set_disconnect_cause(gobj, "Cannot set up the connect");
         try_to_stop_yevents(gobj);
         return -1;

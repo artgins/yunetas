@@ -605,10 +605,12 @@ yev_event_h ev = yev_create_connect_event(
     yev_loop, callback, "tcp://[::1]:5000", "[::1]:40000", AF_UNSPEC, 0, gobj
 );
 if(yev_get_fd(ev) < 0) {
-    // bad url or src_url: already logged
+    // bad url or src_url, or a host that does not resolve: already logged
 }
 yev_start_event(ev);
 ```
+
+A destination whose name does not resolve is a WARNING with no stack, *"Cannot resolve the host to connect"*, with `url`, `host`, `port`, `gai_ret` and `gai_strerror`. The event has no socket: call [`yev_rearm_connect_event()`](#yev_rearm_connect_event) later to try again. Any other failure of the resolver is an ERROR, *"getaddrinfo() FAILED"*. Up to 7.46.0 the two cases were that ERROR.
 
 ---
 
@@ -1589,6 +1591,19 @@ int yev_rearm_connect_event(
 **Returns**
 
 Returns the file descriptor on success, or `-1` on error. The addresses of the destination are tried in order, as in [`yev_create_connect_event()`](#yev_create_connect_event): one in whose family the `src_url` has no address is skipped.
+
+**Notes**
+
+Every failure is already logged when the function returns `-1`. A destination whose name does not resolve is a WARNING, the other failures are an ERROR. A client tries again later:
+
+```C
+if(yev_rearm_connect_event(ev, "tcp://data.example.com:5000", NULL, AF_UNSPEC, 0) < 0) {
+    // Error already logged
+    set_timeout(priv->gobj_timer, 2000);    // the next try
+    return -1;
+}
+yev_start_event(ev);
+```
 
 ---
 
