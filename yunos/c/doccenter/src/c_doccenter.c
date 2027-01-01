@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "document_paths.h"
+#include "memory_directory.h"
 #include "c_document_source.h"
 #include "c_doccenter.h"
 #include "treedb_schema_doccenter.c"
@@ -643,6 +644,29 @@ PRIVATE void load_index(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A yuno that was killed in the middle of a read left a repository in
+ *  memory. The source can be out of the configuration now, so this is not a
+ *  work of each one.
+ ***************************************************************************/
+PRIVATE void remove_left_reads(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    remove_left_memory_directories(gobj, DEFAULT_MEMORY_PATH);
+
+    json_t *jn_done = json_pack("{s:b}", DEFAULT_MEMORY_PATH, 1);
+    const char *source; json_t *jn_source;
+    json_object_foreach(priv->sources, source, jn_source) {
+        const char *memory_path = gobj_read_str_attr(gobj_child_by_name(gobj, source), "memory_path");
+        if(!empty_string(memory_path) && !json_object_get(jn_done, memory_path)) {
+            json_object_set_new(jn_done, memory_path, json_true());
+            remove_left_memory_directories(gobj, memory_path);
+        }
+    }
+    JSON_DECREF(jn_done)
+}
+
+/***************************************************************************
  *      Framework Method play
  ***************************************************************************/
 PRIVATE int mt_play(hgobj gobj)
@@ -653,6 +677,7 @@ PRIVATE int mt_play(hgobj gobj)
         return -1;  // Error already logged
     }
     load_index(gobj);
+    remove_left_reads(gobj);
 
     const char *source; json_t *jn_source;
     json_object_foreach(priv->sources, source, jn_source) {

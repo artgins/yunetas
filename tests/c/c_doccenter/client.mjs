@@ -11,7 +11,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
     copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync,
-    renameSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+    renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -82,6 +82,30 @@ function push(message)
     return git("rev-parse", "HEAD");
 }
 
+/*
+ *  Push a tree with each document of `repeated` twice: git does not make it,
+ *  and it does not refuse it
+ */
+function push_repeated(repeated)
+{
+    const options = {
+        env: {PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: "/"},
+        stdio: ["pipe", "pipe", "ignore"],
+    };
+    const tree = execFileSync("git", ["-C", TREE, "hash-object", "-t", "tree", "-w", "--literally", "--stdin"], {
+        ...options,
+        input: Buffer.concat([
+            execFileSync("git", ["-C", TREE, "cat-file", "tree", "HEAD^{tree}"], options),
+            ...repeated.flatMap((name) => {
+                return [Buffer.from(`100644 ${name}\0`), Buffer.from(git("rev-parse", `HEAD:${name}`), "hex")];
+            }),
+        ]),
+    }).toString().trim();
+    const commit = git("commit-tree", "-p", "HEAD", "-m", "by hand", tree);
+    git("push", "-q", REPO, `+${commit}:main`);
+    return commit;
+}
+
 const DEV = `# State of dev\n\nDoing the ${MARK} one.\n\n## Waiting\n\nNothing.\n`;
 
 function make_sources()
@@ -102,12 +126,14 @@ function make_sources()
     write("excluded/one.md", `# ${MARK} excluded\n`);
     write(`${MARK}-big.md`, `# ${MARK} big\n` + "x".repeat(100000));
     write(`${MARK}-binary.md`, Buffer.from(`# ${MARK}\0binary`));
+    writeFileSync(Buffer.from(`${TREE}/caf\xe9.md`, "latin1"), `# ${MARK} with a name that is not UTF-8\n`);
     symlinkSync("/etc/passwd", join(TREE, "link.md"));
 
     mkdirSync("/yuneta/manual/part", {recursive: true});
     writeFileSync("/yuneta/manual/start.md", "# Start here\n\nManual.\n");
     utimesSync("/yuneta/manual/start.md", epoch(SECOND_DATE), epoch(SECOND_DATE));
     writeFileSync("/yuneta/manual/part/two.txt", "Two\n");
+    writeFileSync(Buffer.from("/yuneta/manual/caf\xe9.md", "latin1"), "# Not UTF-8\n");
     symlinkSync("/etc/passwd", "/yuneta/manual/link.md");
     commit_date = FIRST_DATE;
     return push("first");
@@ -461,7 +487,7 @@ async function who_reads_what(root, ana, bob, eve, commit)
         title_of("states/travel.md") === "");
     check("the ones that are not served, and why",
         same(list.skipped.map((s) => [s.path, s.cause]).sort(), [
-            [`${MARK}-big.md`, "too-big"], [`${MARK}-binary.md`, "not-text"],
+            [`${MARK}-big.md`, "too-big"], [`${MARK}-binary.md`, "not-text"], ["caf?.md", "bad-name"],
         ]));
     check("the home page: its sections, with the start of each document",
         same(list.home.map((s) => [s.title, paths_of(s.documents)]), [
@@ -484,6 +510,8 @@ async function who_reads_what(root, ana, bob, eve, commit)
     r = await ask(bob, "list-documents", {source: "manual"});
     check("a directory of the node: its documents, and no link",
         r.result === 0 && same(paths_of(r.data.documents), ["part/two.txt", "start.md"]));
+    check("and the one that it cannot give, by its name",
+        same(r.data.skipped.map((s) => [s.path, s.cause]), [["caf?.md", "bad-name"]]));
 
     /*
      *  What is not theirs
@@ -629,6 +657,131 @@ async function first_start(commit)
     return second;
 }
 
+/***************************************************************
+ *      The repository in memory, when a read does not end
+ ***************************************************************/
+const in_memory = () => {
+    return readdirSync("/dev/shm").filter((name) => {
+        return join("/dev/shm", name) !== TREE;
+    });
+};
+
+function processes_of_a_read()
+{
+    return readdirSync("/proc").filter((pid) => {
+        try {
+            return /^[0-9]+$/.test(pid) && /git|-fetch\.sh/.test(readFileSync(`/proc/${pid}/cmdline`, "utf8"));
+        } catch(e) {
+            return false;   // it ended just now
+        }
+    });
+}
+
+async function wait_for(what, condition, seconds = 15)
+{
+    for(let i = 0; i < seconds * 50; i++) {
+        if(condition()) {
+            return true;
+        }
+        await sleep(20);
+    }
+    console.log(`      waited ${seconds} s: ${what}`);
+    return false;
+}
+
+/*
+ *  git waits in the middle of the clone: a document of the remote is a fifo
+ *  where nobody writes
+ */
+function block_clone(path)
+{
+    const digest = git("rev-parse", `HEAD:${path}`);
+    const file = join(REPO, "objects", digest.slice(0, 2), digest.slice(2));
+    renameSync(file, file + ".away");
+    execFileSync("mkfifo", [file]);
+    return () => {
+        rmSync(file);
+        renameSync(file + ".away", file);
+    };
+}
+
+async function nothing_goes_on(what)
+{
+    check(`${what}: git ends`, await wait_for("git goes on", () => processes_of_a_read().length === 0, 3));
+    await sleep(200);
+    check(`${what}: and the repository is not in memory`, same(in_memory(), []));
+}
+
+async function reads_that_do_not_end()
+{
+    const in_a_clone = () => {
+        const [name] = in_memory();
+        return name && existsSync(join("/dev/shm", name, "repository"));
+    };
+    write("slow.md", `# Slow ${MARK}\n`);
+    push("slow");
+    const unblock = block_clone("slow.md");
+
+    let doccenter = run("doccenter", "restarted.log", "doccenter.json");
+    check("a read is in the middle of its clone", await wait_for("no clone", in_a_clone));
+    check("in a directory of the yuno alone", in_memory().every((name) => {
+        return name.startsWith("doccenter^docs^sandbox^") && (statSync(join("/dev/shm", name)).mode & 0o777) === 0o700;
+    }));
+    await stop("doccenter, in the middle of a clone,", doccenter);
+    await nothing_goes_on("after its end");
+
+    const config = JSON.parse(readFileSync(join(WORK, "doccenter.json"), "utf8"));
+    config.global["doccenter.sources"][0].net_timeout = 1;
+    writeFileSync(join(WORK, "other.json"), JSON.stringify(config));
+    doccenter = run("doccenter", "other.log", "other.json");
+    const ana = await user("ana");
+    let row = {};
+    for(let i = 0; i < 300 && !row.result; i++) {
+        await sleep(50);
+        row = (await ask(ana, "list-sources")).data[0];
+    }
+    check("a remote that does not answer in time: said", row.result === "timeout");
+    await nothing_goes_on("after that");
+    await stop("doccenter", doccenter);
+
+    doccenter = run("doccenter", "restarted.log", "doccenter.json");
+    check("another read in its clone", await wait_for("no clone", in_a_clone));
+    doccenter.kill("SIGKILL");
+    await doccenter.ended;
+    check("killed there, git ends too",
+        await wait_for("git goes on", () => processes_of_a_read().length === 0, 5));
+    check("and the directory of the read is left", in_memory().length === 1);
+
+    unblock();
+    git("rm", "-q", "slow.md");
+    const commit = push("no slow");
+    const config2 = JSON.parse(readFileSync(join(WORK, "doccenter.json"), "utf8"));
+    config2.global["doccenter.sources"].shift();
+    writeFileSync(join(WORK, "other.json"), JSON.stringify(config2));
+    doccenter = run("doccenter", "other.log", "other.json");
+    check("the next start removes it, also when its source is not there",
+        await wait_for("it is there", () => in_memory().length === 0));
+    const bob = await user("bob");
+    await first_read_is_done(bob, "manual");
+    await stop("doccenter", doccenter);
+
+    doccenter = run("doccenter", "restarted.log", "doccenter.json");
+    const ana2 = await user("ana");
+    row = await first_read_is_done(ana2, "team");
+    check("and the next read is good", row.commit === commit && row.result === "");
+
+    const before = (await ask(ana2, "list-documents", {source: "team"})).data;
+    const repeated = push_repeated(["new.md", "README.md"]);
+    await refresh_by_list(ana2, "team");
+    row = (await ask(ana2, "list-sources")).data[0];
+    const after = (await ask(ana2, "list-documents", {source: "team"})).data;
+    check("a name that is twice in the repository is one document",
+        row.commit === repeated && row.result === "" && same(paths_of(after.documents), paths_of(before.documents)));
+    git("push", "-q", REPO, "+HEAD:main");
+    await refresh_by_list(ana2, "team");
+    await stop("doccenter", doccenter);
+}
+
 async function second_start()
 {
     const doccenter = run("doccenter", "restarted.log", "doccenter.json");
@@ -647,6 +800,7 @@ try {
     await make_keys();
     await first_start(commit);
     await second_start();
+    await reads_that_do_not_end();
     await with_another_configuration();
     await with_an_old_copy_of_the_keys();
 

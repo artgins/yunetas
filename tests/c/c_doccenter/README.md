@@ -15,6 +15,7 @@ source of the configuration has a bad id, and it is left out.
    store, the users and the configuration are closed to them.
 4. A hidden file, an excluded one, a symbolic link, a binary and a big file are
    not served. Names with spaces, with letters that are not ASCII and with a backtick are.
+   A name that is not UTF-8 is not served, and `skipped` says so.
 5. A commit changes one document, adds one and deletes one. The event of the
    end of the read says it, only to who can read the source. The repository goes away, and the last
    documents continue to be served.
@@ -27,6 +28,12 @@ source of the configuration has a bad id, and it is left out.
 8. The key of the store gets a second version, and the file of keys is then the
    old one. The yuno ends by itself and says why. It does the same with no
    `keys_file`, because the store is encrypted.
+
+9. A read does not end: git waits for an object of the remote. The yuno stops, or the
+   time of the read passes, or the yuno is killed. In the first two cases git ends at once and
+   nothing is left in `/dev/shm`. After a kill, the next start removes what was
+   left, also when its source is not in the configuration now.
+10. A commit that has the same name two times is read, and the name is served once.
 
 Then it looks for the text, the titles and the names of the documents in the
 store, in the realm and in the logs. Nothing must be there, and nothing must be left

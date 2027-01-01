@@ -132,7 +132,14 @@ A pattern has three forms:
 
 A hidden file or directory (`.github/x.md`), a symbolic link, and a file that is
 not text are never served. `skipped` of `list-documents` names the ones that
-`include` takes and that are not served, with the cause.
+`include` takes and that are not served, with the cause:
+
+| `cause` | Why |
+|---|---|
+| `too-big` | The file is bigger than `max_document_size` |
+| `not-text` | It is not text in UTF-8 |
+| `bad-name` | Its name is not text in UTF-8. Its `path` has a `?` in the place of each byte that is not ASCII |
+| `not-readable` | The yuno cannot read the file of a directory, for its permissions for example |
 
 ### A key that only reads one repository
 
@@ -159,6 +166,12 @@ file system in memory, with the dates of the commits before it
 (`history_commits`). Only the documents that changed go to the store. Then the
 yuno removes what it brought. The repository is never in clear on the disk:
 if `memory_path` is not a file system in memory, the read fails.
+
+Each read has a directory of its own, `/dev/shm/<role>^<realm>^<name>^<six letters>`,
+that only the user `yuneta` can open. When the yuno stops, or the read takes too
+long, it stops git and removes the directory at once. A yuno that dies cannot do it:
+git ends by its own time limit, and the next start of the yuno removes what was
+left, also for a source that is not in the configuration now.
 
 A directory of the node is read where it is. Its files are in clear, and only the
 copy in the store is encrypted.
@@ -365,10 +378,16 @@ The id of each user in `Authz.initial_load` is the email of its token.
 
 | What | Where | Until when |
 |---|---|---|
-| The documents, their titles and the list | In the memory of the page | The logout, or the page is closed |
+| The documents, their titles and the list | In the memory of the page, and in the log of its developer window while a trace is on | The logout, or the page is closed |
 | The session | Two cookies that no script of the page can read | The logout, or they expire |
 | The address of each page, with the path of the document | The history of the browser | The user deletes it |
 | The language, the theme and the form of the menu | `localStorage` | The user deletes them |
+
+A logout in one tab ends the session in the other tabs of the browser too, and the
+address bar goes back to the home page. When the session ends by itself, the
+address stays, and the reader goes on in the same document after the next login.
+If a trace wrote to the console of the browser, the logout clears it. A console that the
+user set to keep its lines (*Preserve log*) keeps them.
 
 A document travels in the websocket, so it is never in the cache of the browser. The
 policy of the page lets it connect to its own host and to no other. A document is
@@ -442,8 +461,16 @@ What stays in clear in the disk, and what the design does about it:
 | The key of each record | It is the name of a directory | The `id` of a document is a number. Its path, its title and its content are inside the record |
 | The `id` of each source | It is the key of its record | Choose a name that says nothing private |
 | The name of each user | It is the key of its record in the store of `C_AUTHZ` | |
-| The log | Somebody must read it | It says how many documents are not served, and never the name of one |
+| The log | Somebody must read it | It says how many documents are not served, and never the name of one. When a read of a repository fails, it has the text of git and ssh, and the readers of that source see the same text in `comment` |
 | How many documents there are, when each one changed, and how much it takes | They are the number, the date and the size of the records | |
+
+The memory of the machine has documents in clear while the yuno works. Two things can
+write that memory to the disk:
+
+| What | When | What to do |
+|---|---|---|
+| The core dump, `/var/crash/core.doccenter` | The yuno crashes. It has the documents that were in the memory, and never the keys | Delete it after you read it |
+| The swap | The machine has little free memory. `/dev/shm` and the keys can go there too | Encrypt the swap of the node, or have none |
 
 A document that was deleted from its source stays in the store, encrypted, as
 every record of an append-only store. To remove it, remove the store: the

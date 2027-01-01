@@ -20,7 +20,9 @@
  *              documents   [{path, digest, changed_at, content}], the ones that
  *                          the host does not have, or has with another digest.
  *                          changed_at is 0 when its date is not known
- *              skipped     [{path, cause}] not served: too-big, not-text
+ *              skipped     [{path, cause}] not served: too-big, not-text,
+ *                          not-readable, bad-name (not UTF-8: each byte that
+ *                          json cannot have is a '?')
  *
  *          A git repository never touches the disk in clear. git runs in a
  *          process of its own (the yuno must not wait for a remote), in a
@@ -32,6 +34,13 @@
  *          in one file, and the directory is removed. Two steps, two scripts:
  *
  *              ST_IDLE -> ST_FETCHING -> ST_READING_CONTENTS -> ST_IDLE
+ *
+ *          The directory goes in every end of a read. A stop does not wait for
+ *          the end of the script, because the end of a yuno has no loop that
+ *          brings it: mt_stop() kills the script with all that it started (they
+ *          are one group of processes, see end_script()) and removes the
+ *          directory. What a yuno that was killed leaves, its host removes at
+ *          the next start.
  *
  *          The files come from the last commit alone. When each one changed is
  *          in the commits before it: `history_commits` of them are brought in a
@@ -52,18 +61,20 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
-#include <sys/vfs.h>
-#include <linux/magic.h>
+#include <sys/wait.h>
 
 #include "document_paths.h"
+#include "memory_directory.h"
 #include "c_document_source.h"
 
 /***************************************************************************
  *              Constants
  ***************************************************************************/
 #define COMMENT_MAX     300     // of what git said, the part that is told
-#define SCRIPT_MAX      (16*1024)
+#define SCRIPT_MAX      (6*PATH_MAX)    // url, key, known_hosts and directory, each one under PATH_MAX, and the text
+#define SCRIPT_END_MS   1000    // the most that a killed script is waited for
 
 /***************************************************************************
  *              Structures
@@ -73,6 +84,7 @@
  *              Prototypes
  ***************************************************************************/
 PRIVATE void finish_read(hgobj gobj, const char *result, const char *comment);
+PRIVATE void end_script(hgobj gobj);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -91,7 +103,7 @@ SDATA (DTP_STRING,      "ssh_known_hosts_file", SDF_RD,     "",         "git by 
 SDATA (DTP_STRING,      "directory",            SDF_RD,     "",         "directory: the absolute path"),
 SDATA (DTP_LIST,        "include",              SDF_RD,     "[\"*.md\"]", "Patterns of the documents to serve. With no / it is for the name, in any directory (*.md). With / it is for the whole path, and * goes through directories (docs/*.md). With / first it is for the path from the root, and * stays in its directory (/*.md)"),
 SDATA (DTP_LIST,        "exclude",              SDF_RD,     "[]",       "Patterns of what is not served although `include` takes it. Hidden files and directories are never served"),
-SDATA (DTP_STRING,      "memory_path",          SDF_RD,     "/dev/shm", "git: the memory file system (tmpfs) where a repository is for the seconds of its read. Another file system is refused: the documents would be in clear on the disk"),
+SDATA (DTP_STRING,      "memory_path",          SDF_RD,     DEFAULT_MEMORY_PATH, "git: the memory file system (tmpfs) where a repository is for the seconds of its read. Another file system is refused: the documents would be in clear on the disk"),
 SDATA (DTP_INTEGER,     "net_timeout",          SDF_RD,     "60",       "git: seconds of each request to the remote"),
 SDATA (DTP_INTEGER,     "history_commits",      SDF_RD,     "1000",     "git: the last commits that are looked at for the date of each document. One that did not change in them has the date of the oldest. 0: none, and the date of a document is when its change was read"),
 SDATA (DTP_INTEGER,     "max_documents",        SDF_RD,     "5000",     "Most documents of the source: with more, the read fails"),
@@ -128,6 +140,7 @@ typedef struct _PRIVATE_DATA {
     json_t *dates;          // {path: changed_at} of `wanted`
     char known_commit[NAME_MAX];
     char commit[NAME_MAX];
+    char memory_directory[PATH_MAX];    // of the read in course, "" when there is none
     BOOL timed_out;
 } PRIVATE_DATA;
 
@@ -186,13 +199,18 @@ PRIVATE int mt_start(hgobj gobj)
 
 /***************************************************************************
  *      Framework Method stop
- *  A read in course ends with its terminal: see ac_tty_close()
+ *  Nothing of a read in course waits for the end of its terminal: the loop
+ *  that brings it does not run when the yuno ends. If it runs, the read ends
+ *  there, with no directory.
  ***************************************************************************/
 PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    end_script(gobj);
+    remove_memory_directory(gobj, priv->memory_directory);  // Error already logged
+    priv->memory_directory[0] = 0;
     if(priv->gobj_pty && gobj_is_running(priv->gobj_pty)) {
         gobj_stop(priv->gobj_pty);
     }
@@ -328,6 +346,33 @@ PRIVATE void skip_document(hgobj gobj, const char *path, const char *cause)
 }
 
 /***************************************************************************
+ *  A path that is not UTF-8 cannot be in a json, so it is not served. What
+ *  is said of it has a '?' in the place of each byte that is not ASCII.
+ ***************************************************************************/
+PRIVATE BOOL has_bad_name(hgobj gobj, const char *path)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_path = json_string(path);
+    if(jn_path) {
+        JSON_DECREF(jn_path)
+        return FALSE;
+    }
+    char *name = gbmem_strdup(path);
+    for(char *c = name; c && *c; c++) {
+        if((unsigned char)*c >= 127) {
+            *c = '?';
+        }
+    }
+    json_array_append_new(priv->skipped, json_pack("{s:s, s:s}",
+        "path", name? name : "",
+        "cause", "bad-name"
+    ));
+    GBMEM_FREE(name)
+    return TRUE;
+}
+
+/***************************************************************************
  *  A document to give, or to skip when it is not text
  ***************************************************************************/
 PRIVATE void add_document(
@@ -352,96 +397,6 @@ PRIVATE void add_document(
         "changed_at", changed_at,
         "content", jn_content
     ));
-}
-
-/***************************************************************************
- *  The directory of the read in the memory file system. Its name is of
- *  this source alone, so what a yuno that died left is found and removed.
- ***************************************************************************/
-PRIVATE char *memory_directory(hgobj gobj, char *bf, size_t bfsize)
-{
-    char name[NAME_MAX];
-    int n = snprintf(name, sizeof(name), "%s-%s-%s-%s",
-        gobj_yuno_role(), gobj_yuno_realm_id(), gobj_yuno_name(), gobj_name(gobj)
-    );
-    if(n < 0 || n >= (int)sizeof(name)) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "The name of the memory directory of a source does not fit",
-            "source",       "%s", gobj_name(gobj),
-            NULL
-        );
-        return NULL;
-    }
-    for(char *c = name; *c; c++) {
-        if(*c == '/') {
-            *c = '_';
-        }
-    }
-    return build_path(bf, bfsize, gobj_read_str_attr(gobj, "memory_path"), name, NULL);
-}
-
-/***************************************************************************
- *  Remove the directory of the read, if it is there and it is of this user
- ***************************************************************************/
-PRIVATE int remove_memory_directory(hgobj gobj)
-{
-    char path[PATH_MAX];
-    if(!memory_directory(gobj, path, sizeof(path))) {
-        return -1;  // Error already logged
-    }
-    struct stat st;
-    if(lstat(path, &st) < 0) {
-        return 0;
-    }
-    if(!S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "The memory directory of a source is not a directory of this user",
-            "path",         "%s", path,
-            NULL
-        );
-        return -1;
-    }
-    return rmrdir(path);    // Error already logged
-}
-
-/***************************************************************************
- *
- ***************************************************************************/
-PRIVATE int make_memory_directory(hgobj gobj)
-{
-    const char *memory_path = gobj_read_str_attr(gobj, "memory_path");
-    struct statfs fs;
-    if(statfs(memory_path, &fs) < 0 || (fs.f_type != TMPFS_MAGIC && fs.f_type != RAMFS_MAGIC)) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "memory_path is not a memory file system: no repository is downloaded to a disk",
-            "memory_path",  "%s", memory_path,
-            NULL
-        );
-        return -1;
-    }
-    char path[PATH_MAX];
-    if(remove_memory_directory(gobj) < 0 || !memory_directory(gobj, path, sizeof(path))) {
-        return -1;  // Error already logged
-    }
-    if(mkdir(path, 0700) < 0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot make the memory directory of a source",
-            "path",         "%s", path,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-        return -1;
-    }
-    return 0;
 }
 
 /***************************************************************************
@@ -484,18 +439,22 @@ PRIVATE gbuffer_t *read_file(const char *path, json_int_t max_size, const char *
 }
 
 /***************************************************************************
- *  A file that a script wrote in the memory directory
+ *  A file that a script wrote in the memory directory. NULL with `cause`:
+ *  see read_file()
  ***************************************************************************/
-PRIVATE gbuffer_t *read_memory_file(hgobj gobj, const char *filename)
+PRIVATE gbuffer_t *read_memory_file(hgobj gobj, const char *filename, const char **cause)
 {
-    char directory[PATH_MAX];
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    *cause = "";
     char path[PATH_MAX];
-    if(!memory_directory(gobj, directory, sizeof(directory)) ||
-            !build_path(path, sizeof(path), directory, filename, NULL)) {
+    if(empty_string(priv->memory_directory)) {
+        return NULL;    // the source was stopped in the middle of the read
+    }
+    if(!build_path(path, sizeof(path), priv->memory_directory, filename, NULL)) {
         return NULL;    // Error already logged
     }
-    const char *cause;
-    return read_file(path, gobj_read_integer_attr(gobj, "max_source_size"), &cause);
+    return read_file(path, gobj_read_integer_attr(gobj, "max_source_size"), cause);
 }
 
 /***************************************************************************
@@ -504,7 +463,8 @@ PRIVATE gbuffer_t *read_memory_file(hgobj gobj, const char *filename)
 PRIVATE void read_memory_line(hgobj gobj, const char *filename, char *bf, size_t bfsize)
 {
     bf[0] = 0;
-    gbuffer_t *gbuf = read_memory_file(gobj, filename);
+    const char *cause;
+    gbuffer_t *gbuf = read_memory_file(gobj, filename, &cause);
     if(!gbuf) {
         return;
     }
@@ -525,7 +485,8 @@ PRIVATE void read_memory_line(hgobj gobj, const char *filename, char *bf, size_t
 PRIVATE void read_git_comment(hgobj gobj, char *bf, size_t bfsize)
 {
     bf[0] = 0;
-    gbuffer_t *gbuf = read_memory_file(gobj, "error");
+    const char *cause;
+    gbuffer_t *gbuf = read_memory_file(gobj, "error", &cause);
     if(!gbuf) {
         return;
     }
@@ -542,15 +503,56 @@ PRIVATE void read_git_comment(hgobj gobj, char *bf, size_t bfsize)
 }
 
 /***************************************************************************
+ *  Kill the script, if it lives, with all that it started: git and ssh would
+ *  go on writing in the memory directory. All of them are in the group of
+ *  the script, which writes its number first of all (`pid`); with no number
+ *  there is only a bash that did not start anything, and C_PTY ends it.
+ *  While the script is a child that nobody waited for, its number cannot be
+ *  of another process.
+ ***************************************************************************/
+PRIVATE void end_script(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_pty) {
+        return;
+    }
+    char text[32];
+    read_memory_line(gobj, "pid", text, sizeof(text));
+    pid_t pid = (pid_t)atoi(text);
+    siginfo_t info = {0};
+    if(pid <= 1 || waitid(P_PID, (id_t)pid, &info, WEXITED|WNOHANG|WNOWAIT) < 0) {
+        return;
+    }
+    kill(-pid, SIGKILL);
+
+    uint64_t limit = start_msectimer(SCRIPT_END_MS);
+    while(waitid(P_PID, (id_t)pid, &info, WEXITED|WNOHANG|WNOWAIT) == 0 && info.si_pid == 0) {
+        if(test_msectimer(limit)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "The script of a source was killed and it does not end",
+                "source",       "%s", gobj_name(gobj),
+                "pid",          "%d", (int)pid,
+                NULL
+            );
+            return;
+        }
+        usleep(1000);
+    }
+}
+
+/***************************************************************************
  *  What the two scripts have in common. Nothing of a configuration of git
- *  is read: a hook or an alias of the user would run.
+ *  is read: a hook or an alias of the user would run. git has no core dump:
+ *  it would leave the documents in clear on the disk.
  ***************************************************************************/
 PRIVATE int write_script_header(hgobj gobj, gbuffer_t *gbuf)
 {
-    char directory[PATH_MAX];
-    if(!memory_directory(gobj, directory, sizeof(directory))) {
-        return -1;  // Error already logged
-    }
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *directory = priv->memory_directory;
     if(!safe_path(directory)) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -570,9 +572,19 @@ PRIVATE int write_script_header(hgobj gobj, gbuffer_t *gbuf)
         "export GIT_TERMINAL_PROMPT=0 SSH_ASKPASS_REQUIRE=never GIT_NO_LAZY_FETCH=1\n"
         "export GIT_ALLOW_PROTOCOL=ssh:https:file\n"
         "export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30\n"
+        "ulimit -c 0\n"
         "ulimit -f %lld\n"
         "cd '%s' || exit 1\n"
-        "end() { printf '%%s\\n' \"$1\" > result.new; mv result.new result; exit 0; }\n",
+        "echo $$ > pid\n"
+        "end() { printf '%%s\\n' \"$1\" > result.new; mv result.new result; exit 0; }\n"
+        "too_big() { [ $1 -eq 153 ] || grep -q 'signal 25\\|File too large' error; }\n"
+        "local_git() {\n"
+        "    git \"$@\" 2> error\n"
+        "    local RC=$?\n"
+        "    if [ $RC -eq 0 ]; then return 0; fi\n"
+        "    if too_big $RC; then end too-big; fi\n"
+        "    end git-failed\n"
+        "}\n",
         gobj_name(gobj),
         (long long)(gobj_read_integer_attr(gobj, "max_source_size") / 1024 + 1),
         directory
@@ -615,10 +627,10 @@ PRIVATE int write_fetch_script(hgobj gobj, gbuffer_t *gbuf)
     );
     gbuffer_append_string(gbuf,
         "remote() {\n"
-        "    timeout -k 5 \"$NET\" git \"$@\" 2> error\n"
+        "    timeout --foreground -k 5 \"$NET\" git \"$@\" 2> error\n"
         "    local RC=$?\n"
         "    if [ $RC -eq 124 ] || [ $RC -eq 137 ]; then end timeout; fi\n"
-        "    if grep -q 'signal 25\\|File too large' error; then end too-big; fi\n"
+        "    if too_big $RC; then end too-big; fi\n"
         "    return $RC\n"
         "}\n"
         "command -v git > /dev/null || end no-git\n"
@@ -635,13 +647,12 @@ PRIVATE int write_fetch_script(hgobj gobj, gbuffer_t *gbuf)
         "git config --unset-all remote.origin.partialclonefilter\n"
         "git config --unset-all extensions.partialclone\n"
         "cd ..\n"
-        "git -C repository rev-parse --verify HEAD > commit 2> error || end git-failed\n"
-        "git -C repository ls-tree -r -z --full-tree HEAD > tree 2> error || end git-failed\n"
+        "local_git -C repository rev-parse --verify HEAD > commit\n"
+        "local_git -C repository ls-tree -r -z --full-tree HEAD > tree\n"
         "if [ \"$HISTORY\" -gt 0 ]; then\n"
         "    remote clone --quiet --bare --depth \"$HISTORY\" --single-branch --no-tags --filter=blob:none"
                 " --branch \"$BRANCH\" -- \"$URL\" history > /dev/null || end fetch-failed\n"
-        "    git -C history log --format=%x00%ct --name-only --no-renames -z HEAD > dates 2> error"
-                " || end git-failed\n"
+        "    local_git -C history log --format=%x00%ct --name-only --no-renames -z HEAD > dates\n"
         "fi\n"
         "end done\n"
     );
@@ -658,11 +669,7 @@ PRIVATE int write_contents_script(hgobj gobj, gbuffer_t *gbuf)
     }
     gbuffer_append_string(gbuf,
         "rm -f result\n"
-        "git -C repository cat-file --batch < wanted > contents 2> error\n"
-        "if [ $? -ne 0 ]; then\n"
-        "    if [ \"$(stat -c %s contents)\" -ge $(( $(ulimit -f) * 1024 )) ]; then end too-big; fi\n"
-        "    end git-failed\n"
-        "fi\n"
+        "local_git -C repository cat-file --batch < wanted > contents\n"
         "end done\n"
     );
     return 0;
@@ -725,6 +732,12 @@ PRIVATE int run_script(
         );
         return -1;
     }
+    char path_pid[PATH_MAX];
+    if(!build_path(path_pid, sizeof(path_pid), priv->memory_directory, "pid", NULL)) {
+        return -1;  // Error already logged
+    }
+    unlink(path_pid);   // the one of the script before, which can be of another process now
+
     gbuffer_t *gbuf = gbuffer_create(4*1024, SCRIPT_MAX);
     int ret = gbuf? write_script(gobj, gbuf) : -1;
     if(ret == 0) {
@@ -785,13 +798,13 @@ PRIVATE int read_tree(hgobj gobj, gbuffer_t *gbuf)
         *tab = 0;
         const char *digest = entry + 12;
         const char *path = tab + 1;
-        if(!is_served(gobj, path)) {
+        if(!is_served(gobj, path) || has_bad_name(gobj, path)) {
             continue;
         }
-        json_t *jn_digest = json_string(digest);
-        if(json_object_set_new(priv->paths, path, jn_digest) < 0) {
-            continue;   // the name is not UTF-8
+        if(json_object_get(priv->paths, path)) {
+            continue;   // git does not write a tree with a name twice, a tree made by hand can have it
         }
+        json_object_set_new(priv->paths, path, json_string(digest));
         if((json_int_t)json_object_size(priv->paths) > max_documents) {
             return -1;
         }
@@ -863,10 +876,8 @@ PRIVATE int write_wanted(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    char directory[PATH_MAX];
     char path[PATH_MAX];
-    if(!memory_directory(gobj, directory, sizeof(directory)) ||
-            !build_path(path, sizeof(path), directory, "wanted", NULL)) {
+    if(!build_path(path, sizeof(path), priv->memory_directory, "wanted", NULL)) {
         return -1;  // Error already logged
     }
     size_t size = json_array_size(priv->wanted) * (SHA256_DIGEST_LEN*2 + 2) + 1;
@@ -886,7 +897,8 @@ PRIVATE int write_wanted(hgobj gobj)
 
 /***************************************************************************
  *  `<digest> blob <size>\n<bytes>\n`, in the order asked, or
- *  `<digest> missing\n`: a file that was too big to be brought.
+ *  `<digest> missing\n`: a file that was too big to be brought. In a tree made
+ *  by hand the digest can be of another thing than a file: `<digest> tree ...`.
  *  Return -1 when it is another thing.
  ***************************************************************************/
 PRIVATE int read_contents(hgobj gobj, gbuffer_t *gbuf)
@@ -913,11 +925,14 @@ PRIVATE int read_contents(hgobj gobj, gbuffer_t *gbuf)
             skip_document(gobj, path, "too-big");
             continue;
         }
+        char type[16];
         long long size = -1;
-        if(sscanf(said, "blob %lld", &size) != 1 || size < 0 || size >= end - p) {
+        if(sscanf(said, "%15s %lld", type, &size) != 2 || size < 0 || size >= end - p) {
             return -1;
         }
-        if(size > max_document_size) {
+        if(strcmp(type, "blob")!=0) {
+            skip_document(gobj, path, "not-text");
+        } else if(size > max_document_size) {
             skip_document(gobj, path, "too-big");
         } else {
             add_document(
@@ -951,7 +966,7 @@ PRIVATE BOOL directory_file_cb(
     while(*path == '/') {
         path++;
     }
-    if(!is_served(gobj, path)) {
+    if(!is_served(gobj, path) || has_bad_name(gobj, path)) {
         return TRUE;
     }
     if((json_int_t)json_object_size(priv->paths) >= gobj_read_integer_attr(gobj, "max_documents")) {
@@ -975,12 +990,11 @@ PRIVATE BOOL directory_file_cb(
 
     char digest[SHA256_DIGEST_LEN*2 + 1];
     sha256_hex(content, size, digest, sizeof(digest));
-    if(json_object_set_new(priv->paths, path, json_string(digest)) == 0) {
-        const char *known = json_string_value(json_object_get(priv->digests, path));
-        if(!known || strcmp(known, digest)!=0) {
-            struct stat st;     // a file deleted just now has no date: 0
-            add_document(gobj, path, digest, stat(fullpath, &st)==0? st.st_mtime : 0, content, size);
-        }
+    json_object_set_new(priv->paths, path, json_string(digest));
+    const char *known = json_string_value(json_object_get(priv->digests, path));
+    if(!known || strcmp(known, digest)!=0) {
+        struct stat st;     // a file deleted just now has no date: 0
+        add_document(gobj, path, digest, stat(fullpath, &st)==0? st.st_mtime : 0, content, size);
     }
     GBUFFER_DECREF(gbuf)
     return TRUE;
@@ -1021,9 +1035,8 @@ PRIVATE void finish_read(hgobj gobj, const char *result, const char *comment)
     if(unchanged) {
         result = "";
     }
-    if(strcmp(gobj_read_str_attr(gobj, "type"), "git")==0) {
-        remove_memory_directory(gobj);
-    }
+    remove_memory_directory(gobj, priv->memory_directory);  // Error already logged
+    priv->memory_directory[0] = 0;
 
     json_t *kw_read = json_pack("{s:s, s:s, s:s, s:b, s:s, s:o, s:o, s:o}",
         "source", gobj_name(gobj),
@@ -1101,7 +1114,9 @@ PRIVATE int ac_read_source(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     if(priv->known_commit[strspn(priv->known_commit, "0123456789abcdef")] != 0) {
         priv->known_commit[0] = 0;
     }
-    if(make_memory_directory(gobj) < 0) {
+    if(make_memory_directory(
+        gobj, gobj_read_str_attr(gobj, "memory_path"), priv->memory_directory, sizeof(priv->memory_directory)
+    ) < 0) {
         finish_read(gobj, "no-memory-directory", "no directory in memory_path, see the log");
         return 0;
     }
@@ -1141,6 +1156,7 @@ PRIVATE void script_result(hgobj gobj, char *result, size_t result_size, char *c
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->timer);
+    end_script(gobj);
     priv->gobj_pty = 0;     // volatile: it destroys itself after EV_TTY_CLOSE
 
     comment[0] = 0;
@@ -1173,10 +1189,11 @@ PRIVATE int ac_fetched(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     read_memory_line(gobj, "commit", priv->commit, sizeof(priv->commit));
-    gbuffer_t *gbuf = read_memory_file(gobj, "tree");
+    const char *cause;
+    gbuffer_t *gbuf = read_memory_file(gobj, "tree", &cause);
     if(!gbuf || empty_string(priv->commit)) {
         GBUFFER_DECREF(gbuf)
-        finish_read(gobj, "git-failed", "no list of the files of the commit");
+        finish_read(gobj, empty_string(cause)? "git-failed" : cause, "no list of the files of the commit");
         return 0;
     }
     int ret = read_tree(gobj, gbuf);
@@ -1190,9 +1207,9 @@ PRIVATE int ac_fetched(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
     if(gobj_read_integer_attr(gobj, "history_commits") > 0) {
-        gbuf = read_memory_file(gobj, "dates");
+        gbuf = read_memory_file(gobj, "dates", &cause);
         if(!gbuf) {
-            finish_read(gobj, "git-failed", "no dates of the files of the commit");
+            finish_read(gobj, empty_string(cause)? "git-failed" : cause, "no dates of the files of the commit");
             return 0;
         }
         read_dates(gobj, gbuf);
@@ -1221,10 +1238,13 @@ PRIVATE int ac_contents_read(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
         finish_read(gobj, result, comment);
         return 0;
     }
-    gbuffer_t *gbuf = read_memory_file(gobj, "contents");
+    const char *cause;
+    gbuffer_t *gbuf = read_memory_file(gobj, "contents", &cause);
     int ret = gbuf? read_contents(gobj, gbuf) : -1;
     GBUFFER_DECREF(gbuf)
-    if(ret < 0) {
+    if(!empty_string(cause)) {
+        finish_read(gobj, cause, "the contents of the documents");
+    } else if(ret < 0) {
         finish_read(gobj, "git-failed", "the contents of the documents are not what was asked");
     } else {
         finish_read(gobj, "", "");
@@ -1240,6 +1260,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->timed_out = TRUE;
+    end_script(gobj);
     if(priv->gobj_pty && gobj_is_running(priv->gobj_pty)) {
         gobj_stop(priv->gobj_pty);
     }

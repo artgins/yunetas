@@ -55,11 +55,13 @@ SET (YUNO_SRCS
     src/c_doccenter.c
     src/c_document_source.c
     src/document_paths.c
+    src/memory_directory.c
 )
 SET (YUNO_HDRS
     src/c_doccenter.h
     src/c_document_source.h
     src/document_paths.h
+    src/memory_directory.h
 )
 
 ##############################################
