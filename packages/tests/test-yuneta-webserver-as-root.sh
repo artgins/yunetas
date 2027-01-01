@@ -711,6 +711,74 @@ find /tmp -maxdepth 1 -name 'name*' -user yuneta-web -delete
 stop
 
 #
+#   Three that are hard to stop: one whose first thread ended, which /proc says
+#   that is dead while another thread runs, one that is a new process all
+#   the time, and one that kills what runs as its user all the time. Each one
+#   leaves a mark while it lives
+#
+MARK="/tmp/mark"
+as yuneta-web touch "$MARK"
+hidden() {    # "threads", "forks" or "kills"
+    if command -v perl >/dev/null 2>&1; then
+        if [ "$1" = "threads" ]; then
+            as yuneta-web perl -Mthreads -e '
+                threads->create(sub { while(1) { utime(undef, undef, $ARGV[0]); select(undef, undef, undef, 0.05); } });
+                syscall(60, 0);' "$MARK" &
+        elif [ "$1" = "kills" ]; then
+            as yuneta-web perl -e '
+                while(1) { utime(undef, undef, $ARGV[0]); kill("KILL", -1); }' "$MARK" &
+        else
+            as yuneta-web perl -e '
+                while(1) { utime(undef, undef, $ARGV[0]); if(fork()) { exit(0); } }' "$MARK" &
+        fi
+    elif [ "$1" = "threads" ]; then
+        as yuneta-web python3 -c '
+import ctypes, os, sys, threading, time
+def live():
+    while True:
+        os.utime(sys.argv[1])
+        time.sleep(0.05)
+threading.Thread(target=live).start()
+ctypes.CDLL(None).syscall(60, 0)' "$MARK" &
+    elif [ "$1" = "kills" ]; then
+        as yuneta-web python3 -c '
+import os, sys
+while True:
+    os.utime(sys.argv[1])
+    try:
+        os.kill(-1, 9)
+    except ProcessLookupError:
+        pass' "$MARK" &
+    else
+        as yuneta-web python3 -c '
+import os, sys
+while True:
+    os.utime(sys.argv[1])
+    if os.fork():
+        os._exit(0)' "$MARK" &
+    fi
+    sleep 0.5
+}
+lives() {    # does the mark change now?
+    local before
+    before="$(stat -c %y "$MARK")"
+    sleep 0.3
+    [ "$(stat -c %y "$MARK")" = "$before" ] && echo no || echo yes
+}
+for how in threads forks kills; do
+    hidden "$how"
+    check "a process that is hard to stop ($how): it is there" "$(lives)" "yes"
+    if [ "$how" = "threads" ]; then
+        check "a process that is hard to stop ($how): it says that it is dead" \
+            "$(ps -u yuneta-web -o stat= | grep -c '^Z')" "1"
+    fi
+    start
+    check "a process that is hard to stop ($how): it is killed" "$(runs_as) $(lives)" "yuneta-web no"
+    stop
+done
+rm -f "$MARK"
+
+#
 #   A live process of yuneta-web, while root asks something as that user: it
 #   stops what root runs, and it finds no pipe to keep
 #
@@ -725,10 +793,10 @@ as yuneta-web /tmp/holds -c '
     while :; do
         for name in sh timeout find; do
             for pid in $(pgrep -u yuneta-web -x "$name"); do
-                if [ "$name" = "sh" ]; then
-                    readlink "/proc/$pid/fd/1" >> /tmp/outputs
-                fi
                 kill -STOP "$pid"
+                if [ "$name" = "sh" ]; then
+                    readlink "/proc/$pid/fd/1" >> /tmp/outputs || { [ -e "/proc/$pid" ] && echo closed >> /tmp/outputs; }
+                fi
             done
         done
     done' 2> /dev/null &
@@ -741,7 +809,14 @@ timeout 40 "$PROGRAM" test-conf "$CAND/nginx.conf" > "$OUT" 2>&1
 check "a live process that stops what root runs: test-conf ends" "$?" "0"
 check "a live process that stops what root runs: it did stop something" \
     "$([ "$(pgrep -r T -u yuneta-web | wc -l)" -gt 0 ] || [ -s /tmp/outputs ] && echo yes)" "yes"
-check "what root runs as yuneta-web writes in a file of root, not in a pipe" \
+check "what root runs as yuneta-web is closed to the processes of nginx" \
+    "$(grep -c '^closed$' /tmp/outputs | sed 's/^[1-9][0-9]*$/closed/') $(grep -c '^/' /tmp/outputs) $(grep -c '^pipe:' /tmp/outputs)" \
+    "closed 0 0"
+: > /tmp/outputs
+timeout 40 setpriv --bounding-set=-audit_write "$PROGRAM" reload > "$OUT" 2>&1
+check "the same with no capability to spare: reload ends" \
+    "$? $(grep -c '^reloaded (pid .*, as yuneta-web)$' "$OUT")" "0 1"
+check "the same with no capability to spare: the output is a file of root, not a pipe" \
     "$(grep -c '^/run/yuneta-webserver.* (deleted)$' /tmp/outputs | sed 's/^[1-9][0-9]*$/file/') $(grep -c '^pipe:' /tmp/outputs)" \
     "file 0"
 kill -KILL "$LIVE"

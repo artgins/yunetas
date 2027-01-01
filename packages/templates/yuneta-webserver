@@ -91,7 +91,8 @@
 #   are of yuneta-web has its caches of that user, in directories that it
 #   cannot change.
 #   A command that root runs as yuneta-web while a server of that user lives
-#   can be stopped, or kept waiting, by any process of it: see not_held.
+#   can be stopped, or kept waiting, by any process of it: see not_held. And
+#   it cannot be taken: see GUARD.
 #
 #   The agent (webserver-status) says which user the master runs as, and
 #   refuses to write the configuration while it is root. It cannot signal a
@@ -230,21 +231,37 @@ not_held() (    # seconds, "errors" or "", command...
 )
 
 #
+#   GUARD: a capability that nginx does not have, for what root runs as
+#   yuneta-web. The kernel lets a process look into another one of its user
+#   (ptrace, its files) only when it has every capability of it. So a process of
+#   nginx can kill such a command, but it cannot take it, and keep it alive
+#   out of the unit, where systemd does not stop it. CAP_AUDIT_WRITE: a
+#   container of root has it too, and the command does nothing with it. Empty
+#   when root does not have it here.
+#
+GUARD=""
+if [ "$((0x$(sed -n 's/^CapBnd:[[:space:]]*//p' /proc/self/status 2>/dev/null || echo 0) >> 29 & 1))" = "1" ]; then
+    GUARD=",+audit_write"
+fi
+
+#
 #   as_user: run a command as a user, with a clean environment, no
-#   capability and no way to get one, in a session of its own (no terminal
-#   of root's). As yuneta-web for WEB_SECONDS at most, and with no errors
+#   capability (but GUARD) and no way to get one, in a session of its own (no
+#   terminal of root's). As yuneta-web for WEB_SECONDS at most, and with no
+#   errors
 #
 TEST_SECONDS=60
 WEB_SECONDS="$TEST_SECONDS"
 as_user() {    # user command...
     _user="$1"
     shift
-    set -- setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
-        --inh-caps=-all --bounding-set=-all --no-new-privs --reset-env -- "$@"
     if [ "$_user" = "$WEB_USER" ]; then
-        not_held "$WEB_SECONDS" "" "$@"
+        not_held "$WEB_SECONDS" "" setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+            --inh-caps="-all${GUARD}" --ambient-caps="-all${GUARD}" --bounding-set="-all${GUARD}" \
+            --no-new-privs --reset-env -- "$@"
     else
-        setsid -w "$@"
+        setsid -w setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+            --inh-caps=-all --bounding-set=-all --no-new-privs --reset-env -- "$@"
     fi
 }
 
@@ -253,18 +270,19 @@ as_user() {    # user command...
 #   bind the ports below 1024. With a limit of time for every user: nginx waits
 #   for ever at the open of a log that is a fifo. Its errors go to its output
 #
-BINDING="--inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service
-    --bounding-set=-all,+net_bind_service --no-new-privs --reset-env"
+BINDING="-all,+net_bind_service"
 as_user_binding() {    # user command...
     _user="$1"
     shift
-    # shellcheck disable=SC2086  # BINDING is a list of options
-    set -- setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
-        $BINDING -- "$@"
     if [ "$_user" = "$WEB_USER" ]; then
-        not_held "$TEST_SECONDS" "errors" "$@"
+        not_held "$TEST_SECONDS" "errors" setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+            --inh-caps="${BINDING}${GUARD}" --ambient-caps="${BINDING}${GUARD}" --bounding-set="${BINDING}${GUARD}" \
+            --no-new-privs --reset-env -- "$@"
     else
-        setsid -w timeout -k 2 "$TEST_SECONDS" "$@" 2>&1
+        setsid -w timeout -k 2 "$TEST_SECONDS" \
+            setpriv --reuid="$_user" --regid="$(id -g "$_user")" --init-groups \
+            --inh-caps="$BINDING" --ambient-caps="$BINDING" --bounding-set="$BINDING" \
+            --no-new-privs --reset-env -- "$@" 2>&1
     fi
 }
 
@@ -272,9 +290,9 @@ as_user_binding() {    # user command...
 #   exec_nginx: nginx in the foreground as a user, in place of this program
 #
 exec_nginx() {    # user
-    # shellcheck disable=SC2086  # BINDING is a list of options
     exec setpriv --reuid="$1" --regid="$(id -g "$1")" --init-groups \
-        $BINDING -- "$BIN" -g 'daemon off;'
+        --inh-caps="$BINDING" --ambient-caps="$BINDING" --bounding-set="$BINDING" \
+        --no-new-privs --reset-env -- "$BIN" -g 'daemon off;'
 }
 
 logs_owner() {
@@ -283,17 +301,21 @@ logs_owner() {
 
 #
 #   web_processes: the processes with the number of yuneta-web that can still
-#   run: not a dead one that nobody waited for, or one with a SIGKILL that
-#   waits for the kernel (a disk that does not answer). Of this system, or of a
-#   container of root, whose users can have the same numbers: a pid
-#   namespace inside this one with the same users as here, which only root makes.
+#   run: with a thread that is not dead, and that has no SIGKILL waiting for
+#   the kernel (a disk that does not answer). Each thread is looked at: a process
+#   whose first thread ended says that it is dead, and the other ones run. Of
+#   this system, or of a container of root, whose users can have the same
+#   numbers: a pid namespace inside this one with the same users as here, which
+#   only root makes.
 #
 web_processes() {    # "here" or "container"
     users="$(cat /proc/self/uid_map || true)"
     for status in $(grep -s -l -E "^Uid:.*[[:space:]]${web_uid}([[:space:]]|\$)" /proc/[0-9]*/status || true); do
         process="${status%/status}"
-        if grep -s -q -E -e '^State:[[:space:]]*[ZX]' \
-                -e '^(Sig|Shd)Pnd:[[:space:]]*[0-9a-f]*[13579bdf][0-9a-f][0-9a-f]$' "$status"; then
+        alive="$(grep -s -L -E -e '^State:[[:space:]]*[ZX]' \
+            -e '^(Sig|Shd)Pnd:[[:space:]]*[0-9a-f]*[13579bdf][0-9a-f][0-9a-f]$' \
+            "$process"/task/[0-9]*/status || true)"
+        if [ -z "$alive" ]; then
             continue
         fi
         where="here"
@@ -313,17 +335,22 @@ web_processes() {    # "here" or "container"
 #
 #   stop_web_processes: every process of yuneta-web, before `run` looks at what
 #   that user left: a live one could change it between the look and the start.
-#   systemd did it already (KillMode=mixed), for the processes of the unit. The
-#   user itself does it, so no other one is reached. `kill -1` is every
-#   process that it can signal, at once: also the ones of a container, so
-#   they go one by one when there is one.
+#   systemd did it already (KillMode=mixed), for the processes of the unit.
+#
+#   Two ways, because each one alone can be avoided by a process that lives.
+#   `kill -1` as that user is every process that it can signal, at once, and no
+#   fork escapes: but another `kill -1` of a live one can reach it before. And
+#   root signals the ones that it sees, which nobody can stop: but one that is
+#   a new process all the time is never seen. Nobody is left after two looks with
+#   nobody, when that `kill -1` ran to its end. `kill -1` would reach the
+#   processes of a container too: when there is one, only root does it.
 #
 KILL_SH='
-uid="$1"
-shift
-if [ "$(id -u)" = "$uid" ]; then
-    kill -KILL "$@"
+if [ "$(id -u)" != "$1" ]; then
+    exit 1
 fi
+kill -KILL -1 2>/dev/null
+exit 0
 '
 stop_web_processes() {
     if [ -n "$ROOT" ] || ! has_web_user; then
@@ -338,20 +365,26 @@ stop_web_processes() {
     fi
     WEB_SECONDS=5
     tries=0
-    here="$(web_processes here)"
-    while [ -n "$here" ]; do
+    nobody=0
+    here=""
+    while [ "$nobody" -lt 2 ]; do
         tries=$((tries + 1))
         if [ "$tries" -gt 50 ]; then
             say "cannot stop the processes of ${WEB_USER}: the web server does not start:" \
-                "$(printf '%s\n' "$here" | head -n 5 | xargs)"
+                "$(printf '%s\n' "${here:-one that is a new process all the time}" | head -n 5 | xargs)." \
+                "Stop them, or restart the machine"
             exit 1
         fi
-        if [ -z "$(web_processes container)" ]; then
-            here="-1"
+        nobody=$((nobody + 1))
+        if [ -z "$(web_processes container)" ] && ! as_user "$WEB_USER" sh -c "$KILL_SH" kill-all "$web_uid"; then
+            nobody=0
         fi
-        # shellcheck disable=SC2086  # a list of numbers
-        as_user "$WEB_USER" sh -c "$KILL_SH" kill-all "$web_uid" $here || true
         here="$(web_processes here)"
+        if [ -n "$here" ]; then
+            nobody=0
+            # shellcheck disable=SC2086  # a list of numbers
+            kill -KILL $here 2>/dev/null || true
+        fi
     done
     WEB_SECONDS="$TEST_SECONDS"
 }
@@ -1172,7 +1205,11 @@ nginx_test() {    # user
     scratch=""
     if [ ! -L "$LOGS" ] && [ -d "$LOGS" ] && [ "$(logs_owner)" != "$1" ]; then
         scratch="$(as_user "$1" sh -c "$SCRATCH_SH" scratch "$NGINX_DIR" || true)"
-        prefix="${scratch:-$NGINX_DIR}"
+        if [ -z "$scratch" ]; then      # never in the real one: what is in its logs/ is of another user
+            REASON="cannot make a temporary directory for the test of nginx as ${1}"
+            return 1
+        fi
+        prefix="$scratch"
     else
         fifo="$(fifo_of_web)"
         if [ -n "$fifo" ]; then

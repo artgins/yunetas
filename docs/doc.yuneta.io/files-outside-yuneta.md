@@ -492,7 +492,8 @@ A log can be in a directory inside `logs/`, for example
 a program of root. First it stops with `SIGKILL` every process of `yuneta-web`,
 and nginx does not start while one of them lives. So do not use that user for
 another program. It does not stop a process of a container that has the same
-number. Then it tries three users, in this order:
+number. If the journal says `cannot stop the processes of yuneta-web`, stop them
+by hand, or restart the machine. Then it tries three users, in this order:
 
 1. `yuneta-web`. The program gives it the logs and the temporary files of
    nginx, and opens the keys that the configuration names. Then it runs
@@ -562,7 +563,9 @@ While the server runs, `test`, `test-conf` and `reload` do not wait for a fifo i
 `logs/`. They fail and name it. Restart the web server, and the start removes it.
 A process of `yuneta-web` can stop or kill the commands that these three run as
 that user. So each of those commands has a time limit that root keeps. A command
-that gives no answer counts as a failure.
+that gives no answer counts as a failure. The process cannot read such a command
+or take control of it (`ptrace`), because the command has a capability that nginx
+does not have, `CAP_AUDIT_WRITE`.
 
 #### The keys that the web server reads
 
