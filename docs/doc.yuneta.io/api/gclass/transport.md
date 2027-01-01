@@ -466,7 +466,8 @@ while(recv(fd, data, sizeof(data), 0) > 0) {
 }
 ```
 
-`C_TCP` reads that end, ends its own side and closes its socket at once. The last segments (the answer and the
+The `C_TCP` of a server (a clisrv) reads that end, ends its own side and closes its socket at once. A client does the same when its host
+dropped it with `after_tx`. The last segments (the answer and the
 FIN) can be lost in the network. The kernel can also keep the FIN for its next retransmission
 when the system is short of memory. So after the close, the kernel keeps that socket, and sends the segments again until the peer has
 them. The time limit is `timeout_stop_tx` ms. With `0`, the limit is the one of the kernel
@@ -477,8 +478,14 @@ socket with no process:
 ss -tn state last-ack state closing
 ```
 
-This is only for what the kernel sent. When the peer does not read, and a part of the data did not go out, the
-close resets the connection, as the previous section says.
+With `0`, a peer that never acknowledges the end keeps one of these sockets in the kernel for more than a minute. Each connection leaves one, and they count
+for the limit of the system (`net.ipv4.tcp_max_orphans`), not for the limits of the yuno. Do not use `0` in a
+server that the Internet can reach.
+
+In these cases the close resets the connection, as the previous section says:
+
+- The peer does not read, and a part of the data did not go out.
+- The `C_TCP` is a client, and its host did not drop it with `after_tx`.
 
 Up to 7.46.0 the kernel freed the socket at its close and sent nothing, not even a RST. If the last segments were lost, the peer
 waited for ever, and the data of the answer was lost with no trace. `tests/c/c_tcp` (`test_tcp_test17`).

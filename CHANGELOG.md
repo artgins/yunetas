@@ -5,7 +5,7 @@
 The web server of a node has a user of its own, `yuneta-web`, with few rights. nginx is the part of a node that the Internet can reach. Up to now it ran as
 `yuneta`, the user that owns the agents, the stores and the keys. The sites do not change, and when a node is not ready for the new user, nginx continues as
 before and says why. Three changes more: a client whose host does not resolve says it once and not at each try, a copy that is removed during its restore
-test is not called bad, and a peer that ends its side of a connection first always gets the end of the other side.
+test is not called bad, and a server sends the end of a connection again when its peer ended first and did not get it.
 
 The kernel has two small changes, in the connection of a client and in the close of a connection. No measured figure runs this code, so there is no study.
 
@@ -74,8 +74,8 @@ The kernel has two small changes, in the connection of a client and in the close
 
 ### Fixed
 
-- **`C_TCP`: a peer that ends its side first always gets the last data and the end of the connection.** Some peers close only their sending side and then
-  wait for the end of the other one. `C_TCP` answered with its own end and closed the socket at once, and that close freed the socket with no word to the
+- **`C_TCP`: a server sends the last data and the end of the connection again to a peer that ended its side first.** Some peers close only their sending side and then
+  wait for the end of the other one. The `C_TCP` of a server, or a client dropped with `after_tx`, answered with its own end and closed the socket at once, and that close freed the socket with no word to the
   peer. If the network lost the last segments, or the kernel kept the FIN because it was short of memory, nobody sent them again. The peer waited for ever, and
   an answer of that moment was lost with no trace. Now the kernel sends them again after the close, for `timeout_stop_tx` ms at most, and the yuno does not wait. See
   [A peer that ends its side first](https://doc.yuneta.io/transport#tcp_peer_ends_first).

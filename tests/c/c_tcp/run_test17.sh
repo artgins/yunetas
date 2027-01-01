@@ -28,4 +28,7 @@ unshare --map-current-user --keep-caps -n true 2>/dev/null || skip "unprivileged
 #
 #   The test
 #
-exec unshare --map-current-user --keep-caps -n bash -c 'ip link set lo up || exit 1; exec "$0"' "$1"
+exec unshare --map-current-user --keep-caps -n bash -c '
+    ip link set lo up || { echo "SKIPPED: the loopback of the namespace does not start"; exit 77; }
+    exec "$0"
+' "$1"
