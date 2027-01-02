@@ -374,8 +374,9 @@ If `deactivate-snap` answers that a yuno is busy (7.38.0+), it restarted
 nothing. Wait, or add `ignore_busy=1`. See
 [A busy yuno is not stopped](#yuneta-agent-busy).
 
-The preview has one line for each yuno that has a newer binary or
-configuration. A line is the `create-yuno` command that registers the yuno at
+The preview has one line for each yuno of the node that has a newer binary or
+configuration, also the ones that other people uploaded. `create=1` registers all of them. To promote only yours, register it with the
+`create-yuno` line of the preview, and make sure that nothing else waits. A line is the `create-yuno` command that registers the yuno at
 the new release. When an earlier run already registered that release and
 nothing promoted it (the old release stays primary until `deactivate-snap`),
 the line says so, and `create=1` does not run it again:
@@ -820,14 +821,26 @@ ycommand -c 'list-yunos yuno_role=<role>'                     # release = the ol
 
 Delete the binary too, and the configuration if the deploy brought a new one. If one of them stays installed, the
 next `find-new-yunos create=1` (or `upgrade-yunos`) registers the bad release again, and the next
-`deactivate-snap` starts it. If a delete fails, stop there: with the bad release still installed,
 `deactivate-snap` starts it.
+
+If `activate-snap` or `delete-yuno` fails, stop there: with the bad release still registered, `deactivate-snap`
+starts it. If `delete-binary` or `delete-config` fails because another yuno uses it, go on. The yuno goes back all the
+same, and you must remember that the next `find-new-yunos create=1` registers that binary again.
 
 CAUTION: after `activate-snap`, look at `check-yunos`. A yuno can be `not running` while the snap is active, with
 *"primary binary not found"* in the log of the agent. It occurs when two realms of the node use the same role and
 one of them had the new binary before the snap, because the snap holds the newest binary of the role and not
-the one that runs (seen in 7.48.0). The commands above end it: after `deactivate-snap` the yuno runs with its
-old release.
+the one that runs (seen in 7.48.0). It occurs too when the agent restarts between `yunetas sync` and
+`yunetas upgrade-yunos`, so do not update the agent between the two. The commands above end it: after
+`deactivate-snap` the yuno runs with its old release.
+
+CAUTION: a yuno that the node did not have before the deploy has no release to go back to. It stops with the snap, and the
+last `deactivate-snap` starts it again. To remove it, run these commands after the ones above:
+
+```bash
+ycommand -c 'kill-yuno id=<yuno_id>'
+ycommand -c 'delete-yuno out_of_snap=pre-upgrade-<YYYYMMDD>'
+```
 
 Do not `deactivate-snap` while the bad release is still installed. Doing so
 starts the node again on the release you rolled back from.
@@ -852,7 +865,8 @@ before.
    The realm of the `logcenter` goes first: its counters start from zero when it restarts, so if it is the last one you do not
    see what the others said at their start.
 4. **Look**: the errors of its `logcenter`, its web pages, and its counters.
-5. **The other test nodes.** Several can go at the same time. If one fails, the ones that wait do not start.
+5. **The other test nodes.** Their agents go one node after another. Then several nodes can take their yunos at the same time. If
+   one fails, the ones that wait do not start.
 6. **The node of the control center.** [Look at these things before](#dy-restart-controlcenter). Then wait until all the
    agents are back. With many nodes, it takes up to one minute.
 7. **Wait one hour**, and look at the errors.
@@ -875,16 +889,31 @@ curl -fsSL https://raw.githubusercontent.com/artgins/yunetas/main/install.sh | s
 
 With no SSH, `agent22` does it: see [`install-package`](#agent22-install-package).
 
-In a **source node**:
+In a **source node**, go to the tag of the release. `yunetas pull` brings the last commit of `main`, which can be later than
+the release and has the same number of version:
 
 ```bash
-yunetas pull                  # the sources, and what to run next
-yunetas build                 # the SDK and the registered projects
-yunetas restart-agents        # the two agents, one after the other
+cd /yuneta/development/yunetas
+git fetch --tags
+git merge --ff-only <version>                  # in the branch main
+git submodule update --init --recursive
+yunetas init && yunetas build                  # the SDK and the registered projects
+yunetas restart-agents                         # the two agents, one after the other
 ```
 
-`yunetas pull` says if the external libraries changed. Then run `./extrae.sh && ./configure-libs.sh` in
-`kernel/c/linux-ext-libs` before the build. Install also [the programs of root](#installation-source-node-root-programs).
+If `yunetas build` says that the external libraries are of another version, run `./extrae.sh && ./configure-libs.sh` in
+`kernel/c/linux-ext-libs`, and build again. Install also [the programs of root](#installation-source-node-root-programs).
+
+It ended well when **the two** agents run the new binary. This command changes nothing, and each line must say
+`runs the binary on disk`:
+
+```bash
+yunetas restart-agents -n
+ycommand -S __yuno__ -c 'print-role'           # the version of the main agent
+```
+
+With no SSH, `install-package-status` says `done`, and then the control center shows the version of the two agents
+in `list-agents`.
 
 In the two cases, the yunos of your projects take the new SDK only when you build them with it and deploy them
 ([Recipe B](#dy-recipe-bump)).

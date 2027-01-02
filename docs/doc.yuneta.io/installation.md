@@ -1012,6 +1012,7 @@ both agent units, as a drop-in) and only what differs, so a second run says
 *"Nothing changed"* with the same uuid: that is also how to check any node,
 with the package or without it.
 
+(box-label)=
 ### The label of a box
 
 To print the label of a box, connect a Brother QL label printer to a USB

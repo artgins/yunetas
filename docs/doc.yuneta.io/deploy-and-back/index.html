@@ -233,8 +233,9 @@
 <section class="band raise">
 <div>
   <h2>With the command line tool it is three commands</h2>
-  <p>The steps above are the commands of the agent. <code>yunetas</code> gives them in this order, and makes the snap
-  only when there is something new.</p>
+  <p>The steps above are the commands of the agent. <code>yunetas</code> gives the same ones, with one difference: it
+  uploads first, and makes the snap after that, only when there is something new. So do not restart the agent between
+  <code>sync</code> and <code>upgrade-yunos</code>. The snap can then hold the new binary in place of the old one.</p>
   <pre>yunetas build                            # compile
 yunetas sync                             # upload: binaries and configurations
 yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look after 30 seconds</pre>
@@ -269,12 +270,14 @@ yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look aft
 <div>
   <h2>What a snap does not bring back</h2>
   <ul>
-    <li>The data. If the new version wrote its store in a form that the old one cannot read, the agent refuses the snap
-    and does nothing. To go back with the data, you need <a href="/data-copies">a copy of before the deploy</a>.</li>
+    <li>The data. To go back with the data, you need <a href="/data-copies">a copy of before the deploy</a>. The agent
+    refuses a snap whose SDK cannot read a store that was encrypted or compressed after it. If your yuno changes the form of its
+    own data, nobody warns you.</li>
     <li>What <code>update-binary</code> or <code>update-config</code> wrote over. A snap holds versions, not files. So a deploy
     that you can undo always brings a new version.</li>
-    <li>A yuno that the node did not have. There is no version of before: it stops and stays in the list.
-    <code>list-yunos-out-of-snap</code> shows it.</li>
+    <li>A yuno that the node did not have. There is no version of before: it stops with the snap, and the last
+    <code>deactivate-snap</code> starts it again. To remove it, run <code>kill-yuno</code> after that, and then
+    <code>delete-yuno out_of_snap=pre-gate</code>.</li>
     <li>A web page. It has a way back of its own, <code>rollback-gui</code>.</li>
     <li>The SDK, the package and the two agents. An older package is not installed over a newer one.</li>
   </ul>
@@ -293,7 +296,8 @@ yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look aft
     another. The realm of <code>logcenter</code> goes first, because it is the one that shows the errors.</li>
     <li class="is-info"><b>Look</b>The errors of <code>logcenter</code>, the web pages, and the messages that the yunos count. Compare
     with the numbers that you wrote down before.</li>
-    <li class="is-info"><b>The other test nodes</b>Several at the same time. If one fails, the ones that wait do not start.</li>
+    <li class="is-info"><b>The other test nodes</b>Their agents, one node after another. Then their yunos, several nodes at the same time. If one fails, the
+    ones that wait do not start.</li>
     <li class="is-info"><b>The control center</b>After it restarts, all the agents must come back.</li>
     <li class="is-warn"><b>Wait one hour</b>With no new error. If there is one, nothing goes to production.</li>
     <li class="is-good"><b>Production</b>One node at a time. The machine that keeps the copies goes before the ones that send
@@ -337,7 +341,7 @@ yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look aft
       name: "Look before", color: "is-good",
       stored: [OLD_USED], runs: [OLD_RUNS, LOG],
       order: "ycommand -c 'check-yunos'\nycommand -c 'list-alerts'\nycommand -c 'snaps'",
-      text: "Every yuno is ok, no snap is active, and nobody is busy. Write down the numbers that you can compare later, such as the messages that the yunos count.",
+      text: "Every yuno is ok, no snap is active, and nobody is busy. Run find-new-yunos too: nothing of other people can wait for a promotion, because the promotion is of the whole node. Write down the numbers that you can compare later, such as the messages that the yunos count.",
       fail: "Something is wrong before you start. Correct that first: after the deploy you cannot tell one fault from the other.",
       back_order: "# nothing to undo",
       back_stored: [OLD_USED], back_runs: [OLD_RUNS, LOG]
@@ -364,8 +368,8 @@ yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look aft
       name: "Register it", color: "is-good",
       stored: [OLD_USED, NEW_READY, SNAP], runs: [OLD_RUNS, LOG],
       order: "ycommand -c 'find-new-yunos'             # look at what it is going to do\nycommand -c 'find-new-yunos create=1'",
-      text: "The agent knows now that the yuno has a newer version. It still runs the old one, and it runs it also after kill-yuno and run-yuno.",
-      fail: "Undo from the last thing to the first. Still, no yuno stopped.",
+      text: "The agent knows now that the yuno has a newer version. The command registers all that waits in the node, not only gate. It still runs the old one, and it runs it also after kill-yuno and run-yuno.",
+      fail: "Undo from the last thing to the first, for each yuno that the command registered. Still, no yuno stopped.",
       back_order: "ycommand -c 'delete-yuno id=<id> yuno_release=<the new one>'\nycommand -c 'delete-binary id=gate version=1.5.0-7.48.0'",
       back_stored: [OLD_USED, SNAP], back_runs: [OLD_RUNS, LOG]
     },
@@ -383,7 +387,7 @@ yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look aft
       stored: [OLD_KEPT, NEW_USED, SNAP], runs: [NEW_RUNS, LOG],
       order: "ycommand -c 'check-yunos since=<when you started>'",
       text: "Wait until restarting is false. Each yuno must be ok, and ok again some seconds later. Then look at what the agent cannot see: that the gate gets its messages.",
-      fail: "check-yunos says how the yuno ended and its last errors. Go back with the four commands. If activate-snap or delete-yuno fails, do not go on: with the bad version still there, deactivate-snap starts it again.",
+      fail: "check-yunos says how the yuno ended and its last errors. Go back with the four commands. If activate-snap or delete-yuno fails, do not go on: with the bad version still there, deactivate-snap starts it again. If delete-binary fails because another yuno uses it, go on.",
       back_order: WAY_BACK,
       back_stored: [OLD_USED, SNAP], back_runs: [OLD_RUNS, LOG]
     },

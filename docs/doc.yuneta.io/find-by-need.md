@@ -54,6 +54,32 @@ person: nothing promotes a replica by itself. What the first machine wrote in it
 not in the replica, and the clients must go to the new machine. See
 [the promotion](#archive-keeper-promotion).
 
+The SDK does not move the clients by itself, because a link has one `url`. Two ways work: a name of DNS in the `url`, which you point to
+the new machine (a client asks for the name again each time that it connects), or an IP address that moves between
+the two machines. Give the name a short life in the DNS, for example one minute.
+
+### Change the schema of a treedb that has data
+
+*Migration, add a column, remove a column.* Change the columns, and raise the `topic_version` of the topic and the
+`schema_version` of the treedb. Without the higher version, the store keeps its old columns and says nothing that stops you.
+See [Add a new column to an existing topic](#treedb-add-column).
+
+### Keep times in milliseconds
+
+*`sf_t_ms`, `sf_tm_ms`.* A topic has its unit of time from the day that it is made, and it is not changed later. So decide it before
+the first record. See [timeranger2](api/timeranger2/timeranger2.md).
+
+### Add up by day or by month, in local time
+
+*Aggregates, daily totals, billing periods.* The SDK does not make totals: your yuno makes them. To know where a local day or a local
+month starts and ends, also on the days that change the clock, use [`get_days_range()`](#get_days_range) and
+[`get_months_range()`](#get_months_range).
+
+### Send the data to an SQL database for reports
+
+Not today. The module `postgres` is in the SDK, and [it does not connect in this version](modules/postgres.md). Your
+yuno can write the file or call the service that your database reads.
+
 ### Use less disk for the old data
 
 *Compression.* The files of a topic older than some days are compressed, and they are read as always (7.36.0+). The
@@ -193,6 +219,27 @@ See [The alert of a link that is lost](#ievent-link-lost).
 *Backpressure.* `max_tx_bytes` of `C_TCP` limits the memory that a slow peer holds (7.40.0+). See
 [Transport](api/gclass/transport.md).
 
+(need-proxy)=
+### Put a yuno behind nginx
+
+*Reverse proxy, one host name, CORS.* Every connection comes then from `127.0.0.1`, and by default a peer of that address
+**enters as the user `yuneta`, who is root, with no token**. Write this in each yuno that has a proxy before it:
+
+```json
+"Authz.trust_peer_ip": false
+```
+
+nginx must also pass the name that the browser wrote (`proxy_set_header Host $http_host`), because the yuno compares it with the
+origin of the page. If the page has another host name, name its origin in `allowed_origins`. See
+[A login by the peer's address, and a proxy](#authz-trust-peer-ip). The configuration of nginx that `doccenter` uses is
+[a whole example](#doccenter-page).
+
+### Let only my own machines connect
+
+*Client certificate, mutual TLS, mTLS.* Give the listener the CA of your machines in `ssl_trusted_certificate`, and
+`"ssl_verify_mode": "required"`. A peer with no certificate of that CA does not connect. See
+[TLS](guide/guide_tls.md).
+
 ## Long work
 
 ### Run a job of hours, and not lose it in a restart
@@ -212,6 +259,17 @@ start order of any yuno (7.34.31+).
 
 [A deploy, and the way back from each step](https://doc.yuneta.io/deploy-and-back) has the steps, one by one. The recipes are in
 [Deploying yunos step by step](deploying-yunos.md).
+
+### Deploy in hundreds of nodes, in batches
+
+*Fleet, rollout, canary.* The agent works in its own node. The [control center](yunos/controlcenter.md) sends its commands to
+each node, and [`C_TASK_MANAGER`](#gclass-c-task-manager) can run the group in batches: some at the same time, and a stop when
+too many fail. The order that we use is in [A new SDK in several nodes](#dy-several-nodes). The SDK has no command that does all of it alone.
+
+### Know which box is which
+
+*Identity, inventory, QR label.* The uuid of a node is made with its hardware, so it is the same after an installation
+from zero. `ylabel` prints it on a label with a QR code. See [The label of a box](#box-label).
 
 ### Have the node go back by itself
 
@@ -262,6 +320,14 @@ configuration with no SSH.
 [`auth_bff`](yunos/auth_bff.md) does the login with an identity provider, and no script of the page sees the token.
 [The login, gobj by gobj](https://doc.yuneta.io/login-flow) shows it running.
 
+Two limits to know before you choose the identity provider:
+
+- **The form of your own page sends the password** (`/auth/login`), and the provider must allow it ("direct access grants"). If
+  it does not, use `/auth/callback`: the user enters in the page of the provider, with PKCE. See
+  [the two ways](guide/guide_oauth2_pkce_bff.md).
+- **The public key of the provider is in the configuration** (`Authz.jwks`). The yuno does not read it from the provider, so when the
+  provider changes its key, you change the configuration. See [The login keys](#authz-jwks).
+
 ### See who visits your web, and who attacks it
 
 [`webstats`](yunos/webstats.md) reads the logs of nginx and sends a report each day. It starts with what needs attention.
@@ -279,10 +345,25 @@ can read what.
 | The device speaks | Look at |
 |---|---|
 | MQTT | [The MQTT module](modules/mqtt.md), and [`mqtt_broker`](yunos/mqtt_broker.md) |
-| Modbus | [Modbus](modules/modbus.md) |
+| Modbus, by TCP or by a serial port | [Modbus](modules/modbus.md) |
 | M-Bus, wired meters | [M-Bus](modules/mbus.md) |
 | HTTP, websocket or TCP | [Protocol](api/gclass/protocol.md) |
+| A serial port (RS-485, RS-232) | [`C_UART`](#gclass-c-uart), below the protocol |
 | A protocol of its own | [GClass](guide/guide_gclass.md), and the template `gclass_child` of [`yuno-skeleton`](utilities/yuno-skeleton.md) |
+
+Pulse counters, IEC 60870-5-104 and LoRaWAN are not in the SDK. Write them as a protocol of its own.
+
+### Test a yuno with no node and no device
+
+*Simulator, development, replay.* A yuno is a program: run its binary by hand with its configuration, with no agent. To
+give it messages, [`emu_device`](utilities/emu_device.md) sends again the ones that a store recorded, at the speed that you
+want:
+
+```bash
+./my_yuno --config-file=my_yuno.json --global-trace=machine
+```
+
+For a test that runs each time that you build, take one of [the test suite](test_suite.md) as a model.
 
 ### Run a yuno in an ESP32
 

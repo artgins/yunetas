@@ -3861,6 +3861,7 @@ For machine-friendly access, prefer [`ycommand`](#util-ycommand) against the age
 those go through the treedb's in-memory state and apply schema
 correctly.
 
+(treedb-add-column)=
 ### 5.2 Add a new column to an existing topic
 
 ```diff
