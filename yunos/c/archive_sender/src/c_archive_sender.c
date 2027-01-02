@@ -971,6 +971,8 @@ PRIVATE int scan_archive(hgobj gobj)
     }
     JSON_DECREF(dbs)
 
+    say_not_batches(gobj);  // before the marks, or one that names such a directory counts it twice
+
     /*
      *  The marks of batches that are not there any more
      */
@@ -996,7 +998,6 @@ PRIVATE int scan_archive(hgobj gobj)
         closedir(dir);
     }
 
-    say_not_batches(gobj);
     enforce_limit(gobj);
     update_pending_stats(gobj);
     return 0;
@@ -1081,7 +1082,7 @@ PRIVATE int add_pending(hgobj gobj, const char *relpath)
         if(priv->not_batches == 0) {
             snprintf(priv->first_not_batch, sizeof(priv->first_not_batch), "%s", relpath);
         }
-        priv->not_batches++;    // said at the end of the scan
+        priv->not_batches++;    // scan_archive() says it
         return -1;
     }
 

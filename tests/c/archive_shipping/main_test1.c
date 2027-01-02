@@ -331,7 +331,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
@@ -339,7 +339,7 @@ static int register_yuno_and_more(void)
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
         "msg", "An option of rsync_options is not a string: rsync runs without it",
-        "msg", "The archive has directories with no manifest.json: they are not batches, and they stay. Is there a store below archive_directory?",
+        "msg", "The archive has directories with no manifest.json: they are not batches, and they stay. Is there a store below archive_directory?", "directories", 1,
         "msg", "Batch removed WITHOUT being shipped: the archive is over max_archive_bytes",
         "msg", "A batch of this name is here with other content: kept as it is, nothing overwritten",
         "msg", "Batch refused",

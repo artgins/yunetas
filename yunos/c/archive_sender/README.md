@@ -170,6 +170,7 @@ batch for the yuno. With a store below `archive_directory` by mistake, and `max_
 that store.
 
 From 7.48.1, a directory with no `manifest.json` is not a batch: the yuno does not send it and does not delete it.
+Its bytes do not count for `max_archive_bytes`, so no limit holds what is below it.
 An ERROR says how many there are, and the first one. It comes again only when their number changes:
 
 ```text

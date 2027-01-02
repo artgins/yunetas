@@ -478,6 +478,28 @@ PRIVATE int make_pki(void)
 }
 
 /***************************************************************************
+ *  The mark of a batch in an archive, as timeranger2 writes it
+ ***************************************************************************/
+PRIVATE void write_mark(const char *archive, const char *relpath)
+{
+    char mark[NAME_MAX + 1];
+    size_t len = 0;
+    for(const char *c = relpath; *c && len + 4 < sizeof(mark); c++) {
+        if(*c == '/') {
+            memcpy(mark + len, "%2F", 3);
+            len += 3;
+        } else {
+            mark[len++] = *c;
+        }
+    }
+    mark[len] = 0;
+    char ready[PATH_MAX];
+    build_path(ready, sizeof(ready), archive, ".ready", NULL);
+    mkrdir(ready, 02770);
+    write_file(ready, mark, "");
+}
+
+/***************************************************************************
  *  A batch that comes while the archive is scanned
  ***************************************************************************/
 PRIVATE void plant_batch(const char *archive, const char *relpath, const char *content);
@@ -508,22 +530,7 @@ PRIVATE void plant_batch(const char *archive, const char *relpath, const char *c
     mkrdir(dir, 02770);
     write_file(dir, "2000-01-01.json", content);
     write_file(dir, "manifest.json", "{}");
-
-    char mark[NAME_MAX + 1];
-    size_t len = 0;
-    for(const char *c = relpath; *c && len + 4 < sizeof(mark); c++) {
-        if(*c == '/') {
-            memcpy(mark + len, "%2F", 3);
-            len += 3;
-        } else {
-            mark[len++] = *c;
-        }
-    }
-    mark[len] = 0;
-    char ready[PATH_MAX];
-    build_path(ready, sizeof(ready), archive, ".ready", NULL);
-    mkrdir(ready, 02770);
-    write_file(ready, mark, "");
+    write_mark(archive, relpath);
 }
 
 /***************************************************************************
@@ -615,11 +622,13 @@ PRIVATE int prepare(hgobj gobj)
 
     /*
      *  A store below the archive, by a mistake of the configuration: the
-     *  directory of a key is four levels down too, and it is no batch
+     *  directory of a key is four levels down too, and it is no batch. A
+     *  mark that names it does not count it twice (main_test1.c: 1)
      */
     build_path(priv->stray_key, sizeof(priv->stray_key), priv->archive2, STRAY_KEY, NULL);
     mkrdir(priv->stray_key, 02770);
     write_file(priv->stray_key, "2026-01-01.json", "the rows of a store that lives");
+    write_mark(priv->archive2, STRAY_KEY);
 
     gobj_start(priv->keeper);
     gobj_play(priv->keeper);
@@ -648,21 +657,7 @@ PRIVATE void plant_poison(hgobj gobj)
     write_file(planted, "manifest.json", "{}");
     write_file(real, "2000-01-01.json", "the real rows");
     write_file(real, "manifest.json", "{}");
-
-    char mark[NAME_MAX + 1];
-    size_t len = 0;
-    for(const char *c = POISONED; *c && len + 4 < sizeof(mark); c++) {
-        if(*c == '/') {
-            memcpy(mark + len, "%2F", 3);
-            len += 3;
-        } else {
-            mark[len++] = *c;
-        }
-    }
-    mark[len] = 0;
-    char ready[PATH_MAX];
-    build_path(ready, sizeof(ready), priv->archive, ".ready", NULL);
-    write_file(ready, mark, "");
+    write_mark(priv->archive, POISONED);
 }
 
 /***************************************************************************
