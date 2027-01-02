@@ -233,6 +233,7 @@ yunetas sync --batches-dir /path/to/ops-repo  # the binaries, then its configs
 | Code edit, **same** `APP_VERSION` (debug fix, rebuild) | [A — hot-patch](#dy-recipe-hotpatch) | `yunetas build` + `yunetas sync` |
 | `APP_VERSION` **bumped** in `main.c` | [B — version bump](#dy-recipe-bump) | `yunetas build` + `yunetas sync` + `yunetas upgrade-yunos` |
 | Only a config `*.json` changed | [C — config-only](#dy-recipe-config) | `yunetas sync-configs -r` |
+| One value, and the yuno must not restart | [Change a value without a restart](#dy-change-live) | `write-attr`, `reload-certs`, `create-user`... |
 | Yuno never installed on this node before | [D — new yuno](#dy-recipe-new-yuno) | manual `ycommand` sequence |
 | New release is not correct, go back | [E — rollback](#dy-recipe-rollback) | `ycommand -c 'activate-snap ...'` |
 
@@ -727,6 +728,60 @@ merged with the stored JSON):
 ```bash
 ycommand -c 'command-yuno id=<yuno_id> service=__yuno__ command=view-config'
 ```
+
+(dy-change-live)=
+## Change a value without a restart
+
+A yuno reads its configuration only when it starts. Some things can change while it runs, and each one has its command:
+
+| What changes | Command | After a restart |
+|---|---|---|
+| An attribute with `SDF_WR` and `SDF_PERSIST` | `write-attr` | It stays. The saved value wins over the configuration. |
+| An attribute with `SDF_WR` alone | `write-attr` | It goes. Write it in the configuration too. |
+| The content of a TLS certificate, in the same file | [`reload-certs`](guide/guide_tls.md) | It stays: it is in the file. |
+| A user or a role | `create-user`, `disable-user`... of [`C_AUTHZ`](#gclass-c-authz) | It stays: it is in the store. |
+| The public key of an identity provider | `add-jwk`, `remove-jwk` of [`C_AUTHZ`](#gclass-c-authz) | It goes. Write it in `jwks` of the configuration too. |
+| The keys of an encrypted store, after a rotation | [`reload-keys`](#yuneta-agent-store-keys) | It stays: it is in the file. |
+| The trace levels | [`set-gclass-trace`](#persistence-of-traces), `set-global-trace` | They stay. |
+
+For all the rest, use [Recipe C](#dy-recipe-config). Only that yuno restarts, and it runs again in less than two seconds: in the week that
+was measured (to 2027-01-02), the slowest of 550 restarts in eight machines took 1.8 seconds.
+
+See first if the attribute can change. Its `flag` must have `SDF_WR`:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=view-attrs-schema gobj_name=logcenter'
+# ->  "name": "subject",
+#     "type": "string",
+#     "flag": "SDF_WR|SDF_REQUIRED|SDF_PERSIST",
+```
+
+Then write it:
+
+```bash
+ycommand -c "command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=logcenter attribute=subject value='My node'"
+# -> C_LOGCENTER^logcenter: subject=My node done
+
+# an attribute with no SDF_WR
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=webstats attribute=internal_networks value=[]'
+# -> ERROR -1: C_WEBSTATS^webstats: attr not writable: 'internal_networks'
+```
+
+CAUTION: a value that `write-attr` saved wins over the configuration at each start. If you change that value in the configuration later, nothing
+changes in the yuno. See what is saved, and remove it when the configuration must decide again:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=list-persistent-attrs'
+# ->  "C_LOGCENTER^logcenter": {
+#         "subject": "My node"
+#     }
+
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=remove-persistent-attrs gobj_name=logcenter attribute=subject'
+# the yuno keeps the value until its next start
+```
+
+Only a service saves its attributes. In another gobj, for example a channel of a gate, `write-attr` changes the value until the restart, and a WARNING says
+that it is not saved.
 
 (dy-recipe-new-yuno)=
 ## Recipe D — brand-new yuno on this node

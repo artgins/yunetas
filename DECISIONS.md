@@ -300,6 +300,26 @@ entry says so, or it goes back to `TODO.md` as work.
   them. The first buckets of a table, or the first table of an array, inside
   their object: up to 8% more live memory and no gain in time.
 
+## The agent
+
+- **`activate-snap` and `deactivate-snap` restart a yuno whose launch changed.
+  It does not read its new configuration while it runs** (discarded,
+  2027-01-02). The yunos that did not change go on (7.28.11). What was
+  measured in nine machines:
+    - In a week, 580 yunos were restarted and 1626 went on. 579 of the 580
+      had another binary, and no process can change its binary.
+    - In all the releases that the agents keep, one to two months, 32 of some
+      1,600 changes were of the configuration alone. 15 of them have a command
+      that needs no restart today (`write-attr`, `reload-certs`, `add-jwk`,
+      `create-user`).
+    - A yuno that restarts runs again in 0.3 to 1 second, and the slowest in
+      1.8.
+
+  The cost: each gclass has to read its attributes again, and more than 500 of
+  them are read only at the start. And a restart proves that the yuno starts
+  with its new configuration. With no restart, a mistake in it waits for the
+  next start, which nobody watches.
+
 ## Packages, CLI and GUI
 
 - **The SDK is no snap and no flatpak.** Their confinement forbids

@@ -266,6 +266,15 @@ start order of any yuno (7.34.31+).
 [A deploy, and the way back from each step](https://doc.yuneta.io/deploy-and-back) has the steps, one by one. The recipes are in
 [Deploying yunos step by step](deploying-yunos.md).
 
+### Change a value with no restart
+
+*Live configuration, hot reload.* `write-attr` changes an attribute of a yuno that runs, and certificates, users and keys have a command each. What a
+restart does with each one is in [Change a value without a restart](#dy-change-live).
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=logcenter attribute=min_free_disk value=15'
+```
+
 ### Deploy in hundreds of nodes, in batches
 
 *Fleet, rollout, canary.* The agent works in its own node. The [control center](yunos/controlcenter.md) sends its commands to

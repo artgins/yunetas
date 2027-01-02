@@ -38,12 +38,6 @@ None open (2027-01-02).
 
 ## 3. Decisions pending
 
-- **`activate-snap` / `deactivate-snap`: reload in place** (level 2; level 1
-  is done, 7.28.11: only the yunos whose launch changed are restarted,
-  `restart_plan.c`). Not killing a changed yuno at all, where the change
-  allows it (a config row that a gclass can take live), needs each gclass to
-  re-read its part of the configuration: a new contract, to decide.
-
 ### From the audit of 7.33.0 (2026-12)
 
 - **The executables are not `static-pie`**: their code is at a fixed address.
