@@ -1,11 +1,16 @@
 # **Changelog**
 
-## Unreleased
+## v7.48.2 (2027-01-02)
 
-The small defects that were open in `TODO.md`. In most of them an attribute or a command did more, or less, than it said.
+The small defects that were open in `TODO.md`. In most of them an attribute or a command did more, or less, than it said. With them go the
+tests that were missing.
+
+No figure of the speed study runs the code that changes, so there is no study.
 
 ### Before you use it
 
+- **Build every yuno again.** The kernel changes in the client of a websocket, in `C_IEVENT_CLI`, in `C_TASK_MANAGER` and in the log files. A yuno takes it
+  with its next build. The external libraries are the ones of 7.48.0.
 - **If the url of a websocket client has a path, the client asks for it now.** Up to now it asked for `/`. Look at the urls of your
   configurations. See [The path of the url](https://doc.yuneta.io/protocol#c-websocket-resource).
 - **If an `archive_keeper` has one of its directories inside another, it does not start.** Move one of them, with its data, before you

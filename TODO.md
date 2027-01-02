@@ -32,8 +32,23 @@ None open (2027-01-02).
 
 ## 2. Missing tests
 
-- **18 tests fail on an SDK built with mbedTLS alone.** Nothing is done here,
-  because that backend is to be replaced: see section 3.
+- **18 tests fail on an SDK built with mbedTLS alone** (whole suite of
+  2026-12-23, 7.35.0 fails the same 18). They have three causes, and no node
+  runs such an SDK. mbedTLS stays (`DECISIONS.md`, *TLS*):
+    - `libjwt` loads no EC key with mbedTLS (*"MBedTLS does not yet implement
+      EC JWK"*), so nothing verifies an `ES256` token. That is the signature of
+      the operator assertions of the control center: `libjwt`, `c_ievent_cli`,
+      `authz_login`, `c_controlcenter`.
+    - mbedTLS does not take a name with an underscore as a DNS name when the
+      certificate has a `subjectAltName`, and the certificate of the control
+      center is of `yuneta_agent.yuneta.io`. The agent refuses it (*"The
+      certificate Common Name (CN) does not match with the expected CN"*), and
+      its link does not open: `c_agent22_*`, `c_agent_controlcenter_link`.
+      The same certificate with no `subjectAltName` is accepted, and OpenSSL
+      accepts the two.
+    - `archive_shipping/test1` gets one WARNING that it does not expect: the
+      mbedTLS server logs a client with no certificate (*"Certificate was
+      missing"*), and the OpenSSL one does not.
 
 ---
 
@@ -44,26 +59,6 @@ None open (2027-01-02).
   `restart_plan.c`). Not killing a changed yuno at all, where the change
   allows it (a config row that a gclass can take live), needs each gclass to
   re-read its part of the configuration: a new contract, to decide.
-- **The second TLS backend: from mbedTLS to wolfSSL** (user, 2027-01-02: it
-  comes after the tests). No node runs an SDK with mbedTLS alone. To know
-  before it starts:
-    - The maintenance of mbedTLS. Its team stops in April 2027, and
-      [Linaro goes on with it](https://www.trustedfirmware.org/news/new_mbed_tls_maintainers_and_future_stewardship),
-      with NXP and Espressif. The
-      [branch 4.1 is supported until March 2029](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md),
-      and 3.6 until March 2027. The SDK uses 4.3.0.
-    - The license of wolfSSL. It is
-      [GPLv3 or a commercial one](https://www.wolfssl.com/license/). Yuneta is
-      MIT, and its binaries link the TLS library inside. A closed application
-      on a wolfSSL backend needs the commercial license.
-    - What fails today with mbedTLS alone (whole suite of 2026-12-23), to ask
-      the same of wolfSSL. `libjwt` loads no EC key, so nothing verifies an
-      `ES256` token: `libjwt`, `c_ievent_cli`, `authz_login`,
-      `c_controlcenter`. A name with an underscore is no DNS name when the
-      certificate has a `subjectAltName`, and the one of the control center is
-      of `yuneta_agent.yuneta.io`: `c_agent22_*`, `c_agent_controlcenter_link`.
-      The server logs a client with no certificate, and OpenSSL does not:
-      `archive_shipping/test1`.
 
 ### From the audit of 7.33.0 (2026-12)
 

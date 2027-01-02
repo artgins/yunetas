@@ -131,6 +131,22 @@ entry says so, or it goes back to `TODO.md` as work.
   secret. The traces are optional, armed by an operator; the agent's audit file writes
   every word with no key of such a nested line as `<...>`. Left so, by decision.
 
+## TLS
+
+- **mbedTLS stays as the second TLS backend. It is not replaced by wolfSSL**
+  (user, 2027-01-02), because Yuneta does not go to another license. wolfSSL is
+  [GPLv3 or a commercial license](https://www.wolfssl.com/license/), and the
+  binaries of Yuneta, which is MIT, have the TLS library inside. A library
+  with such a license does not go in the SDK.
+  mbedTLS is maintained. Its team stops in April 2027, and
+  [Linaro goes on with it](https://www.linaro.org/news/linaro-to-lead-mbed-tls-maintenance-and-stewardship-securing-the-librarys-future-beyond-april-2027/),
+  with NXP and Espressif. The license and the repository are the same,
+  `github.com/Mbed-TLS/mbedtls`, so `repos2clone.sh` does not change.
+  Linaro looks first at the serious faults of the
+  [branch 4.1, supported until March 2029](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md),
+  and the SDK uses 4.3.0. So from April 2027, make sure that the version of
+  the SDK gets the security fixes.
+
 ## Resolver
 
 - **`getaddrinfo()` runs synchronously inside the loop** (`yev_loop.c`:
