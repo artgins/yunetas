@@ -35,8 +35,8 @@ them to another machine. See [`archive_sender`](yunos/archive_sender.md).
 
 ### Have a copy of the data
 
-*Backup, restore.* The yuno makes a copy of its store each night while it works (7.39.0+), and another machine can
-keep it (7.41.0+). To see which stores of the node have none:
+*Backup, restore.* With `copy_directory` and `copy_at`, the yuno makes a copy of its store each night while it works (7.39.0+), and
+another machine can keep it (7.41.0+). To see which stores of the node have none:
 
 ```bash
 ycommand -c 'list-stores no_copy=1'
@@ -209,7 +209,12 @@ forgot. See [When is a message in the disk?](#c-qiogate-synced)
 (7.40.0+). It takes the place of a heartbeat of your own:
 
 ```json
-"timeout_link_lost": 600000
+{
+    "name": "central",
+    "gclass": "C_IEVENT_CLI",
+    "kw": {"url": "tcps://central.example.com:1800", "remote_yuno_role": "db_history", "remote_yuno_service": "db_history",
+           "timeout_link_lost": 600000}
+}
 ```
 
 See [The alert of a link that is lost](#ievent-link-lost).

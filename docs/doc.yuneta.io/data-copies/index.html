@@ -264,7 +264,7 @@
     <div>
       <div><h3>A copy each night</h3>
       <p>The yuno makes it while it works. The directory must exist, on the filesystem of the store.</p>
-      <small>From 7.39.0, in the configuration of the yuno</small></div>
+      <small>From 7.39.0, and from 7.40.0 in a treedb, in the configuration of the yuno</small></div>
       <pre>"global": {
   "tranger_treedb_myapp.copy_directory": "/yuneta/store/copies",
   "tranger_treedb_myapp.copy_at": "03:10",
@@ -274,7 +274,8 @@
     <div>
       <div><h3>The copies in another machine</h3>
       <p>The yuno <code>archive_sender</code> of the node sends the newest copy of each store. The yuno
-      <code>archive_keeper</code> of the other machine keeps them.</p>
+      <code>archive_keeper</code> of the other machine keeps them. With <code>expected_copies</code> it says when
+      no copy came in those hours, here 30.</p>
       <small>From 7.41.0, in the configuration of <code>archive_keeper</code></small></div>
       <pre>"global": {
   "archive_keeper.copies_directory": "/backups/copies",
@@ -330,14 +331,14 @@
 <section class="band raise">
 <div>
   <h2>You know it the day it stops, not the day you need it</h2>
-  <p>Each part says an alert. The agent of the node lists it with <code>list-alerts</code> and sends an email
-  when it starts and when it is over.</p>
+  <p>Each part says an alert. The agent of its machine lists it with <code>list-alerts</code>. With
+  <code>alert_to</code>, it also sends an email when the alert starts and when it is over.</p>
   <table class="stack">
     <thead><tr><th>Who says it</th><th>Alert</th><th>It starts when</th></tr></thead>
     <tbody>
       <tr><th>The node</th><td data-l="Alert"><code>store_copy_failed</code></td><td data-l="It starts when">The copy of the night failed. The yuno tries again each hour</td></tr>
       <tr><th>The node</th><td data-l="Alert"><code>copy_not_shipped</code></td><td data-l="It starts when">The other machine does not have the newest copy after one day</td></tr>
-      <tr><th>The node</th><td data-l="Alert"><code>replica_behind</code></td><td data-l="It starts when">The other machine does not have what the store wrote</td></tr>
+      <tr><th>The node</th><td data-l="Alert"><code>replica_behind</code></td><td data-l="It starts when">The other machine does not have what the store wrote, for 10 minutes</td></tr>
       <tr><th>The keeper</th><td data-l="Alert"><code>copy_late</code>, <code>replica_late</code></td><td data-l="It starts when">Nothing new came in the hours or the seconds that you expect. When the node is dead, only the keeper can say it</td></tr>
       <tr><th>The keeper</th><td data-l="Alert"><code>copy_damaged</code>, <code>replica_differs</code></td><td data-l="It starts when">A file does not have the bytes that it must have</td></tr>
       <tr><th>The keeper</th><td data-l="Alert"><code>restore_failed</code>, <code>restore_late</code></td><td data-l="It starts when">A test found a copy that cannot be restored, or no test was good in its time</td></tr>
@@ -362,6 +363,8 @@
     ["The copies of the last days", "In another machine"]
   ];
 
+  var KEEPER = "ycommand -c 'command-yuno id=<keeper> service=archive_keeper command=";
+
   /*
    *  What happened. Of each place: class, state, why. Then what to use, what is lost, and the orders
    */
@@ -374,12 +377,16 @@
         ["is-bad", "Lost", "It was on the same disk"],
         ["is-good", "Good", "As the store was last night"]
       ],
-      use: "The replica. Promote it, and start the yuno in the other machine.",
+      use: "The replica. First make sure that the machine is off, or stop its yuno: what it writes after the promotion goes nowhere, and nobody can join two stores. Then promote, and start the yuno in the other machine.",
       lose: "The writes of the last one or two seconds.",
       orders: [
-        "promote-replica replica_node=node-b replica_names=* dry=1     # can it be done?",
-        "promote-replica replica_node=node-b replica_names=*",
-        "list-replicas replica_node=node-b                             # until state is promoted"
+        "# in the node, if it still answers. Then wait until behind_s is 0 in list-replicas",
+        "ycommand -c 'kill-yuno id=<yuno>'",
+        "",
+        "# in the other machine: can it be done? Then do it, and wait until state is promoted",
+        KEEPER + "promote-replica replica_node=node-b replica_names=* dry=1'",
+        KEEPER + "promote-replica replica_node=node-b replica_names=*'",
+        KEEPER + "list-replicas replica_node=node-b'"
       ]
     },
     {
@@ -390,7 +397,7 @@
         ["is-good", "Has the key", "A copy keeps what the store deletes later"],
         ["is-good", "Has the key", "Also the copies of the days before"]
       ],
-      use: "The copy in the node, because it is the nearest. Restore it beside the store, and bring back the key by hand.",
+      use: "The copy in the node, because it is the nearest. Restore it beside the store and read the key there. No command puts one key back: your yuno writes its records again, or you restore the whole store as in the next case.",
       lose: "What that key got after the copy.",
       orders: [
         "tr2restore /yuneta/store/copies/tr_readings/1798201050 /yuneta/store/myapp/restored",
@@ -408,10 +415,10 @@
       use: "A copy of before the deploy, for the whole store. Go back to the old release first.",
       lose: "All that was written after that copy. Run copy-store before a deploy that you do not trust.",
       orders: [
-        "ycommand -c 'kill-yuno id=<id>'",
+        "ycommand -c 'kill-yuno id=<yuno>'",
         "mv /yuneta/store/myapp/treedb_myapp /yuneta/store/myapp/treedb_myapp.old",
         "tr2restore /yuneta/store/copies/treedb_myapp/1798201046 /yuneta/store/myapp/treedb_myapp",
-        "ycommand -c 'run-yuno id=<id>'"
+        "ycommand -c 'run-yuno id=<yuno>'"
       ]
     },
     {
@@ -425,8 +432,15 @@
       use: "The replica. The check that compares the two stores says replica_differs, with the name of the file.",
       lose: "Nothing, if you do not repair in the wrong direction. repair=1 brings the file of the store, and here that is the bad one.",
       orders: [
-        "list-replicas replica_node=node-b          # different: the names of the files",
-        "dmesg -T | grep -iE 'i/o error|medium error'     # in the two machines: which disk is it?"
+        "# in the other machine: the field different has the names of the files",
+        KEEPER + "list-replicas replica_node=node-b'",
+        "",
+        "# in the two machines: which disk is the bad one?",
+        "dmesg -T | grep -iE 'i/o error|medium error'",
+        "",
+        "# the one of the node: promote the replica, as in the first case",
+        "# the one of the other machine: bring the file again",
+        KEEPER + "check-replica replica_node=node-b replica_name=tr_readings repair=1'"
       ]
     },
     {
@@ -440,8 +454,13 @@
       use: "A copy of before that day, in a clean machine.",
       lose: "All that was written after it. The good copies stay for min_kept_days (2 by default), however many bad ones the node sends. Give it more days if you need more to see it.",
       orders: [
-        "list-copies copy_node=node-b copy_name=treedb_myapp",
-        "tr2restore --check /backups/copies/node-b/treedb_myapp/1798201046"
+        "# in the other machine: choose a copy of before",
+        KEEPER + "list-copies copy_node=node-b copy_name=treedb_myapp'",
+        "tr2restore --check /backups/copies/node-b/treedb_myapp/1798201046",
+        "rsync -a /backups/copies/node-b/treedb_myapp/1798201046 clean-node:/yuneta/store/",
+        "",
+        "# in the clean machine",
+        "tr2restore /yuneta/store/1798201046 /yuneta/store/myapp/treedb_myapp"
       ]
     },
     {

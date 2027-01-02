@@ -208,7 +208,8 @@
   <div class="pick" id="pick" role="group" aria-label="The fault"></div>
   <div class="way" id="way" aria-live="polite"></div>
   <noscript><p>This part needs JavaScript. The rest of the page does not.</p></noscript>
-  <p class="note">The times are the default ones. The names of the nodes and of the yunos are examples.</p>
+  <p class="note">The times are the default ones, for the first email. After an email, the next one waits up to 10 minutes
+  (<code>alert_min_period</code>). The names of the nodes and of the yunos are examples.</p>
 </div>
 </section>
 
@@ -267,8 +268,8 @@
 <div>
   <h2>What nobody tells you</h2>
   <ul>
-    <li>A node that is off sends nothing. Only its control center can say it, so a node with no control center is off in
-    silence.</li>
+    <li>A node that is off sends nothing. Only its control center can say it. A node with no control center is off in
+    silence, and so is one that was accepted without a key, until you run <code>set-lost-alert</code>.</li>
     <li>When the network of your mailbox fails too, the email waits. The alert stays in <code>list-alerts</code>.</li>
     <li>A yuno that runs, plays and does the wrong thing has no alert. Your yuno can say it. See below.</li>
     <li>The alerts are in the memory of the agent. After a restart of the agent, the ones that last are said again.</li>
@@ -379,13 +380,13 @@
       name: "The whole node is off",
       steps: [
         ["0 s", "is-bad", "The node", "It says nothing: it has no power or no network."],
-        ["10 min", "is-warn", "The control center", "The agent of the node is not connected for timeout_node_lost: node_lost."],
+        ["10 min", "is-warn", "The control center", "The agent of a node that it accepted by its key is not connected for timeout_node_lost: node_lost."],
         ["+ 30 s", "is-info", "The agent and the emailsender of the node of the control center", "The email goes out from there."],
         ["10 min 30 s", "is-good", "You", YOU]
       ],
       title: "The alert",
       text: "\"yuno\": \"controlcenter^cc1\", \"why\": \"node_lost\",\n\"detail\": \"the agent of the node 'web-01' is not connected since 2026-12-25T11:00:53.0+0100\"",
-      next: "For a laptop that is off for days, turn it off with set-lost-alert node_id=<uuid> alert=0."
+      next: "A node that was accepted without a key does not have this alert, and it is off in silence. Turn it on with set-lost-alert node_id=<uuid> alert=1. For a laptop that is off for days, turn it off with alert=0."
     },
     {
       name: "The control center is off",
@@ -409,7 +410,7 @@
       ],
       title: "The alert, in the node of the control center",
       text: "\"why\": \"node_alert\",\n\"detail\": \"node 'web-02': builder^one: alert (disk_low): less than 10% free in the filesystem of /yuneta, of 1832 GB\"",
-      next: "The control center takes alerts only from a node that it accepted by its key. So nobody invents the alerts of another node."
+      next: "The control center takes alerts only from a node that it accepted by its key. So nobody invents the alerts of another node. It takes 20 of each node at most, and the last one says how many are left out."
     },
     {
       name: "The web answers errors",
