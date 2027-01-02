@@ -624,6 +624,42 @@ h1.hero-title {
 .spec dd .em { color: var(--state); font-weight: 500; }
 
 /* ============================================================
+   An application, end to end: the flow left to right, and the
+   agent of the node under all of it
+   ============================================================ */
+.app { margin: clamp(2.5rem, 4vw, 3.5rem) 0 0; }
+.app h3 { font-size: var(--t-xl); margin-bottom: 1rem; }
+.app-flow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5.5rem minmax(0, 1fr) 5.5rem minmax(0, 1fr) 5.5rem minmax(0, 1fr);
+    align-items: stretch;
+}
+.app-box, .app-agent { background: var(--ground-2); border: 1px solid var(--rule); padding: 1rem 1.1rem 1.1rem; }
+.app-box b, .app-agent b { display: block; font-family: "Plex Cond", "Arial Narrow", sans-serif; font-size: var(--t-lg); line-height: 1.2; margin-bottom: 0.3rem; }
+.app-box span, .app-agent span { display: block; font-size: var(--t-md); color: var(--text-muted); line-height: 1.45; }
+.app-box.is-yours { border-color: var(--accent); background: var(--state-soft); }
+.app-box.is-yours span { color: var(--text); }
+.app-arrow { align-self: center; text-align: center; font-family: "Plex Mono", ui-monospace, monospace; font-size: var(--t-xs); color: var(--text-dim); line-height: 1.3; }
+.app-arrow::after { content: "\2192"; display: block; font-size: var(--t-lg); color: var(--accent); }
+.app-agent { margin-top: 0.75rem; display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 0.2rem 1.25rem; align-items: baseline; }
+.app-agent b { margin: 0; }
+.app figcaption { margin-top: 0.9rem; font-size: var(--t-md); color: var(--text-muted); max-width: var(--measure); }
+@media (max-width: 899px) {
+    .app-flow, .app-agent { grid-template-columns: minmax(0, 1fr); }
+    .app-arrow { padding: 0.35rem 0; }
+    .app-arrow::after { content: "\2193"; display: inline; margin-left: 0.5rem; }
+}
+
+/* ============================================================
+   What comes already made: a name that links, and one line
+   ============================================================ */
+.made { display: grid; gap: 0 clamp(1.5rem, 3vw, 3rem); grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); }
+.made a { display: block; padding: 1rem 0 1.1rem; border-top: 1px solid var(--rule-soft); text-decoration: none; color: inherit; }
+.made b { display: block; font-family: "Plex Cond", "Arial Narrow", sans-serif; font-size: var(--t-lg); line-height: 1.2; }
+.made span { display: block; margin-top: 0.2rem; font-size: var(--t-md); color: var(--text-muted); line-height: 1.45; }
+.made a:hover b { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ============================================================
    Decisions — what / why / trade-off
    ============================================================ */
 .decisions { display: flex; flex-direction: column; gap: 0; }
@@ -1049,8 +1085,12 @@ h1.hero-title {
                 <dd><span class="em">__YUNETA_VERSION__</span></dd>
                 <dt>Languages</dt>
                 <dd>C (reference) &middot; JavaScript</dd>
-                <dt>Platform</dt>
-                <dd>Linux &middot; bare metal &middot; ESP32 port</dd>
+                <dt>Runs on</dt>
+                <dd>Linux 5.19 or later, and RHEL / Rocky / Alma 9 &middot; <a href="/esp32">ESP32</a></dd>
+                <dt>Packages</dt>
+                <dd><a href="/installation">.deb (amd64) &middot; .rpm (x86_64)</a></dd>
+                <dt>From source</dt>
+                <dd>other Linux, riscv64</dd>
                 <dt>I/O engine</dt>
                 <dd>io_uring</dd>
                 <dt>Concurrency</dt>
@@ -1058,13 +1098,35 @@ h1.hero-title {
                 <dt>Payloads</dt>
                 <dd>JSON, everywhere</dd>
                 <dt>Storage</dt>
-                <dd>append-only time-series</dd>
+                <dd>append-only time-series, encrypted or compressed if you want</dd>
                 <dt>Linking</dt>
                 <dd><span class="em">fully static</span></dd>
                 <dt>License</dt>
                 <dd>MIT</dd>
             </dl>
         </div>
+
+        <figure class="app">
+            <h3>An application made with it, end to end</h3>
+            <div class="app-flow">
+                <div class="app-box"><b>Devices</b><span>MQTT, Modbus, M-Bus, HTTP, TCP, or a protocol of
+                their own.</span></div>
+                <div class="app-arrow">data</div>
+                <div class="app-box"><b>Gates</b><span>A yuno (one process) for each protocol. Its queue on
+                the disk keeps the messages when a link falls.</span></div>
+                <div class="app-arrow">messages</div>
+                <div class="app-box is-yours"><b>Your yunos</b><span>The rules of your business, with the
+                history of every message and the graph of what exists.</span></div>
+                <div class="app-arrow">events</div>
+                <div class="app-box"><b>The browser</b><span>The same gobjs, in JavaScript. A change in the
+                data arrives as an event, with no polling.</span></div>
+            </div>
+            <div class="app-agent"><b>The agent of the node</b><span>Launches every yuno, watches it, brings
+            new versions and takes them back. It tells you when one fails.</span></div>
+            <figcaption>You write the box in color, and the pages of your browser application. The rest
+            comes with Yuneta and you configure it. You write a protocol only when your device has one of its
+            own.</figcaption>
+        </figure>
     </section>
 
     <!-- ============ STANDALONE PAGES ============
@@ -1152,6 +1214,32 @@ h1.hero-title {
                 <span class="run-go">open &rarr;</span>
             </a>
 
+            <a class="run-card" href="/data-copies">
+                <span class="run-kick">&#9654;&ensp;Interactive</span>
+                <span class="run-t">What brings your data back</span>
+                <span class="run-d">A copy on the disk, copies in another machine and a live replica.
+                Choose what happened, a dead disk, a key deleted by mistake or a damaged file, and see
+                which one is still good, what you lose and the orders to type.</span>
+                <span class="run-go">open &rarr;</span>
+            </a>
+
+            <a class="run-card" href="/deploy-and-back">
+                <span class="run-kick">&#9654;&ensp;Interactive</span>
+                <span class="run-t">A deploy, and the way back from each step</span>
+                <span class="run-d">Seven steps, with what is only stored and what runs in each one. Say
+                &ldquo;it fails here&rdquo; at any of them. Up to the fourth, no process stopped.</span>
+                <span class="run-go">open &rarr;</span>
+            </a>
+
+            <a class="run-card" href="/who-tells-you">
+                <span class="run-kick">&#9654;&ensp;Interactive</span>
+                <span class="run-t">When something fails, who tells you</span>
+                <span class="run-d">Follow a fault to your mailbox, with the time of each step: a process
+                that crashes, a full disk, a whole node that is off. And who says it when the one that is off
+                is the control center, which watches the others.</span>
+                <span class="run-go">open &rarr;</span>
+            </a>
+
             <a class="run-card" href="/login-flow">
                 <span class="run-kick">&#9654;&ensp;Interactive</span>
                 <span class="run-t">The login, gobj by gobj</span>
@@ -1212,12 +1300,22 @@ h1.hero-title {
         the code, not the chapter you read once.</p>
 
         <div class="runs guides">
-            <a class="ref-card" href="/package-transition">
+            <a class="ref-card" href="/store-encryption">
                 <span class="run-kick">Reference</span>
-                <span class="run-t">The file that disappears</span>
-                <span class="run-d">Taking a config file out of a package makes dpkg and rpm
-                delete it on upgrade. Where the delete lands, why %post is too early, and a
-                harness that proves it.</span>
+                <span class="run-t">Three keys, and who can open each record</span>
+                <span class="run-d">A store can keep its data encrypted on the disk, with a key
+                of the store, of a group or of the end user. Choose what happened, a stolen
+                backup or an operator with a shell, and see which records open. And where the
+                safe copy of the keys is.</span>
+                <span class="run-go">open &rarr;</span>
+            </a>
+
+            <a class="ref-card" href="/private-documents">
+                <span class="run-kick">Reference</span>
+                <span class="run-t">A private document, from the repository to your screen</span>
+                <span class="run-d">The five places that a document goes through, and what a reader, a
+                thief or an operator can read in each one. Also the smallest example of a
+                service with an encrypted store.</span>
                 <span class="run-go">open &rarr;</span>
             </a>
 
@@ -1240,12 +1338,13 @@ h1.hero-title {
                 <span class="run-go">open &rarr;</span>
             </a>
 
-            <a class="ref-card" href="/store-encryption">
+
+            <a class="ref-card" href="/package-transition">
                 <span class="run-kick">Reference</span>
-                <span class="run-t">Three keys, and who can open each record</span>
-                <span class="run-d">A store can keep its data encrypted on the disk, with a key
-                of the store, of a group or of the end user. Choose what happened, a stolen
-                backup or an operator with a shell, and see which records open.</span>
+                <span class="run-t">The file that disappears</span>
+                <span class="run-d">Taking a config file out of a package makes dpkg and rpm
+                delete it on upgrade. Where the delete lands, why %post is too early, and a
+                harness that proves it.</span>
                 <span class="run-go">open &rarr;</span>
             </a>
 
@@ -1253,57 +1352,86 @@ h1.hero-title {
         </div>
     </section>
 
-    <!-- ============ THE MANUAL ============
-         The four doors into the documentation, the same four the docs
-         home cards.  They sit BELOW the three standalone bands, which
-         stay on top by the rule above, and above the argument: a reader
-         who already knows they want this should not have to scroll the
-         pitch to find the manual.
-
-         "Operating Yuneta" is here for a reason.  It is the nine
-         chapters on running the thing -- the agent, the lifecycle,
-         traces, realms, auth -- and until this band it appeared nowhere
-         on this page, not even in the seven steps below, which are a
-         reading order and stop at the API reference.
+    <!-- ============ WHAT COMES MADE ============
+         The parts that an application does not have to write. A reader who
+         makes one asked for this list (2027-01-02): it was the work that
+         Yuneta saved them, and this page did not name it. One line each,
+         and a link to the page that explains it best.
     -->
     <section class="band">
         <div class="band-head">
-            <h2>The manual</h2>
-            <span class="label">Documentation</span>
+            <h2>What comes already made</h2>
+            <span class="label">Parts</span>
         </div>
 
-        <p class="prose" style="margin-bottom:2rem; color:var(--text-muted);">Four doors
-        in. The sidebar of the documentation has the rest.</p>
+        <p class="prose" style="margin-bottom:2rem; color:var(--text-muted);">The part of every
+        system that nobody asks for and everybody needs. You configure it, and you do not write it.</p>
+
+        <div class="made">
+            <a href="/deploy-and-back"><b>Deploys with a way back</b><span>An agent in each node uploads,
+            promotes and checks. If nobody confirms, the node goes back by itself.</span></a>
+            <a href="/who-tells-you"><b>Alerts by email</b><span>A crash, a full disk, a certificate that
+            expires, a copy that failed, a node that is off.</span></a>
+            <a href="/data-copies"><b>Copies and a live replica</b><span>In another machine, with a test that
+            they can be restored.</span></a>
+            <a href="/store-encryption"><b>Encryption on the disk</b><span>For each store, each customer or
+            each end user, with a safe copy of the keys.</span></a>
+            <a href="/login-flow"><b>Login, users and roles</b><span>OIDC for the browser, and a permission
+            for each command and each event.</span></a>
+            <a href="/controlcenter"><b>A control center</b><span>Many nodes from one place, also the ones with
+            no open port. With a console in the browser.</span></a>
+            <a href="/yuneta-agent#yuneta-agent-webserver"><b>Web server and certificates</b><span>Publish a
+            page, change nginx and renew certificates with no SSH.</span></a>
+            <a href="/logcenter"><b>The logs of the node, grouped</b><span>Each error one time: how many, which
+            process, the first and the last.</span></a>
+            <a href="/webstats"><b>A report of your web</b><span>Who visits it, who attacks it and what needs
+            attention, each day.</span></a>
+            <a href="/mqtt-broker"><b>An MQTT broker</b><span>Version 3.1.1 and 5, with its sessions and queues on
+            the disk.</span></a>
+            <a href="/task-timer#gclass-c-task-manager"><b>Long tasks</b><span>A job of hours that clients follow
+            and stop, and that continues after a restart.</span></a>
+            <a href="/private-documents"><b>Private documents</b><span>The files of a private repository in a
+            browser, for the people with the role.</span></a>
+        </div>
+    </section>
+
+    <!-- ============ BY NEED ============
+         The door into the documentation for a reader with a question. It
+         took the place of four doors (Installation, Basic concepts, Design
+         principles, Operating) on 2027-01-02: they were also in the reading
+         order and in the map below, three lists of the same. Each of the
+         three has now its own reader: this one for a question, the order
+         for who learns, and the map for who knows the name.
+    -->
+    <section class="band">
+        <div class="band-head">
+            <h2>Find it by what you need</h2>
+            <span class="label">/find-by-need</span>
+        </div>
+
+        <p class="prose" style="margin-bottom:2rem; color:var(--text-muted);">The manual goes by class and
+        by command. <a href="/find-by-need">This page</a> goes by what you want to do, with the smallest
+        example of each.</p>
 
         <div class="runs entries">
-            <a class="doc-card" href="/installation">
-                <span class="run-kick">Get started</span>
-                <span class="run-t">Installation</span>
-                <span class="run-d">Dependencies, environment and a first build.</span>
+            <a class="doc-card" href="/find-by-need#need-standby">
+                <span class="run-kick">Data</span>
+                <span class="run-t">Have a second machine ready</span>
                 <span class="run-go">open &rarr;</span>
             </a>
-
-            <a class="doc-card" href="/guide-basic-concepts">
-                <span class="run-kick">Guide</span>
-                <span class="run-t">Basic concepts</span>
-                <span class="run-d">GClass, gobj, yuno, events. The four words the
-                rest is written in.</span>
+            <a class="doc-card" href="/find-by-need#need-retention">
+                <span class="run-kick">Data</span>
+                <span class="run-t">Delete the old data by itself</span>
                 <span class="run-go">open &rarr;</span>
             </a>
-
-            <a class="doc-card" href="/design-principles">
-                <span class="run-kick">Philosophy</span>
-                <span class="run-t">Design principles</span>
-                <span class="run-d">The engineering decisions, and what each one
-                buys and costs.</span>
+            <a class="doc-card" href="/find-by-need#need-watchdog">
+                <span class="run-kick">Faults</span>
+                <span class="run-t">Notice a process that hangs</span>
                 <span class="run-go">open &rarr;</span>
             </a>
-
-            <a class="doc-card" href="/operating-yuneta">
-                <span class="run-kick">Operating</span>
-                <span class="run-t">Running systems</span>
-                <span class="run-d">The agent, the yuno lifecycle, traces, IPC,
-                realms, auth and the treedb.</span>
+            <a class="doc-card" href="/find-by-need#need-duplicates">
+                <span class="run-kick">Messages</span>
+                <span class="run-t">Handle a message that arrives two times</span>
                 <span class="run-go">open &rarr;</span>
             </a>
         </div>
@@ -1339,7 +1467,7 @@ h1.hero-title {
             <article class="decision">
                 <div class="decision-key"><span class="n">Decision 02</span>one thread per yuno</div>
                 <div class="decision-body">
-                    <h3>No locks, no mutexes, no atomics anywhere in the framework.</h3>
+                    <h3>No locks, no mutexes, no atomics in the framework.</h3>
                     <p>A yuno is a single-threaded process. You scale by running one yuno per
                     CPU core and passing events between them. That deletes a whole category of
                     bugs: data races, deadlocks, priority inversion, cache-line ping-pong.</p>
@@ -1368,8 +1496,8 @@ h1.hero-title {
                     queue, the dict store and the in-memory TreeDB graph are all built on that
                     same log &mdash; which is what buys you crash safety, audit trails and replay.</p>
                     <p class="tradeoff"><b>Trade-off</b>You trade disk for keeping everything;
-                    there is no in-place rewrite. Files are time-segmented, so archiving old data
-                    is an ordinary file copy.</p>
+                    there is no in-place rewrite. Files are time-segmented, so one line of
+                    configuration compresses, archives or deletes the old ones.</p>
                 </div>
             </article>
 
@@ -1442,7 +1570,7 @@ h1.hero-title {
     <section class="band">
         <div class="band-head">
             <h2>Read it in this order</h2>
-            <span class="label">Seven steps</span>
+            <span class="label">Eight steps</span>
         </div>
 
         <p class="prose" style="margin-bottom:2rem; color:var(--text-muted);">The sidebar has
@@ -1491,8 +1619,15 @@ h1.hero-title {
                     <span class="step-d">Organised by subsystem: GObj, helpers, logging, parsers, timeranger2, TLS, event loop, JavaScript.</span>
                 </span>
             </a>
-            <a class="step" href="/philosophy">
+            <a class="step" href="/operating-yuneta">
                 <span class="step-n">07</span>
+                <span>
+                    <span class="step-t">Operating Yuneta</span>
+                    <span class="step-d">The agent, the life of a yuno, traces, realms, auth and the stores. For the day it is in production.</span>
+                </span>
+            </a>
+            <a class="step" href="/philosophy">
+                <span class="step-n">08</span>
                 <span>
                     <span class="step-t">Inspiration</span>
                     <span class="step-d">Optional. The humanist angle that shaped the framework's vocabulary.</span>
@@ -1513,10 +1648,13 @@ h1.hero-title {
                 <h3>Get started</h3>
                 <ul>
                     <li><a href="/get-started">Get Started</a></li>
+                    <li><a href="/find-by-need">Find it by what you need</a></li>
                     <li><a href="/installation">Installation</a></li>
                     <li><a href="/installation#activate-environment">Activate the environment</a></li>
                     <li><a href="/yunetas-cli">The yunetas CLI</a></li>
                     <li><a href="/deploying-yunos">Deploying yunos</a></li>
+                    <li><a href="/deploy-and-back">A deploy, and the way back &nbsp;▸</a></li>
+                    <li><a href="/files-outside-yuneta">Files outside /yuneta</a></li>
                     <li><a href="/changelog">Changelog</a></li>
                 </ul>
             </div>
@@ -1526,6 +1664,8 @@ h1.hero-title {
                     <li><a href="/design-principles">Design Principles</a></li>
                     <li><a href="/typed-graph-model">The Typed-Graph Model</a></li>
                     <li><a href="/domain-model">Domain Model</a></li>
+                    <li><a href="/architecture">Architecture</a></li>
+                    <li><a href="/three-layers">The three layers &nbsp;▸</a></li>
                     <li><a href="/philosophy">Inspiration</a></li>
                     <li><a href="/glossary">Glossary</a></li>
                     <li><a href="/high-semantics">High-level semantics, low-level language &nbsp;▸</a></li>
@@ -1541,6 +1681,9 @@ h1.hero-title {
                     <li><a href="/realms">Realms &amp; multi-tenancy</a></li>
                     <li><a href="/scaffolding">Scaffolding new yunos</a></li>
                     <li><a href="/yuno-auth">Auth, permissions, TLS</a></li>
+                    <li><a href="/encryption">Encryption: where everything is set</a></li>
+                    <li><a href="/who-tells-you">When something fails, who tells you &nbsp;▸</a></li>
+                    <li><a href="/data-copies">What brings your data back &nbsp;▸</a></li>
                     <li><a href="/login-flow">The login, gobj by gobj &nbsp;▸</a></li>
                     <li><a href="/package-transition">The file that disappears &nbsp;▸</a></li>
                 </ul>
@@ -1568,6 +1711,9 @@ h1.hero-title {
                     <li><a href="/shell">The declarative shell</a></li>
                     <li><a href="/routing">Routing &amp; navigation</a></li>
                     <li><a href="/navigation">Getting back &nbsp;▸</a></li>
+                    <li><a href="/gobj-ui-api">gobj-ui API</a></li>
+                    <li><a href="https://demo.yuneta.io">The shell, running &nbsp;▸</a></li>
+                    <li><a href="/private-documents">A private document &nbsp;▸</a></li>
                 </ul>
             </div>
             <div class="map-col">
@@ -1579,7 +1725,9 @@ h1.hero-title {
                     <li><a href="/tools">Tools</a></li>
                     <li><a href="/utilities">Utilities</a></li>
                     <li><a href="/testing">Testing</a></li>
+                    <li><a href="/performance">Performance of each release</a></li>
                     <li><a href="/benchmarks">Benchmarks</a></li>
+                    <li><a href="/esp32">ESP32</a></li>
                 </ul>
             </div>
         </div>

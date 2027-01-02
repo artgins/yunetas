@@ -1,6 +1,9 @@
 (deploying-yunos)=
 # Deploying yunos step by step
 
+To see a deploy step by step before you read, with what runs at each moment and how to go back from it, open
+[A deploy, and the way back from each step](https://doc.yuneta.io/deploy-and-back).
+
 This is the **hands-on deploy guide**. You built or edited something, and you
 want it to run on a node. This guide does not repeat the theory. It ties
 together the three tools that do the work:
@@ -160,8 +163,8 @@ distribution.
 you before it changes anything. `-n` does a dry run: it shows the command of
 every candidate, runs none and asks nothing (since CLI 0.23.1. Before, it
 asked at the end, and over ssh from a background job it waited for an answer).
-`-a` skips the questions. `upgrade-yunos` shoots a rollback **snap** before it changes anything, so one
-`activate-snap` command undoes a bad release
+`-a` skips the questions. `upgrade-yunos` shoots a rollback **snap** before it changes anything. With it,
+`activate-snap` runs the old release again, and three commands more end the way back
 ([Recipe E](#dy-recipe-rollback)). The whole flow is idempotent. If a deploy
 stops in the middle, run `sync` and `upgrade-yunos` again, and they finish the
 job instead of failing. The tools read "already exists" answers as already-done,
@@ -283,8 +286,10 @@ noise.
 If `APP_VERSION` changed in `main.c`, use this recipe. Also use it when the SDK
 version moved and your yunos took a new version with it.
 
-CAUTION: Step 3 restarts every yuno on the node, not only the yunos that you
-changed. On a busy production node, tell the team before you start.
+CAUTION: Step 3 promotes the newest release of every yuno of the node, not only of the yunos that you
+changed. It restarts each yuno whose binary, configuration or realm is another one, and it launches each enabled
+yuno that is stopped. The other yunos go on running (since 7.28.11). On a busy production node, look first at
+what waits for a promotion with `find-new-yunos`, and tell the team.
 
 If the node runs SDK 7.25.4 or earlier, read
 [Before an upgrade from 7.25.4 or earlier: the SDK and the agent](#dy-upgrade-7255)
@@ -407,12 +412,10 @@ every current record, and it clones each record that another snap tagged
 before. When there is nothing to upgrade, a snap does that work for no reason.
 Before CLI 0.19.2 the snap was the first operation.
 
-Operation 5 sends **SIGKILL to every yuno that runs on the node**. Then the
-agent loads the treedb again. The newest release becomes primary, and all the
-yunos start again.
-
-The restart is node-wide, not per-role. During an infrastructure window this is
-acceptable. On a production node it is not, and the CAUTION above applies.
+In operation 5 the agent loads the treedb again, and the newest release of each yuno becomes primary. Then it
+sends **SIGKILL to the yunos whose launch changed**, and launches them. The other ones go on running. The log of the
+agent says it: *"Node restart: only the yunos whose launch changed"*, with `kept`, `restarted` and `changed`. Up to
+7.28.10, and today with `deactivate-snap all=1`, every yuno of the node restarts.
 
 SIGKILL gives no orderly shutdown, because `mt_stop` does not run. If a yuno
 must write its state to disk on exit, give the yunos of the node a time to end
@@ -762,8 +765,8 @@ through Recipes A–C.
 `upgrade-yunos` shot a snap before it changed anything. The default name is
 `pre-upgrade-<YYYYMMDD>`.
 
-CAUTION: `activate-snap` restarts every yuno on the node, like
-`upgrade-yunos`. On a busy production node, tell the team before you start.
+CAUTION: `activate-snap` is of the whole node, like `upgrade-yunos`. It takes back each yuno that changed after the
+snap, also the ones that other people changed. On a busy production node, tell the team before you start.
 
 CAUTION: do not activate a snap that takes a yuno with an encrypted store
 (`keys_file`, `groups_keys_dir`) back to an SDK of 7.35.0 or before. That SDK
@@ -810,13 +813,21 @@ the shot), so both deletes go through.
 ycommand -c 'list-yunos-instances yuno_role=<role>'           # find the bad release
 ycommand -c 'delete-yuno id=<yuno_id> yuno_release=<bad_release>'
 ycommand -c 'delete-binary id=<role> version=<bad_version>'
+ycommand -c 'delete-config id=<role>.<name> version=<bad_version>'   # only if the deploy brought a configuration
 ycommand -c 'deactivate-snap'                                 # promotes the old one
 ycommand -c 'list-yunos yuno_role=<role>'                     # release = the old one
 ```
 
-Delete the binary too. If it stays installed, the next `find-new-yunos
-create=1` (or `upgrade-yunos`) registers the bad release again, and the next
+Delete the binary too, and the configuration if the deploy brought a new one. If one of them stays installed, the
+next `find-new-yunos create=1` (or `upgrade-yunos`) registers the bad release again, and the next
+`deactivate-snap` starts it. If a delete fails, stop there: with the bad release still installed,
 `deactivate-snap` starts it.
+
+CAUTION: after `activate-snap`, look at `check-yunos`. A yuno can be `not running` while the snap is active, with
+*"primary binary not found"* in the log of the agent. It occurs when two realms of the node use the same role and
+one of them had the new binary before the snap, because the snap holds the newest binary of the role and not
+the one that runs (seen in 7.48.0). The commands above end it: after `deactivate-snap` the yuno runs with its
+old release.
 
 Do not `deactivate-snap` while the bad release is still installed. Doing so
 starts the node again on the release you rolled back from.
@@ -826,6 +837,57 @@ them, use [`list-yunos-out-of-snap` and `delete-yuno out_of_snap=<snap>`](#yuno-
 
 Details, including why snap-tagged binaries refuse deletion, in
 [Yuno lifecycle §6.6](../../yunos/c/yuno_agent/YUNO_LIFECYCLE.md).
+
+(dy-several-nodes)=
+## A new SDK in several nodes: the order
+
+This is the order of our own rounds, for a new release of the SDK with the yunos built on it. Each step waits for the one
+before.
+
+1. **Write down how the nodes are now**: `check-yunos`, `list-alerts` and `snaps` in each node, the errors of its
+   `logcenter`, the answers of its web pages, and the messages that its yunos count. Without these numbers there is nothing to
+   compare with later.
+2. **Build** in the source node. See [Update the SDK of a node](#dy-update-sdk).
+3. **One test node, alone.** First its agents, one at a time. Then its yunos, one realm after another.
+   The realm of the `logcenter` goes first: its counters start from zero when it restarts, so if it is the last one you do not
+   see what the others said at their start.
+4. **Look**: the errors of its `logcenter`, its web pages, and its counters.
+5. **The other test nodes.** Several can go at the same time. If one fails, the ones that wait do not start.
+6. **The node of the control center.** [Look at these things before](#dy-restart-controlcenter). Then wait until all the
+   agents are back. With many nodes, it takes up to one minute.
+7. **Wait one hour**, and look at the errors.
+8. **Production, one node at a time.** The machine of `archive_keeper` goes before the ones of `archive_sender`, because
+   an old keeper does not know what a new sender brings.
+9. **Look again**, and compare with step 1.
+
+If a yuno fails, go back with its snap ([Recipe E](#dy-recipe-rollback)). The SDK and the agents have no way back: an older
+package is not installed over a newer one. Correct the fault and release again. That is why the first node goes alone.
+
+(dy-update-sdk)=
+## Update the SDK of a node
+
+In a **package node**, install the package of the new version. The agents restart by themselves, one after the other, and
+the yunos go on running with their own binaries:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/artgins/yunetas/main/install.sh | sudo sh -s -- --runtime-only
+```
+
+With no SSH, `agent22` does it: see [`install-package`](#agent22-install-package).
+
+In a **source node**:
+
+```bash
+yunetas pull                  # the sources, and what to run next
+yunetas build                 # the SDK and the registered projects
+yunetas restart-agents        # the two agents, one after the other
+```
+
+`yunetas pull` says if the external libraries changed. Then run `./extrae.sh && ./configure-libs.sh` in
+`kernel/c/linux-ext-libs` before the build. Install also [the programs of root](#installation-source-node-root-programs).
+
+In the two cases, the yunos of your projects take the new SDK only when you build them with it and deploy them
+([Recipe B](#dy-recipe-bump)).
 
 (dy-own-node)=
 ## A yuno that deploys its own node

@@ -75,6 +75,9 @@ no mutex, no atomic counter inside the framework. Scaling happens by
 running **one yuno per CPU core** and exchanging events between them
 over the inter-event protocol.
 
+The exception is the [ESP32 port](../esp32.md). There, the tasks of ESP-IDF (the network, the timers) run beside the
+loop of the yuno. They only post events to it, and the actions run in the loop.
+
 **Why.** Shared-memory concurrency is where most bugs in long-running
 C services live. Removing it removes a whole category of problems:
 data races, deadlocks, priority inversion, cache-line ping-pong, and

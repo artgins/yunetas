@@ -260,8 +260,10 @@ One datagram fans out three ways; only JSON bodies reach the summary tree.
    Debug, Audit, Monitor -- and the ones that never arrived, Lost.
 2. **Writes** it to a rotatory log file under the yuno's `logs/` directory,
    named from `log_filename` (mask `DD/MM/CCYY-W-ZZZ`). Rotation is bounded by
-   `max_rotatoryfile_size` and pauses when free disk drops below
-   `min_free_disk`. Each NEW file (a new day, or a size rotation) sends the
+   `max_rotatoryfile_size`. While the free disk is below `min_free_disk`, the
+   records are not written: they are counted, and they are lost for the file.
+   The syslog says when the writing stops, when it begins again, and how many
+   records were lost. Each NEW file (a new day, or a size rotation) sends the
    summary e-mail and then resets the counters and the summary trees: they are
    the ones of one file. With `send_summary_disabled` there is no e-mail, and the
    counters are reset all the same (up to 7.44.5 they went on adding up until
@@ -291,14 +293,14 @@ Inspect the effective config at runtime with
 | `url` | `udp://127.0.0.1:1992` | UDP server to receive log records |
 | `from` | *(required)* | From address for the summary e-mail. Empty: the service does not start, and the yuno [does not play](#c_yuno_status) |
 | `to` | *(required)* | Recipient(s) of the summary e-mail (`,`/`;` separated). Empty: as with `from` |
-| `subject` | `Log Center Summary` | Summary e-mail subject |
+| `subject` | `Log Center Summary` | Not used now: the subject of the e-mail is always `<hostname>: Log Center Summary` |
 | `log_filename` | `W.log` | Rotatory file name (mask `DD/MM/CCYY-W-ZZZ`) |
 | `rpermission` | `0` | Mode of the log file, set in the config only. `0`: `0660`, the `rpermission` of the environment without the bits of the other users. Another mode as a decimal number: `436` is `0664`. See [The mode of the log file](#logcenter-file-mode) |
 | `max_rotatoryfile_size` | `600` | Max log file size (MB) before rotating |
 | `rotatory_bf_size` | `10` | Rotatory write buffer (MB) |
 | `min_free_disk` | `20` | Stop writing / warn below this % free disk |
 | `min_free_mem` | `20` | Warn below this % free RAM |
-| `send_summary_disabled` | `false` | Suppress summary e-mails |
+| `send_summary_disabled` | `false` | Suppress summary e-mails, and with them the e-mail of low disk or memory. It is persistent. See [the caution](#logcenter-no-email) |
 | `max_summary_keys` | `5000` | Entries (a msgset, a msg, a detail of a msg) that the summary takes between two resets of the counters. `0`: no bound. See [The bound of the summary](#logcenter-summary-bound) |
 | `summary_details` | five messages | The messages that have one entry for each value of a field: `{beginning of the msg: field}`. See [The details](#logcenter-summary-details) |
 | `log_errors_level` | `warning` | What `EV_LOG_ERRORS` tells: `warning` (warnings and worse) or `error` (errors and worse). See [The errors when they happen](#logcenter-log-errors) |
@@ -306,8 +308,8 @@ Inspect the effective config at runtime with
 | `mem_alert_percent` | `5` | The [alert](#c_yuno_alerts) `mem_low` starts when the available memory of the node is below this percentage. `0`: no alert |
 | `restart_on_alarm` | `false` | Run `restart_yuneta_command` on a queue alarm |
 | `restart_yuneta_command` | `/yuneta/bin/restart-yuneta -s` (where it exists, or else `yshutdown -s; … yuneta_agent --start …`) | Command run on alarm, with `sh -c` (with no signal blocked: up to 7.29.3 it ran with `system()`, which gave it the signals the yuno keeps blocked for its signalfd). `restart-yuneta` stops the yunos but logcenter and restarts the agent IN its systemd unit (`sudo -n systemctl restart yuneta_agent.service`). Up to 7.25.22, the default started the agent with `--start`, outside its unit, where systemd did not see it and the next boot did not start it. Config only: up to 7.25.21, `write-attr` was able to set it and persist it (`"global": {"logcenter.restart_yuneta_command": "..."}`) |
-| `queue_restart_limit` | `0` | Only restart if reported `queue_size` ≥ this (cmd enforces ≥ 10000) |
-| `timeout_restart_yuneta` | `3600` | Min seconds between restarts (must be ≥ 3600) |
+| `queue_restart_limit` | `0` | Only restart if reported `queue_size` ≥ this. With `0`, nothing restarts, also with `restart_on_alarm`. The command takes `10000` or more, and `write-attr` takes any number |
+| `timeout_restart_yuneta` | `3600` | Min seconds between restarts. The command takes `3600` or more, and `write-attr` takes any number. With `0`, nothing restarts |
 | `timeout` | `1000` | Monitor tick (ms) |
 
 (logcenter-file-mode)=
@@ -341,11 +343,11 @@ affected: logcenter reads its own file.
 | `display-summary` | `details`, `previous` | Return the summary report (includes internal errors). `details=1` adds [who and when](#logcenter-summary-details) of each error. `previous=1` is [the summary of the previous file](#logcenter-previous-summary) |
 | `display-summary-examples` | `previous` | The rows of `details=1`, each with [an example](#logcenter-summary-examples): its first record |
 | `send-summary` | — | E-mail the summary report now (via `emailsender`). The answer is `-1` if `emailsender` does not take it, see [The summary e-mail](#logcenter-summary-email) |
-| `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled` |
-| `reset-counters` | `keep_file` | Zero the priority counters and summary trees, and empty the current log file. With `keep_file=1` the log file stays (7.45.0+). `stats-yuno stats=__reset__` does the same ([who can do it](#reset-yuno-stats)) |
+| `enable-send-summary` / `disable-send-summary` | — | Toggle `send_summary_disabled`, and save it: it stays after a restart. Without summaries there is no e-mail of low disk or memory either. See [the caution](#logcenter-no-email) |
+| `reset-counters` | `keep_file` | Zero the priority counters and summary trees, and empty the current log file. With `keep_file=1` the log file stays (7.45.0+). `stats-yuno stats=__reset__` also empties the log file, and it has no `keep_file` ([who can do it](#reset-yuno-stats)) |
 | `search` | `text`, `maxcount`, and the filters | [Search the stored log records](#logcenter-search), 1000 at most by default |
 | `tail` | `lines`, and the filters | Output the last `lines` log records (default 100) |
-| `restart-yuneta-on-queue-alarm` | `enable`, `queue_restart_limit`, `timeout_restart_yuneta` | Configure the queue-alarm self-heal |
+| `restart-yuneta-on-queue-alarm` | `enable`, `queue_restart_limit`, `timeout_restart_yuneta` | Configure the queue-alarm self-heal. See [the example](#logcenter-queue-restart) |
 | `help` | `cmd`, `level` | Command help |
 
 (logcenter-search)=
@@ -370,7 +372,8 @@ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=tail lin
 
 - `search` needs a `text` or a filter. It reads the file from its beginning, and answers 1000 records at most.
   When it stops there, its `comment` says it. `maxcount` changes that number, and `maxcount=-1` answers all of them.
-  Up to 7.44.5 there was no limit.
+  Up to 7.44.5 there was no limit. For example, the first 5000 records of a text:
+  `command=search text=Disconnected maxcount=5000`.
 - The answer has the records up to this moment. Up to 7.44.5 it did not have
   those of the last two seconds.
 - `tail` reads the last 16 MB of the file. It answers fewer records when that part has no more.
@@ -563,6 +566,17 @@ $ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=send-s
 logcenter^mynode: Summary report given to the emailsender, to ops@example.com
 ```
 
+(logcenter-no-email)=
+CAUTION: `disable-send-summary` also stops the e-mail that tells that the disk or the memory is low. It is saved, so it
+stays after a restart of `logcenter`, until somebody runs `enable-send-summary`. `send-summary` still works. Before you
+disable the summary, give an address to [the alerts of the agent](#yuneta-agent-alerts), which tell the low disk and the low memory too
+(`disk_low`, `mem_low`):
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_to value=ops@example.com'
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=disable-send-summary'
+```
+
 The e-mail has the first 100 rows of [the details](#logcenter-summary-details), without their examples, because a
 record can hold data that is not for an e-mail. `Details not shown` says how many rows are not there.
 
@@ -582,8 +596,9 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
 ## Monitoring & self-heal
 
 - **Resource watch:** on its timer `logcenter` checks free disk and free RAM
-  (each re-armed for 24 h after a check). When either falls to/below
-  `min_free_disk` / `min_free_mem` it logs a warning and e-mails a report.
+  10 seconds after its start, and then one time each 24 h. So a disk that fills between two checks is seen hours later. When either is at or below
+  `min_free_disk` / `min_free_mem`, it counts an Alert, which is in the summary and not in the log file, and e-mails a report. With
+  `send_summary_disabled` there is [no e-mail](#logcenter-no-email).
 - **Alert of little memory:** once a minute `logcenter` reads the available memory of the node. Below
   `mem_alert_percent` it says the [alert](#c_yuno_alerts) `mem_low`, which `list-alerts` of the agent shows
   (7.45.0+). The alert is over 2 points above that limit. The disk has its own alert in each yuno, `disk_low`.
@@ -592,7 +607,8 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
   `restart_on_alarm` is set with `queue_size ≥ queue_restart_limit`, it runs
   `restart_yuneta_command` with `sh -c`, throttled so a new restart cannot
   fire until `timeout_restart_yuneta` has elapsed. This is a last-resort
-  watchdog for a node whose queues are runaway. It is off by default.
+  watchdog for a node whose queues are runaway. It is off by default. To enable it,
+  see [the example](#logcenter-queue-restart).
   A record with no `queue_size`, or with one that is not a number, restarts
   nothing. Up to 7.33.0 such a record counted as 10000, the lowest
   `queue_restart_limit` that the command takes: with that limit every record
@@ -603,6 +619,20 @@ with the link down was lost, and `send-summary` said *"Summary report sent by em
   once per `timeout_restart_yuneta`. Keep `url` on the loopback when
   `restart_on_alarm` is set.
 
+(logcenter-queue-restart)=
+To enable the restart by a queue alarm, give its limit too. `enable=1` alone restarts nothing, because
+`queue_restart_limit` is `0` by default:
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=restart-yuneta-on-queue-alarm enable=1 queue_restart_limit=50000 timeout_restart_yuneta=7200'
+```
+
+```
+logcenter^mynode: Enable restart_yuneta_on_queue_alarm: YES, timeout_restart_yuneta: 7200 seconds, queue_restart_limit: 50000
+```
+
+Without `enable` the command changes nothing: it answers `-1`, and its comment has the values of now. `enable=0` disables it. The three values are persistent.
+
 (logcenter-summary-bound)=
 ### The bound of the summary
 
@@ -611,6 +641,13 @@ The summary has one entry per `msgset`, per `msg` and per detail of a msg
 the names, and any process that reaches the UDP port sends records. With no bound, a sender that puts a new `msg` in each record makes the
 summary grow until the memory of the yuno ends. The summary is emptied with
 each new log file and with `reset-counters`.
+
+CAUTION: `reset-counters` also empties the log file of now. To empty only the summary and the counters, add
+`keep_file=1` (7.45.0+):
+
+```bash
+ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=reset-counters keep_file=1'
+```
 
 `max_summary_keys` bounds it. When the summary holds that many entries, a
 record with a new msgset, msg or detail is counted under `(others)`, in

@@ -64,7 +64,7 @@ The yuno waits for the time of the network (NTP) before it connects. If your net
    ```
 
 `sdkconfig.defaults.esp32` is for a board whose ESP32 gives the clock of the Ethernet PHY in GPIO17. Change it if your board is different. See
-[the README of the port](../../../kernel/c/root-esp32/README.md#ethernet).
+[the README of the port](https://doc.yuneta.io/esp32#ethernet).
 
 With no Ethernet cable the yuno uses WiFi. The first time it does not know your network. Give it the name and the password with the *ESP-Touch* app of Espressif, from a
 phone in that network. The yuno keeps them.

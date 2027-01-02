@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The way of a fault in a node of Yuneta to your mailbox. Choose a fault, such as a yuno that crashes, a full disk or a node that is off, and see who says it, after how long, and which setting turns it on.">
+
+<!--
+    The alerts of a node, from the fault to the mailbox.
+
+    A standalone document (no external requests) served at /who-tells-you,
+    installed by deploy.sh as the other ones: myst copies no raw files.
+
+    The times and the texts are read off the code: alert_delay,
+    alert_not_connected and node_alerts_email() of the agent,
+    timeout_node_lost of the control center, disk_alert_percent and
+    cert_warn_days of C_YUNO, report_hour of webstats. The pages that say
+    the same are yunos/yuneta_agent.md, yunos/controlcenter.md and
+    api/gclass/system.md. When one of them changes, this page changes too.
+-->
+<script>
+(function () {
+    "use strict";
+
+    var stored = null;
+    try {
+        stored = localStorage.getItem("myst:theme");
+    } catch (e) {
+        stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+        stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", stored);
+}());
+</script>
+
+<title>When something fails, who tells you</title>
+
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/pwa/icon-192.png">
+<script src="/pwa/register-sw.js" defer></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --paper: #EFF2F1;
+    --raise: #FAFBFA;
+    --sunk:  #E2E8E5;
+    --ink:   #141918;
+    --muted: #4F5A56;
+    --rule:  #CCD5D1;
+    --good:  #0B6E5F;
+    --info:  #3D4EA8;
+    --warn:  #93450C;
+    --bad:   #9F2B30;
+    --good-bg: #D5EAE4;
+    --info-bg: #DEE3F8;
+    --warn-bg: #F5E2D2;
+    --bad-bg:  #F6DEDE;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #0C100F;
+    --raise: #141918;
+    --sunk:  #080B0A;
+    --ink:   #E2E9E6;
+    --muted: #9AA6A2;
+    --rule:  #2A3330;
+    --good:  #3FC3A9;
+    --info:  #9AA6F5;
+    --warn:  #E9A05C;
+    --bad:   #F0868C;
+    --good-bg: #0E2A25;
+    --info-bg: #1A2040;
+    --warn-bg: #33200F;
+    --bad-bg:  #351A1D;
+  }
+
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    overflow-x: clip;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem; padding: .55rem max(5vw, 16px);
+    border-bottom: 1px solid var(--rule); background: var(--raise);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar a { color: var(--muted); text-decoration: none; font-size: .8rem; letter-spacing: .02em; }
+  .topbar a:hover { color: var(--ink); }
+  .theme-toggle {
+    border: 1px solid var(--rule); border-radius: 3px; padding: .28rem .4rem;
+    background: var(--paper); color: var(--muted); cursor: pointer;
+    display: inline-flex; line-height: 0;
+  }
+  .theme-toggle:hover { color: var(--ink); border-color: var(--muted); }
+  .theme-toggle svg { width: 16px; height: 16px; }
+  :root[data-theme="dark"] .icon-sun { display: none; }
+  :root[data-theme="light"] .icon-moon { display: none; }
+  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+
+  .band { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
+  .band > div { max-width: 1160px; margin-inline: auto; }
+  .band.raise { background: var(--raise); }
+  .band.sunk { background: var(--sunk); }
+
+  h1, h2 {
+    font-family: ui-serif, Georgia, "Times New Roman", serif;
+    line-height: 1.08; font-weight: 600; text-wrap: balance; margin: 0 0 12px;
+  }
+  h1 { font-size: clamp(32px, 5vw, 50px); }
+  h2 { font-size: clamp(25px, 3vw, 34px); }
+  h3 { margin: 0 0 6px; font-size: 18px; }
+  p { max-width: 68ch; margin: 0 0 14px; }
+  p.after { margin-top: 18px; }
+  p.note { color: var(--muted); font-size: 14px; }
+  ul { padding-left: 20px; margin: 0; max-width: 68ch; }
+  li { margin-bottom: 6px; }
+  a { color: var(--good); }
+  code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  code { overflow-wrap: anywhere; }
+  pre {
+    overflow-x: auto; margin: 10px 0 0; padding: 12px;
+    background: var(--sunk); border-radius: 6px; line-height: 1.5;
+  }
+  .band.sunk pre { background: var(--raise); }
+
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+  .pick button {
+    font: inherit; min-height: 44px; padding: 8px 14px; text-align: left;
+    border: 1px solid var(--muted); border-radius: 6px;
+    background: var(--raise); color: var(--ink); cursor: pointer;
+  }
+  .pick button[aria-pressed="true"] {
+    background: var(--ink); color: var(--paper); border-color: var(--ink);
+  }
+
+  .is-good { --bg: var(--good-bg); --fg: var(--good); }
+  .is-info { --bg: var(--info-bg); --fg: var(--info); }
+  .is-warn { --bg: var(--warn-bg); --fg: var(--warn); }
+  .is-bad  { --bg: var(--bad-bg);  --fg: var(--bad); }
+  .is-off  { --bg: var(--sunk);    --fg: var(--muted); }
+
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin-top: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 16px 12px 0; border-top: 1px solid var(--rule); }
+  thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 14px; padding-block: 4px; }
+  @media (max-width: 720px) {
+    table.stack thead { display: none; }
+    table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
+    table.stack tr { border-top: 1px solid var(--rule); padding-block: 12px; }
+    table.stack th, table.stack td { border: 0; padding: 2px 0; }
+    table.stack td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 14px; margin-top: 6px; }
+  }
+
+  /*  The way of one fault: each step has its time at the left  */
+  .way { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px 36px; align-items: start; }
+  .route { list-style: none; margin: 0; padding: 0; max-width: none; }
+  .route li { display: grid; grid-template-columns: 92px 22px minmax(0, 1fr); gap: 12px; margin: 0; padding-bottom: 14px; position: relative; }
+  .route .when { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; padding-top: 12px; }
+  .route .dot { position: relative; }
+  .route .dot::before { content: ""; position: absolute; left: 3px; top: 15px; width: 16px; height: 16px; border-radius: 50%; background: var(--fg); }
+  .route li:not(:last-child) .dot::after { content: ""; position: absolute; left: 9px; top: 31px; bottom: -28px; width: 4px; background: var(--rule); }
+  .route .step { background: var(--bg); border-radius: 8px; padding: 10px 14px; }
+  .route b { display: block; color: var(--fg); }
+  .note-of { border-radius: 8px; background: var(--raise); border: 1px solid var(--rule); padding: 16px 18px; }
+  .note-of h2 { font-size: 20px; margin-bottom: 2px; }
+  .note-of pre { background: var(--sunk); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note-of p { margin: 14px 0 0; }
+  #way { min-height: 27em; }
+
+  @media (max-width: 860px) {
+    .way { grid-template-columns: minmax(0, 1fr); }
+    .route li { grid-template-columns: 64px 20px minmax(0, 1fr); gap: 8px; }
+    #way { min-height: 0; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <a href="/">&larr; Yuneta documentation</a>
+  <button type="button" class="theme-toggle" id="theme-toggle" title="Switch theme" aria-label="Switch theme">
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2"/>
+      <path d="M12 2.4v2.3M12 19.3v2.3M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.4 12h2.3M19.3 12h2.3M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>
+    </svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20.4 14.3A8.6 8.6 0 0 1 9.7 3.6a8.6 8.6 0 1 0 10.7 10.7z"/>
+    </svg>
+  </button>
+</nav>
+
+<main>
+<section class="band">
+<div>
+  <h1>When something fails, who tells you</h1>
+  <p>A node of Yuneta looks at itself. Choose a fault, and follow it from the place where it happens to your
+  mailbox, with the time of each step.</p>
+  <div class="pick" id="pick" role="group" aria-label="The fault"></div>
+  <div class="way" id="way" aria-live="polite"></div>
+  <noscript><p>This part needs JavaScript. The rest of the page does not.</p></noscript>
+  <p class="note">The times are the default ones. The names of the nodes and of the yunos are examples.</p>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>Turn it on: one line in each node</h2>
+  <p>The agent always knows its alerts, and <code>list-alerts</code> shows them. Nobody gets an email until you say
+  who.</p>
+  <table class="stack">
+    <thead><tr><th>In which node</th><th>What you write</th><th>What you get</th></tr></thead>
+    <tbody>
+      <tr><th>A node with an <code>emailsender</code></th>
+        <td data-l="What you write"><code>write-attr gobj_name=agent attribute=alert_to value=ops@example.com</code></td>
+        <td data-l="What you get">Its own alerts</td></tr>
+      <tr><th>A node with no <code>emailsender</code></th>
+        <td data-l="What you write"><code>write-attr gobj_name=agent attribute=alerts_to_controlcenter value=1</code></td>
+        <td data-l="What you get">Its alerts go out from the node of the control center</td></tr>
+      <tr><th>The node of the control center</th>
+        <td data-l="What you write"><code>alert_to</code>, as above</td>
+        <td data-l="What you get">Its own alerts, the lost nodes, and the alerts that the other nodes tell it</td></tr>
+      <tr><th>One or two other nodes</th>
+        <td data-l="What you write"><code>write-attr gobj_name=controlcenter attribute=timeout_link_lost value=600000</code></td>
+        <td data-l="What you get">An email when the control center itself is lost</td></tr>
+    </tbody>
+  </table>
+  <p class="after">Each line goes to the agent of that node:</p>
+  <pre>ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_to value=ops@example.com'</pre>
+  <p class="after">The value stays after a restart. The first and the third line need SDK 7.38.0 in the agent, the fourth one
+  7.40.0, and the second one 7.45.0 in the two nodes.</p>
+</div>
+</section>
+
+<section class="band">
+<div>
+  <h2>Three ways to look, before or after the email</h2>
+  <table class="stack">
+    <thead><tr><th>You ask</th><th>The command</th><th>It answers</th></tr></thead>
+    <tbody>
+      <tr><th>What is wrong now?</th>
+        <td data-l="The command"><code>list-alerts</code></td>
+        <td data-l="It answers">What lasts now in the node, and since when</td></tr>
+      <tr><th>Does each yuno do its work?</th>
+        <td data-l="The command"><code>check-yunos</code></td>
+        <td data-l="It answers">A verdict for each yuno, how its last process ended and its last errors</td></tr>
+      <tr><th>What did the yunos say?</th>
+        <td data-l="The command"><code>command-yuno yuno_role=logcenter service=logcenter command=display-summary details=1</code></td>
+        <td data-l="It answers">Each error of the day one time, with how many, which yuno, the first and the last</td></tr>
+    </tbody>
+  </table>
+  <p class="after">An error in the log is not always a fault. A command that a yuno refuses leaves an ERROR too, and it is of the
+  person who asked. In a port that is open to the Internet, most of the noise is of robots that try it.</p>
+</div>
+</section>
+
+<section class="band sunk">
+<div>
+  <h2>What nobody tells you</h2>
+  <ul>
+    <li>A node that is off sends nothing. Only its control center can say it, so a node with no control center is off in
+    silence.</li>
+    <li>When the network of your mailbox fails too, the email waits. The alert stays in <code>list-alerts</code>.</li>
+    <li>A yuno that runs, plays and does the wrong thing has no alert. Your yuno can say it. See below.</li>
+    <li>The alerts are in the memory of the agent. After a restart of the agent, the ones that last are said again.</li>
+  </ul>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>Your yuno can say its own</h2>
+  <p>Any gobj says an alert with one event, when it starts and when it is over. The agent does the rest. Do not write in
+  <code>detail</code> a figure that changes, because equal texts share one line of the email.</p>
+  <pre>gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:s}",
+    "alert", 1,                      // 0 when it is over
+    "why", "no_field_data",          // a short code, for a program
+    "id", "north",                   // what it is about
+    "detail", "the gate north gets no message from the field"
+), gobj);</pre>
+  <p class="after">With <code>EV_YUNO_HEALTH</code> it says that it does only a part of its work, and with
+  <code>EV_YUNO_BUSY</code> that a stop now loses its work. The agent does not stop a busy yuno. The three events, and every
+  alert of the SDK, are in <a href="/system#c_yuno_status">the page of C_YUNO</a>.</p>
+</div>
+</section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /*
+   *  Each fault: the steps (time, class, who, what it does), what you get, and where to look next
+   */
+  var YOU = "An email in your mailbox.";
+  var CASES = [
+    {
+      name: "A yuno crashes",
+      steps: [
+        ["0 s", "is-bad", "The yuno", "It ends with a signal. Its watcher launches it again."],
+        ["0 s", "is-warn", "The agent", "The link of the yuno closed, and the agent did not stop it: the alert is down."],
+        ["30 s", "is-info", "emailsender", "The agent waits alert_delay, so that what starts and ends in that time goes in one email."],
+        ["30 s", "is-good", "You", YOU]
+      ],
+      title: "The email",
+      text: "Subject: web-01: 1 alerts started, 1 over\n\nStarted, and over now:\n- builder^one: down (link_closed): the yuno ended or lost its link, and the agent did not stop it\n  since 2026-12-25 10:54:53 +0100, over 2026-12-25 10:54:55 +0100",
+      next: "check-yunos says restarted, with the signal (end_signal 11 is a crash) and the last errors before the end."
+    },
+    {
+      name: "A yuno does not start",
+      steps: [
+        ["0 s", "is-bad", "The yuno", "It ends by itself with exit code 0. Nobody launches it again."],
+        ["1 min", "is-warn", "The agent", "It launched the yuno, and the yuno did not connect."],
+        ["1 min 30 s", "is-info", "emailsender", "It takes the email of the agent."],
+        ["1 min 30 s", "is-good", "You", YOU]
+      ],
+      title: "The alert",
+      text: "\"yuno\": \"db_history^one\", \"kind\": \"down\", \"why\": \"not_connected\",\n\"detail\": \"it was launched and did not connect: it ended by itself with exit code 0. Its last error: Cannot open the store\"",
+      next: "Correct the cause, and then run-yuno. A yuno that lives and does not connect has the alert after 10 minutes (alert_not_connected)."
+    },
+    {
+      name: "A queue takes no more messages",
+      steps: [
+        ["0 s", "is-bad", "The gate", "C_QIOGATE cannot write in its queue, for example because the disk is full. It says that it is degraded."],
+        ["1 s", "is-warn", "The agent", "The yuno runs and does not do all its work: the alert is degraded."],
+        ["30 s", "is-info", "emailsender", "It takes the email of the agent."],
+        ["30 s", "is-good", "You", YOU]
+      ],
+      title: "In check-yunos",
+      text: "\"verdict\": \"degraded\",\n\"health\": \"degraded\",\n\"health_why\": \"queue_refuses_messages\"",
+      next: "It is the same way for a listener that does not listen, and for a certificate that cannot be loaded."
+    },
+    {
+      name: "The disk fills",
+      steps: [
+        ["below 10%", "is-bad", "Each yuno", "C_YUNO looks at the free room of its filesystems: disk_low."],
+        ["1 s", "is-warn", "The agent", "All the yunos of the node say the same, so it is one line."],
+        ["30 s", "is-info", "emailsender", "It takes the email of the agent."],
+        ["30 s", "is-good", "You", YOU]
+      ],
+      title: "The email",
+      text: "Started:\n- builder^one, gate^two: alert (disk_low): less than 10% free in the filesystem of /yuneta, of 1832 GB",
+      next: "To delete old data by itself, give the store a retention (keep_days of C_TRANGER). To be told before, raise disk_alert_percent."
+    },
+    {
+      name: "A certificate is about to expire",
+      steps: [
+        ["7 days before", "is-bad", "The yuno that listens", "It looks at the date of its certificate: certificate_expires."],
+        ["1 s", "is-warn", "The agent", "It has the alert, with the name of the listener."],
+        ["30 s", "is-info", "emailsender", "It takes the email of the agent."],
+        ["30 s", "is-good", "You", YOU]
+      ],
+      title: "The alert",
+      text: "\"why\": \"certificate_expires\", \"id\": \"server\",\n\"detail\": \"the certificate CN = gate.example.com expires on 2027-01-09T08:12:44Z\"",
+      next: "info-certs of the agent lists the certificates of the node, also the ones of the web server."
+    },
+    {
+      name: "The copy of last night failed",
+      steps: [
+        ["03:10", "is-bad", "The store", "C_TRANGER cannot make the copy: store_copy_failed, with the cause. It tries again each hour."],
+        ["1 s", "is-warn", "The agent", "It has the alert until a copy is good."],
+        ["30 s", "is-info", "emailsender", "It takes the email of the agent."],
+        ["30 s", "is-good", "You", YOU]
+      ],
+      title: "If the copy does not arrive at the other machine",
+      text: "In the node, after one day:          copy_not_shipped\nIn the other machine, in its hours:  copy_late\nIf a copy cannot be restored:        restore_failed",
+      next: "The two machines look at the same copies. If one of them dies, the other one says it. See What brings your data back."
+    },
+    {
+      name: "The whole node is off",
+      steps: [
+        ["0 s", "is-bad", "The node", "It says nothing: it has no power or no network."],
+        ["10 min", "is-warn", "The control center", "The agent of the node is not connected for timeout_node_lost: node_lost."],
+        ["+ 30 s", "is-info", "The agent and the emailsender of the node of the control center", "The email goes out from there."],
+        ["10 min 30 s", "is-good", "You", YOU]
+      ],
+      title: "The alert",
+      text: "\"yuno\": \"controlcenter^cc1\", \"why\": \"node_lost\",\n\"detail\": \"the agent of the node 'web-01' is not connected since 2026-12-25T11:00:53.0+0100\"",
+      next: "For a laptop that is off for days, turn it off with set-lost-alert node_id=<uuid> alert=0."
+    },
+    {
+      name: "The control center is off",
+      steps: [
+        ["0 s", "is-bad", "The control center", "It says nothing, and no other node can tell its alerts there."],
+        ["10 min", "is-warn", "The agent of another node", "It has timeout_link_lost, and its link has no session: link_lost."],
+        ["+ 30 s", "is-info", "The emailsender of that node", "That node needs one of its own."],
+        ["10 min 30 s", "is-good", "You", YOU]
+      ],
+      title: "The alert",
+      text: "link_lost: no session with 'controlcenter' since 2026-12-25T18:20:11.0+0100",
+      next: "It is off by default. Put it in one or two nodes, not in all of them: each one sends its own email."
+    },
+    {
+      name: "A node with no emailsender",
+      steps: [
+        ["0 s", "is-bad", "The yuno", "It says its alert, as in any node."],
+        ["1 s", "is-warn", "The agent", "With alerts_to_controlcenter, it sends its list to the control center."],
+        ["2 s", "is-info", "The control center", "It says each one as its own: node_alert, with the name of the node."],
+        ["+ 30 s", "is-good", "You", "An email from the node of the control center."]
+      ],
+      title: "The alert, in the node of the control center",
+      text: "\"why\": \"node_alert\",\n\"detail\": \"node 'web-02': builder^one: alert (disk_low): less than 10% free in the filesystem of /yuneta, of 1832 GB\"",
+      next: "The control center takes alerts only from a node that it accepted by its key. So nobody invents the alerts of another node."
+    },
+    {
+      name: "The web answers errors",
+      steps: [
+        ["all day", "is-bad", "nginx", "It writes each request and each error in its logs."],
+        ["06:00", "is-warn", "webstats", "It reads the logs of yesterday and writes its report. The first part is what needs attention."],
+        ["06:00", "is-info", "emailsender and logcenter", "The report goes by email. After 7.48.0, each line that needs attention is an ERROR in the log too."],
+        ["06:00", "is-good", "You", "The daily report of the web."]
+      ],
+      title: "In the log",
+      text: "\"msg\": \"Web report needs attention\",\n\"reason\": \"server errors (5xx)\",\n\"text\": \"25 server errors (5xx), listed in the report.\"",
+      next: "It is a report of each day, not an alert: it has no start and no end."
+    }
+  ];
+
+  var pick = document.getElementById("pick");
+  var way = document.getElementById("way");
+
+  function element(tag, class_name, text) {
+    var $el = document.createElement(tag);
+    if (class_name) {
+      $el.className = class_name;
+    }
+    if (text) {
+      $el.textContent = text;
+    }
+    return $el;
+  }
+
+  function show(n) {
+    var c = CASES[n];
+    Array.prototype.forEach.call(pick.children, function ($button, i) {
+      $button.setAttribute("aria-pressed", i === n ? "true" : "false");
+    });
+
+    way.textContent = "";
+    var $route = element("ol", "route");
+    c.steps.forEach(function (step) {
+      var $li = element("li", step[1]);
+      var $step = element("div", "step");
+      $step.appendChild(element("b", "", step[2]));
+      $step.appendChild(element("span", "", step[3]));
+      $li.appendChild(element("span", "when", step[0]));
+      $li.appendChild(element("span", "dot"));
+      $li.appendChild($step);
+      $route.appendChild($li);
+    });
+    way.appendChild($route);
+
+    var $note = element("div", "note-of");
+    $note.appendChild(element("h2", "", c.title));
+    $note.appendChild(element("pre", "", c.text));
+    $note.appendChild(element("p", "", c.next));
+    way.appendChild($note);
+  }
+
+  CASES.forEach(function (c, i) {
+    var $button = element("button", "", c.name);
+    $button.type = "button";
+    $button.addEventListener("click", function () {
+      show(i);
+    });
+    pick.appendChild($button);
+  });
+  show(0);
+}());
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORE_KEY = "myst:theme";
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(now);
+    try {
+      localStorage.setItem(STORE_KEY, now);
+    } catch (e) {
+      /*  a private window forbids it; the page still works  */
+    }
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
+    var stored = null;
+    try {
+      stored = localStorage.getItem(STORE_KEY);
+    } catch (err) {
+      stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+      applyTheme(e.matches ? "dark" : "light");
+    }
+  });
+}());
+</script>
+</body>
+</html>

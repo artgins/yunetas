@@ -25,8 +25,22 @@
 - **An application can show its developer window only to the reader who asks for it** (gobj-ui 7.48.0, in the submodule `kernel/js/gobj-ui`). It has three functions more:
   `yui_shell_set_dropdown_entry_shown()`, `close_dev_window()` and `stop_dev()`. See [the changelog of gobj-ui](https://github.com/artgins/gobj-ui.js/blob/7.48.0/CHANGELOG.md).
 
+- **Four pages that you go through step by step, for what came in the last versions.** [What brings your data back](https://doc.yuneta.io/data-copies) (copies and
+  live replica), [A deploy, and the way back from each step](https://doc.yuneta.io/deploy-and-back),
+  [When something fails, who tells you](https://doc.yuneta.io/who-tells-you) and
+  [A private document, from the repository to your screen](https://doc.yuneta.io/private-documents).
+- **[Find it by what you need](https://doc.yuneta.io/find-by-need)**, a page of the docs that goes by need and not by class: retention, a second machine, a
+  process that hangs, a message that arrives two times. And the [ESP32 port](https://doc.yuneta.io/esp32) has its pages.
+
 ### Changed
 
+- **Instructions of the docs that were able to lose data are corrected.** If you followed one of them, look at your installation:
+
+  - `keep_periods` in a store that exists counts the periods of the files that the store has, not of the `filename_mask` of the configuration. In a store with files of one
+    day, 5 are five days. See [`keep_periods`](https://doc.yuneta.io/data#c-tranger-keep-periods).
+  - An older copy of a file of keys must not go over the file of the node, and the file is not edited by hand. See
+    [Recover from a fault](https://doc.yuneta.io/guide-encrypt-store#encrypt-store-recover).
+  - To empty the store of `doccenter`, remove only the directory of the documents. The one beside it has the users.
 - **The page of `doccenter` is `gui_doccenter` 1.0.2**, in the submodule `yunos/js`. Its text is larger, *About* says the versions and the license, and the developer window is a box of
   the Preferences page, off at first.
 - **On a first install, the web server does not log as an error a file that does not exist.** The `nginx.conf` that the packages make has `log_not_found off`. A robot

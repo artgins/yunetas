@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="How doccenter shows the documents of a private git repository in a browser. Choose who looks, such as a reader, a thief with a copy of the store or an operator of the node, and see what that person can read in each of the five places of a document.">
+
+<!--
+    A private document, from its repository to the browser of a reader.
+
+    A standalone document (no external requests) served at
+    /private-documents, installed by deploy.sh as the other ones: myst
+    copies no raw files.
+
+    Every rule here is read off yunos/doccenter.md. When it changes, this
+    page changes too.
+-->
+<script>
+(function () {
+    "use strict";
+
+    var stored = null;
+    try {
+        stored = localStorage.getItem("myst:theme");
+    } catch (e) {
+        stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+        stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", stored);
+}());
+</script>
+
+<title>A private document</title>
+
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/pwa/icon-192.png">
+<script src="/pwa/register-sw.js" defer></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --paper: #EFF2F1;
+    --raise: #FAFBFA;
+    --sunk:  #E2E8E5;
+    --ink:   #141918;
+    --muted: #4F5A56;
+    --rule:  #CCD5D1;
+    --good:  #0B6E5F;
+    --info:  #3D4EA8;
+    --warn:  #93450C;
+    --bad:   #9F2B30;
+    --good-bg: #D5EAE4;
+    --info-bg: #DEE3F8;
+    --warn-bg: #F5E2D2;
+    --bad-bg:  #F6DEDE;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #0C100F;
+    --raise: #141918;
+    --sunk:  #080B0A;
+    --ink:   #E2E9E6;
+    --muted: #9AA6A2;
+    --rule:  #2A3330;
+    --good:  #3FC3A9;
+    --info:  #9AA6F5;
+    --warn:  #E9A05C;
+    --bad:   #F0868C;
+    --good-bg: #0E2A25;
+    --info-bg: #1A2040;
+    --warn-bg: #33200F;
+    --bad-bg:  #351A1D;
+  }
+
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    overflow-x: clip;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem; padding: .55rem max(5vw, 16px);
+    border-bottom: 1px solid var(--rule); background: var(--raise);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar a { color: var(--muted); text-decoration: none; font-size: .8rem; letter-spacing: .02em; }
+  .topbar a:hover { color: var(--ink); }
+  .theme-toggle {
+    border: 1px solid var(--rule); border-radius: 3px; padding: .28rem .4rem;
+    background: var(--paper); color: var(--muted); cursor: pointer;
+    display: inline-flex; line-height: 0;
+  }
+  .theme-toggle:hover { color: var(--ink); border-color: var(--muted); }
+  .theme-toggle svg { width: 16px; height: 16px; }
+  :root[data-theme="dark"] .icon-sun { display: none; }
+  :root[data-theme="light"] .icon-moon { display: none; }
+  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+
+  .band { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
+  .band > div { max-width: 1160px; margin-inline: auto; }
+  .band.raise { background: var(--raise); }
+  .band.sunk { background: var(--sunk); }
+
+  h1, h2 {
+    font-family: ui-serif, Georgia, "Times New Roman", serif;
+    line-height: 1.08; font-weight: 600; text-wrap: balance; margin: 0 0 12px;
+  }
+  h1 { font-size: clamp(32px, 5vw, 50px); }
+  h2 { font-size: clamp(25px, 3vw, 34px); }
+  h3 { margin: 0 0 6px; font-size: 18px; }
+  p { max-width: 68ch; margin: 0 0 14px; }
+  p.after { margin-top: 18px; }
+  p.note { color: var(--muted); font-size: 14px; }
+  ul { padding-left: 20px; margin: 0; max-width: 68ch; }
+  li { margin-bottom: 6px; }
+  a { color: var(--good); }
+  code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  code { overflow-wrap: anywhere; }
+  pre {
+    overflow-x: auto; margin: 10px 0 0; padding: 12px;
+    background: var(--sunk); border-radius: 6px; line-height: 1.5;
+  }
+  .band.sunk pre { background: var(--raise); }
+
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+  .pick button {
+    font: inherit; min-height: 44px; padding: 8px 14px; text-align: left;
+    border: 1px solid var(--muted); border-radius: 6px;
+    background: var(--raise); color: var(--ink); cursor: pointer;
+  }
+  .pick button[aria-pressed="true"] {
+    background: var(--ink); color: var(--paper); border-color: var(--ink);
+  }
+
+  .is-good { --bg: var(--good-bg); --fg: var(--good); }
+  .is-info { --bg: var(--info-bg); --fg: var(--info); }
+  .is-warn { --bg: var(--warn-bg); --fg: var(--warn); }
+  .is-bad  { --bg: var(--bad-bg);  --fg: var(--bad); }
+  .is-off  { --bg: var(--sunk);    --fg: var(--muted); }
+
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin-top: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 16px 12px 0; border-top: 1px solid var(--rule); }
+  thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 14px; padding-block: 4px; }
+  @media (max-width: 720px) {
+    table.stack thead { display: none; }
+    table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
+    table.stack tr { border-top: 1px solid var(--rule); padding-block: 12px; }
+    table.stack th, table.stack td { border: 0; padding: 2px 0; }
+    table.stack td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 14px; margin-top: 6px; }
+  }
+
+  /*  The five places of a document, from the repository to the screen  */
+  .places { list-style: none; margin: 0; padding: 0; max-width: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 26px; }
+  .places li { position: relative; margin: 0; padding: 16px; border-radius: 8px; background: var(--bg); min-height: 210px; display: flex; flex-direction: column; }
+  .places li + li::before { content: "\2192"; position: absolute; left: -21px; top: 50%; font-weight: 700; color: var(--muted); }
+  .places svg { width: 30px; height: 36px; color: var(--fg); margin-bottom: 10px; }
+  .places b { display: block; line-height: 1.25; }
+  .places small { font-size: 14px; color: var(--muted); margin-top: 4px; }
+  .places .state { margin-top: auto; padding-top: 12px; font-weight: 700; color: var(--fg); }
+  #why { margin-top: 18px; min-height: 5em; }
+
+  .steps { display: grid; gap: 26px; margin-top: 20px; }
+  .steps > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px 32px; border-top: 1px solid var(--rule); padding-top: 18px; }
+  .steps pre { margin: 0; }
+
+  @media (max-width: 900px) {
+    .places { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+    .places li { min-height: 0; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; }
+    .places li + li::before { content: "\2193"; left: 20px; top: -24px; }
+    .places svg { grid-row: 1 / 3; margin: 0; }
+    .places small { grid-column: 2; margin: 0; }
+    .places .state { grid-column: 3; grid-row: 1 / 3; padding: 0; margin: 0; text-align: right; }
+    .steps > div { grid-template-columns: minmax(0, 1fr); }
+    #why { min-height: 0; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <a href="/">&larr; Yuneta documentation</a>
+  <button type="button" class="theme-toggle" id="theme-toggle" title="Switch theme" aria-label="Switch theme">
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2"/>
+      <path d="M12 2.4v2.3M12 19.3v2.3M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.4 12h2.3M19.3 12h2.3M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>
+    </svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20.4 14.3A8.6 8.6 0 0 1 9.7 3.6a8.6 8.6 0 1 0 10.7 10.7z"/>
+    </svg>
+  </button>
+</nav>
+
+<main>
+<section class="band">
+<div>
+  <h1>A private document, from the repository to your screen</h1>
+  <p><code>doccenter</code> shows the documents of a private git repository in a browser, to the people who can read them.
+  A document goes through five places. Choose who looks, and see what that person can read in each one.</p>
+  <div class="pick" id="pick" role="group" aria-label="Who looks"></div>
+  <ol class="places" id="places"></ol>
+  <p id="why" aria-live="polite"></p>
+  <noscript><p>This part needs JavaScript. The rest of the page does not.</p></noscript>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>Four steps to have yours</h2>
+  <p>From SDK 7.48.0. You need a node with an agent, <code>git</code>, and an identity provider for the login.</p>
+  <div class="steps">
+    <div>
+      <div><h3>Make the keys, and keep a copy of them</h3>
+      <p>With no keys, <code>doccenter</code> does not start. With the keys lost, nobody reads the store again.</p></div>
+      <pre>ycommand -c 'create-store-key name=doccenter'</pre>
+    </div>
+    <div>
+      <div><h3>Say which documents, and the role that reads them</h3>
+      <p>A source is a repository or a directory of the node. Use an ssh key that can only read that repository.</p>
+      <p>Always write the source in <code>parameters</code>. A role with <code>read-documents</code> and no
+      <code>parameters</code> reads all the sources.</p></div>
+      <pre>"doccenter.sources": [{
+  "id": "handbook",
+  "url": "git@github.com:example/handbook.git",
+  "ssh_key_file": "/home/yuneta/.ssh/handbook"
+}]
+
+{"id": "reader-handbook", "service": "doccenter",
+ "permissions": [
+   {"permission": "__execute_command__"},
+   {"permission": "__subscribe_event__"},
+   {"permission": "read-documents",
+    "parameters": {"source": "handbook"}}]}</pre>
+    </div>
+    <div>
+      <div><h3>Publish the page</h3>
+      <p>The same build serves every installation. The agent of the node receives it, and <code>rollback-gui</code> brings
+      back the one of before.</p></div>
+      <pre>npm ci &amp;&amp; npm run build
+yunetas publish-gui dist --fqdn docs.example.com --node prod</pre>
+    </div>
+    <div>
+      <div><h3>Give each reader their role</h3>
+      <p>The id of the user is the email of their account. No restart is necessary. <code>disable-user</code> takes the access
+      away, and closes the sessions that are open.</p></div>
+      <pre>ycommand -c 'command-yuno yuno_role=doccenter service=authz command=create-user username=ana@example.com role=roles^reader-handbook^users'</pre>
+    </div>
+  </div>
+  <p class="after">The whole configuration, with nginx and the login, is in <a href="/doccenter">the page of
+  <code>doccenter</code></a>.</p>
+</div>
+</section>
+
+<section class="band">
+<div>
+  <h2>It reads when somebody opens the page, not with a timer</h2>
+  <p>The page asks for a read, and two reads of one source are at least 30 seconds apart. If the last commit is the one of
+  the store, the read ends there. If not, only the documents that changed go to the store.</p>
+  <p>When a read fails, the last documents continue to be served, and the page says the cause. When the configuration changes,
+  what it does not serve now leaves the store at the next start.</p>
+</div>
+</section>
+
+<section class="band sunk">
+<div>
+  <h2>What stays in clear, also with the keys on</h2>
+  <ul>
+    <li>The name of each source and of each user. Choose a name of source that says nothing private.</li>
+    <li>How many documents there are, when each one changed and its size.</li>
+    <li>The memory of the machine while the yuno works. The swap of the node can write it to the disk, so encrypt the swap
+    or have none.</li>
+    <li>The address of each page that you opened, in the history of your browser. It has the path of the document.</li>
+  </ul>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>It is also the example to copy</h2>
+  <p><code>doccenter</code> is the one yuno of the SDK that encrypts by default. Your yuno needs three things to do the
+  same: an attribute with the path of the file of keys, to give that path to the service that opens the store, and to stop when the
+  keys do not read all of it. The code that reads and writes the data does not change.</p>
+  <pre>"global": {
+  "doccenter.keys_file": "/yuneta/agent/keys/doccenter.keys",
+  "Authz.keys_file": "/yuneta/agent/keys/doccenter.keys"
+}</pre>
+  <p class="after">The code of each piece is in <a href="/doccenter#doccenter-encryption">The encryption, as an example</a>, and who can
+  open an encrypted record is in <a href="/store-encryption">Three keys, and who can open each record</a>.</p>
+</div>
+</section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var PLACES = [
+    ["The repository", "git, out of the node"],
+    ["The memory of the node", "/dev/shm, only while it reads"],
+    ["The store", "on the disk, encrypted"],
+    ["The yuno", "its memory, while it works"],
+    ["The browser", "the memory of the page"]
+  ];
+
+  /*
+   *  Who looks: what each place gives (r: readable, c: closed, n: not reached), and why
+   */
+  var CASES = [
+    {
+      name: "A reader with the role",
+      sees: ["n", "n", "n", "n", "r"],
+      text: "The reader sees the documents of the sources that their roles name, and only in the page. Each request asks for the permission again, so a role that you take away counts from the next one."
+    },
+    {
+      name: "A user with no role",
+      sees: ["n", "n", "n", "n", "c"],
+      text: "The user enters, and the page has nothing to show. A source that the user cannot read has the same answer as a source that does not exist, so nobody learns its name."
+    },
+    {
+      name: "Someone with a stolen copy of the store",
+      sees: ["n", "n", "c", "n", "n"],
+      text: "The path, the title and the content of each document are inside the record, encrypted. The thief sees how many there are, and when they changed. The keys must not travel with the copy."
+    },
+    {
+      name: "Someone who looks for what was left on the disk",
+      sees: ["n", "n", "c", "n", "n"],
+      text: "The repository never touches the disk of the node. It is brought to memory, read, and removed. If the yuno dies in the middle, git ends by itself and the next start removes what was left."
+    },
+    {
+      name: "Who commands the node",
+      sees: ["c", "r", "r", "r", "n"],
+      text: "The agent runs as the user of the yunos, and that user reads the file of keys. The encryption does not protect from them. Give a role to each operator, and close the node with enable_command_authz."
+    },
+    {
+      name: "The next person in the same browser",
+      sees: ["n", "n", "n", "n", "c"],
+      text: "After the logout no document stays, also in the other tabs. The history of the browser keeps the addresses, with the path of each document."
+    }
+  ];
+  var STATES = {
+    r: ["is-bad", "Readable"],
+    c: ["is-good", "Closed"],
+    n: ["is-off", "Not reached"]
+  };
+
+  var pick = document.getElementById("pick");
+  var places = document.getElementById("places");
+  var why = document.getElementById("why");
+
+  function element(tag, class_name, text) {
+    var $el = document.createElement(tag);
+    if (class_name) {
+      $el.className = class_name;
+    }
+    if (text) {
+      $el.textContent = text;
+    }
+    return $el;
+  }
+
+  function icon(state) {
+    var $box = element("div");
+    $box.innerHTML = '<svg viewBox="0 0 34 40" aria-hidden="true">' + (state === "n"
+      ? '<path d="M6 4h15l7 7v25H6z" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="5 4"/>'
+      : state === "r"
+        ? '<path d="M6 4h15l7 7v25H6z" fill="none" stroke="currentColor" stroke-width="3"/>' +
+          '<path d="M11 17h12M11 23h12M11 29h8" stroke="currentColor" stroke-width="3"/>'
+        : '<path d="M9 18V11a8 8 0 0 1 16 0v7" fill="none" stroke="currentColor" stroke-width="4"/>' +
+          '<rect x="3" y="18" width="28" height="20" rx="3" fill="currentColor"/>') + '</svg>';
+    return $box.firstChild;
+  }
+
+  function show(n) {
+    var c = CASES[n];
+    Array.prototype.forEach.call(pick.children, function ($button, i) {
+      $button.setAttribute("aria-pressed", i === n ? "true" : "false");
+    });
+    places.textContent = "";
+    PLACES.forEach(function (place, i) {
+      var state = c.sees[i];
+      var is_reader = n === 0 && state === "r";
+      var $li = element("li", is_reader ? "is-good" : STATES[state][0]);
+      $li.appendChild(icon(state));
+      $li.appendChild(element("b", "", place[0]));
+      $li.appendChild(element("small", "", place[1]));
+      $li.appendChild(element("span", "state", STATES[state][1]));
+      places.appendChild($li);
+    });
+    why.textContent = c.text;
+  }
+
+  CASES.forEach(function (c, i) {
+    var $button = element("button", "", c.name);
+    $button.type = "button";
+    $button.addEventListener("click", function () {
+      show(i);
+    });
+    pick.appendChild($button);
+  });
+  show(0);
+}());
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORE_KEY = "myst:theme";
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(now);
+    try {
+      localStorage.setItem(STORE_KEY, now);
+    } catch (e) {
+      /*  a private window forbids it; the page still works  */
+    }
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
+    var stored = null;
+    try {
+      stored = localStorage.getItem(STORE_KEY);
+    } catch (err) {
+      stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+      applyTheme(e.matches ? "dark" : "light");
+    }
+  });
+}());
+</script>
+</body>
+</html>

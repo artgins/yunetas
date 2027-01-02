@@ -22,7 +22,9 @@ You need `git` on the node, and `ssh` for a repository that is read by ssh.
 
 2. Make a copy of the keys outside the node. A lost key is lost data. See
    [A new installation, step by step](#encryption-new-installation).
-3. Write the configuration of the yuno, with its sources and its roles ([below](#doccenter-sources)).
+3. Write the configuration of the yuno, with its sources and its roles ([below](#doccenter-sources)). The
+   pieces of configuration of this page go in one file: put what each one has in `global` in one `global`, with the
+   `services` of the page beside it.
 4. Install the yuno as any other. See [Deploying yunos](../deploying-yunos.md).
 5. Install the page and its login ([below](#doccenter-page)).
 6. Make sure that each source is read:
@@ -93,6 +95,15 @@ and a role for each one:
                         {"permission": "__subscribe_event__"},
                         {"permission": "read-documents", "parameters": {"source": "handbook"}}
                     ]
+                },
+                {
+                    "id": "reader-manuals", "disabled": false, "description": "Reads the manuals",
+                    "realm_id": "*", "service": "doccenter",
+                    "permissions": [
+                        {"permission": "__execute_command__"},
+                        {"permission": "__subscribe_event__"},
+                        {"permission": "read-documents", "parameters": {"source": "manuals"}}
+                    ]
                 }
             ],
             "users": [
@@ -103,9 +114,19 @@ and a role for each one:
 }
 ```
 
+CAUTION: do not write `read-documents` without its `parameters`. With no `parameters`, or with `{}`, the role
+reads **all** the sources, also the ones that you add later. For more than one source, write a list:
+
+```json
+{"permission": "read-documents", "parameters": {"source": ["handbook", "manuals"]}}
+```
+
+The other two permissions of the role open no document. `__execute_command__` lets the user send the commands of
+`doccenter`, and `__subscribe_event__` lets the page hear the end of each read.
+
 | Key of a source | Default | What it does |
 |---|---|---|
-| `id` | — | The name of the source: `a-z`, `0-9`, `-` and `_`. It is in clear on the disk, because it is the name of a directory of the store |
+| `id` | — | The name of the source: `a-z`, `0-9`, `-` and `_`, 64 characters at most, and not `-` first. A source with another `id`, or with the `id` of another source, is left out with an ERROR. It is in clear on the disk, because it is the name of a directory of the store |
 | `title` | the `id` | The name that a person reads |
 | `type` | `git` | `git`, or `directory` |
 | `url` | — | For git: `git@host:owner/name.git`, `ssh://`, `https://` or `file:///`. An `https://` with a user or a token in it is refused, because the configuration is not a place for a secret |
@@ -119,6 +140,7 @@ and a role for each one:
 | `max_document_size` | 4 MB | A bigger document is not served |
 | `max_source_size` | 64 MB | The biggest download, and the most bytes of one read |
 | `max_documents` | 5000 | The most documents of a source |
+| `memory_path` | `/dev/shm` | For git: the directory where the repository is while it is read. It must be there, in a file system in memory. Example: `"memory_path": "/run/doccenter"` |
 | `net_timeout` | 60 | Seconds of each request to the remote of git |
 | `history_commits` | 1000 | For git: the last commits that are looked at for the date of each document. A document that did not change in them has the date of the oldest one. With 0 there is no look, and the date is the time of the read |
 
@@ -180,8 +202,9 @@ No restart is necessary. The reader opens the page and enters with their account
 To change a reader later:
 
 ```bash
-# one source more, and one source less. The user keeps the other roles
+# one source more: the user can read the manuals too
 ycommand -c 'command-yuno yuno_role=doccenter service=treedb_authzs command=link-nodes parent_ref=roles^reader-manuals^users child_ref=users^ana@example.com'
+# one source less: the user cannot read the manuals any more, and keeps the other roles
 ycommand -c 'command-yuno yuno_role=doccenter service=treedb_authzs command=unlink-nodes parent_ref=roles^reader-manuals^users child_ref=users^ana@example.com'
 
 # no access, and access again with the same roles
@@ -218,7 +241,8 @@ asks. Two reads of one source are at least `min_refresh_seconds` apart
 (30 by default), whoever asks.
 
 For a git repository, a read asks for the last commit first. If the commit is the one of
-the store, the read ends there. If not, git brings that commit to `/dev/shm`, a
+the last good read since the yuno started, the read ends there. The first read after a start always brings the
+commit, because the configuration can be another one. In the other cases, git brings that commit to `/dev/shm`, a
 file system in memory, with the dates of the commits before it
 (`history_commits`). Only the documents that changed go to the store. Then the
 yuno removes what it brought. The repository is never in clear on the disk:
@@ -228,7 +252,8 @@ Each read has a directory of its own, `/dev/shm/<role>^<realm>^<name>^<six lette
 that only the user `yuneta` can open. When the yuno stops, or the read takes too
 long, it stops git and removes the directory at once. A yuno that dies cannot do it:
 git ends by its own time limit, and the next start of the yuno removes what was
-left, also for a source that is not in the configuration now.
+left. In `/dev/shm` it does it also for a source that is not in the configuration now. If that source had a
+`memory_path` of its own, remove by hand what is there.
 
 A directory of the node is read where it is. Its files are in clear, and only the
 copy in the store is encrypted.
@@ -242,15 +267,18 @@ directory than before, it removes all the documents of that source. So a
 configuration with an error gives fewer documents, and never the documents that a
 reader must not see.
 
+If you take a source out of the configuration, nobody can read it, but its documents stay in the store, encrypted. To
+remove them, see [what stays in the store](#doccenter-old-documents).
+
 (doccenter-results)=
 | `result` | What happened | What to do |
 |---|---|---|
 | empty | The read was good | |
-| `bad-config` | The configuration of the source is not good | `comment` says which key |
+| `bad-config` | The configuration of the source is not good: a `type`, `url` or `branch` that is not valid, a path that is not absolute or that has spaces or quotes, or a limit that is not greater than 0 (`history_commits` can be 0) | `comment` says which key |
 | `no-git` | The node has no `git` | Install it |
 | `no-branch` | The repository does not have that branch | Correct `branch` |
 | `fetch-failed` | git cannot read the repository | `comment` has the text of git: the network, the key or the `known_hosts` |
-| `timeout` | The remote does not answer in `net_timeout` seconds | |
+| `timeout` | The remote does not answer in `net_timeout` seconds. Or the whole work of git takes too long: 3 times `net_timeout` and 30 seconds more to bring the commit, and `net_timeout` to take the documents out of it | Raise `net_timeout`, or lower `history_commits` |
 | `too-big` | The source is bigger than `max_source_size` or `max_documents` | Exclude something, or raise the limit |
 | `no-memory-directory` | `memory_path` is not a file system in memory, or it is full | The log says which one |
 | `git-failed`, `job-error` | git started, and it did not end well | `comment` and the log |
@@ -259,13 +287,14 @@ reader must not see.
 
 ## Commands and events
 
-Each one asks for the permission `read-documents` with the source. A source that
+Each one asks for the permission `read-documents` with the source. The commands also need `__execute_command__`,
+and the event needs `__subscribe_event__`, as in [the roles of the example](#doccenter-sources). A source that
 the user cannot read has the same answer as a source that does not exist.
 
 | Command | Parameters | What it gives |
 |---|---|---|
 | `list-sources` | — | The sources of the user, and how the last read of each one ended |
-| `list-documents` | `source` | The documents (`path`, `title`, `size`, `changed_at`), the sections of the home page (`home`) and the ones that are not served (`skipped`) |
+| `list-documents` | `source` | The fields of `list-sources`, but `documents` is here the list of the documents (`path`, `title`, `size`, `changed_at`) and not their number. Also the sections of the home page (`home`) and the files that are not served (`skipped`) |
 | `get-document` | `source`, `document` | One document, with its `content` |
 | `refresh-source` | `source` | Asks for a read. `reading` says if one is running now |
 
@@ -278,6 +307,28 @@ ycommand -c 'command-yuno yuno_role=doccenter service=doccenter command=get-docu
  "changed_at": 1798840923, "content": "# The first news\n\n…"}
 ```
 
+```bash
+ycommand -c 'command-yuno yuno_role=doccenter service=doccenter command=list-documents source=handbook'
+```
+
+```json
+{"source": "handbook", "title": "The handbook", "commit": "3f0c6a…", "changed_at": 1798840923,
+ "read_at": 1798840923, "result": "", "comment": "", "failed_at": 0, "reading": false,
+ "documents": [{"path": "news/one.md", "title": "The first news", "size": 1043, "changed_at": 1798840923}],
+ "home": [{"title": "News", "documents": [
+     {"path": "news/one.md", "title": "The first news", "opening": "Today…", "changed_at": 1798840923}]}],
+ "skipped": [{"path": "news/big.md", "cause": "too-big"}]}
+```
+
+```bash
+ycommand -c 'command-yuno yuno_role=doccenter service=doccenter command=refresh-source source=handbook'
+```
+
+```json
+{"source": "handbook", "title": "The handbook", "commit": "3f0c6a…", "changed_at": 1798840923,
+ "read_at": 1798840923, "result": "", "comment": "", "failed_at": 0, "reading": true, "documents": 42}
+```
+
 The title is the first heading `# ` of the document. The `changed_at` of a
 document is the date of the last commit that changed it, or the date of its file
 in a source of type `directory`. The `changed_at` of a source is the time when
@@ -285,7 +336,13 @@ in a source of type `directory`. The `changed_at` of a source is the time when
 
 The event `EV_SOURCE_UPDATED` says the end of each read to every session that
 subscribed and that can read that source. It has the fields of
-`list-sources`, and `changed`. If `changed` is `true`, ask for the documents again.
+`list-sources`, and `changed`. If `changed` is `true`, ask for the documents again:
+
+```json
+{"source": "handbook", "title": "The handbook", "commit": "91b7e2…", "changed_at": 1798844523,
+ "read_at": 1798844523, "result": "", "comment": "", "failed_at": 0, "reading": false, "documents": 43,
+ "changed": true}
+```
 
 (doccenter-page)=
 ## The page for the browser
@@ -403,7 +460,10 @@ host name:
    ```
 
 4. Say which tokens `doccenter` takes: the key of the identity provider, and the one client that
-   can bring a user. See [The login keys](#authz-jwks):
+   can bring a user. See [The login keys](#authz-jwks).
+
+   CAUTION: do not leave `Authz.accepted_clients` out. Without it, a token that the user gave to any other
+   application of the same identity provider opens a session here too:
 
    ```json
    "global": {
@@ -455,7 +515,8 @@ user set to keep its lines (*Preserve log*) keeps them.
 A document travels in the websocket, so it is never in the cache of the browser. The
 policy of the page lets it connect to its own host and to no other. A document is
 data: its HTML is shown as text, an image of another site is shown as a link, and
-a link to another site opens in another tab.
+a link to another site opens in another tab. An image that is a file of the source is not served, and the page
+shows its text. An image inside the document (`data:image/png;base64,…`) is shown.
 
 (doccenter-encryption)=
 ## The encryption, as an example
@@ -515,7 +576,9 @@ them to your yuno.
    ```
 
 If you want a store in clear, write `"doccenter.keys_file": ""` and
-`"Authz.keys_file": ""`. The log then has a warning at each start.
+`"Authz.keys_file": ""`. The log then has a warning at each start. Do it only before the first start. If the store has
+encrypted records, the yuno with no keys cannot read them, and it ends at its start. To go back to a plain store, see
+[Go back to a plain store](#guide-encrypt-store).
 
 What stays in clear in the disk, and what the design does about it:
 
@@ -535,6 +598,7 @@ write that memory to the disk:
 | The core dump, `/var/crash/core.doccenter` | The yuno crashes. It has the documents that were in the memory, and never the keys | Delete it after you read it |
 | The swap | The machine has little free memory. `/dev/shm` and the keys can go there too | Encrypt the swap of the node, or have none |
 
+(doccenter-old-documents)=
 A document that was deleted from its source stays in the store, encrypted, as
 every record of an append-only store. To remove it, remove the store of the documents, and
 the next read brings the documents of today.
@@ -573,6 +637,7 @@ users and their roles. If you remove it, each reader that you made with `create-
 | Setting | Value | Why |
 |---|---|---|
 | `enable_command_authz`, `enable_subscription_authz`, `enable_stats_authz` | `true` | Each command, event and statistic asks for a permission |
+| `Authz.max_sessions_per_user` | 4 | The logins that a user can have open at the same time. The tabs of one browser are one login. A new one over the limit closes the oldest one. For another number for one user: `service=authz command=set-max-sessions username=ana@example.com max_sessions=8` |
 | `Authz.trust_peer_ip` | `false` | nginx is on the same host, so the address of every browser is `127.0.0.1`. With `true`, each one enters as `yuneta`, who is root |
 
 To see what each read does, set the trace levels `reads` of `C_DOCCENTER` and `read`

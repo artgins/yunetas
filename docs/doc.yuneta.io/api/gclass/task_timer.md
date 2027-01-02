@@ -233,6 +233,15 @@ yuno starts again, the manager resumes the tasks that were alive (see
 | **Output events** | `EV_TASK_CHANGED` (public, its subscribers are optional) |
 | **Commands** | `create-task`, `create-tasks`, `list-tasks`, `task-status`, `stop-task`, `answer-task`, `add-task-kind`, `list-task-kinds` |
 
+Start one task, and read its record with the `task_id` of the answer:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=tasks command=create-task task_kind=update-node task_params={"node":"n1"}'
+ycommand -c 'command-yuno id=<id> service=tasks command=task-status task_id=20261211T201530-0003'
+```
+
+The two answer [the record](#c-task-manager-record) of the task.
+
 Start a group of tasks, follow it, answer a question, and stop the group:
 
 ```bash
@@ -241,6 +250,18 @@ ycommand -c 'command-yuno id=<id> service=tasks command=list-tasks task_group=up
 ycommand -c 'command-yuno id=<id> service=tasks command=answer-task task_id=<task_id> answer=yes'
 ycommand -c 'command-yuno id=<id> service=tasks command=stop-task task_group=update-all'
 ```
+
+`list-tasks` takes more filters, and `stop-task` takes the cause of the stop:
+
+| Parameter | Command | What it does |
+|---|---|---|
+| `task_kind` | `list-tasks` | Only the tasks of this kind: `task_kind=update-node` |
+| `task_state` | `list-tasks` | Only the tasks in this `state`: `task_state=waiting_answer` |
+| `ended_days` | `list-tasks` | The tasks that ended in these last days: `ended_days=30`. With `0`, none of the ones that ended |
+| `why` | `stop-task` | A short key, in the `why` of the record: `why=wrong-version`. Without it, `stop-task` |
+
+When `tasks_ready` is false, `create-task`, `create-tasks`, `stop-task` and `answer-task` answer `-1` *"the task manager does
+not take tasks: it is not playing, or its store did not open"*. The other commands answer with what is in memory.
 
 ### Task kinds: the part of a project
 
@@ -278,6 +299,25 @@ PRIVATE char fixed_config[]= "\
     ]                                                               \n\
 }                                                                   \n\
 ";
+```
+
+`as_service` makes a gobj a service, which others find by its name. An entry of `services` is always one, so it can go
+without that key. A manager that is a child in a tree needs it.
+
+Add a kind while the yuno runs, and read the kinds that there are:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=tasks command=add-task-kind task_kind=update-node gobj_jobs=deploy build_jobs=build_update_node worker_gclass=C_NODE_STEP unique_by=["node"]'
+ycommand -c 'command-yuno id=<id> service=tasks command=list-task-kinds'
+```
+
+CAUTION: a kind of `add-task-kind` is only in memory. After a restart of the yuno it is not there, and its live tasks
+end `failed`, with `why` `unknown-kind`. Write in the configuration each kind that must continue.
+
+The two commands answer all the kinds:
+
+```json
+{"update-node": {"gobj_jobs": "deploy", "build_jobs": "build_update_node", "worker_gclass": "C_NODE_STEP", "unique_by": ["node"]}}
 ```
 
 `build_jobs` gets `{task_kind, task_params, task_group}` and returns the list
@@ -352,6 +392,7 @@ contract:
    posts an event to itself and acts there, because the publication of the
    manager is still running.
 
+(c-task-manager-record)=
 ### The record
 
 The record is the only state of a task. Each change of it publishes
@@ -586,6 +627,17 @@ The tasks that ended more than `keep_history_days` ago are forgotten when the
 manager plays, and when it makes a task: their keys are deleted from the
 store.
 
+CAUTION: do not set `keep_history_days` to 0 to keep all the tasks. Here, 0 does not say "no limit", as it does in
+`exec_timeout` and in `group_parallel`. With 0, or with a number below 0, the manager deletes **every** task that
+ended, the next time that it plays or makes a task. To keep the tasks for a long time, write a large number of days,
+for example 100 years:
+
+```json
+"kw": {
+    "keep_history_days": 36500
+}
+```
+
 A store that does not open is an ERROR at `on_critical_error`. With the
 default, 2, the yuno exits. With 0 the manager plays but takes no task, and
 `tasks_ready` stays false until it plays again with its store open. Set 0 in
@@ -629,8 +681,8 @@ gobj_subscribe_event(
 | `tranger_path` | `string` | The store of the tasks. Empty: a directory under the store of the yuno. |
 | `on_critical_error` | `integer` | What a store that does not open does: `2` (the default) exits the yuno, `0` goes on and takes no task. |
 | `keys_file` | `string` | Encryption at rest of the tasks: the [`keys_file`](#c-tranger-keys-file) of their store (7.46.0+). Empty, the default: a plain store. |
-| `keep_history_days` | `integer` | The tasks that ended more days ago are forgotten, and their keys deleted from the store (`90`). |
-| `list_ended_days` | `integer` | `list-tasks` shows the tasks that ended in the last days (`7`). Its parameter `ended_days` changes it for one call. |
+| `keep_history_days` | `integer` | The tasks that ended more days ago are forgotten, and their keys deleted from the store (`90`). `0`, or a number below 0, deletes all the tasks that ended. |
+| `list_ended_days` | `integer` | `list-tasks` shows the tasks that ended in the last days (`7`). Its parameter `ended_days` changes it for one call. With `0` the list has no task that ended. |
 | `tasks_ready` | `boolean` | TRUE while the manager plays with its store open. Else it takes no task. |
 | `tasks_running`, `tasks_waiting`, `tasks_ended` | `integer` | Stats: the tasks running or stopping, the tasks that wait, and the ended tasks in memory. |
 

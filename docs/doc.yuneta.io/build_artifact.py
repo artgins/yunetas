@@ -22,7 +22,8 @@
 #        so an explicit light choice still wins over a dark OS.
 #
 #   Usage:
-#       python3 build_artifact.py <slug> [out.html]
+#       python3 build_artifact.py <slug> [out.html]                 the content of a body
+#       python3 build_artifact.py <slug> [out.html] --document      a whole document
 #
 
 import os
@@ -67,7 +68,10 @@ def add_prefers_dark(css):
 
 def main():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: build_artifact.py <slug> [out.html]")
+        raise SystemExit("usage: build_artifact.py <slug> [out.html] [--document]")
+    whole = "--document" in sys.argv
+    if whole:
+        sys.argv.remove("--document")
     slug = sys.argv[1].strip("/")
     here = os.path.dirname(os.path.abspath(__file__))
     src = os.path.join(here, slug, "index.html")
@@ -119,14 +123,33 @@ def main():
     #   href points at nothing. The pages of this site are the ones being
     #   named, so they take their real address.
     #
-    body = re.sub(r'href="/([a-z0-9-]+)"', r'href="https://doc.yuneta.io/\1"', body)
+    body = re.sub(r'href="/([a-z0-9-]+(?:#[^"]*)?)"', r'href="https://doc.yuneta.io/\1"', body)
 
-    for leftover in ("myst:theme", "theme-toggle", "STORE_KEY", "applyTheme"):
+    for leftover in ("myst:theme", "theme-toggle", "STORE_KEY", "applyTheme", 'href="/'):
         if leftover in body:
             raise SystemExit("site theme machinery survived the strip: " + leftover)
 
+    #
+    #   A server that publishes whole documents supplies no <head>: the
+    #   page brings its own, with its description as the text that the
+    #   gallery searches
+    #
+    if whole:
+        m = re.search(r'<meta name="description" content="([^"]*)">', page)
+        if not m:
+            raise SystemExit("cannot find the description of the page")
+        head = (
+            '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            + title.rstrip("\n") + '\n<meta name="claude:search" content="' + m.group(1) + '">\n'
+            + css + "</head>\n<body>\n"
+        )
+        text = head + body + "\n</body>\n</html>\n"
+    else:
+        text = title + "\n" + css + "\n" + body + "\n"
+
     with open(out, "w", encoding="utf-8") as fd:
-        fd.write(title + "\n" + css + "\n" + body + "\n")
+        fd.write(text)
 
     print("%s -> %s (%d bytes)" % (src, out, os.path.getsize(out)))
 

@@ -26,6 +26,38 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
+- **`keep_periods` counts the periods of the disk, and nobody says it when the configuration asks for others** (high: data
+  loss, Yuneta Travel, V170.1, 2027-01-02). The `filename_mask` of a store is the one that it was made with
+  (`keep_disk_fields()` and `json_object_update_existing()` in `tranger2_startup()`), and the retention uses it
+  (`start_retention` in `c_tranger.c`). So `"filename_mask": "%Y", "keep_periods": {"x": 5}` in a store made with the default
+  mask keeps five days, and deletes the rest one minute after the start. The docs have a CAUTION now. The fix: when
+  `C_TRANGER` starts with `keep_periods`, and the configuration gives a `filename_mask` that is not the one of the disk, an ERROR
+  says the two masks, and the files of those topics stay. No store of `C_AUTHZ` has the problem: its mask is always `%Y`.
+- **A snap can hold a binary that its yuno does not run, and the way back leaves the yuno stopped** (medium, Yuneta
+  Deploy, 2027-01-02, reproduced with an agent of 7.48.0). `treedb_shoot_snap()` marks the primary record of each topic. The
+  primary of a binary is its newest version, not the one that each yuno uses. With two realms that share a role, the
+  snap of the second realm holds the new binary. `activate-snap`, by hand or with `back_to`, then kills the yuno and
+  `get_yuno_binary()` says *"primary binary not found"*. The same occurs when the agent restarts between the upload of
+  a binary and the snap. The way out is in the docs: `delete-yuno` of the bad release, and `deactivate-snap`. Proposed fix: with a
+  snap active, `get_yuno_binary()` looks for the version of the row in the instances too, as it does with no snap. Look
+  first if the configurations have the same case. The proof: a test with the two orders.
+- **`archive_sender` removes a directory that is not a batch** (medium: data loss with a wrong configuration, Yuneta Travel,
+  V170.3, 2027-01-02). With `max_archive_bytes` over 0, `enforce_limit()` removes the oldest directory of four levels of
+  `archive_directory`, and `add_pending()` does not look for its `manifest.json`. An `archive_directory` set by mistake to a
+  store loses its keys. The send does ask for the manifest. The fix: with no `manifest.json` it is not a batch, and it is said
+  one time.
+- **Small defects that the reading of the docs found** (low, round 170, 2027-01-02). The docs say what the code does today.
+    - A value that disables more than it says: `alert_not_connected` 0 also stops the alert of a launch that failed
+      (`c_agent.c`), and `send_summary_disabled` also stops the email of low disk and memory (`c_logcenter.c`).
+    - `keep_history_days` 0 of `C_TASK_MANAGER` deletes every task that ended. In the same class, 0 is "no limit" in other attributes.
+    - `check-yunos` with a `realm_id` that does not exist answers `all_ok` true, with 0 yunos checked.
+    - `delete-store-key force=1` does not look at `used_by`, and the yuno goes on writing with keys that are lost.
+    - `archive_sender` makes its `archive_directory` when the disk is not mounted, with no log. `archive_keeper` refuses two
+      directories that are the same one, and not one inside another.
+    - `doccenter`: what a dead yuno left in the own `memory_path` of a source that was removed is not cleaned, and its
+      documents stay in the store with no log.
+    - `logcenter`: `log_level=AUDIT` and `MONITOR` of `search` and `tail` can match nothing (a monitor record goes to the file as
+      DEBUG, `rotatory.c`). The attribute `subject` is not read. `write-attr` skips the minimums that the command asks for.
 - **A websocket client drops the path of its url** (low, Yuneta Deploy, 2027-01-02). `ycommand -u wss://<host>/ws`
   sends `GET /`, so it does not reach a yuno that nginx serves under a path. `C_WEBSOCKET` asks for its attribute
   `resource`, whose default is `/`, and nobody writes the path of the url in it. No log says that the path was not used. The

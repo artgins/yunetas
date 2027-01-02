@@ -66,13 +66,17 @@ a sealed node can also ship.
 - A configuration that is refused at the start (for example, `rsync` with no
   `rsync_destination`) gives an ERROR, and the yuno does not play. It ships nothing, and it
   does not remove a batch that is over `max_archive_bytes` (7.45.0+). The start is not
-  tried again, also when the cause goes away (for example, the disk of `archive_directory` was not mounted).
+  tried again, also when the cause goes away (for example, the `output_service` was not in the configuration).
   Correct the cause, and then start the yuno again: `play-yuno` is not enough.
 
   ```bash
   ycommand -c 'kill-yuno id=<id>'
   ycommand -c 'run-yuno id=<id>'
   ```
+
+- If `archive_directory` is not there, the yuno makes it, and it gives no ERROR. If its disk is not mounted, and the user
+  of the yuno can write in the mount point, the yuno starts with an empty archive there, and it ships nothing. Mount the
+  disk, and start the yuno again.
 
 ## The two transports
 
@@ -161,6 +165,16 @@ A batch takes the disk space that its files took in the store, because they
 are hard links and the store link is gone. Thus an archive that is never
 shipped is a store that is never purged.
 
+CAUTION: `archive_directory` must have only the archive. Above `max_archive_bytes`, the yuno
+deletes directories in it that the backup does not have. Each directory that is four levels down is a batch for
+the yuno, if no name of its path starts with `.`. The yuno does not look for a `manifest.json` before it deletes
+one. If there is a store below `archive_directory` by mistake, the yuno deletes the files of that store. Before you
+set `max_archive_bytes`, make sure that each `batch` of this list is `<database>/<topic>/<key>/<upto>@<t>`:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=archive_sender command=list-pending limit=0'
+```
+
 `max_archive_bytes` (0: no limit) is the limit. Above it, the yuno removes the
 oldest batches WITHOUT shipping them, but never the one in flight. Each one
 gets a WARNING (*"Batch removed WITHOUT being shipped: the archive is over
@@ -172,7 +186,7 @@ it before it happens.
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `archive_directory` | — | Absolute. The `archive_directory` given to `tranger2_archive_key_files()`. Empty, in a yuno that has a `C_COPY_SENDER` or a `C_REPLICA_SENDER`: the yuno sends no batches |
+| `archive_directory` | — | Absolute. The `archive_directory` given to `tranger2_archive_key_files()`, with nothing else in it. The yuno makes it if it is not there. Empty, in a yuno that has a `C_COPY_SENDER` or a `C_REPLICA_SENDER`: the yuno sends no batches |
 | `transport` | `native` | `native` or `rsync` |
 | `node_name` | the host name | The first directory of the batches of this node in the backup. native: the `cn` (or a DNS name) of the client certificate of the node |
 | `output_service` | `__output_side__` | native: the `C_IOGATE` to the keeper |
@@ -190,7 +204,7 @@ Native, in the batch configuration of the node:
 ```json
 {
     "global": {
-        "archive_sender.archive_directory": "/yuneta/archive",
+        "archive_sender.archive_directory": "/yuneta/store/archive",
         "archive_sender.node_name": "node-b",
         "archive_sender.max_archive_bytes": 200000000000,
         "__output_side__.__json_config_variables__": {
@@ -246,7 +260,7 @@ rsync over ssh:
 ```json
 {
     "global": {
-        "archive_sender.archive_directory": "/yuneta/archive",
+        "archive_sender.archive_directory": "/yuneta/store/archive",
         "archive_sender.transport": "rsync",
         "archive_sender.rsync_destination": "backup@backup.example.com:/backups",
         "archive_sender.rsync_options": ["-e", "ssh -i /yuneta/store/certs/private/backup_key"]
@@ -255,8 +269,15 @@ rsync over ssh:
 ```
 
 The archive directory must be on the filesystem of the store (the batches are
-hard links). The retention of the owner of the store names the same directory,
-for example `raw_events_archive_directory` in the configuration of an application.
+hard links). The retention of the owner of the store names the same directory. In a
+store of `C_TRANGER`, it is the [`archive_directory`](#c-tranger-keep-days) of its service:
+
+```json
+"global": {
+    "tranger.keep_days": {"raw_events": 90},
+    "tranger.archive_directory": "/yuneta/store/archive"
+}
+```
 
 ## Crash safety
 
@@ -515,7 +536,7 @@ With `enable_command_authz` in the yuno, the two commands need the permission
 | `node_name` | the host name | As in `C_ARCHIVE_SENDER`: a name of the client certificate |
 | `output_service` | `__copy_side__` | The `C_IOGATE` to the keeper. Not the one of the batches |
 | `chunk_size` | 262144 | Bytes of a file in one frame |
-| `window` | 8388608 | Bytes sent and not yet acknowledged. 0 is the default |
+| `window` | 8388608 | Bytes sent and not yet acknowledged. With 0 or less, the yuno uses 8388608 |
 | `answer_timeout` | 1800 | Seconds that the keeper can be silent while a copy goes. 0: no limit. Writable |
 | `retry_period` | 60 | Seconds before the first new try. Writable |
 | `copy_alert_after` | 86400 | Seconds that a copy waits before the alert. 0: no alert. Writable |
@@ -624,7 +645,7 @@ With `enable_command_authz` in the yuno, the two commands need the permission `_
 | Alert | It starts when |
 |---|---|
 | `replica_behind` | The keeper does not have what the store wrote in the last `replica_alert_after` seconds. Its text has the cause |
-| `replica_promoted` | The keeper says that another machine has the place of this store. What this node writes goes nowhere. Stop the yuno of the store, and read [the way back](../archive_keeper/README.md#the-way-back-to-the-first-machine) in the README of archive_keeper |
+| `replica_promoted` | The keeper says that another machine has the place of this store. What this node writes goes nowhere. Stop the yuno of the store, and read [the way back](#archive-keeper-way-back) in the README of archive_keeper |
 
 The `C_TRANGER` of the store has another one, `journal_failed`, when it cannot write its journal.
 

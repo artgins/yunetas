@@ -50,6 +50,14 @@ Moved from the root `CLAUDE.md`, which keeps the prohibitions.
      `DECISIONS.md` with its reason.
   5. READMEs/docs scanned for stale content (old versions, removed features,
      renamed APIs).
+     Two pages do not change by themselves when a feature ships: the landing
+     (`docs/doc.yuneta.io/landing/index.html`, its "What comes already made")
+     and `docs/doc.yuneta.io/find-by-need.md`. From 7.37 to 7.48 nobody looked at
+     them, and the landing said nothing of the copies, the alerts or
+     `doccenter`. Ask of each "Added": what need does it answer, and is it there?
+     The step-by-step pages (`data-copies`, `deploy-and-back`, `who-tells-you`,
+     `private-documents`, `store-encryption`) say in their first comment which
+     page or code they are read off: when that changes, they change too.
   6. The three checks of the tests pass: `scripts/check_test_ports.py`
      and `scripts/check_test_databases.py` (both need a built `build/`), and
      `scripts/check_test_links.py` (an archive linked by a bare name is never

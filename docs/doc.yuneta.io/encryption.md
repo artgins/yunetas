@@ -11,7 +11,8 @@ default, and its page shows the code that a yuno needs. No node, no control
 center and no name is special for Yuneta. Each installation decides which stores it encrypts, and which
 node keeps the copies of the keys. The copies of the keys and
 `encryption-status` need SDK 7.46.0 or later in the agents and in the control
-center. The encrypted stores need 7.36.1 or later. The ones of the
+center. The encrypted stores need 7.36.1 or later, and 7.46.0 or later if they have
+[files of a treedb](#encryption-files). The ones of the
 [classes with a store of their own](#encryption-own-store), and
 [the secrets that a yuno saves](#encryption-secrets), need 7.46.0 or later.
 
@@ -171,7 +172,8 @@ depends on the class:
 
 | Class | By default | How to change it |
 |---|---|---|
-| `C_TRANGER`, `C_TREEDB` | The yuno stops at its start (`on_critical_error` is `2`) | With `on_critical_error` `0` the yuno goes on, and the store refuses to write |
+| `C_TRANGER` | The yuno stops at its start (`on_critical_error` is `2`) | With `on_critical_error` `0` the yuno goes on, and the store refuses to write |
+| `C_TREEDB` | The yuno stops at its start (`exit_on_error` is `2`. It has no `on_critical_error`) | With `"treedbs.exit_on_error": 0` the yuno goes on, and the store refuses to write. The code of a yuno can give another `exit_on_error` to a treedb that it opens |
 | `C_QIOGATE` | The yuno stops at its start, and its watcher starts it again until the keys are there (`exitOnError` is `-1`) | With `exitOnError` `0` the yuno goes on, and the gate refuses each message until the keys are there |
 
 No class writes a plain record in the place of an encrypted one.
@@ -301,7 +303,9 @@ How it works:
   `state` is `plain`, and `to_do` says it.
 - A file that another user owns (for example, made by `root`) is not written again at the start. Its secrets are encrypted the next time that the
   yuno saves something.
-- All the yunos of a node can use the same file of keys, or each one its own.
+- All the yunos of a node can use the same file of keys, or each one its own. Use one file for the secrets and another one for the
+  stores, as in the examples of this page: `secrets.keys` and `mydb.keys`. If the keys of the secrets are lost, you make new ones with the same name and give
+  the secrets again. A store does not take new keys in the place of its own.
 - After `rotate-store-key` there is no `reload-keys` to send: the yuno reads the file of keys each time that it needs it. At its next start it
   encrypts the secrets again with the new key.
 - An encrypted secret opens only in its place: the same class, the same service and the same attribute. It also opens only with its keys.
@@ -399,7 +403,8 @@ CAUTION: an SDK before 7.36.0 writes plain records in an encrypted store, and sa
 that opens the store.
 
 0. Update the control center and the agents to 7.46.0 or later. Update every yuno and every tool that opens
-   the store to 7.36.1 or later, the replicas too. Then look at the two things that the copies need:
+   the store to 7.36.1 or later, the replicas too. If the store is a treedb with a `file` column, update them to 7.46.0 or
+   later, because an older one [writes its files in clear](#encryption-files). Then look at the two things that the copies need:
 
    - The node with the data and its holder are [accepted by their key](#controlcenter-node-keys) in the same control center.
    - In the two nodes, `encryption-status` answers `"can_wrap": true` and `"controlcenter": true`. If `can_wrap` is

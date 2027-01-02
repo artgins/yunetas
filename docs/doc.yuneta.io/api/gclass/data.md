@@ -447,7 +447,8 @@ seconds and run the command again. The cost and the limits are in
 (c-tranger-keep-days)=
 **`keep_days`** (`dict`, `SDF_RD`, default `{}`) deletes the old files of the
 topics that it names: `{"<topic>": <days>}`. With no `keep_days`, a history
-grows until somebody purges it.
+grows until somebody purges it. The days are an integer from 0 to 36500. Another value is an
+ERROR at the start, and the files of that topic stay.
 
 ```json
 "kw": {
@@ -477,7 +478,8 @@ grows until somebody purges it.
 - **A record that comes late is refused**, if its time is in a period that is
   gone. Give more days than the longest delay of your devices.
 - **With an `archive_directory`** the files are archived and not deleted. An
-  `archive_sender` can then take the batches to another machine:
+  `archive_sender` can then take the batches to another machine. The archive is on the disk of
+  the store, so the disk has more room only when the `archive_sender` removes what it sent:
 
 ```json
 "kw": {
@@ -519,7 +521,7 @@ next pass starts at the key that follows. A pass that fails raises the
 **`keep_periods`** (`dict`, `SDF_RD`, default `{}`, 7.45.0+) is the same retention, counted
 in periods of the files: `{"<topic>": <periods>}`. The period is the last field of the
 `filename_mask` of the topic: a year with `%Y`, a month with `%Y-%m`, a day with
-`%Y-%m-%d`. The files of the last `<periods>` periods stay, and the file of the current one.
+`%Y-%m-%d`. A topic with no mask of its own has the one of the store, as in this example. The files of the last `<periods>` periods stay, and the file of the current one.
 
 ```json
 "kw": {
@@ -530,7 +532,20 @@ in periods of the files: `{"<topic>": <periods>}`. The period is the last field 
 }
 ```
 
-On 2026-12-30 the files of 2021 to 2026 stay, and the ones of 2020 and before are
+CAUTION: look at the mask of the store before you write `keep_periods` in a store that exists. The mask is
+written in the store when it is made, and the `filename_mask` of the configuration does not change it after
+that. Nothing in the log says that the two are different. A store made with the default mask, `%Y-%m-%d`, has
+files of one day. With `keep_periods` 5 it keeps five **days**, and it deletes the rest one minute after the start.
+
+```bash
+cat /yuneta/store/myapp/myapp/__timeranger2__.json     # "filename_mask": "%Y" is files of one year
+ls /yuneta/store/myapp/myapp/invoices/keys/*/ | head   # 2026.json, and not 2026-12-30.json
+```
+
+In a store with files of one day, count the days: `keep_days`, or `keep_periods` with the days that you want. To
+be sure, set an `archive_directory` first. The files then go there, and nothing is deleted.
+
+With the mask `%Y`, on 2026-12-30 the files of 2021 to 2026 stay, and the ones of 2020 and before are
 deleted. This is what a rule such as "keep five years" asks. Days do not say it: 1825
 days leave four whole years and part of another one on the last day of a year.
 
@@ -546,8 +561,16 @@ days leave four whole years and part of another one on the last day of a year.
   the work.
 
 **A history of a treedb.** The two attributes take a topic of a treedb if its schema
-says `'history': true` ([how to write it](#treedb-history-topic)). Two things are
-different there:
+says `'history': true` ([how to write it](#treedb-history-topic)). They are attributes of the
+tranger of the treedb. In a treedb that `C_TREEDB` opens, it is the service `tranger_<treedb>`:
+
+```json
+"global": {
+    "tranger_treedb_myapp.keep_periods": {"logins": 5}
+}
+```
+
+Two things are different there:
 
 - **A file with a record that a snapshot holds stays**, and so do the files after it.
   When you remove the snapshot (`remove-snap`), the next pass takes them.

@@ -509,6 +509,7 @@ int tr2_replica_keeper_check(tr2_replica_keeper_t *keeper, BOOL repair);
 **Returns**
 
 `1`: it is on. If it was on before, `repair` is added to it. `0`: not now, because there is no replica yet, or a base is on its way.
+It is `0` too while the replica is broken or cannot be written, while the keeper puts it in order after a start, and in a promotion.
 `-1`: it cannot begin (logged).
 
 **Notes**
@@ -528,7 +529,7 @@ Use `repair` only when you know that the damaged disk is the one of the replica.
 
 ```C
 if(tr2_replica_keeper_check(priv->keeper, FALSE) == 0) {
-    priv->check_later = TRUE;       // a base is on its way
+    priv->check_later = TRUE;       // not now, for example a base is on its way
 }
 ```
 

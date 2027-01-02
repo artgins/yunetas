@@ -24,10 +24,10 @@ from `gobj-c` and `root-linux`. It builds with **ESP-IDF 6.1** (the SDK of Espre
    ```
 
 Run it after a change in `gobj-c`, in the protocols of `root-linux` that the port uses, or in `tools/cmake/project.cmake`. Nothing else compiles the code of the port for
-the chip. The check makes a firmware that registers every GClass of the port, and the example [`sonda`](../../../yunos/esp32/sonda/README.md). It does not run them.
+the chip. The check makes a firmware that registers every GClass of the port, and the example [`sonda`](https://doc.yuneta.io/esp32-sonda). It does not run them.
 
 A port that builds can still fail when it runs. To run it you do not need a board: `sonda` runs in QEMU. See
-[Run it without a board](../../../yunos/esp32/sonda/README.md#run-it-without-a-board).
+[Run it without a board](https://doc.yuneta.io/esp32-sonda#run-it-without-a-board).
 
 The check needs access to GitHub, because ESP-IDF 6 does not include the Ethernet drivers.
 
@@ -54,7 +54,7 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 ```
 
-The example of a complete yuno is [`yunos/esp32/sonda`](../../../yunos/esp32/sonda/README.md). Copy it to start yours.
+The example of a complete yuno is [`yunos/esp32/sonda`](https://doc.yuneta.io/esp32-sonda). Copy it to start yours.
 
 ### Ethernet
 

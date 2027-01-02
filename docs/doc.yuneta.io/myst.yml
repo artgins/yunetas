@@ -43,6 +43,8 @@ project:
       children:
         - title: Files outside /yuneta
           file: files-outside-yuneta.md
+    - title: Find it by what you need
+      file: find-by-need.md
     - file: CHANGELOG.md
     - file: performance.md
 
@@ -361,6 +363,12 @@ project:
           children:
             - file: yunos/watchfs.md
             - file: yunos/program_runner.md
+
+    - title: ESP32
+      file: esp32.md
+      children:
+        - title: sonda, a yuno for the ESP32
+          file: esp32-sonda.md
 
     - title: Utilities
       file: utilities.md

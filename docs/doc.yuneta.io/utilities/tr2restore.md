@@ -22,17 +22,26 @@ and it must not exist.
 | `--free-percent=N` | With `--test`: the percent of the disk that must stay free with the copy restored (10 by default). |
 
 The exit code is 0 for done, 1 for error, and 64 for a command line that is not
-right. The manifest of the copy goes to
+right. With `--test` it is also 2: the test was not done. The manifest of the copy goes to
 stdout as one JSON document. The messages and the logs go to stderr.
 
 ## Example
 
 Go back to the copy of a store:
 
+CAUTION: what the store wrote after the copy is only in `myapp.old`. If an `archive_keeper` has a
+[replica](#archive-sender-replicas) of this store, it does not keep those records for you: when the yuno starts, the
+replica becomes equal to the restored store. Remove `myapp.old` only when you have from it all that you need.
+
+CAUTION: the next copy of the store can remove the copy that you restored, because `copies_kept` is 1 by
+default. If you can need that copy again, put it in another place before you start the yuno. The `cp` of the
+example does it.
+
 ```bash
 ycommand -c 'kill-yuno id=<id>'
 mv /yuneta/store/myapp/myapp /yuneta/store/myapp/myapp.old
 tr2restore /yuneta/copies/myapp/myapp/1798201046 /yuneta/store/myapp/myapp
+cp -a /yuneta/copies/myapp/myapp/1798201046 /yuneta/copy_1798201046
 ycommand -c 'run-yuno id=<id>'
 ```
 
@@ -74,7 +83,7 @@ writes 1000 lines of log at most.
 | `good` | 0 | The copy can be restored, and all its records can be read |
 | `encrypted` | 0 | The files are good. The store is encrypted, so the test did not read its records. If a file of the store is damaged, the result is `bad` |
 | `bad` | 1 | The copy cannot be restored, or a record cannot be read. `error` says why |
-| `not_done` | 2 | The test says nothing about the copy: there is no room, another test runs in `DIRECTORY`, `DIRECTORY` is inside the copy, the copy is inside `<DIRECTORY>/.restore-test`, or the copy needs a later SDK. `error` says why |
+| `not_done` | 2 | The test says nothing about the copy: there is no room, another test runs in `DIRECTORY`, `DIRECTORY` is inside the copy, the copy is inside `<DIRECTORY>/.restore-test`, the copy needs a later SDK, `DIRECTORY` is not there or cannot be written, what another test left cannot be removed, or this machine cannot write or read the restored files. `error` says why |
 
 Only one test can run in a `DIRECTORY`. If something cuts a test, the next one removes what it left. With no `COPY`, it only does that:
 

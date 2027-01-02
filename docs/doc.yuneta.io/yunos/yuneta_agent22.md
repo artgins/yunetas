@@ -113,19 +113,16 @@ development machine, `list-built-packages`,
 `development-machine` (see
 [Reasons of a refusal](#agent22-refusal-reasons)). The default is false.
 
-## Remote consoles (PTY)
+## Commands
 
-`agent22`'s distinctive feature is a remote **console** facility built on a PTY
-([`C_PTY`](#gclass-c-pty), `forkpty`). The control center can open an interactive console on the
-node and stream keystrokes/output to it:
+These are the commands of a deploy center. The ones of the consoles are in the next section, and `help` lists all of
+them. Who can run each one is in [Permissions](#agent22-permissions).
 
 | Command | Parameters | Description |
 |---------|------------|-------------|
-| `open-console` | `name`, … | Open a PTY console |
-| `write-tty` | `name`, `content64` | Write (base64) data to a console's tty |
-| `list-consoles` | — | List open consoles |
-| `close-console` | `name` | Close a console |
 | `upgrade-agent` | `content64` | Replace the binary of the main agent and restart it ([Upgrading the main agent](#agent22-upgrade-agent)) |
+| `restart-agent` | — | Restart the main agent with the binary that is on the disk ([Restarting the main agent](#agent22-restart-agent)) |
+| `set-leaf` | `command_authz`, `users`, `roles` | Close or open the node for a deploy center ([Closing a leaf](#agent22-set-leaf)) |
 | `install-package` | `url`, `sha256` | Install a `yuneta-agent` package on a package node ([Installing a package](#agent22-install-package)) |
 | `install-package-status` | `lines` | How the last `install-package` or `install-stored-package` went |
 | `list-stored-packages` | — | The packages of the store of the node ([The store of packages](#agent22-stored-packages)) |
@@ -145,7 +142,21 @@ node and stream keystrokes/output to it:
 | `test-sdk` | `jobs`, `serial` | Run the test suite of the SDK of a source node ([The tests of the SDK](#agent22-test-sdk)) |
 | `test-sdk-status` | `lines`, `test` | How the last `test-sdk` goes |
 | `test-sdk-stop` | — | Stop the `test-sdk` job that runs (7.43.1+) |
-| `help` | — | Command help |
+| `list-directory` | `path` | The entries of a directory of the node ([The files of the node](#agent22-read-files)) |
+| `read-file-chunk` | `path`, `offset`, `length` | A chunk of a file of the node, in base64 |
+
+## Remote consoles (PTY)
+
+`agent22`'s distinctive feature is a remote **console** facility built on a PTY
+([`C_PTY`](#gclass-c-pty), `forkpty`). The control center can open an interactive console on the
+node and stream keystrokes/output to it:
+
+| Command | Parameters | Description |
+|---------|------------|-------------|
+| `open-console` | `name`, … | Open a PTY console |
+| `write-tty` | `name`, `content64` | Write (base64) data to a console's tty |
+| `list-consoles` | — | List open consoles |
+| `close-console` | `name` | Close a console |
 
 A `write-tty` that cannot be written is refused, and the link to the control
 center stays up:
@@ -1888,7 +1899,7 @@ Each command refuses the node that it is not for: `install-package` and
 builds from source, and `upgrade-agent`, `list-built-packages`,
 `read-built-package` and `build-package` refuse a node of packages. The
 commands of the packages refuse a development machine too. So you can link
-the five roles on every node.
+the roles of the packages on every node.
 
 The `id` is the operator that the control center asserts: the `sub` of the
 operator assertion (see [`controlcenter`](controlcenter.md)), which is the

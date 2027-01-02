@@ -1378,6 +1378,7 @@ The script installs these programs, root's, with mode `0755`:
 | `node-certs` | The certificate commands of the agent (7.34.48+): `issue-cert`, `renew-certs`, `delete-cert` and the others. It runs certbot. |
 | `install-package` | `yunetas install-stored-package`, on a node with the mark `allow-package-over-source` (`yunetas node-marks`). agent22 refuses a package on a node that builds from source. |
 | `yuneta-node-label`, `yuneta-label-print` | The operator, by hand: the label of a box. |
+| `yuneta-fail2ban` | The operator, by hand, and the install of the package (7.43.0+). It turns on the fail2ban jails of the web server. Two scripts that it runs are installed with it. |
 
 `yuneta-node-uuid` and `yuneta-agent-cert` are not in the list. They make the
 identity of the node, so their own scripts install them and run them (above).
@@ -2028,7 +2029,8 @@ fortified calls, always. To build them without that, for a compiler that does no
 
 ### 7. Build and test
 
-First, build the bundled external libraries. You do this one time only:
+First, build the bundled external libraries. Do it again only when their version changes: `yunetas pull` and
+`yunetas build` say so.
 
 ```bash
 cd /yuneta/development/yunetas/kernel/c/linux-ext-libs
@@ -2149,19 +2151,17 @@ yunetas sync --batches-dir /path/to/ops-repo
 
 `upgrade-yunos` does four operations:
 
-1. It makes an optional snapshot for a rollback. The name makes it idempotent,
+1. It shows the new yuno rows that `find-new-yunos` creates, and it asks for a
+   confirmation. Use `--yes` to omit the question. With no new row, it stops here.
+2. It makes an optional snapshot for a rollback. The name makes it idempotent,
    and the default name is `pre-upgrade-<YYYYMMDD>`. Use `--no-snap` to omit
    the snapshot. If a snap is already active, the tool uses that one.
-2. It shows the new yuno rows that `find-new-yunos` creates, and it asks for a
-   confirmation. Use `--yes` to omit the question.
 3. It registers those rows with `find-new-yunos create=1`.
-4. It runs `deactivate-snap`. This starts `restart_nodes()` in the agent, which
-   does a SIGKILL and a treedb reload. The agent then promotes the newest
-   release of every yuno.
+4. It runs `deactivate-snap`. The agent promotes the newest release of every yuno,
+   and restarts only the yunos whose launch changed.
 
-A hot-patch of the same version has no change of `APP_VERSION`. For that case
-you can omit `upgrade-yunos`. Run `sync`. Then restart the affected yunos with
-`kill-yuno` and `run-yuno` or `play-yuno`.
+A hot-patch of the same version has no change of `APP_VERSION`. For that case,
+run `sync` only. It stops each rebuilt yuno, writes its binary and starts it again.
 
 > ℹ️ **Fully static builds** (`CONFIG_FULLY_STATIC=y`) use the same
 > `configure-libs.sh` with GCC or with Clang. They need no different toolchain.

@@ -3,7 +3,8 @@
 
 This guide takes a store of timeranger2 from plain files to encrypted files,
 and then to compressed files. The encryption needs SDK 7.36.1 or later, and the
-compression needs 7.36.0 or later. Both features are off by default, and you can
+compression needs 7.36.0 or later. A treedb with a `file` column needs 7.46.0 or
+later. Both features are off by default, and you can
 use one without the other.
 
 The page [Three keys of a store](https://doc.yuneta.io/store-encryption) shows
@@ -30,10 +31,15 @@ CAUTION: do not run an encrypted store with SDK 7.35.0 or before. That SDK
 writes each new record in clear and says nothing. Since 7.38.0 the agent
 [refuses a snap](#yuneta-agent-min-sdk) that has such a binary for the yuno.
 
+CAUTION: if the store is a treedb with a `file` column, do not use an SDK before
+7.46.0 in any yuno that opens it. That SDK encrypts the records, but it writes each
+photo or document in clear and says nothing. It cannot read the
+[encrypted files](#encryption-files) either.
+
 Run the commands on the node of the yuno.
 
 1. Update the agent, and every yuno and every tool that opens the store, to SDK
-   7.36.1 or later. Include the replicas. SDK 7.36.0 encrypts the same files, but
+   7.36.1 or later, or to 7.46.0 or later for a treedb with a `file` column. Include the replicas. SDK 7.36.0 encrypts the same files, but
    in some processors its core dump can have a key of the store.
 
 2. Make the keys:
@@ -61,7 +67,8 @@ Run the commands on the node of the yuno.
    ```
 
 5. Load the configuration and restart the yuno, as in
-   [Recipe C](#dy-recipe-config). Start the replicas first and the master last.
+   [Recipe C](#dy-recipe-config). Start the replicas first and the master last. If the
+   master starts first, it writes encrypted records that a replica with no keys cannot read.
 
 6. Make sure that the store encrypts:
 
@@ -88,7 +95,7 @@ Step 4 changes with the class that opens the store:
 | Class | The configuration | `reload-keys` goes to |
 |---|---|---|
 | [`C_TRANGER`](#c-tranger-keys-file) | `"tranger.keys_file"` | The service of the tranger |
-| [`C_TREEDB`](#c-treedb-keys-file) | `"treedbs.keys_file"`, one file for all its treedbs | `service=treedbs` |
+| [`C_TREEDB`](#c-treedb-keys-file) | `"treedbs.keys_file"`, one file for all its treedbs. With `file` columns, SDK 7.46.0 or later | `service=treedbs` |
 | [`C_QIOGATE`](#c-qiogate-keys-file) | `keys_file` in the `kw` of the gate | `service=gobj_tranger_<name of the gate>` |
 
 `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`, `webstats` and `program_runner` make their store themselves. The setting and the
@@ -131,6 +138,8 @@ writes with it. From 7.46.0 on, a replica takes the new key by itself.
 
    ```bash
    ycommand -c 'rotate-store-key name=mydb'
+   # -> {"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 2, "versions": [1, 2],
+   #     "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "c41f0e7d2b9835aa60d7e1f4938c25be"}
    ```
 
 2. Make sure that the new key has a safe copy: `encryption-status name=mydb` says
@@ -253,16 +262,35 @@ of that key are not read any more.
 3. When the store is read, delete `mydb.keys.before`. It has keys too.
 
 If the node has a holder, `export-held-key` in the holder and `import-store-key` in
-the node bring the file back ([the steps](#encryption)). `import-store-key` never replaces a file, so
-it is for a node that has none.
+the node bring the file back ([the steps](#encryption)). `import-store-key` never replaces a file. If the node
+has a file that is not good, move it first:
+
+```bash
+mv /yuneta/agent/keys/mydb.keys /yuneta/agent/keys/mydb.keys.before
+```
+
+CAUTION: do not use `delete-store-key` for that. It leaves a mark with the versions of the keys that it deleted. If the
+good keys have one of those versions with another key, `import-store-key` refuses them.
 
 Compare the `fingerprint` with the one that you wrote down. If the yuno runs,
-send it `reload-keys`. If it stopped, start it with `run-yuno id=<id>`. A yuno
+send it `reload-keys`. If it answers `-1`, it did not take the file, and it goes on with the keys that it had: look at
+the log for the cause. If the yuno stopped, start it with `run-yuno id=<id>`. A yuno
 whose file of keys does not load stops at its start by default, because
 `on_critical_error` is 2.
 
 If no copy of the file is left, the records are lost. Do not make a new file
-with the same name to repair it: the store refuses keys that are not its own.
+with the same name to repair it: the store refuses keys that are not its own. To go on, begin a new store with new keys:
+
+1. Stop the yuno, and move the directory of the store away. Do not delete it. Its records from before the
+   encryption are in clear, `tr2list` reads them, and a copy of the keys can appear:
+
+   ```bash
+   ycommand -c 'kill-yuno id=<id>'
+   mv /yuneta/store/myapp/mydb /yuneta/store/myapp/mydb.nokeys
+   ```
+
+2. Make keys with another name, with `create-store-key name=mydb2`, and put their path in `keys_file`, as in
+   [Encrypt a store](#guide-encrypt-store). When the yuno starts, it makes an empty store.
 
 ## Go back to a plain store
 

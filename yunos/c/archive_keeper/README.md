@@ -66,6 +66,9 @@ section "Configuration" below has a full example.
 - If that batch never comes again (for example, the disk of the node was lost), its `.part-` stays. A
   reader ignores it, but it takes disk space. This command removes the ones with no change in 7 days:
 
+  CAUTION: do not run it if `copies_directory` or `replicas_directory` is inside `backup_directory`. It also removes
+  the `.part-` directories of the copies and of the replicas. They have files that the next copy or base uses.
+
   ```bash
   find <backup_directory> -depth -type d -name '.part-*' -mtime +7 -exec rm -r {} +
   ```
@@ -257,7 +260,7 @@ certificates, and `allowed_nodes` applies to them too.
 ```
 
 A keeper that takes only copies leaves `backup_directory` empty. If it takes both, the
-two directories must not be the same one.
+two directories must not be the same one. Do not put one inside the other either: the keeper does not refuse it.
 
 ### Where the copies go
 
@@ -497,7 +500,8 @@ second. The keeper makes the same changes in a second store. It does it when it 
 ```
 
 `replicas_directory` must not be the directory of the batches or of the copies. The keeper makes the three directories if they are not there. If two
-of them are the same one, also by another path, the keeper does not start its work.
+of them are the same one, also by another path, the keeper does not start its work. It does not refuse one that is inside another
+one, so do not do it. The three examples of this page are good: `/backups/yuneta`, `/backups/copies` and `/yuneta/store/replicas`.
 
 ### Where the replicas go
 
@@ -626,7 +630,8 @@ keeper to which directory each store goes:
 }
 ```
 
-1. Stop the yuno of the stores in the first machine, or make sure that the machine is off.
+1. Stop the yuno of the stores in the first machine, or make sure that the machine is off. Do not stop its `archive_sender`
+   there: it sends the last writes.
 2. If the first machine is still connected, run `list-replicas` until `behind_s` is 0 and `round` does not change for some seconds. The last
    writes of the yuno arrive one or two seconds after its stop.
 3. Ask if the replicas can be promoted. Nothing changes with `dry=1`.
@@ -705,6 +710,7 @@ From then on the keeper refuses the changes of the first machine for that store.
 A store is only one part of a yuno. The second machine also needs the binary of the yuno, its configuration, its certificates, the file
 of keys of an encrypted store, and the directories of files that its records name.
 
+(archive-keeper-way-back)=
 #### The way back to the first machine
 
 The first store can have writes that never went out. **The promoted store is the good one.** Nobody can join the two.
@@ -713,9 +719,10 @@ The first store can have writes that never went out. **The promoted store is the
 2. Make the replica in the other direction: an `archive_keeper` in the first machine, with `replicas_directory` and
    `promoted_directories`, and a `journal_directory` and an `archive_sender` in the second one.
 3. If nothing of the old store is missing in the good one, you can save most of the first base. Before the sender starts, move the old store to
-   `<replicas_directory>/<node>/<name>/tree-1/store` in the first machine. The keeper asks only for the files that are different.
+   `<replicas_directory>/<node>/<name>/tree-1/store` in the first machine. `<node>` is the `node_name` of the `archive_sender` of the
+   second machine, which now sends the store, and `<name>` is the name of the store. The keeper asks only for the files that are different.
    **It removes what the good store does not have.**
-4. When `behind_s` is 0, stop the yuno of the second machine. Wait until `behind_s` is 0 again and `round` does not change for some seconds. Then
+4. When `behind_s` is 0, stop the yuno of the second machine, but not its `archive_sender`. Wait until `behind_s` is 0 again and `round` does not change for some seconds. Then
    promote the replica in the first machine. Nothing is lost.
 5. In the second machine, move the store of the first promotion to a directory with the date. If it stays in its place, the next promotion there is refused.
 6. In the keeper of the second machine, run `delete-replica` for each store. It forgets the first promotion, and takes the replicas of the

@@ -189,7 +189,7 @@ See [`C_IEVENT_CLI`](#gclass-c-ievent-cli) and
 signing side.
 
 The users and roles of the agent are also those of `agent22`: `agent22`
-reads the store of the agent. The two roles that the agent seeds for
+reads the store of the agent. The roles that the agent seeds for
 `agent22`, and how a node links a user to them, are in [`yuneta_agent22`:
 Permissions](#agent22-permissions).
 
@@ -440,15 +440,19 @@ ycommand -c 'delete-config id=gate.main force=1'          # deleted: the snap lo
 *"referenced by snap N (rollback)"*. A version saved after the shot carries no
 tag in memory, so the treedb refuses it, as above.
 
-While a snap is active, the agent has only the records of that snap. A yuno, a
-binary or a configuration made after the shot is not one of them, so
-`delete-yuno yuno_release=`, `delete-binary version=` and `delete-config version=`
-refuse it and say why. Up to 7.44.5 the answer was *"node not found"*, and the
-agent logged two ERRORs. The record was not deleted. Deactivate the snap, and then
-delete it:
+While a snap is active, what was made after the shot is deleted or refused, and it depends on its `id`:
+
+- **A new version of a yuno, a binary or a configuration that the snap has** is deleted. This is how you end
+  [the way back of a deploy](#dy-recipe-rollback): with the snap active, delete the bad version, and only then run
+  `deactivate-snap`. In the other order, `deactivate-snap` starts the bad version again.
+- **An `id` that the snap does not have** is refused, because the agent has only the records of the snap. For a yuno
+  there is [`delete-yuno out_of_snap=<snap>`](#yuno-lifecycle-out-of-snap). For a binary or a configuration, deactivate the
+  snap first, when nothing bad waits for a promotion. Up to 7.44.5 the answer was *"node not found"*, and the agent logged
+  two ERRORs.
 
 ```bash
-ycommand -c 'delete-config id=gate.new version=1'
+ycommand -c 'delete-config id=gate.main version=3'        # a new version of an id of the snap: deleted
+ycommand -c 'delete-config id=gate.new version=1'         # an id that the snap does not have: refused
 # -> "…: cannot delete configuration 'gate.new': the active snap does not have it.
 #     Deactivate the snap first (deactivate-snap)"
 ycommand -c 'deactivate-snap'                             # it starts the yunos of the node again
@@ -700,7 +704,8 @@ the row of the yuno in `check-yunos` has the cause:
 run-yuno id=7601
 -1 "yuneta_agent^node: 1 yuno(s) not launched: their start FAILED (check-yunos says why)"
 
-check-yunos id=7601
+check-yunos
+"id": "7601",
 "end": "not launched",
 "end_exit_code": -1,
 "end_last_error": "It did not start: it was not run, a signal ended it, or its start did not end in timeout_run_yuno (the log of the agent says which)"
@@ -2675,11 +2680,21 @@ ycommand -c 'check-yunos realm_id=utilities.example.com since=1797684145'
 
 The command reads only. Its two parameters are optional:
 
-- `realm_id`: check only the yunos of that realm.
+- `realm_id`: check only the yunos of that realm. There is no parameter `id`. To see one yuno, look for
+  its row in `yunos`.
 - `since`: a time (epoch, in seconds). The command counts the opens and the
   restarts of each yuno after that time. Give the time when your deploy
   started. With `0` or no `since`, it counts them after the last launch of
   each yuno by the agent.
+
+CAUTION: a `realm_id` with a mistake is not an error. No yuno has that realm, so the answer says that all
+is well, with no yuno checked. A script must read `checked` too, and not only `all_ok`:
+
+```bash
+ycommand -c 'check-yunos realm_id=utility.example.com'      # the realm is utilities.example.com
+# -> {"all_ok": true, "restarting": false, "restart_confirm": {}, "checked": 0, "counts": {"ok": 0, ...}, "yunos": []}
+# yuneta_agent^node1: 0 yunos checked, all ok
+```
 
 The agent checks each yuno that is not disabled, and gives it one verdict.
 The first rule that applies gives the verdict:
@@ -2907,7 +2922,7 @@ attributes of the service `agent` control it:
 | `alert_to` | empty | Destination of the emails. With no value there is no email, and `list-alerts` works. |
 | `alert_delay` | `30000` | Milliseconds from an alert to its email. What starts or ends in that time goes in the same email. |
 | `alert_min_period` | `600000` | Minimum milliseconds between two emails. |
-| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.45.0+). `0`: no alert. |
+| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.45.0+). `0`: no alert, also when the launch of the yuno failed. |
 | `alerts_to_controlcenter` | `false` | [The control center says the alerts of this node](#yuneta-agent-alerts-to-controlcenter) (7.45.0+). |
 
 ```text
@@ -2950,6 +2965,9 @@ the yuno ended, when it is known, with its last ERROR:
 ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_not_connected value=1800000'    # 30 minutes
 ```
 
+CAUTION: do not set `alert_not_connected` to 0 because a yuno is slow to start. With 0, a yuno that cannot be launched, or
+that ends in its first minute, has no alert either. Give it a longer time, as in the example.
+
 What to know:
 
 - When no `emailsender` plays in the node, the agent logs one ERROR and keeps
@@ -2959,6 +2977,8 @@ What to know:
   not answer in 10 seconds, the agent logs one ERROR. The alerts are not `mailed`,
   and the agent sends the email again after `alert_min_period` (5 seconds or more).
   An `emailsender` that was only slow can then send the email two times.
+- The agent takes 1000 alerts of each yuno at most. It leaves out the others, with a WARNING.
+- A line of the email names 10 yunos at most, and then it says how many more have the same alert (*"and 5 more"*).
 - A section of the email has 100 lines. When there are more alerts, the last line says how many
   (*"... and 30 more, in the next email"*), and the next email says them after `alert_min_period`.
 - With no email, 1000 alerts that ended wait at most. Then the agent forgets the oldest ones, with one WARNING.

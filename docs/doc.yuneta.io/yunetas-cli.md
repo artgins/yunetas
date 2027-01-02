@@ -39,6 +39,7 @@ source yunetas-env.sh
 | Projects | `clone-project`, `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
+| Web pages | `publish-gui`, `rollback-gui`, `list-guis`, `delete-gui` ([Publishing a SPA](#yuneta-agent-gui)) |
 | This node | `restart-agents`, `list-stored-packages`, `install-stored-package`, `node-marks` |
 | Misc | `version` |
 
@@ -336,8 +337,8 @@ default `pre-upgrade-<YYYYMMDD>`, `--no-snap` to skip. If a snap is already
 active it reuses that one instead of shooting another), lists the new yuno rows
 `find-new-yunos` creates and asks for confirmation (`--yes` to skip),
 registers them (`find-new-yunos create=1`), then runs `deactivate-snap` — which
-triggers the agent's `restart_nodes()` (SIGKILL + treedb reload), promoting the
-newest release of every yuno.
+triggers the agent's `restart_nodes()`. It promotes the newest release of every yuno, and restarts only the
+yunos whose launch changed (since 7.28.11). The other ones go on running.
 
 With `--check-after N` (CLI 1.7.3, SDK 7.34.40), it then waits `N` seconds and
 asks the agent whether the deploy went well (see

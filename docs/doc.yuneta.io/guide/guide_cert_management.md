@@ -41,7 +41,7 @@ failing. Layer 3 covers **both** failing.
 
 ## Layer 1 — deploy hook (fast path)
 
-The `.deb` package ([`packages/deb/make-yuneta-agent-deb.sh`](https://github.com/artgins/yunetas/blob/7.48.0/packages/deb/make-yuneta-agent-deb.sh)) installs a
+The `.deb` and the `.rpm` packages ([`packages/deb/make-yuneta-agent-deb.sh`](https://github.com/artgins/yunetas/blob/7.48.0/packages/deb/make-yuneta-agent-deb.sh)) install a
 certbot `deploy-hook` at
 `/etc/letsencrypt/renewal-hooks/deploy/reload-certs`:
 
@@ -398,9 +398,17 @@ unaffected — you can fix the source files and re-run
 
 **`days_remaining: -5` on a listener.** The cert expired 5 days ago.
 Either the renewal path is completely broken or the listener is
-reading a file that certbot does not manage. Compare
-`gobj_read_attr(listener, "crypto")` against the actual renewal
-source.
+reading a file that certbot does not manage. `info-certs` of the agent lists
+each certificate of the node, with its file, its date and who uses it
+([the certificates of the node](#yuneta-agent-info-certs)):
+
+```bash
+ycommand -c 'info-certs'
+```
+
+**A yuno does not start, and its certificate is not in the node.** It ends with exit code 0, and nobody launches it
+again. `check-yunos` says the cause in `end_last_error`, for example *"TLS server without its TLS context:
+exiting"*. Put the certificate in its place, and start the yuno with `run-yuno`.
 
 ## Tests
 

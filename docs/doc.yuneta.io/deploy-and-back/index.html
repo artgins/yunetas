@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A deploy of Yuneta step by step: what is only stored, what runs, and how to go back from each step. Choose a step and say that it fails there, to see the commands that undo it.">
+
+<!--
+    A deploy of a yuno in a node, and the way back of each step.
+
+    A standalone document (no external requests) served at /deploy-and-back,
+    installed by deploy.sh as the other ones: myst copies no raw files.
+
+    The steps are the ones of a deploy center in real nodes, and the way
+    back was run with a real agent of 7.48.0 in an isolated machine
+    (2027-01-02). The same is in deploying-yunos.md, in YUNO_LIFECYCLE.md
+    (6.5 and 6.6) and in yunos/yuneta_agent.md (confirm-restart). When one of
+    them changes, this page changes too.
+-->
+<script>
+(function () {
+    "use strict";
+
+    var stored = null;
+    try {
+        stored = localStorage.getItem("myst:theme");
+    } catch (e) {
+        stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+        stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", stored);
+}());
+</script>
+
+<title>A deploy, and the way back</title>
+
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/pwa/icon-192.png">
+<script src="/pwa/register-sw.js" defer></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --paper: #EFF2F1;
+    --raise: #FAFBFA;
+    --sunk:  #E2E8E5;
+    --ink:   #141918;
+    --muted: #4F5A56;
+    --rule:  #CCD5D1;
+    --good:  #0B6E5F;
+    --info:  #3D4EA8;
+    --warn:  #93450C;
+    --bad:   #9F2B30;
+    --good-bg: #D5EAE4;
+    --info-bg: #DEE3F8;
+    --warn-bg: #F5E2D2;
+    --bad-bg:  #F6DEDE;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #0C100F;
+    --raise: #141918;
+    --sunk:  #080B0A;
+    --ink:   #E2E9E6;
+    --muted: #9AA6A2;
+    --rule:  #2A3330;
+    --good:  #3FC3A9;
+    --info:  #9AA6F5;
+    --warn:  #E9A05C;
+    --bad:   #F0868C;
+    --good-bg: #0E2A25;
+    --info-bg: #1A2040;
+    --warn-bg: #33200F;
+    --bad-bg:  #351A1D;
+  }
+
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    overflow-x: clip;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem; padding: .55rem max(5vw, 16px);
+    border-bottom: 1px solid var(--rule); background: var(--raise);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar a { color: var(--muted); text-decoration: none; font-size: .8rem; letter-spacing: .02em; }
+  .topbar a:hover { color: var(--ink); }
+  .theme-toggle {
+    border: 1px solid var(--rule); border-radius: 3px; padding: .28rem .4rem;
+    background: var(--paper); color: var(--muted); cursor: pointer;
+    display: inline-flex; line-height: 0;
+  }
+  .theme-toggle:hover { color: var(--ink); border-color: var(--muted); }
+  .theme-toggle svg { width: 16px; height: 16px; }
+  :root[data-theme="dark"] .icon-sun { display: none; }
+  :root[data-theme="light"] .icon-moon { display: none; }
+  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+
+  .band { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
+  .band > div { max-width: 1160px; margin-inline: auto; }
+  .band.raise { background: var(--raise); }
+  .band.sunk { background: var(--sunk); }
+
+  h1, h2 {
+    font-family: ui-serif, Georgia, "Times New Roman", serif;
+    line-height: 1.08; font-weight: 600; text-wrap: balance; margin: 0 0 12px;
+  }
+  h1 { font-size: clamp(32px, 5vw, 50px); }
+  h2 { font-size: clamp(25px, 3vw, 34px); }
+  h3 { margin: 0 0 6px; font-size: 18px; }
+  p { max-width: 68ch; margin: 0 0 14px; }
+  p.after { margin-top: 18px; }
+  p.note { color: var(--muted); font-size: 14px; }
+  ul { padding-left: 20px; margin: 0; max-width: 68ch; }
+  li { margin-bottom: 6px; }
+  a { color: var(--good); }
+  code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  code { overflow-wrap: anywhere; }
+  pre {
+    overflow-x: auto; margin: 10px 0 0; padding: 12px;
+    background: var(--sunk); border-radius: 6px; line-height: 1.5;
+  }
+  .band.sunk pre { background: var(--raise); }
+
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+  .pick button {
+    font: inherit; min-height: 44px; padding: 8px 14px; text-align: left;
+    border: 1px solid var(--muted); border-radius: 6px;
+    background: var(--raise); color: var(--ink); cursor: pointer;
+  }
+  .pick button[aria-pressed="true"] {
+    background: var(--ink); color: var(--paper); border-color: var(--ink);
+  }
+
+  .is-good { --bg: var(--good-bg); --fg: var(--good); }
+  .is-info { --bg: var(--info-bg); --fg: var(--info); }
+  .is-warn { --bg: var(--warn-bg); --fg: var(--warn); }
+  .is-bad  { --bg: var(--bad-bg);  --fg: var(--bad); }
+  .is-off  { --bg: var(--sunk);    --fg: var(--muted); }
+
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin-top: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 16px 12px 0; border-top: 1px solid var(--rule); }
+  thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 14px; padding-block: 4px; }
+  @media (max-width: 720px) {
+    table.stack thead { display: none; }
+    table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
+    table.stack tr { border-top: 1px solid var(--rule); padding-block: 12px; }
+    table.stack th, table.stack td { border: 0; padding: 2px 0; }
+    table.stack td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 14px; margin-top: 6px; }
+  }
+
+  /*  The steps at the left, the node at the right  */
+  .flow { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 20px 32px; margin-top: 20px; align-items: start; }
+  .rail { display: grid; gap: 6px; }
+  .rail button {
+    font: inherit; text-align: left; min-height: 46px; padding: 8px 12px; cursor: pointer;
+    display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: center;
+    background: var(--raise); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px;
+  }
+  .rail button i { width: 14px; height: 14px; border-radius: 50%; background: var(--fg); justify-self: center; }
+  .rail button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .rail .line { font-size: 14px; color: var(--muted); padding: 8px 4px 4px; border-top: 2px dashed var(--bad); margin-top: 6px; }
+
+  .node { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .box { background: var(--sunk); border-radius: 8px; padding: 14px 16px; }
+  .box h3 { font-size: 15px; color: var(--muted); font-weight: 600; }
+  .box .is-off { --bg: var(--paper); }
+  .item { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; background: var(--bg); border-radius: 6px; padding: 9px 12px; margin-top: 8px; }
+  .item b { font-variant-numeric: tabular-nums; }
+  .item span { color: var(--fg); font-weight: 600; text-align: right; }
+  .say { margin-top: 14px; min-height: 21em; }
+  .say h2 { font-size: 24px; margin-bottom: 6px; }
+  .mode { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .mode button { font: inherit; min-height: 44px; padding: 8px 14px; border: 1px solid var(--muted); border-radius: 6px; background: var(--raise); color: var(--ink); cursor: pointer; }
+  .mode button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+
+  .round { list-style: none; padding: 0; margin: 20px 0 0; max-width: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .round li { background: var(--bg); border-radius: 8px; padding: 14px 16px; margin: 0; }
+  .round b { display: block; color: var(--fg); margin-bottom: 4px; }
+
+  @media (max-width: 900px) {
+    .flow { grid-template-columns: minmax(0, 1fr); }
+    .round { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .say { min-height: 0; }
+  }
+  @media (max-width: 560px) { .node, .round { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <a href="/">&larr; Yuneta documentation</a>
+  <button type="button" class="theme-toggle" id="theme-toggle" title="Switch theme" aria-label="Switch theme">
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2"/>
+      <path d="M12 2.4v2.3M12 19.3v2.3M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.4 12h2.3M19.3 12h2.3M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>
+    </svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20.4 14.3A8.6 8.6 0 0 1 9.7 3.6a8.6 8.6 0 1 0 10.7 10.7z"/>
+    </svg>
+  </button>
+</nav>
+
+<main>
+<section class="band">
+<div>
+  <h1>A deploy, and the way back from each step</h1>
+  <p>A node runs <code>gate</code> 1.4.0, and you bring 1.5.0. Go step by step and see what is only stored and what
+  runs. At each step, ask what to do if it fails there.</p>
+  <div class="flow">
+    <div class="rail" id="rail" role="group" aria-label="The steps of the deploy"></div>
+    <div>
+      <div class="mode" id="mode" role="group" aria-label="How it goes"></div>
+      <div class="node" id="node" aria-live="polite"></div>
+      <div class="say" id="say" aria-live="polite"></div>
+    </div>
+  </div>
+  <noscript><p>This part needs JavaScript. The rest of the page does not.</p></noscript>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>With the command line tool it is three commands</h2>
+  <p>The steps above are the commands of the agent. <code>yunetas</code> gives them in this order, and makes the snap
+  only when there is something new.</p>
+  <pre>yunetas build                            # compile
+yunetas sync                             # upload: binaries and configurations
+yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look after 30 seconds</pre>
+  <p class="after">It exits with 1 when a yuno is not correct. It does not go back by itself: for that, see the next part. The
+  recipes, one for each type of change, are in <a href="/deploying-yunos">Deploying yunos step by step</a>.</p>
+</div>
+</section>
+
+<section class="band">
+<div>
+  <h2>Three ways to go back</h2>
+  <table class="stack">
+    <thead><tr><th>Who</th><th>How</th><th>When you use it</th></tr></thead>
+    <tbody>
+      <tr><th>You</th>
+        <td data-l="How"><code>activate-snap name=pre-gate</code>, and the three commands that end it</td>
+        <td data-l="When you use it">You looked at the node, and it is not correct</td></tr>
+      <tr><th>The agent, by itself</th>
+        <td data-l="How"><code>deactivate-snap back_to=pre-gate confirm_within=300</code>. Then <code>confirm-restart</code> says that it is correct</td>
+        <td data-l="When you use it">Nobody can look: the node lost its link, or the yuno that deploys is one of the ones that restart. From 7.44.5</td></tr>
+      <tr><th>Nobody: you go forward</th>
+        <td data-l="How">Install a corrected version, and promote it</td>
+        <td data-l="When you use it">The fault is small, or the data already changed. For the SDK and the agents it is the only way</td></tr>
+    </tbody>
+  </table>
+  <p class="after note">No deploy of our own rounds from 7.36 to 7.48 had to go back. The way back of this page was tried with a real
+  agent of 7.48.0 in an isolated machine, and the confirmation in time was used in a real node.</p>
+</div>
+</section>
+
+<section class="band sunk">
+<div>
+  <h2>What a snap does not bring back</h2>
+  <ul>
+    <li>The data. If the new version wrote its store in a form that the old one cannot read, the agent refuses the snap
+    and does nothing. To go back with the data, you need <a href="/data-copies">a copy of before the deploy</a>.</li>
+    <li>What <code>update-binary</code> or <code>update-config</code> wrote over. A snap holds versions, not files. So a deploy
+    that you can undo always brings a new version.</li>
+    <li>A yuno that the node did not have. There is no version of before: it stops and stays in the list.
+    <code>list-yunos-out-of-snap</code> shows it.</li>
+    <li>A web page. It has a way back of its own, <code>rollback-gui</code>.</li>
+    <li>The SDK, the package and the two agents. An older package is not installed over a newer one.</li>
+  </ul>
+  <p class="after">Two agents run in each node, and they are never updated at the same time. If the new one does not start, the
+  other one is the door to bring the corrected version. The yunos go on running with the agent stopped.</p>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>From one node to all of them</h2>
+  <p>The order matters more than the speed. A round over eight nodes, with 18 deploys, took 97 minutes, and one hour of it was
+  only to wait and look.</p>
+  <ol class="round">
+    <li class="is-info"><b>One test node, alone</b>First its two agents, then its yunos, one realm (one tenant of the node) after
+    another. The realm of <code>logcenter</code> goes first, because it is the one that shows the errors.</li>
+    <li class="is-info"><b>Look</b>The errors of <code>logcenter</code>, the web pages, and the messages that the yunos count. Compare
+    with the numbers that you wrote down before.</li>
+    <li class="is-info"><b>The other test nodes</b>Several at the same time. If one fails, the ones that wait do not start.</li>
+    <li class="is-info"><b>The control center</b>After it restarts, all the agents must come back.</li>
+    <li class="is-warn"><b>Wait one hour</b>With no new error. If there is one, nothing goes to production.</li>
+    <li class="is-good"><b>Production</b>One node at a time. The machine that keeps the copies goes before the ones that send
+    them.</li>
+    <li class="is-good"><b>Look again</b>The same numbers of before must be the same, except the versions.</li>
+    <li class="is-good"><b>Keep the snaps</b>They stay in the node, for the day after.</li>
+  </ol>
+</div>
+</section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var NEW_ID = "1.5.0";
+  var OLD_ID = "1.4.0";
+
+  /*
+   *  Each step: its color in the rail, what the agent has, what runs, the order and its text,
+   *  and the same when it fails there. `stored` and `runs` are [class, name, state]
+   */
+  var LOG = ["is-good", "logcenter", "running"];
+  var OLD_RUNS = ["is-good", "gate " + OLD_ID, "running"];
+  var NEW_RUNS = ["is-good", "gate " + NEW_ID, "running"];
+  var OLD_USED = ["is-good", "gate " + OLD_ID, "in use"];
+  var OLD_KEPT = ["is-off", "gate " + OLD_ID, "kept"];
+  var NEW_KEPT = ["is-info", "gate " + NEW_ID, "only stored"];
+  var NEW_READY = ["is-info", "gate " + NEW_ID, "registered"];
+  var NEW_USED = ["is-good", "gate " + NEW_ID, "in use"];
+  var SNAP = ["is-off", "snap pre-gate", "holds " + OLD_ID];
+
+  var WAY_BACK =
+    "ycommand -c 'activate-snap name=pre-gate'                       # the old version runs again\n" +
+    "ycommand -c 'delete-yuno id=<id> yuno_release=<the new one>'    # with the snap active\n" +
+    "ycommand -c 'delete-binary id=gate version=1.5.0-7.48.0'\n" +
+    "ycommand -c 'deactivate-snap'                                   # leaves the snap, and stays in the old version";
+
+  var STEPS = [
+    {
+      name: "Look before", color: "is-good",
+      stored: [OLD_USED], runs: [OLD_RUNS, LOG],
+      order: "ycommand -c 'check-yunos'\nycommand -c 'list-alerts'\nycommand -c 'snaps'",
+      text: "Every yuno is ok, no snap is active, and nobody is busy. Write down the numbers that you can compare later, such as the messages that the yunos count.",
+      fail: "Something is wrong before you start. Correct that first: after the deploy you cannot tell one fault from the other.",
+      back_order: "# nothing to undo",
+      back_stored: [OLD_USED], back_runs: [OLD_RUNS, LOG]
+    },
+    {
+      name: "Make the snap", color: "is-good",
+      stored: [OLD_USED, SNAP], runs: [OLD_RUNS, LOG],
+      order: "ycommand -c 'shoot-snap name=pre-gate'",
+      text: "A snap is a mark on the versions that the node uses now. It is the place to go back to.",
+      fail: "There is no place to go back to, so stop here.",
+      back_order: "# nothing to undo",
+      back_stored: [OLD_USED], back_runs: [OLD_RUNS, LOG]
+    },
+    {
+      name: "Upload the new version", color: "is-good",
+      stored: [OLD_USED, NEW_KEPT, SNAP], runs: [OLD_RUNS, LOG],
+      order: "ycommand -c 'install-binary id=gate content64=$$(gate)'",
+      text: "The new version goes beside the old one. Nothing that runs changes. A new configuration goes now too, with create-config.",
+      fail: "Delete what you uploaded. No yuno noticed it.",
+      back_order: "ycommand -c 'delete-binary id=gate version=1.5.0-7.48.0'",
+      back_stored: [OLD_USED, SNAP], back_runs: [OLD_RUNS, LOG]
+    },
+    {
+      name: "Register it", color: "is-good",
+      stored: [OLD_USED, NEW_READY, SNAP], runs: [OLD_RUNS, LOG],
+      order: "ycommand -c 'find-new-yunos'             # look at what it is going to do\nycommand -c 'find-new-yunos create=1'",
+      text: "The agent knows now that the yuno has a newer version. It still runs the old one, and it runs it also after kill-yuno and run-yuno.",
+      fail: "Undo from the last thing to the first. Still, no yuno stopped.",
+      back_order: "ycommand -c 'delete-yuno id=<id> yuno_release=<the new one>'\nycommand -c 'delete-binary id=gate version=1.5.0-7.48.0'",
+      back_stored: [OLD_USED, SNAP], back_runs: [OLD_RUNS, LOG]
+    },
+    {
+      name: "Promote it", color: "is-warn", line: "From here a yuno stops",
+      stored: [OLD_KEPT, NEW_USED, SNAP], runs: [["is-warn", "gate " + NEW_ID, "starting"], LOG],
+      order: "ycommand -c 'deactivate-snap'\n\n# or, when nobody can look at the node:\nycommand -c 'deactivate-snap back_to=pre-gate confirm_within=300'",
+      text: "The agent stops the old gate and launches the new one. logcenter goes on, because its launch did not change. The promotion is of the whole node: a new version that waits for another yuno starts too.",
+      fail: "If the agent says that a yuno is busy, it did nothing: wait. If the new version does not start, go back with the four commands, in this order.",
+      back_order: WAY_BACK,
+      back_stored: [OLD_USED, SNAP], back_runs: [OLD_RUNS, LOG]
+    },
+    {
+      name: "Look again", color: "is-warn",
+      stored: [OLD_KEPT, NEW_USED, SNAP], runs: [NEW_RUNS, LOG],
+      order: "ycommand -c 'check-yunos since=<when you started>'",
+      text: "Wait until restarting is false. Each yuno must be ok, and ok again some seconds later. Then look at what the agent cannot see: that the gate gets its messages.",
+      fail: "check-yunos says how the yuno ended and its last errors. Go back with the four commands. If activate-snap or delete-yuno fails, do not go on: with the bad version still there, deactivate-snap starts it again.",
+      back_order: WAY_BACK,
+      back_stored: [OLD_USED, SNAP], back_runs: [OLD_RUNS, LOG]
+    },
+    {
+      name: "Confirm", color: "is-good",
+      stored: [OLD_KEPT, NEW_USED, SNAP], runs: [NEW_RUNS, LOG],
+      order: "ycommand -c 'confirm-restart'             # only with back_to in the promotion",
+      text: "The node stays in the new version. The old one and the snap stay in the store, for the day after.",
+      fail: "Nobody confirmed in 300 seconds. The agent activates the snap by itself, and says the alert restart_not_confirmed. The snap is then active: end the way back with the last three commands.",
+      back_order: WAY_BACK.split("\n").slice(1).join("\n"),
+      back_stored: [["is-good", "gate " + OLD_ID, "in use"], ["is-off", "gate " + NEW_ID, "stored"], ["is-warn", "snap pre-gate", "active"]],
+      back_runs: [OLD_RUNS, LOG]
+    }
+  ];
+
+  var rail = document.getElementById("rail");
+  var mode = document.getElementById("mode");
+  var node = document.getElementById("node");
+  var say = document.getElementById("say");
+  var now = 4;
+  var fails = false;
+
+  function element(tag, class_name, text) {
+    var $el = document.createElement(tag);
+    if (class_name) {
+      $el.className = class_name;
+    }
+    if (text) {
+      $el.textContent = text;
+    }
+    return $el;
+  }
+
+  function button(text, on_click) {
+    var $button = element("button", "", text);
+    $button.type = "button";
+    $button.addEventListener("click", on_click);
+    return $button;
+  }
+
+  function box(title, items) {
+    var $box = element("div", "box");
+    $box.appendChild(element("h3", "", title));
+    items.forEach(function (item) {
+      var $item = element("div", "item " + item[0]);
+      $item.appendChild(element("b", "", item[1]));
+      $item.appendChild(element("span", "", item[2]));
+      $box.appendChild($item);
+    });
+    return $box;
+  }
+
+  function show() {
+    var step = STEPS[now];
+    Array.prototype.forEach.call(rail.querySelectorAll("button"), function ($button, i) {
+      $button.setAttribute("aria-pressed", i === now ? "true" : "false");
+    });
+    mode.children[0].setAttribute("aria-pressed", fails ? "false" : "true");
+    mode.children[1].setAttribute("aria-pressed", fails ? "true" : "false");
+
+    node.textContent = "";
+    node.appendChild(box("What the agent has", fails ? step.back_stored : step.stored));
+    node.appendChild(box("What runs", fails ? step.back_runs : step.runs));
+
+    say.textContent = "";
+    say.appendChild(element("h2", "", fails ? step.name + ": the way back" : step.name));
+    say.appendChild(element("p", "", fails ? step.fail : step.text));
+    say.appendChild(element("pre", "", fails ? step.back_order : step.order));
+  }
+
+  STEPS.forEach(function (step, i) {
+    if (step.line) {
+      rail.appendChild(element("div", "line", step.line));
+    }
+    var $button = button("", function () {
+      now = i;
+      show();
+    });
+    $button.className = step.color;
+    $button.appendChild(element("i"));
+    $button.appendChild(element("span", "", step.name));
+    rail.appendChild($button);
+  });
+  mode.appendChild(button("It goes well", function () {
+    fails = false;
+    show();
+  }));
+  mode.appendChild(button("It fails here", function () {
+    fails = true;
+    show();
+  }));
+  show();
+}());
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORE_KEY = "myst:theme";
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(now);
+    try {
+      localStorage.setItem(STORE_KEY, now);
+    } catch (e) {
+      /*  a private window forbids it; the page still works  */
+    }
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
+    var stored = null;
+    try {
+      stored = localStorage.getItem(STORE_KEY);
+    } catch (err) {
+      stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+      applyTheme(e.matches ? "dark" : "light");
+    }
+  });
+}());
+</script>
+</body>
+</html>

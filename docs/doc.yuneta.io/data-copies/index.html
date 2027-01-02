@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The copies and the live replica of a store of Yuneta. Choose what happened, such as a dead disk or a key deleted by mistake, and see what is still good, what you lose and the orders that bring the data back.">
+
+<!--
+    The copies and the live replicas of a store of timeranger2.
+
+    A standalone document (no external requests) served at /data-copies,
+    installed by deploy.sh as the other ones: myst copies no raw files.
+
+    Every rule here is read off yunos/c/archive_sender/README.md,
+    yunos/c/archive_keeper/README.md, the copies of C_TRANGER in
+    api/gclass/data.md, and utilities/tr2restore.md. When one of them
+    changes, this page changes too.
+-->
+<script>
+(function () {
+    "use strict";
+
+    var stored = null;
+    try {
+        stored = localStorage.getItem("myst:theme");
+    } catch (e) {
+        stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+        stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", stored);
+}());
+</script>
+
+<title>What brings your data back</title>
+
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/pwa/icon-192.png">
+<script src="/pwa/register-sw.js" defer></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --paper: #EFF2F1;
+    --raise: #FAFBFA;
+    --sunk:  #E2E8E5;
+    --ink:   #141918;
+    --muted: #4F5A56;
+    --rule:  #CCD5D1;
+    --good:  #0B6E5F;
+    --info:  #3D4EA8;
+    --warn:  #93450C;
+    --bad:   #9F2B30;
+    --good-bg: #D5EAE4;
+    --info-bg: #DEE3F8;
+    --warn-bg: #F5E2D2;
+    --bad-bg:  #F6DEDE;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #0C100F;
+    --raise: #141918;
+    --sunk:  #080B0A;
+    --ink:   #E2E9E6;
+    --muted: #9AA6A2;
+    --rule:  #2A3330;
+    --good:  #3FC3A9;
+    --info:  #9AA6F5;
+    --warn:  #E9A05C;
+    --bad:   #F0868C;
+    --good-bg: #0E2A25;
+    --info-bg: #1A2040;
+    --warn-bg: #33200F;
+    --bad-bg:  #351A1D;
+  }
+
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    overflow-x: clip;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem; padding: .55rem max(5vw, 16px);
+    border-bottom: 1px solid var(--rule); background: var(--raise);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar a { color: var(--muted); text-decoration: none; font-size: .8rem; letter-spacing: .02em; }
+  .topbar a:hover { color: var(--ink); }
+  .theme-toggle {
+    border: 1px solid var(--rule); border-radius: 3px; padding: .28rem .4rem;
+    background: var(--paper); color: var(--muted); cursor: pointer;
+    display: inline-flex; line-height: 0;
+  }
+  .theme-toggle:hover { color: var(--ink); border-color: var(--muted); }
+  .theme-toggle svg { width: 16px; height: 16px; }
+  :root[data-theme="dark"] .icon-sun { display: none; }
+  :root[data-theme="light"] .icon-moon { display: none; }
+  :focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+
+  .band { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
+  .band > div { max-width: 1160px; margin-inline: auto; }
+  .band.raise { background: var(--raise); }
+  .band.sunk { background: var(--sunk); }
+
+  h1, h2 {
+    font-family: ui-serif, Georgia, "Times New Roman", serif;
+    line-height: 1.08; font-weight: 600; text-wrap: balance; margin: 0 0 12px;
+  }
+  h1 { font-size: clamp(32px, 5vw, 50px); }
+  h2 { font-size: clamp(25px, 3vw, 34px); }
+  h3 { margin: 0 0 6px; font-size: 18px; }
+  p { max-width: 68ch; margin: 0 0 14px; }
+  p.after { margin-top: 18px; }
+  p.note { color: var(--muted); font-size: 14px; }
+  ul { padding-left: 20px; margin: 0; max-width: 68ch; }
+  li { margin-bottom: 6px; }
+  a { color: var(--good); }
+  code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  code { overflow-wrap: anywhere; }
+  pre {
+    overflow-x: auto; margin: 10px 0 0; padding: 12px;
+    background: var(--sunk); border-radius: 6px; line-height: 1.5;
+  }
+  .band.sunk pre { background: var(--raise); }
+
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+  .pick button {
+    font: inherit; min-height: 44px; padding: 8px 14px; text-align: left;
+    border: 1px solid var(--muted); border-radius: 6px;
+    background: var(--raise); color: var(--ink); cursor: pointer;
+  }
+  .pick button[aria-pressed="true"] {
+    background: var(--ink); color: var(--paper); border-color: var(--ink);
+  }
+
+  .is-good { --bg: var(--good-bg); --fg: var(--good); }
+  .is-info { --bg: var(--info-bg); --fg: var(--info); }
+  .is-warn { --bg: var(--warn-bg); --fg: var(--warn); }
+  .is-bad  { --bg: var(--bad-bg);  --fg: var(--bad); }
+  .is-off  { --bg: var(--sunk);    --fg: var(--muted); }
+
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin-top: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 16px 12px 0; border-top: 1px solid var(--rule); }
+  thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 14px; padding-block: 4px; }
+  @media (max-width: 720px) {
+    table.stack thead { display: none; }
+    table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
+    table.stack tr { border-top: 1px solid var(--rule); padding-block: 12px; }
+    table.stack th, table.stack td { border: 0; padding: 2px 0; }
+    table.stack td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 14px; margin-top: 6px; }
+  }
+
+  /*  The two machines: the store over its copy, and what each one sends  */
+  .site { display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1fr); gap: 0 14px; }
+  .site .where { font-weight: 700; padding: 10px 16px; background: var(--ink); color: var(--paper); border-radius: 8px 8px 0 0; }
+  .site .gap { background: none; }
+  .site .cell { background: var(--sunk); padding: 12px; }
+  .site .cell.last { border-radius: 0 0 8px 8px; }
+  .data {
+    display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; align-items: center;
+    height: 100%; min-height: 116px; padding: 14px 16px; border-radius: 8px; background: var(--bg);
+  }
+  .data svg { width: 42px; height: 48px; color: var(--fg); }
+  .data b { display: block; }
+  .data .state { display: block; font-weight: 700; color: var(--fg); }
+  .data small { display: block; font-size: 14px; color: var(--muted); }
+  .arrow { display: flex; flex-direction: column; justify-content: center; text-align: center; font-size: 14px; color: var(--muted); }
+  .arrow svg { width: 100%; height: 16px; color: var(--muted); }
+
+  .answer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 28px; margin-top: 20px; min-height: 13em; align-content: start; }
+  .answer h2 { font-size: 22px; margin: 0 0 4px; }
+  .answer pre { grid-column: 1 / -1; background: var(--raise); }
+
+  .steps { display: grid; gap: 26px; margin-top: 20px; }
+  .steps > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 8px 32px; border-top: 1px solid var(--rule); padding-top: 18px; }
+  .steps pre { margin: 0; }
+  .steps small { color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 720px) {
+    .site { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .site .where, .site .gap { display: none; }
+    .site .cell { padding: 6px 0; background: none; }
+    .data { min-height: 0; }
+    .arrow svg { display: none; }
+    .arrow::before { content: "\2193"; }
+    .answer { grid-template-columns: minmax(0, 1fr); }
+    .steps > div { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (min-width: 721px) { .data .machine { display: none; } }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <a href="/">&larr; Yuneta documentation</a>
+  <button type="button" class="theme-toggle" id="theme-toggle" title="Switch theme" aria-label="Switch theme">
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2"/>
+      <path d="M12 2.4v2.3M12 19.3v2.3M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.4 12h2.3M19.3 12h2.3M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>
+    </svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20.4 14.3A8.6 8.6 0 0 1 9.7 3.6a8.6 8.6 0 1 0 10.7 10.7z"/>
+    </svg>
+  </button>
+</nav>
+
+<main>
+<section class="band">
+<div>
+  <h1>What brings your data back</h1>
+  <p>A store of Yuneta can have a copy on its disk, copies in another machine, and a replica that
+  follows it second by second. Each one is good for a different day. Choose what happened.</p>
+  <div class="pick" id="pick" role="group" aria-label="What happened"></div>
+  <div class="site" id="site"></div>
+  <div class="answer" id="answer" aria-live="polite"></div>
+  <noscript><p>This part needs JavaScript. The rest of the page does not.</p></noscript>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>A replica is not a copy</h2>
+  <p>The replica is the newest, so it is the one for a machine that is lost. The copies are older, so
+  they are the ones for a mistake. Most installations need the two.</p>
+  <table class="stack">
+    <thead><tr><th></th><th>Copy in the node</th><th>Copies in another machine</th><th>Live replica</th></tr></thead>
+    <tbody>
+      <tr><th>How old it is</th>
+        <td data-l="Copy in the node">Up to one day, with a copy each night</td>
+        <td data-l="Copies in another machine">The same, and the ones of the days before</td>
+        <td data-l="Live replica">One or two seconds</td></tr>
+      <tr><th>What it does with a mistake</th>
+        <td data-l="Copy in the node">It does not have it</td>
+        <td data-l="Copies in another machine">It does not have it</td>
+        <td data-l="Live replica">It repeats it</td></tr>
+      <tr><th>What it costs</th>
+        <td data-l="Copy in the node">No disk when it is made. Later, the files that the store deletes or compresses</td>
+        <td data-l="Copies in another machine">The files that changed. The other ones are shared between the copies</td>
+        <td data-l="Live replica">A second store, and the bytes that change each second</td></tr>
+      <tr><th>How you use it</th>
+        <td data-l="Copy in the node"><code>tr2restore</code></td>
+        <td data-l="Copies in another machine"><code>tr2restore</code></td>
+        <td data-l="Live replica"><code>promote-replica</code></td></tr>
+    </tbody>
+  </table>
+</div>
+</section>
+
+<section class="band">
+<div>
+  <h2>Turn them on in this order</h2>
+  <p>First see which stores of the node have no copy. Nothing of this is on by default.</p>
+  <pre>ycommand -c 'list-stores no_copy=1'</pre>
+  <div class="steps">
+    <div>
+      <div><h3>A copy each night</h3>
+      <p>The yuno makes it while it works. The directory must exist, on the filesystem of the store.</p>
+      <small>From 7.39.0, in the configuration of the yuno</small></div>
+      <pre>"global": {
+  "tranger_treedb_myapp.copy_directory": "/yuneta/store/copies",
+  "tranger_treedb_myapp.copy_at": "03:10",
+  "tranger_treedb_myapp.copies_kept": 2
+}</pre>
+    </div>
+    <div>
+      <div><h3>The copies in another machine</h3>
+      <p>The yuno <code>archive_sender</code> of the node sends the newest copy of each store. The yuno
+      <code>archive_keeper</code> of the other machine keeps them.</p>
+      <small>From 7.41.0, in the configuration of <code>archive_keeper</code></small></div>
+      <pre>"global": {
+  "archive_keeper.copies_directory": "/backups/copies",
+  "archive_keeper.allowed_nodes": ["node-b"],
+  "archive_keeper.expected_copies": {
+    "node-b": {"treedb_myapp": 30}
+  }
+}</pre>
+    </div>
+    <div>
+      <div><h3>A test that they can be restored</h3>
+      <p>The keeper restores the newest copy of each store in a directory apart, and reads all its records.
+      A copy that nobody restored is a hope.</p>
+      <small>From 7.45.0, in the configuration of <code>archive_keeper</code></small></div>
+      <pre>"archive_keeper.restore_test_days": 30,
+"archive_keeper.restore_test_directory": "/backups/restore_test"</pre>
+    </div>
+    <div>
+      <div><h3>A live replica</h3>
+      <p>The store writes which files changed, each second. The same two yunos send the bytes and keep
+      the second store.</p>
+      <small>From 7.42.0, in the configuration of the yuno and of <code>archive_keeper</code></small></div>
+      <pre>"tranger_treedb_myapp.journal_directory": "/yuneta/store/journals"
+
+"archive_keeper.replicas_directory": "/yuneta/store/replicas",
+"archive_keeper.promoted_directories": {
+  "node-b": {"treedb_myapp": "/yuneta/store/myapp/treedb_myapp"}
+}</pre>
+    </div>
+  </div>
+  <p class="after">The services of <code>archive_sender</code> and the certificates of the link are in
+  <a href="/archive-sender">its page</a>, and the rest of the keeper in <a href="/archive-keeper">its own</a>.</p>
+</div>
+</section>
+
+<section class="band sunk">
+<div>
+  <h2>What no copy and no replica has</h2>
+  <ul>
+    <li>The keys of an encrypted store. With no keys, nobody reads the copy. See
+    <a href="/store-encryption">who keeps them</a>.</li>
+    <li>The binary of the yuno, its configuration and its certificates. The other machine needs them before
+    you start the yuno there.</li>
+    <li>The files that the records name, when they are in a directory out of the store. Give that directory to
+    <code>archive_sender</code> in <code>directories</code>.</li>
+    <li>What the retention deleted before the copy. With <code>archive_directory</code>, the store keeps those
+    files for <code>archive_sender</code> in place of deleting them.</li>
+  </ul>
+  <p class="after">Never write in a file of a copy or of a replica. Several copies share the same file.</p>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>You know it the day it stops, not the day you need it</h2>
+  <p>Each part says an alert. The agent of the node lists it with <code>list-alerts</code> and sends an email
+  when it starts and when it is over.</p>
+  <table class="stack">
+    <thead><tr><th>Who says it</th><th>Alert</th><th>It starts when</th></tr></thead>
+    <tbody>
+      <tr><th>The node</th><td data-l="Alert"><code>store_copy_failed</code></td><td data-l="It starts when">The copy of the night failed. The yuno tries again each hour</td></tr>
+      <tr><th>The node</th><td data-l="Alert"><code>copy_not_shipped</code></td><td data-l="It starts when">The other machine does not have the newest copy after one day</td></tr>
+      <tr><th>The node</th><td data-l="Alert"><code>replica_behind</code></td><td data-l="It starts when">The other machine does not have what the store wrote</td></tr>
+      <tr><th>The keeper</th><td data-l="Alert"><code>copy_late</code>, <code>replica_late</code></td><td data-l="It starts when">Nothing new came in the hours or the seconds that you expect. When the node is dead, only the keeper can say it</td></tr>
+      <tr><th>The keeper</th><td data-l="Alert"><code>copy_damaged</code>, <code>replica_differs</code></td><td data-l="It starts when">A file does not have the bytes that it must have</td></tr>
+      <tr><th>The keeper</th><td data-l="Alert"><code>restore_failed</code>, <code>restore_late</code></td><td data-l="It starts when">A test found a copy that cannot be restored, or no test was good in its time</td></tr>
+    </tbody>
+  </table>
+  <p class="after">The way of an alert to your mailbox is in <a href="/who-tells-you">When something fails, who tells you</a>.</p>
+</div>
+</section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /*
+   *  The four places, in the order of the grid
+   */
+  var PLACES = [
+    ["The store", "In the node"],
+    ["The replica", "In another machine"],
+    ["The copy of last night", "In the node, on the same disk"],
+    ["The copies of the last days", "In another machine"]
+  ];
+
+  /*
+   *  What happened. Of each place: class, state, why. Then what to use, what is lost, and the orders
+   */
+  var CASES = [
+    {
+      name: "The disk of the node dies",
+      places: [
+        ["is-bad", "Lost", "It was on that disk"],
+        ["is-good", "Good", "One or two seconds behind"],
+        ["is-bad", "Lost", "It was on the same disk"],
+        ["is-good", "Good", "As the store was last night"]
+      ],
+      use: "The replica. Promote it, and start the yuno in the other machine.",
+      lose: "The writes of the last one or two seconds.",
+      orders: [
+        "promote-replica replica_node=node-b replica_names=* dry=1     # can it be done?",
+        "promote-replica replica_node=node-b replica_names=*",
+        "list-replicas replica_node=node-b                             # until state is promoted"
+      ]
+    },
+    {
+      name: "Somebody deletes a key by mistake",
+      places: [
+        ["is-bad", "Without the key", "The delete was good for the store"],
+        ["is-bad", "Without the key", "It repeated the delete two seconds later"],
+        ["is-good", "Has the key", "A copy keeps what the store deletes later"],
+        ["is-good", "Has the key", "Also the copies of the days before"]
+      ],
+      use: "The copy in the node, because it is the nearest. Restore it beside the store, and bring back the key by hand.",
+      lose: "What that key got after the copy.",
+      orders: [
+        "tr2restore /yuneta/store/copies/tr_readings/1798201050 /yuneta/store/myapp/restored",
+        "tr2list /yuneta/store/myapp/restored/readings --key=dev-17"
+      ]
+    },
+    {
+      name: "A new release writes bad records",
+      places: [
+        ["is-bad", "With bad records", "From the minute of the deploy"],
+        ["is-bad", "With bad records", "It repeats what the store writes"],
+        ["is-good", "Good", "It is of before the deploy"],
+        ["is-good", "Good", "The ones of before the deploy"]
+      ],
+      use: "A copy of before the deploy, for the whole store. Go back to the old release first.",
+      lose: "All that was written after that copy. Run copy-store before a deploy that you do not trust.",
+      orders: [
+        "ycommand -c 'kill-yuno id=<id>'",
+        "mv /yuneta/store/myapp/treedb_myapp /yuneta/store/myapp/treedb_myapp.old",
+        "tr2restore /yuneta/store/copies/treedb_myapp/1798201046 /yuneta/store/myapp/treedb_myapp",
+        "ycommand -c 'run-yuno id=<id>'"
+      ]
+    },
+    {
+      name: "The disk damages a file and says nothing",
+      places: [
+        ["is-bad", "One bad file", "Its size and its time are the same"],
+        ["is-good", "Good", "It has bytes of its own"],
+        ["is-bad", "The same bad file", "A copy in the node shares its files with the store"],
+        ["is-good", "Good", "If the file arrived before the damage"]
+      ],
+      use: "The replica. The check that compares the two stores says replica_differs, with the name of the file.",
+      lose: "Nothing, if you do not repair in the wrong direction. repair=1 brings the file of the store, and here that is the bad one.",
+      orders: [
+        "list-replicas replica_node=node-b          # different: the names of the files",
+        "dmesg -T | grep -iE 'i/o error|medium error'     # in the two machines: which disk is it?"
+      ]
+    },
+    {
+      name: "Somebody else controls the node",
+      places: [
+        ["is-bad", "Not to trust", "They can write in it"],
+        ["is-bad", "Not to trust", "It follows what they write"],
+        ["is-bad", "Not to trust", "They can delete it"],
+        ["is-good", "Good", "The ones that arrived before"]
+      ],
+      use: "A copy of before that day, in a clean machine.",
+      lose: "All that was written after it. The good copies stay for min_kept_days (2 by default), however many bad ones the node sends. Give it more days if you need more to see it.",
+      orders: [
+        "list-copies copy_node=node-b copy_name=treedb_myapp",
+        "tr2restore --check /backups/copies/node-b/treedb_myapp/1798201046"
+      ]
+    },
+    {
+      name: "The other machine dies",
+      places: [
+        ["is-good", "Works as always", "The yuno never waits for the other machine"],
+        ["is-bad", "Lost", "With its machine"],
+        ["is-good", "Good", "It does not need the other machine"],
+        ["is-bad", "Lost", "With their machine"]
+      ],
+      use: "Nothing. Install another keeper, and the node sends all again by itself.",
+      lose: "Nothing now, but there is no second machine until you do it. The node says it with replica_behind and copy_not_shipped.",
+      orders: [
+        "ycommand -c 'list-alerts'"
+      ]
+    }
+  ];
+
+  var pick = document.getElementById("pick");
+  var site = document.getElementById("site");
+  var answer = document.getElementById("answer");
+
+  function element(tag, class_name, text) {
+    var $el = document.createElement(tag);
+    if (class_name) {
+      $el.className = class_name;
+    }
+    if (text) {
+      $el.textContent = text;
+    }
+    return $el;
+  }
+
+  function disk(is_good) {
+    var $icon = element("div");
+    $icon.innerHTML =
+      '<svg viewBox="0 0 42 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3">' +
+      '<ellipse cx="21" cy="9" rx="17" ry="6"/><path d="M4 9v30c0 3.300 7.600 6 17 6s17-2.700 17-6V9"/>' +
+      (is_good ? '<path d="M13 28l6 6 11-12"/>' : '<path d="M14 23l14 13M28 23L14 36"/>') + '</svg>';
+    return $icon;
+  }
+
+  function place(i, data) {
+    var $data = element("div", "data " + data[0]);
+    var $text = element("div");
+    $text.appendChild(element("b", "", PLACES[i][0]));
+    $text.appendChild(element("small", "machine", PLACES[i][1]));
+    $text.appendChild(element("span", "state", data[1]));
+    $text.appendChild(element("small", "", data[2]));
+    $data.appendChild(disk(data[0] === "is-good"));
+    $data.appendChild($text);
+    return $data;
+  }
+
+  function cell(child, class_name) {
+    var $cell = element("div", "cell" + (class_name || ""));
+    $cell.appendChild(child);
+    return $cell;
+  }
+
+  function arrow(text) {
+    var $arrow = element("div", "arrow");
+    $arrow.innerHTML =
+      '<svg viewBox="0 0 120 16" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path d="M0 8h112M104 2l9 6-9 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+    $arrow.insertBefore(element("span", "", text), $arrow.firstChild);
+    return $arrow;
+  }
+
+  function show(n) {
+    var c = CASES[n];
+    Array.prototype.forEach.call(pick.children, function ($button, i) {
+      $button.setAttribute("aria-pressed", i === n ? "true" : "false");
+    });
+
+    site.textContent = "";
+    site.appendChild(element("div", "where", "The node"));
+    site.appendChild(element("div", "gap"));
+    site.appendChild(element("div", "where", "Another machine"));
+    site.appendChild(cell(place(0, c.places[0])));
+    site.appendChild(arrow("what changed, each second"));
+    site.appendChild(cell(place(1, c.places[1])));
+    site.appendChild(cell(place(2, c.places[2]), " last"));
+    site.appendChild(arrow("the new copy, each day"));
+    site.appendChild(cell(place(3, c.places[3]), " last"));
+
+    answer.textContent = "";
+    var $use = element("div");
+    $use.appendChild(element("h2", "", "What you use"));
+    $use.appendChild(element("p", "", c.use));
+    var $lose = element("div");
+    $lose.appendChild(element("h2", "", "What you lose"));
+    $lose.appendChild(element("p", "", c.lose));
+    answer.appendChild($use);
+    answer.appendChild($lose);
+    answer.appendChild(element("pre", "", c.orders.join("\n")));
+  }
+
+  CASES.forEach(function (c, i) {
+    var $button = element("button", "", c.name);
+    $button.type = "button";
+    $button.addEventListener("click", function () {
+      show(i);
+    });
+    pick.appendChild($button);
+  });
+  show(0);
+}());
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORE_KEY = "myst:theme";
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(now);
+    try {
+      localStorage.setItem(STORE_KEY, now);
+    } catch (e) {
+      /*  a private window forbids it; the page still works  */
+    }
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
+    var stored = null;
+    try {
+      stored = localStorage.getItem(STORE_KEY);
+    } catch (err) {
+      stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+      applyTheme(e.matches ? "dark" : "light");
+    }
+  });
+}());
+</script>
+</body>
+</html>
