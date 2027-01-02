@@ -588,9 +588,12 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         KW_DECREF(kw);
         return 0;
     }
-    const char *refusal = kw_get_str(gobj, kw, "comment", 0, 0);
-    if(refusal) {
-        fprintf(stderr, "Identity card refused, cause: %s\n", refusal);
+    json_t *jn_refusal = json_object_get(kw, "comment");
+    if(jn_refusal) {
+        // the text of a peer: escaped, it writes no control in the terminal
+        char *refusal = json_dumps(jn_refusal, JSON_ENCODE_ANY|JSON_ENSURE_ASCII);
+        fprintf(stderr, "Identity card refused, cause: %s\n", refusal? refusal : "");
+        GBMEM_FREE(refusal)
     }
     if(priv->verbose) {
         printf("Disconnected.\n");

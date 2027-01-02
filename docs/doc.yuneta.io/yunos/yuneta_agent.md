@@ -2143,8 +2143,8 @@ delete those copies too.
 **`delete-store-key` deletes the file, not the keys in the memory of a yuno
 that runs.** That yuno goes on reading AND WRITING its store with them, and
 every record it writes from then on is lost when it stops. So stop the yuno of
-the store first. While a yuno that the agent knows runs with the keys, the command is
-refused:
+the store first. While a yuno of this agent runs with the keys, the command is
+refused, also when that yuno is not connected with the agent now:
 
 ```bash
 ycommand -c 'delete-store-key name=mydb force=1'
@@ -2155,7 +2155,8 @@ ycommand -c 'delete-store-key name=mydb force=1'
 ```
 
 Up to 7.48.1 the keys were deleted, and only the answer said it. The agent knows who uses them as `used_by` of
-`list-store-keys` says it. A program that is not a yuno of this agent is not there: stop it too.
+`list-store-keys` says it. A program that is not a yuno of this agent is not there: stop it too. If the agent itself uses the
+keys, take them out of its configuration, and restart it. Then the command deletes them.
 
 The keys of a group are deleted with the yuno running. Then run `reload-keys` in its tranger: it forgets
 the keys of the groups, and the group is locked at its next record. For the keys of a store

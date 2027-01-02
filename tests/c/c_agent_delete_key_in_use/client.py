@@ -10,16 +10,20 @@
 #      in memory and it would write with them records that nobody can read.
 #      Up to 7.48.1 they were deleted, and only the answer said it.
 #   2. The keys of a group go with the yuno running: reload-keys forgets them.
-#   3. The yuno is stopped: the keys go.
+#   3. The yuno is not connected with the agent and its process lives, as after
+#      a restart of the agent: the keys are not deleted.
+#   4. The yuno is stopped: the keys go.
 #
 #   Copyright (c) 2027, ArtGins.
 #   All Rights Reserved.
 #
 import asyncio
 import base64
+import glob
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 
 spec = importlib.util.spec_from_file_location(
@@ -69,14 +73,29 @@ async def main():
     await order(ws, "delete-store-key", {"name": "mydb", "group": "g1", "force": True})
     check("2. the keys of a group go: %s" % group_path, group_path and not os.path.exists(group_path))
 
-    #   3. it is stopped
+    #   3. not connected, and it lives: a process with its name and its configuration
     await order(ws, "kill-yuno", {"id": "a"})
     for i in range(100):
         if not sandbox.processes_named(ROLE):
             break
         await asyncio.sleep(0.1)
+    bin_dir = glob.glob("/yuneta/realms/**/%s^a/bin" % ROLE, recursive=True)[0]
+    alive = subprocess.Popen([ROLE, "-c", "import time; time.sleep(60)", bin_dir + "/1-x.json"], executable=sys.executable)
+    for i in range(50):
+        if sandbox.processes_named(ROLE):
+            break
+        await asyncio.sleep(0.1)
+    r = await ask(ws, "list-yunos", {"id": "a"})
+    check("3. the agent does not know it running", not (r.get("data") or [{}])[0].get("yuno_running"))
+    r = await ask(ws, "delete-store-key", {"name": "mydb", "force": True})
+    check("3. the keys of a yuno that lives are not deleted: %s" % r.get("comment"),
+        r.get("result") == -1 and "%s^a" % ROLE in (r.get("comment") or "") and os.path.isfile(path))
+    alive.kill()
+    alive.wait()
+
+    #   4. it is stopped
     await order(ws, "delete-store-key", {"name": "mydb", "force": True})
-    check("3. the keys go with the yuno stopped", not os.path.exists(path))
+    check("4. the keys go with the yuno stopped", not os.path.exists(path))
     await ws.close()
 
 

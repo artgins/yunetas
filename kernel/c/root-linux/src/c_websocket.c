@@ -1611,8 +1611,9 @@ PRIVATE BOOL do_request(
     const char *url_resource;
     int url_host_len;
     int url_resource_len;
+    hgobj transport = gobj_bottom_gobj(gobj);
     parts_of_url(
-        gobj_read_str_attr(gobj_bottom_gobj(gobj), "url"),
+        gobj_has_attr(transport, "url")? gobj_read_str_attr(transport, "url") : "",
         &url_host, &url_host_len, &url_resource, &url_resource_len
     );
     if(url_resource_len > 0 && (empty_string(resource) || strcmp(resource, "/")==0)) {

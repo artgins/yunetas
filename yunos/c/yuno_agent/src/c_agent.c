@@ -15732,9 +15732,11 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
         json_t *jn_running = json_object_get(json_object_get(jn_users, "names"), name);
         if(json_array_size(jn_running) > 0) {
             char who[256];
+            BOOL of_agent = json_list_str_index(jn_running, gobj_yuno_role(), FALSE) >= 0;
             json_t *jn_why = json_sprintf(
-                "%s: keys %s not deleted: a yuno that runs uses them (%s), and every record that it writes after the delete is lost for good. Stop it first (kill-yuno)",
-                gobj_yuno_role_plus_name(), name, join_texts(jn_running, who, sizeof(who))
+                "%s: keys %s not deleted: a yuno that runs uses them (%s), and every record that it writes after the delete is lost for good. Stop it first (kill-yuno)%s",
+                gobj_yuno_role_plus_name(), name, join_texts(jn_running, who, sizeof(who)),
+                of_agent? ". This agent is one of them: take the keys out of its configuration, and restart it" : ""
             );
             JSON_DECREF(jn_users)
             return msg_iev_build_response(gobj, -1, jn_why, 0, 0, kw);
@@ -16912,7 +16914,8 @@ PRIVATE json_t *cmd_delete_held_key(hgobj gobj, const char *cmd, json_t *kw, hgo
  *  Who uses each file of keys: the configurations of this agent and of the
  *  yunos (a disabled one has its store yet), and what each one said of its
  *  stores. With `running`, only of who runs now: this agent, and the yunos
- *  that run.
+ *  that have a process. Not by yuno_running alone: after a restart of the
+ *  agent a yuno that lives is not running there until it connects.
  *  The tables are of key_users_new(). Yours.
  ***************************************************************************/
 PRIVATE json_t *users_of_store_keys(hgobj gobj, BOOL running)
@@ -16926,12 +16929,20 @@ PRIVATE json_t *users_of_store_keys(hgobj gobj, BOOL running)
     json_t *iter = gobj_list_nodes(
         priv->resource,
         "yunos",
-        running? json_pack("{s:b}", "yuno_running", 1) : json_object(),     // {}: every yuno
+        json_object(),  // filter: every yuno
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
         gobj
     );
     size_t idx; json_t *yuno;
     json_array_foreach(iter, idx, yuno) {
+        if(running && !kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED)) {
+            json_t *jn_pids = find_living_yuno_pids(gobj, yuno);    // NULL is logged: nobody can tell
+            BOOL dead = jn_pids && json_array_size(jn_pids) == 0;
+            JSON_DECREF(jn_pids)
+            if(dead) {
+                continue;
+            }
+        }
         char user[NAME_MAX];
         build_role_plus_name(gobj, user, sizeof(user), yuno);
         json_t *hs_config = get_yuno_config(gobj, yuno, TRUE);
