@@ -27,6 +27,8 @@ with two stores. Each store is archived into its own archive under
   `max_archive_bytes` of one batch, and two are waiting. The oldest is removed
   without being shipped (WARNING *"Batch removed WITHOUT being shipped"*), and
   the other arrives with its manifest.
+- **what is not a batch**: the directory of a key of a store is four levels below the archive, with no manifest. The
+  sender says it, and does not send it or remove it, also over `max_archive_bytes`. Up to 7.48.0 it was the first one to go.
 - **poisoning**: a batch of the name of one the sender will ship, planted in
   the backup first with the same files and sizes and other bytes. The keeper
   does not answer `stored` (the sha256 of the `end` are not of the batch it

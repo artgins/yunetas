@@ -234,8 +234,9 @@
 <div>
   <h2>With the command line tool it is three commands</h2>
   <p>The steps above are the commands of the agent. <code>yunetas</code> gives the same ones, with one difference: it
-  uploads first, and makes the snap after that, only when there is something new. So do not restart the agent between
-  <code>sync</code> and <code>upgrade-yunos</code>. The snap can then hold the new binary in place of the old one.</p>
+  uploads first, and makes the snap after that, only when there is something new. With an agent of
+  7.48.0 or earlier, do not restart the agent between <code>sync</code> and <code>upgrade-yunos</code>: the snap then does not
+  start the old version.</p>
   <pre>yunetas build                            # compile
 yunetas sync                             # upload: binaries and configurations
 yunetas upgrade-yunos --check-after 30   # snap, register, promote, and look after 30 seconds</pre>

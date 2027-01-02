@@ -1375,7 +1375,7 @@ running", grep the agent log for `does NOT move forward` before anything else.
 - **`find-new-yunos create=1` without an actual binary will not
   break anything**, but the row it creates will have no
   corresponding binary file and `run-yuno` will then fail with
-  *"primary binary not found"* once `deactivate-snap` promotes it.
+  *"The binary of a yuno is not installed"* once `deactivate-snap` promotes it.
   Always do step 2 first.
 
 (yuno-lifecycle-rollback)=
@@ -1431,10 +1431,14 @@ next `find-new-yunos create=1`, and started again by the next
 > (its md2 `user_flag`, surfaced as `__md_treedb__.tag`), `binaries` included.
 > A binary the snap tagged must survive for `activate-snap` to roll back to it —
 > otherwise the treedb pointer is restored but the file is gone and `run-yuno`
-> fails with *"primary binary not found"*. So `delete-binary` refuses to remove
+> fails with *"The binary of a yuno is not installed"*. So `delete-binary` refuses to remove
 > a snap-tagged binary. The kernel enforces this in `treedb_delete_node`, and
 > the agent reports it clearly and never reaches the `rmrdir`. `force=1`
 > deletes it, and that **breaks** the rollback that the snap protected.
+>
+> The tag is on the newest version of each role. If a yuno ran an older one when the snap was shot (two realms
+> that share a role), the snap starts it with that one (7.48.1+), but that binary has no tag. `delete-binary`
+> deletes it when no yuno uses it, so keep it while you can need that snap.
 
 > **Working on a node while the snap is active ignores what came after it.**
 > An activation is a filtered load, not a restore. What you edit from inside

@@ -15,6 +15,10 @@
  *            max_archive_bytes of ONE batch and two waiting: the oldest is
  *            removed without being shipped (a WARNING), the other ends in
  *            the destination with its manifest.
+ *          - a directory of four levels with no manifest, as the one of a key
+ *            of a store that is below the archive by mistake. It is no batch:
+ *            over max_archive_bytes too, it stays. Up to 7.48.0 it was the
+ *            first one to be removed.
  *
  *          - mutual TLS: the keeper listens on tcps:// and asks a client
  *            certificate of the test CA ("optional", so that a sender
@@ -71,6 +75,7 @@
 #define STEP_TIMEOUT_MS 30000     // no measure of speed: hard disks under ctest -j8 take over 10 s
 #define POISONED        DATABASE "/" TOPIC_NAME "/key9/2000-01-01@1"
 #define NOT_BOUND       DATABASE "/" TOPIC_NAME "/key8/2000-01-01@1"
+#define STRAY_KEY       "mydb/tracks/keys/dev1"     // the directory of a key of a store
 #define REFUSED         DATABASE2 "/" TOPIC_NAME "/refused/2000-01-01@1"
 #define GOOD            DATABASE2 "/" TOPIC_NAME "/good/2000-01-02@1"
 #define GOOD2           DATABASE2 "/" TOPIC_NAME "/good/2000-01-03@1"
@@ -135,6 +140,7 @@ typedef struct _PRIVATE_DATA {
     char backup[PATH_MAX];
     char rsync[PATH_MAX];
     char batch_key1[PATH_MAX];  // the path of the first batch of key1, under the archive
+    char stray_key[PATH_MAX];
     uint64_t refused_at;        // when the batch that is always refused was put
     uint64_t refused_again_at;  // when it failed after its wait ended with another one
     int fds;                    // open before the pause with an rsync running
@@ -607,6 +613,14 @@ PRIVATE int prepare(hgobj gobj)
     gobj_write_str_attr(priv->sender_rsync, "rsync_destination", priv->rsync);
     gobj_write_integer_attr(priv->sender_rsync, "max_archive_bytes", one_batch);
 
+    /*
+     *  A store below the archive, by a mistake of the configuration: the
+     *  directory of a key is four levels down too, and it is no batch
+     */
+    build_path(priv->stray_key, sizeof(priv->stray_key), priv->archive2, STRAY_KEY, NULL);
+    mkrdir(priv->stray_key, 02770);
+    write_file(priv->stray_key, "2026-01-01.json", "the rows of a store that lives");
+
     gobj_start(priv->keeper);
     gobj_play(priv->keeper);
     gobj_start(priv->sender);
@@ -723,6 +737,16 @@ PRIVATE void check_the_end(hgobj gobj)
     build_path(ready, sizeof(ready), priv->archive2, ".ready", NULL);
     if(count_entries(ready) != 0) {
         fail("Ready marks left in the rsync archive", ready);
+    }
+
+    /*
+     *  The key of the store is there, and it was neither sent nor pending
+     */
+    if(!file_is(priv->stray_key, "2026-01-01.json", "the rows of a store that lives")) {
+        fail("A directory with no manifest was removed from the archive", priv->stray_key);
+    }
+    if(stat_of(priv->sender_rsync, "batches_pending") != 0) {
+        fail("A directory with no manifest is pending", NULL);
     }
 }
 

@@ -300,6 +300,8 @@ that is a history (`'history': true` in its schema), in files of a year:
 - With the treedb closed and its topics open, nothing of them is deleted, and a client
   writes and deletes nothing in them.
 - A replica of the store has each node, and so does the next open.
+- A store that was made with files of days, and a configuration with `"filename_mask": "%Y"`: nothing is
+  deleted, with one ERROR. A topic with a mask of its own counts by it.
 
 `test_c_tranger_retention` is a `C_TRANGER` with `keep_days`, and one without it. What a
 purge is has its own test, `tests/c/timeranger2/test_delete_key_files.c`:

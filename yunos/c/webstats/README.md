@@ -963,7 +963,7 @@ The body is HTML, self-contained: no image and no external stylesheet. The
 styles are inline, because a mail client throws a `<style>` block away.
 
 What needs attention also goes to the log, one ERROR for each thing
-(`tell_attention()`, after 7.48.0). The mail has one reader, and a node can have
+(`tell_attention()`, 7.48.1+). The mail has one reader, and a node can have
 no mail. `logcenter` has the errors of every yuno, and the deploy center gets
 them from it. Only the run of yesterday tells: the one of the schedule,
 `analyze-now` and `send-yesterday`. `report-day` is for a person who looks at an
@@ -1122,7 +1122,7 @@ log_format vhost '$remote_addr - $remote_user [$time_local] "$request" '
 the server. Without it, each file that a robot asks for and does not exist is an
 `[error]` line too, with a name of its own. The report then has new errors every
 day, and the real one is among them. The 404 stays in the access log. The
-packages write the line in the `nginx.conf` of a first install (after 7.48.0).
+packages write the line in the `nginx.conf` of a first install (7.48.1+).
 
 Rollout. The configurations are not in this repo. An operations repo owns each
 one, and its own `deploy-conf.sh` uploads it. Thus the next upload overwrites a

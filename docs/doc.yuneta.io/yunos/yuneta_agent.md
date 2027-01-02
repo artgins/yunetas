@@ -2665,7 +2665,8 @@ Up to 7.34.42 the version written last was the primary after a reload.
 `list-binaries` and `list-configs` then showed an older version as the one in
 use. A snap shot after the reload kept that older version, and under that
 snap the agent did not start a yuno that runs the highest version
-(*"primary binary not found"*, *"primary configuration not found"*).
+(*"primary binary not found"*, *"primary configuration not found"*). From 7.48.1, the agent
+looks for the version that the row of the yuno names, also with a snap active.
 
 (yuneta-agent-check-yunos)=
 ## Checking that a deploy went well (`check-yunos`)

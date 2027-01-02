@@ -827,12 +827,11 @@ If `activate-snap` or `delete-yuno` fails, stop there: with the bad release stil
 starts it. If `delete-binary` or `delete-config` fails because another yuno uses it, go on. The yuno goes back all the
 same, and you must remember that the next `find-new-yunos create=1` registers that binary again.
 
-CAUTION: after `activate-snap`, look at `check-yunos`. A yuno can be `not running` while the snap is active, with
-*"primary binary not found"* in the log of the agent. It occurs when two realms of the node use the same role and
-one of them had the new binary before the snap, because the snap holds the newest binary of the role and not
-the one that runs (seen in 7.48.0). It occurs too when the agent restarts between `yunetas sync` and
-`yunetas upgrade-yunos`, so do not update the agent between the two. The commands above end it: after
-`deactivate-snap` the yuno runs with its old release.
+CAUTION: with an agent of 7.48.0 or earlier, look at `check-yunos` after `activate-snap`. A snap marks the newest
+version of each binary and of each configuration, and not the one that each yuno runs. The two are different when two realms of the node
+use the same role, or when the agent restarts between `yunetas sync` and `yunetas upgrade-yunos`. Then the yuno stays `not running`
+(*"primary binary not found"*), or it runs **with no configuration** (*"primary configuration not found"*). The commands
+above end it: after `deactivate-snap` the yuno runs with its old release. From 7.48.1, each yuno runs with the versions of its own row.
 
 CAUTION: a yuno that the node did not have before the deploy has no release to go back to. It stops with the snap, and the
 last `deactivate-snap` starts it again. To remove it, run these commands after the ones above:
@@ -1055,7 +1054,7 @@ compared too.
 | `sync-configs`: *no `__version__` field, skipped* | The JSON is not a deployable config under the agent contract | Add `"__version__": "<n>"` (and `__description__`) to the file |
 | Config pushed but behavior unchanged | A yuno reads config only at (re)start | Re-run with `-r`, or `kill-yuno` + `run-yuno` + `play-yuno` the affected ids |
 | *ERROR: '\*list-binaries' did not return JSON. Is the agent up?* | No agent listening at the url | Check the agent, or pass `-u` (remote: see the wss/OAuth2 section) |
-| `run-yuno` fails *primary binary not found* | Yuno rows registered without their binary, for example `find-new-yunos create=1` before the push | Push the binary (`yunetas sync-binaries`), then `upgrade-yunos` again |
+| `run-yuno` fails *The binary of a yuno is not installed* (*primary binary not found* up to 7.48.0) | Yuno rows registered without their binary, for example `find-new-yunos create=1` before the push | Push the binary (`yunetas sync-binaries`), then `upgrade-yunos` again |
 | Sync proposes nothing for a yuno you just built | The agent does not manage that role on this node | [Recipe D](#dy-recipe-new-yuno). First-time onboarding is manual |
 
 ## Where the full detail lives

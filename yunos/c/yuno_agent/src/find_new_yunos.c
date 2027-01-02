@@ -535,8 +535,8 @@ PRIVATE BOOL version_compares_in_order(const char *topic_name, const char *versi
  *  See find_new_yunos.h. Up to 7.34.42 the version written last was the
  *  primary after a reload: `list-binaries` and `list-configs` showed it as
  *  the one in use, and a snap shot then kept it, not the version the yunos
- *  run (the yuno that runs another version does not start under that snap:
- *  "primary binary not found").
+ *  run (up to 7.48.0, the yuno that ran another version did not start under
+ *  that snap: "primary binary not found").
  ***************************************************************************/
 PUBLIC int save_highest_version_last(
     hgobj gobj,

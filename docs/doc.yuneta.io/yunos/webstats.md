@@ -300,7 +300,7 @@ and `ban_time` appear when the escalating bans of
 ## What needs attention
 
 The report starts with **Needs attention**: what somebody must look at. The run of each day also writes each of those lines in
-the log, as an ERROR (after 7.48.0). So [`logcenter`](#yuno-logcenter) has them with the other errors of the node, also when the
+the log, as an ERROR (7.48.1+). So [`logcenter`](#yuno-logcenter) has them with the other errors of the node, also when the
 node sends no mail:
 
 ```json
@@ -343,7 +343,7 @@ http {
     log_not_found  off;
 ```
 
-The packages write that line in the `nginx.conf` that they make on a first install (after 7.48.0). They never change the file of a
+The packages write that line in the `nginx.conf` that they make on a first install (7.48.1+). They never change the file of a
 node that has one.
 
 ## Installing it on a node

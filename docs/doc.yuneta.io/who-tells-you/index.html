@@ -417,7 +417,7 @@
       steps: [
         ["all day", "is-bad", "nginx", "It writes each request and each error in its logs."],
         ["06:00", "is-warn", "webstats", "It reads the logs of yesterday and writes its report. The first part is what needs attention."],
-        ["06:00", "is-info", "emailsender and logcenter", "The report goes by email. After 7.48.0, each line that needs attention is an ERROR in the log too."],
+        ["06:00", "is-info", "emailsender and logcenter", "The report goes by email. From 7.48.1, each line that needs attention is an ERROR in the log too."],
         ["06:00", "is-good", "You", "The daily report of the web."]
       ],
       title: "In the log",

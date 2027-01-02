@@ -506,7 +506,7 @@ a treedb whose schema says that it is a
 command-yuno id=<id> service=<tranger> command=retention-info
 # -> {"keep_days": {"tracks": 90}, "keep_periods": {}, "archive_directory": "",
 #     "not_open": {}, "refused": {}, "working": null, "waiting": 0,
-#     "last": {"tracks": {"topic_name": "tracks", "days": 90, "periods": 0, "before": 1790426800,
+#     "last": {"tracks": {"topic_name": "tracks", "days": 90, "periods": 0, "filename_mask": "%Y-%m-%d", "before": 1790426800,
 #              "keys": 312, "keys_seen": 312, "keys_purged": 298, "rows": 214002,
 #              "keys_failed": 0, "stopped": "", "t": 1798202800}}}
 ```
@@ -534,13 +534,25 @@ in periods of the files: `{"<topic>": <periods>}`. The period is the last field 
 
 CAUTION: look at the mask of the store before you write `keep_periods` in a store that exists. The mask is
 written in the store when it is made, and the `filename_mask` of the configuration does not change it after
-that. Nothing in the log says that the two are different. A store made with the default mask, `%Y-%m-%d`, has
-files of one day. With `keep_periods` 5 it keeps five **days**, and it deletes the rest one minute after the start.
+that. A store made with the default mask, `%Y-%m-%d`, has files of one day, and there `keep_periods` 5 is five
+**days**. Up to 7.48.0 such a store kept five days also with `"filename_mask": "%Y"` in its configuration, it deleted the rest one
+minute after the start, and nothing said it.
 
 ```bash
 cat /yuneta/store/myapp/myapp/__timeranger2__.json     # "filename_mask": "%Y" is files of one year
 ls /yuneta/store/myapp/myapp/invoices/keys/*/ | head   # 2026.json, and not 2026-12-30.json
 ```
+
+From 7.48.1, when the files of the store are of a shorter period than the `filename_mask` of the configuration, **no
+file goes**. An ERROR says the two masks, and `retention-info` has the cause in `refused`:
+
+```text
+"msg": "keep_periods names a topic whose old files cannot be taken: they stay", "topic": "invoices",
+"filename_mask": "%Y-%m-%d", "asked_mask": "%Y"
+```
+
+If the configuration asks for a shorter period than the one of the files, nothing is lost: more stays than it asks. The report of
+each topic in `retention-info` has the `filename_mask` of its files.
 
 In a store with files of one day, count the days: `keep_days`, or `keep_periods` with the days that you want. To
 be sure, set an `archive_directory` first. The files then go there, and nothing is deleted.

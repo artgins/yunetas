@@ -165,14 +165,16 @@ A batch takes the disk space that its files took in the store, because they
 are hard links and the store link is gone. Thus an archive that is never
 shipped is a store that is never purged.
 
-CAUTION: `archive_directory` must have only the archive. Above `max_archive_bytes`, the yuno
-deletes directories in it that the backup does not have. Each directory that is four levels down is a batch for
-the yuno, if no name of its path starts with `.`. The yuno does not look for a `manifest.json` before it deletes
-one. If there is a store below `archive_directory` by mistake, the yuno deletes the files of that store. Before you
-set `max_archive_bytes`, make sure that each `batch` of this list is `<database>/<topic>/<key>/<upto>@<t>`:
+CAUTION: `archive_directory` must have only the archive. Up to 7.48.0, each directory that was four levels down was a
+batch for the yuno. With a store below `archive_directory` by mistake, and `max_archive_bytes`, the yuno deleted the keys of
+that store.
 
-```bash
-ycommand -c 'command-yuno id=<id> service=archive_sender command=list-pending limit=0'
+From 7.48.1, a directory with no `manifest.json` is not a batch: the yuno does not send it and does not delete it.
+An ERROR says how many there are, and the first one. It comes again only when their number changes:
+
+```text
+"msg": "The archive has directories with no manifest.json: they are not batches, and they stay. Is there a store below archive_directory?",
+"archive_directory": "/yuneta/store/archive", "directories": 312, "first": "myapp/tracks/keys/dev-17"
 ```
 
 `max_archive_bytes` (0: no limit) is the limit. Above it, the yuno removes the

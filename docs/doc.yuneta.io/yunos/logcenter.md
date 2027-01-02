@@ -456,7 +456,7 @@ record it is: `{beginning of the msg: name of the field}`. These are the default
 }
 ```
 
-The last one is of [`webstats`](#webstats-attention) (after 7.48.0). A value in the configuration of the yuno replaces all of them, so write the default ones too. Example, one entry for
+The last one is of [`webstats`](#webstats-attention) (7.48.1+). A value in the configuration of the yuno replaces all of them, so write the default ones too. Example, one entry for
 each table of the errors of a database:
 
 ```json

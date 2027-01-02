@@ -27,6 +27,11 @@
  *      9. The next open of the treedb has the same nodes.
  *
  *  The clock of the test (__wrap_time_in_seconds()) goes from 2020 to 2026.
+ *     10. A store keeps the filename_mask that it was made with. Years asked
+ *         in a store with files of days: nothing goes (said once), and
+ *         retention-info says it. Up to 7.48.0, 5 years kept 5 days. A topic
+ *         with a mask of its own counts by it. Days asked and files of
+ *         years: more stays than it asks.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -41,6 +46,7 @@
 
 #define APP         "test_c_tranger_history"
 #define DATABASE    "tr_c_tranger_history"
+#define DATABASE_MASK "tr_c_tranger_history_mask"
 #define TREEDB_NAME "treedb_history"
 #define FIRST_YEAR  2020
 #define LAST_YEAR   2026
@@ -543,6 +549,113 @@ PRIVATE void do_test(hgobj yuno)
     rmrdir(path_database);
 }
 
+/*
+ *  A store keeps the filename_mask that it was made with. The periods of a
+ *  configuration that names a longer one are not the ones of its files
+ */
+PRIVATE int files_of_mask(const char *topic_name)
+{
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_root, DATABASE_MASK, topic_name, "keys", "k", NULL);
+    return count_files(path, "*.md2");
+}
+
+PRIVATE hgobj create_mask_store(const char *name, const char *mask, json_t *kw_retention, hgobj yuno)
+{
+    json_t *kw = json_pack("{s:s, s:s}", "database", DATABASE_MASK, "filename_mask", mask);
+    if(kw_retention) {
+        json_object_update_new(kw, kw_retention);
+    }
+    return create_store(name, TRUE, kw, yuno);
+}
+
+PRIVATE void do_test_mask(hgobj yuno)
+{
+    char path_database[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, DATABASE_MASK, NULL);
+    rmrdir(path_database);
+    const int days = 10;
+
+    now = in_year(LAST_YEAR);
+    hgobj store = create_mask_store("mask1", "%Y-%m-%d", NULL, yuno);
+    gobj_start(store);
+    json_t *tranger = gobj_read_pointer_attr(store, "tranger");
+    tranger2_create_topic(tranger, "tracks", "id", "", NULL, sf_string_key, NULL, NULL);
+    tranger2_create_topic(tranger, "own", "id", "", json_pack("{s:s}", "filename_mask", "%Y-%m-%d"),
+        sf_string_key, NULL, NULL);
+    for(int day = 0; day < days; day++) {
+        const char *topics[] = {"tracks", "own", NULL};
+        for(int i = 0; topics[i]; i++) {
+            md2_record_ex_t md = {0};
+            tranger2_append_record(tranger, topics[i], 0, 0, &md, json_pack("{s:s, s:i}", "id", "k", "day", day));
+        }
+        now += 24*60*60;
+    }
+    check_int("10. a file for each day", files_of_mask("tracks"), days);
+    remove_store(store);
+
+    /*
+     *  5 years asked, and the files are of days: 5 days would stay
+     */
+    store = create_mask_store("mask2", "%Y", json_pack("{s:{s:i, s:i}}",
+        "keep_periods", "tracks", KEEP, "own", KEEP), yuno);
+    tranger = gobj_read_pointer_attr(store, "tranger");
+    tranger2_open_topic(tranger, "tracks", TRUE);
+    tranger2_open_topic(tranger, "own", TRUE);
+    gobj_start(store);
+    run_pass(store);
+    check_int("10. years asked, files of days: they stay", files_of_mask("tracks"), days);
+    json_t *jn_info = retention_info(store);
+    check_int("10. retention-info says that it is refused",
+        json_string_value(json_object_get(json_object_get(jn_info, "refused"), "tracks")) != NULL, TRUE);
+    JSON_DECREF(jn_info)
+    check_int("10. a topic with a mask of its own counts by it", files_of_mask("own"), KEEP);
+    run_pass(store);
+    check_int("10. a second pass: they stay", files_of_mask("tracks"), days);
+    remove_store(store);
+
+    /*
+     *  Asked in the periods of the files: as always
+     */
+    store = create_mask_store("mask3", "%F", json_pack("{s:{s:i}}", "keep_periods", "tracks", KEEP), yuno);
+    tranger2_open_topic(gobj_read_pointer_attr(store, "tranger"), "tracks", TRUE);
+    gobj_start(store);
+    run_pass(store);
+    check_int("10. days asked, files of days", files_of_mask("tracks"), KEEP);
+    jn_info = retention_info(store);
+    const char *mask = json_string_value(json_object_get(
+        json_object_get(json_object_get(jn_info, "last"), "tracks"), "filename_mask"));
+    check_int("10. the report says the mask of the files", mask && strcmp(mask, "%Y-%m-%d") == 0, TRUE);
+    JSON_DECREF(jn_info)
+    remove_store(store);
+    rmrdir(path_database);
+
+    /*
+     *  Days asked (or nothing said: the default), and the files are of
+     *  years: more stays than it asks, nothing is lost
+     */
+    now = in_year(FIRST_YEAR);
+    store = create_mask_store("mask4", "%Y", NULL, yuno);
+    gobj_start(store);
+    tranger = gobj_read_pointer_attr(store, "tranger");
+    tranger2_create_topic(tranger, "tracks", "id", "", NULL, sf_string_key, NULL, NULL);
+    for(int year = FIRST_YEAR; year <= LAST_YEAR; year++) {
+        now = in_year(year);
+        md2_record_ex_t md = {0};
+        tranger2_append_record(tranger, "tracks", 0, 0, &md, json_pack("{s:s, s:i}", "id", "k", "year", year));
+    }
+    int years = files_of_mask("tracks");
+    remove_store(store);
+    store = create_mask_store("mask5", "%Y-%m-%d", json_pack("{s:{s:i}}", "keep_periods", "tracks", 2), yuno);
+    tranger2_open_topic(gobj_read_pointer_attr(store, "tranger"), "tracks", TRUE);
+    gobj_start(store);
+    run_pass(store);
+    check_int("10. days asked, files of years: 2 years and the one of now", files_of_mask("tracks"), 3);
+    check_int("10. there were more", years > 3, TRUE);
+    remove_store(store);
+    rmrdir(path_database);
+}
+
 /***************************************************************
  *              The yuno of the test
  ***************************************************************/
@@ -579,6 +692,7 @@ PRIVATE int run(void)
         "topic of a wrong shape, create refused",               // create-topic
         "write of a topic of a treedb or a msg2db, refused",    // delete-topic
         with_pkey2s,
+        "keep_periods names a topic whose old files cannot be taken: they stay",    // tracks, its files are of days
         NULL
     };
     json_t *jn_expected = json_array();
@@ -587,6 +701,7 @@ PRIVATE int run(void)
     }
     set_expected_results(APP, jn_expected, NULL, NULL, 1);
     do_test(yuno);
+    do_test_mask(yuno);
     global_result += test_json(NULL);
 
     return global_result;   // gobj_end() destroys the yuno

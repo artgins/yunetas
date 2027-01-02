@@ -1,6 +1,23 @@
 # **Changelog**
 
-## Unreleased
+## v7.48.1 (2027-01-02)
+
+Three corrections of faults that could lose data or leave a yuno stopped. They were found when the docs were read against the code. With
+them go what needs attention in the web report, which is now in the log too, the ESP32 port, which builds and runs again, and the docs: four pages
+that you go through step by step, and one that goes by need.
+
+No figure of the speed study runs the code that changes, so there is no study.
+
+### Before you use it
+
+- **Build every yuno again.** The kernel changes in one place, the retention of `C_TRANGER`. A yuno takes it with its next build. The external libraries are the ones
+  of 7.48.0.
+- **If a configuration has `keep_periods`, look at the log after the first start.** An ERROR *"keep_periods names a topic whose old files cannot be taken"*
+  with `asked_mask` says that the store has files of a shorter period than the configuration says. Up to now its old files were deleted. Now they
+  stay, until you correct the configuration.
+- **If an `archive_sender` has the ERROR *"The archive has directories with no manifest.json"***, something that is not the archive is below its `archive_directory`. Move it
+  away.
+- **A node that uses snaps needs the new agent, and no new yuno**, for its correction.
 
 ### Added
 
@@ -36,8 +53,6 @@
 
 - **Instructions of the docs that were able to lose data are corrected.** If you followed one of them, look at your installation:
 
-  - `keep_periods` in a store that exists counts the periods of the files that the store has, not of the `filename_mask` of the configuration. In a store with files of one
-    day, 5 are five days. See [`keep_periods`](https://doc.yuneta.io/data#c-tranger-keep-periods).
   - An older copy of a file of keys must not go over the file of the node, and the file is not edited by hand. See
     [Recover from a fault](https://doc.yuneta.io/guide-encrypt-store#encrypt-store-recover).
   - To empty the store of `doccenter`, remove only the directory of the documents. The one beside it has the users.
@@ -54,6 +69,20 @@
 
 ### Fixed
 
+- **`keep_periods` of `C_TRANGER` could delete much more than the configuration asked.** A store keeps the `filename_mask` that it was made with. With
+  `"filename_mask": "%Y", "keep_periods": {"invoices": 5}` in a store made with files of one day, it kept five days and not five years, and nothing said
+  it. Now no file goes when the files are of a shorter period than the configuration says, and an ERROR has the two masks. `retention-info` says the
+  `filename_mask` of the files of each topic. The logins of `C_AUTHZ` never had this fault: its store always has files of one year. See
+  [`keep_periods`](https://doc.yuneta.io/data#c-tranger-keep-periods).
+- **The agent: with a snap active, a yuno could stay stopped, or run with no configuration.** A snap marks the newest version of each binary and of each
+  configuration, and not the one that each yuno runs. They are different when two realms of the node share a role, or when the agent restarts between the upload of a
+  version and the snap. The agent looked only at the marked one. So `activate-snap`, and a restart that nobody confirms, did not start the yuno (*"primary binary not
+  found"*), or started it with the defaults of its binary (*"primary configuration not found"*). Now each yuno runs with the versions that its own row names. The
+  message of a version that is not there is now *"The binary of a yuno is not installed"*, or *"The configuration of a yuno is not installed"*, with the yuno
+  and the version. See [Recipe E](https://doc.yuneta.io/deploying-yunos#dy-recipe-rollback).
+- **`archive_sender` could delete the keys of a store.** With `max_archive_bytes`, it removed the oldest directory of four levels of its `archive_directory`, also one
+  that was not a batch. A store below that directory, by a mistake of the configuration, lost its keys. Now a directory with no `manifest.json` is not
+  a batch: it stays, and an ERROR says it. See [`archive_sender`](https://doc.yuneta.io/archive-sender#when-the-backup-is-not-there).
 - **The ESP32 port builds and runs again, now with ESP-IDF 6.1.** It did not build since the end of 2025, and nothing said it. Now `kernel/c/root-esp32/build_check/check.sh` makes a
   firmware with every GClass of the port, for `esp32` and `esp32c3`, and the example `sonda`. The port was run in QEMU, not on a board. Its faults, now corrected:
 

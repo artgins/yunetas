@@ -5980,7 +5980,7 @@ PRIVATE json_t *cmd_delete_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
         /*
          *  A snap shot while a version was the in-use one stamps its id on
          *  the record (surfaced as __md_treedb__.tag). Deleting it would
-         *  break that snap's rollback ("primary binary not found" on
+         *  break that snap's rollback ("The binary of a yuno is not installed" on
          *  activate-snap + run-yuno). The kernel (treedb_delete_node)
          *  already refuses a tagged node, but check here too for a clear
          *  reason and so no binary FILE is ever rmrdir'd. force=1 overrides
@@ -21389,19 +21389,15 @@ PRIVATE json_t *get_yuno_realm(hgobj gobj, json_t *yuno)
 }
 
 /***************************************************************************
- *
+ *  The binary of the version that the row of the yuno names, the primary of
+ *  its role or not. With a snap active too: a snap marks the primary of each
+ *  role, and not the version that each yuno runs (two realms that share a
+ *  role, a binary uploaded and not promoted). Up to 7.48.0 only the primary
+ *  was looked at with a snap active, and the yuno stayed stopped.
  ***************************************************************************/
 PRIVATE json_t *get_yuno_binary(hgobj gobj, json_t *yuno)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *snaps = gobj_list_snaps(
-        priv->resource,
-        json_pack("{s:b}", "active", 1),
-        gobj
-    );
-    BOOL is_snap_activated = json_array_size(snaps)?TRUE:FALSE;
-    JSON_DECREF(snaps);
 
     json_t *kw_find = json_pack("{s:s, s:s}",
         "id", SDATA_GET_STR(yuno, "yuno_role"),
@@ -21415,18 +21411,6 @@ PRIVATE json_t *get_yuno_binary(hgobj gobj, json_t *yuno)
         gobj
     );
     if(json_array_size(binaries)==0) {
-        if(is_snap_activated) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "primary binary not found",
-                NULL
-            );
-            JSON_DECREF(kw_find);
-            JSON_DECREF(binaries);
-            return 0;
-        }
-
         JSON_DECREF(binaries);
         binaries = gobj_list_instances(
             priv->resource,
@@ -21440,7 +21424,10 @@ PRIVATE json_t *get_yuno_binary(hgobj gobj, json_t *yuno)
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "secondary binary not found",
+                "msg",          "%s", "The binary of a yuno is not installed",
+                "yuno_id",      "%s", SDATA_GET_ID(yuno),
+                "yuno_role",    "%s", SDATA_GET_STR(yuno, "yuno_role"),
+                "role_version", "%s", SDATA_GET_STR(yuno, "role_version"),
                 NULL
             );
             JSON_DECREF(kw_find);
@@ -21458,19 +21445,13 @@ PRIVATE json_t *get_yuno_binary(hgobj gobj, json_t *yuno)
 }
 
 /***************************************************************************
- *
+ *  The configuration of the version that the row of the yuno names, as its
+ *  binary. Up to 7.48.0, with a snap active that had another version of it,
+ *  the yuno ran with no configuration.
  ***************************************************************************/
 PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *snaps = gobj_list_snaps(
-        priv->resource,
-        json_pack("{s:b}", "active", 1),
-        gobj
-    );
-    BOOL is_snap_activated = json_array_size(snaps)?TRUE:FALSE;
-    JSON_DECREF(snaps);
 
     json_t *kw_find = json_pack("{s:o, s:s}",
         "id", json_sprintf("%s.%s",
@@ -21488,20 +21469,6 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet)
     );
 
     if(json_array_size(configurations)==0) {
-        if(is_snap_activated) {
-            if(!quiet) {
-                gobj_log_error(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_INTERNAL,
-                    "msg",          "%s", "primary configuration not found",
-                    NULL
-                );
-            }
-            JSON_DECREF(kw_find);
-            JSON_DECREF(configurations);
-            return 0;
-        }
-
         JSON_DECREF(configurations);
         configurations = gobj_list_instances(
             priv->resource,
@@ -21516,7 +21483,11 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet)
                 gobj_log_error(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_INTERNAL,
-                    "msg",          "%s", "secondary configuration not found",
+                    "msg",          "%s", "The configuration of a yuno is not installed",
+                    "yuno_id",      "%s", SDATA_GET_ID(yuno),
+                    "yuno_role",    "%s", SDATA_GET_STR(yuno, "yuno_role"),
+                    "yuno_name",    "%s", SDATA_GET_STR(yuno, "yuno_name"),
+                    "name_version", "%s", SDATA_GET_STR(yuno, "name_version"),
                     NULL
                 );
             }

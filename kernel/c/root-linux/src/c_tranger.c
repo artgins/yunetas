@@ -217,7 +217,9 @@ command-yuno id=1911 service=tranger command=expand-key-files topic_name=pp
 The old files of a topic can be deleted, or archived (DESIGN-retention.md of
 timeranger2): attribute keep_days, {"<topic>": <days>}, or keep_periods,
 {"<topic>": <periods>}, the periods of the file names of the topic (years with
-a mask "%Y") that stay besides the one of now. Both are empty by default. It
+a mask "%Y") that stay besides the one of now. A store keeps the mask that it
+was made with: if its periods are shorter than the ones of the filename_mask of
+the configuration, no file goes, with an ERROR. Both are empty by default. It
 works as the compression, in slices of RETENTION_SLICE_MS on a C_TIMER0 of
 its own, a pass an hour. Of a treedb, only a topic with 'history': true in its
 schema is taken, and not the files with a record that a snap holds. The LAST file of a key is never taken, however old
@@ -905,7 +907,7 @@ SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
 SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
 SDATA (DTP_DICT,        "keep_days",        SDF_RD,             "{}",           "Retention: delete the old files of a topic, in the background: {\"<topic>\": <days>}. The records of the last <days> days stay, and one or two files more of each key. A minute after the start and then each hour, a few milliseconds at a time, the files that are older are deleted, or archived when archive_directory is set, with every g_rowid kept. The last file of a key stays always, however old it is, and so does the one before the first that stays when more than <days> days are between them (a clock that was ahead, for less than <days> days). A record that comes later with a time of a period that is gone is refused. 0: keep everything. Only a master does it, only on a topic that is open, only when the ids of its files sort as time (not a queue), and never on a topic of a msg2db. Of a treedb, only a topic whose schema says 'history': true, and not the files with a record that a snap holds. Empty, the default: nothing is deleted. A pass that fails raises the alert store_retention_failed. See retention-info"),
-SDATA (DTP_DICT,        "keep_periods",     SDF_RD,             "{}",           "Retention, in periods of the files: {\"<topic>\": <periods>}. As keep_days, but it counts the periods of the filename_mask of the topic, and not days: with \"%Y\", {\"users_accesses\": 5} keeps the file of this year (UTC) and the ones of the 5 years before it. They are periods of time and not a number of files: a key that was silent for a year has no file of it. 0: keep everything. A topic goes in keep_days or here: in the two of them its old files stay, with an ERROR. Empty, the default: nothing is deleted"),
+SDATA (DTP_DICT,        "keep_periods",     SDF_RD,             "{}",           "Retention, in periods of the files: {\"<topic>\": <periods>}. As keep_days, but it counts the periods of the filename_mask of the topic, and not days: with \"%Y\", {\"users_accesses\": 5} keeps the file of this year (UTC) and the ones of the 5 years before it. They are periods of time and not a number of files: a key that was silent for a year has no file of it. 0: keep everything. A store keeps the filename_mask that it was made with: if its files are of a shorter period than the filename_mask of the configuration, no file goes, with an ERROR. A topic goes in keep_days or here: in the two of them its old files stay, with an ERROR. Empty, the default: nothing is deleted"),
 SDATA (DTP_DICT,        "compress_after_days",SDF_RD,           "{}",           "Compress the content of the old files of a topic, in the background: {\"<topic>\": <days>}. The files of today and of the <days> days before it stay as they are (0: only the ones of today), the older ones are compressed: at the start and then each hour, a few milliseconds at a time. Its records are read, and appended, as always. Only a master does it, only on a topic that is open, and only when the ids of its files sort as time (not a queue). Empty, the default: nothing is compressed. Every program that reads the store must be of an SDK that knows the compressed files. See compress-key-files, expand-key-files and compress-info"),
 SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_start_sync(): the files that changed, without blocking the yuno). Only the first one, at the start, is a syncfs() that blocks it. 0, the default: never, the kernel writes when it wants (some seconds). Who needs to know that a record is in the disk sends EV_TRANGER_SYNC, with any sync_ms. Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
@@ -991,6 +993,7 @@ typedef struct {
     BOOL key_counted;       // the key that is on is in keys_purged
     json_int_t days;        // of keep_days, 0 with keep_periods
     json_int_t periods;     // of keep_periods, 0 with keep_days
+    char filename_mask[NAME_MAX + 1];   // of its files
     BOOL history;           // a topic of a treedb: its snaps hold files
     json_int_t before;      // in the unit of t of the topic
     json_int_t period;      // from `before` to now, in the same unit
@@ -3725,6 +3728,24 @@ PRIVATE void end_compress_job(hgobj gobj)
 }
 
 /***************************************************************************
+ *  A store keeps the filename_mask that it was made with, and the one of its
+ *  configuration changes nothing later. Would the periods of its files take
+ *  more records than the same periods of the configuration? With "%Y" in the
+ *  configuration and files of days, 5 years were 5 days (up to 7.48.0).
+ *  The other way round nothing is lost: more stays than it asks.
+ ***************************************************************************/
+PRIVATE BOOL periods_take_more_than_asked(
+    hgobj gobj,
+    const char *filename_mask,  // of the files
+    json_int_t now,
+    int periods
+)
+{
+    json_int_t asked = tranger2_period_start(gobj_read_str_attr(gobj, "filename_mask"), now, periods);
+    return asked >= 0 && tranger2_period_start(filename_mask, now, periods) > asked;
+}
+
+/***************************************************************************
  *  The next topic of a pass of keep_days and keep_periods: its work, if its
  *  old files can be taken. What cannot be is said once, and it is looked at
  *  again in each pass.
@@ -3755,9 +3776,11 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
     json_object_del(priv->retention_not_open, topic_name);
 
     const char *filename_mask = json_string_value(json_object_get(topic, "filename_mask"));
-    if(empty_string(filename_mask)) {
+    BOOL mask_of_store = empty_string(filename_mask);
+    if(mask_of_store) {
         filename_mask = json_string_value(json_object_get(priv->tranger, "filename_mask"));
     }
+    json_int_t now = (json_int_t)time_in_seconds();
     const char *why = NULL;
     const char *owner = schema_owner_of_topic(priv->tranger, topic_name);
     BOOL history = owner && strcmp(owner, "treedb")==0 &&
@@ -3768,6 +3791,11 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
         why = "its treedb or msg2db is closed: nobody can say what it has in them";
     } else if(!tranger2_mask_sorts_as_time(filename_mask)) {
         why = "the names of its files do not sort as time";
+    } else if(periods > 0 && mask_of_store &&
+            periods_take_more_than_asked(gobj, filename_mask, now, (int)periods)) {
+        why = "the store was made with files of a shorter period than the filename_mask of the configuration, "
+            "and more would go than it asks: write the filename_mask of the store in the configuration, "
+            "and count in its periods";
     }
     if(why) {
         if(!json_object_get(priv->retention_refused, topic_name)) {
@@ -3781,6 +3809,7 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
                 "topic",        "%s", topic_name,
                 "cause",        "%s", why,
                 "filename_mask","%s", filename_mask? filename_mask: "",
+                "asked_mask",   "%s", gobj_read_str_attr(gobj, "filename_mask"),
                 NULL
             );
         }
@@ -3794,7 +3823,7 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
     work->history = history;
     work->days = days;
     work->periods = periods;
-    json_int_t now = (json_int_t)time_in_seconds();
+    snprintf(work->filename_mask, sizeof(work->filename_mask), "%s", filename_mask);
     work->before = periods > 0?
         tranger2_period_start(filename_mask, now, (int)periods):    // the mask sorts as time: asked above
         MAX(now - days*24*60*60, 0);
@@ -3952,10 +3981,11 @@ PRIVATE json_t *retention_report(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     retention_work_t *work = &priv->retention_work;
 
-    return json_pack("{s:s, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:s}",
+    return json_pack("{s:s, s:I, s:I, s:s, s:I, s:I, s:I, s:I, s:I, s:I, s:s}",
         "topic_name", work->topic_name,
         "days", work->days,
         "periods", work->periods,
+        "filename_mask", work->filename_mask,
         "before", work->before,
         "keys", (json_int_t)json_array_size(work->jn_keys),
         "keys_seen", (json_int_t)work->keys_seen,

@@ -99,6 +99,7 @@ extern char **environ;
  ***************************************************************************/
 PRIVATE int scan_archive(hgobj gobj);
 PRIVATE int add_pending(hgobj gobj, const char *relpath);
+PRIVATE void say_not_batches(hgobj gobj);
 PRIVATE void remove_batch(hgobj gobj, const char *relpath, BOOL shipped);
 PRIVATE void enforce_limit(hgobj gobj);
 PRIVATE void end_waits(hgobj gobj);
@@ -227,6 +228,9 @@ typedef struct _PRIVATE_DATA {
      */
     json_t *jn_pending;
     json_int_t bytes_pending;
+    size_t not_batches;                 // directories with no manifest in the last scan
+    size_t not_batches_said;
+    char first_not_batch[PATH_MAX];
 
     /*
      *  The batch in flight
@@ -922,6 +926,7 @@ PRIVATE int scan_archive(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    priv->not_batches = 0;
     json_t *dbs = subdirectories(gobj, priv->archive_directory);
     size_t i0; json_t *jn_db;
     json_array_foreach(dbs, i0, jn_db) {
@@ -991,9 +996,33 @@ PRIVATE int scan_archive(hgobj gobj)
         closedir(dir);
     }
 
+    say_not_batches(gobj);
     enforce_limit(gobj);
     update_pending_stats(gobj);
     return 0;
+}
+
+/***************************************************************************
+ *  The directories of the last scan that are where a batch goes, and have no
+ *  manifest: a store below the archive has one for each key, so one line
+ *  says all of them, and again only when their number changes
+ ***************************************************************************/
+PRIVATE void say_not_batches(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->not_batches > 0 && priv->not_batches != priv->not_batches_said) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The archive has directories with no manifest.json: they are not batches, and they stay. Is there a store below archive_directory?",
+            "archive_directory","%s", priv->archive_directory,
+            "directories",  "%ld", (long)priv->not_batches,
+            "first",        "%s", priv->first_not_batch,
+            NULL
+        );
+    }
+    priv->not_batches_said = priv->not_batches;
 }
 
 /***************************************************************************
@@ -1038,6 +1067,23 @@ PRIVATE int add_pending(hgobj gobj, const char *relpath)
         }
     }
     closedir(dir);
+
+    /*
+     *  The batches are made whole, with their manifest, in one rename. A
+     *  directory without it is of something else: it is not sent, and above
+     *  all it is not removed over max_archive_bytes
+     */
+    char manifest[PATH_MAX];
+    if(!build_path(manifest, sizeof(manifest), path, MANIFEST, NULL)) {
+        return -1;  // Error already logged
+    }
+    if(access(manifest, F_OK) != 0) {
+        if(priv->not_batches == 0) {
+            snprintf(priv->first_not_batch, sizeof(priv->first_not_batch), "%s", relpath);
+        }
+        priv->not_batches++;    // said at the end of the scan
+        return -1;
+    }
 
     const char *at = strrchr(relpath, '@');
     json_int_t t = at? (json_int_t)strtoll(at + 1, NULL, 10) : 0;
