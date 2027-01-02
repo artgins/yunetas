@@ -581,8 +581,9 @@ If the node is alive yet, run `delete-key-holder` in it before. If you do not, i
 
 A key that somebody deletes to erase data must disappear from the holders too:
 
-1. In the node, run `delete-store-key name=mydb force=1`. Its answer names the places that have a
-   copy yet.
+1. In the node, stop the yunos of the store with `kill-yuno`, and then run `delete-store-key name=mydb force=1`. A yuno that
+   runs has the keys in its memory: it goes on writing with them, and those records are lost when it stops. The answer names
+   the places that have a copy yet.
 2. In each holder, run `delete-held-key node_id=<node_id> name=mydb force=1`.
 3. In the node, say it: `confirm-store-key-copy name=mydb where=vault gone=1`.
 
@@ -618,7 +619,8 @@ of that file. The answer is then an error that says how many it noted and how ma
 The agent keeps what you say in `/yuneta/agent/keys/.copies/`, next to the keys. Do not delete that directory.
 
 If the keys are lost, put each file back in its place before the yuno starts, as the user `yuneta`. Only its owner can have access to it. The agent sees it
-by itself:
+by itself. If the node still has a file with that name, do not replace it: the copy can be older. Compare the two first, as in
+[Recover from a fault](#encrypt-store-recover):
 
 ```bash
 install -m 0600 /media/usb/mydb.keys /yuneta/agent/keys/mydb.keys

@@ -176,9 +176,12 @@ These are the alerts of the SDK:
 | `C_IEVENT_CLI` | `link_lost` | The service of the link | [The link](#ievent-link-lost) has no session with the other yuno for `timeout_link_lost` (7.40.0+, off by default). It is over when the session opens. |
 | `C_AGENT` | `stats_history_not_open` | | The store of [the history of the statistics](#yuneta-agent-stats-history) does not open (7.40.0+). It is over when it opens. The agent tries again by itself. |
 | `C_AGENT` | `restart_not_confirmed` | | Nobody [confirmed a restart](#yuneta-agent-confirm-restart) in its time (7.44.5+). The node went back to the snap, or it cannot, and the detail says which. It is over at the next restart of the node that somebody asks for. |
+| `C_AGENT` | `store_key_without_copy` | The name of the keys | The keys of an encrypted store have [no safe copy](#yuneta-agent-key-copies) in another node (7.46.0+). It is over when they have one. |
 | `C_COPY_SENDER` | `copy_not_shipped` | The store or the directory, and its path when its name is of another one | [The keeper](#archive-sender-copies) does not have the newest copy, and it waits for more than `copy_alert_after` (7.41.0+). It is over when the keeper has it. |
 | `C_COPY_KEEPER` | `copy_late` | `<node>/<name>` | [No copy came](#archive-keeper-copies) in the hours of `expected_copies` (7.41.0+). It is over when a new one is whole. |
 | `C_COPY_KEEPER` | `copy_damaged` | `<node>/<name>/<copy_id>` | The check of a kept copy found damaged files (7.41.0+). It is over when that copy goes away. |
+| `C_COPY_KEEPER` | `restore_failed` | `<node>/<name>` | The last [restore test](#archive-keeper-restore-test) of the source found a copy that cannot be restored (7.45.0+). It is over with a good test. |
+| `C_COPY_KEEPER` | `restore_late` | `<node>/<name>` | The last restore test was not done, and the source had no good one in the last `restore_test_days` and one day more (7.45.0+). It is over with a good test. |
 | `C_COPY_KEEPER` | `copies_disk_low` | `<node>/<name>` | A copy was refused, because the disk of the keeper has no room for it (7.41.0+). It is over when a copy of that source is whole, or when none was refused for that in 3 hours. |
 | `C_TRANGER` | `journal_failed` | The database | [The journal of the store](#c-tranger-journal-directory) cannot be written, so its replica does not have what is written now (7.42.0+). It is over when another journal begins. The `C_TRANGER` tries again each 10 minutes. |
 | `C_REPLICA_SENDER` | `replica_behind` | The store | [The keeper](#archive-sender-replicas) does not have what the store wrote in the last `replica_alert_after` seconds (7.42.0+). It is over when the keeper has it. |
@@ -187,6 +190,7 @@ These are the alerts of the SDK:
 | `C_REPLICA_KEEPER` | `replica_failed` | `<node>/<name>` | The replica is not good for 5 minutes, and a new base did not repair it (7.42.0+). It is over when it is good again. |
 | `C_REPLICA_KEEPER` | `replica_differs` | `<node>/<name>` | [The check of its bytes](#archive-keeper-check-replica) found files that are not as the ones of the store (7.42.0+). It is over when another check finds nothing. |
 | `C_CONTROLCENTER` | `node_lost` | The uuid of the node | The agent of an accepted node is not connected for `timeout_node_lost` seconds (default 600). |
+| `C_CONTROLCENTER` | `node_alert` | The uuid of the node and the alert | [An alert that a node tells](#controlcenter-node-alerts), because it has no `emailsender` (7.45.0+). It is over when the node says so. |
 
 ```bash
 ycommand -c 'command-yuno id=7601 service=__yuno__ command=write-attr gobj_name=one attribute=disk_alert_percent value=5'

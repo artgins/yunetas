@@ -536,8 +536,29 @@ write that memory to the disk:
 | The swap | The machine has little free memory. `/dev/shm` and the keys can go there too | Encrypt the swap of the node, or have none |
 
 A document that was deleted from its source stays in the store, encrypted, as
-every record of an append-only store. To remove it, remove the store: the
-next read brings the documents of today.
+every record of an append-only store. To remove it, remove the store of the documents, and
+the next read brings the documents of today.
+
+:::{warning}
+Remove only the directory `treedb_doccenter`. The directory beside it, `authzs`, has the
+users and their roles. If you remove it, each reader that you made with `create-user` is lost.
+:::
+
+1. Read the `path` of the store whose `database` is `treedb_doccenter`:
+
+   ```bash
+   ycommand -c 'list-stores yuno_role=doccenter'
+   ```
+
+2. Stop the yuno, remove that directory, and start the yuno again:
+
+   ```bash
+   ycommand -c 'kill-yuno id=<id>'
+   rm -r /yuneta/store/doccenter/<owner>/<realm>/treedb_doccenter
+   ycommand -c 'run-yuno id=<id>'
+   ```
+
+3. If the store has [copies](#c-tranger-copy-directory), delete the ones that are older. They keep what the store had.
 
 ## Configuration
 

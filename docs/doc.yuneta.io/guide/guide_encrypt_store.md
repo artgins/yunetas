@@ -214,6 +214,7 @@ The steps are in
 receiver on its own console. A fingerprint that comes in the same message as the
 public key proves nothing.
 
+(encrypt-store-recover)=
 ## Recover from a fault
 
 | What you see | Cause | What to do |
@@ -224,15 +225,36 @@ public key proves nothing.
 | `not_read.no_key` is not 0 | A key version or a group is not here | Bring back the newest copy of the file |
 | `not_read.bad_tag` is not 0 | The bytes of a record changed on the disk, or its key is another one | Look for the records in the log of the yuno. Restore the damaged files from a backup |
 
-If the node has a holder, `export-held-key` in the holder and `import-store-key` in
-the node bring the file back ([the steps](#encryption)). From a copy made by hand, run
-these commands on the node as the user `yuneta`:
+CAUTION: never put an older copy over the file of the node. After a rotation the file has a key
+that the older copy does not have. The store takes the older copy with only a WARNING, and the records
+of that key are not read any more.
 
-```bash
-cp /path/of/the/safe/copy/mydb.keys /yuneta/agent/keys/mydb.keys
-chmod 600 /yuneta/agent/keys/mydb.keys
-ycommand -c 'list-store-keys'
-```
+1. If the node has a file with that name, compare its versions with the ones of the copy. The
+   command shows the numbers of the keys, never a key:
+
+   ```bash
+   jq -c '{current, versions: (.keys | keys)}' /yuneta/agent/keys/mydb.keys /path/of/the/safe/copy/mydb.keys
+   # -> {"current":2,"versions":["1","2"]}     the file of the node
+   # -> {"current":3,"versions":["1","2","3"]} the copy: it has all of them, and one more
+   ```
+
+   If the file of the node has a version that the copy does not have, stop. The copy is older. Look for a
+   newer one.
+
+2. Put the copy in its place, as the user `yuneta`. Keep the file that was there until the store is read:
+
+   ```bash
+   cd /yuneta/agent/keys
+   cp -p mydb.keys mydb.keys.before            # only if the node has the file
+   install -m 0600 /path/of/the/safe/copy/mydb.keys mydb.keys
+   ycommand -c 'list-store-keys name=mydb'
+   ```
+
+3. When the store is read, delete `mydb.keys.before`. It has keys too.
+
+If the node has a holder, `export-held-key` in the holder and `import-store-key` in
+the node bring the file back ([the steps](#encryption)). `import-store-key` never replaces a file, so
+it is for a node that has none.
 
 Compare the `fingerprint` with the one that you wrote down. If the yuno runs,
 send it `reload-keys`. If it stopped, start it with `run-yuno id=<id>`. A yuno
@@ -245,19 +267,19 @@ with the same name to repair it: the store refuses keys that are not its own.
 ## Go back to a plain store
 
 Do not remove `keys_file` from the configuration: the store refuses to write
-without it. Add `"encrypt": false` to the file of keys instead:
+without it. Add `"encrypt": false` to the file of keys instead, as the user `yuneta`.
 
-```json
-{
-    "encrypt": false,
-    "current": 1,
-    "keys": {
-        "1": "<the key that was there>"
-    }
-}
+CAUTION: do not write the file by hand. A key with a mistake, or a version that is not there any more, is lost
+data. These commands change only that field, and keep a copy of the file:
+
+```bash
+cd /yuneta/agent/keys
+cp -p mydb.keys mydb.keys.before
+(umask 077 && jq '.encrypt = false' mydb.keys.before > mydb.keys.new) && mv mydb.keys.new mydb.keys
+ycommand -c 'list-store-keys name=mydb'     # "encrypt": false, and the same "versions" as before
 ```
 
-Then send `reload-keys` to the yuno. The new records are plain, and the old ones
+Then send `reload-keys` to the yuno, and delete `mydb.keys.before`. The new records are plain, and the old ones
 are still read with the keys. Keep the file while the store has encrypted
 records. The store still knows its keys: another key under the version 1 is
 refused.
