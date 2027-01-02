@@ -9,8 +9,13 @@
   summary and in the deploy center, also when the node sends no mail. The summary has one entry for each fault, by its field `reason`. If your configuration of
   `logcenter` has its own `summary_details`, add `"Web report needs attention": "reason"`. See [What needs attention](https://doc.yuneta.io/webstats#webstats-attention).
 
+- **An application can show its developer window only to the reader who asks for it** (gobj-ui 7.48.0, in the submodule `kernel/js/gobj-ui`). It has three functions more:
+  `yui_shell_set_dropdown_entry_shown()`, `close_dev_window()` and `stop_dev()`. See [the changelog of gobj-ui](https://github.com/artgins/gobj-ui.js/blob/7.48.0/CHANGELOG.md).
+
 ### Changed
 
+- **The page of `doccenter` is `gui_doccenter` 1.0.2**, in the submodule `yunos/js`. Its text is larger, *About* says the versions and the license, and the developer window is a box of
+  the Preferences page, off at first.
 - **On a first install, the web server does not log as an error a file that does not exist.** The `nginx.conf` that the packages make has `log_not_found off`. A robot
   that asks for names that do not exist filled the error log, and the web report had new errors every day. Those requests are in the access log, with the status
   404, and the report counts them from there. The package never changes the `nginx.conf` of a node that has one.
