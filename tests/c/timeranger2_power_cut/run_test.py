@@ -180,10 +180,12 @@ def main():
         boots, synced = run(work, "control", CONTROL_ROUNDS, 1)
         print("control, said to be on the disk: %s" % synced)
         for x in boots[-1]:
-            if x.startswith("ROUND"):
+            if x.startswith(("ROUND", "CHECKED", "CANNOT")):
                 print("control: %s" % x)
-        if any(x == "CHECKED %d rounds: GOOD" % CONTROL_ROUNDS for x in boots[-1]):
-            print("FAIL  with no sync nothing was lost: these power cuts cut nothing")
+        #   WRONG, and not "no GOOD": a machine that does not boot, or that does
+        #   not open the store, says neither, and proves nothing
+        if not any(x == "CHECKED %d rounds: WRONG" % CONTROL_ROUNDS for x in boots[-1]):
+            print("FAIL  with no sync nothing was lost, or the last boot did not say it: these power cuts prove nothing")
             failed += 1
     finally:
         shutil.rmtree(work)

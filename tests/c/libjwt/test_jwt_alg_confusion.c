@@ -962,6 +962,19 @@ static void test_ec_tokens(void)
         bad[strlen(bad) - 4] = 0;
         check_ec_token(v, public_key, bad, 0, "a signature with the end cut is refused");
         check_ec_token(v, public_key, other->sig, 0, "the signature of another key is refused");
+        memset(bad, 'A', strlen(v->sig));   /*  base64url of bytes that are all zero  */
+        bad[strlen(v->sig)] = 0;
+        check_ec_token(v, public_key, bad, 0, "a signature with r and s of zero is refused");
+
+        /*  The same x with another y is a point that is not on the curve  */
+        ec_vector_t off_curve = *v;
+        char bad_y[256];
+        snprintf(bad_y, sizeof(bad_y), "%s", v->y);
+        bad_y[10] = bad_y[10] == 'A' ? 'B' : 'A';
+        off_curve.y = bad_y;
+        jwk_item_t *bad_key = load_ec_key(keyring, &off_curve, 0);
+        snprintf(label, sizeof(label), "%s: a public key that is not on its curve is in error", v->alg_name);
+        check(bad_key && jwks_item_error(bad_key), label);
 
         jwt_builder_t *builder = jwt_builder_new();
         char *token = NULL;

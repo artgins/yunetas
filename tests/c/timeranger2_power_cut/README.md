@@ -17,7 +17,7 @@ store. The machine has one program, `power_cut_guest`, which is its `/init`. It 
 4. What was not synced can be lost, and the store says it (*"Records lost in a power cut"*). No record is there cut or changed.
 5. The store goes on: it takes a record in each topic after the cut.
 6. The control: two rounds more in a machine whose `syncfs()` writes nothing and says that it did. There the records must be lost.
-   If they are not, these power cuts cut nothing, and the test fails.
+   If they are not, or if the last boot does not say it, these power cuts prove nothing, and the test fails.
 
 With `tr2_sync_touch()` changed to forget the content files of some keys, the odd rounds lose their records.
 

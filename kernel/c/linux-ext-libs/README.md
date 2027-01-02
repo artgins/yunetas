@@ -163,7 +163,7 @@ CVEs of 1.31.2 to 1.31.7. Track upstream openresty.
 ### mbedtls 4.1.2, the LTS (configure-libs.sh v1.43)
 
 `TAG_MBEDTLS` moves from `v4.3.0` to `v4.1.2`. The number goes down, and the security fixes are the same: the two releases are of 2026-11-16 and fix
-the same 26 CVEs. The reasons:
+the same 21 CVEs, in mbedtls and in its TF-PSA-Crypto. The reasons:
 
 - The branch 4.1 has support until March 2029. The 4.3 has support until the next release.
 - From April 2027, [Linaro maintains mbedtls](https://www.linaro.org/news/linaro-to-lead-mbed-tls-maintenance-and-stewardship-securing-the-librarys-future-beyond-april-2027/)

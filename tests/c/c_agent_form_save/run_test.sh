@@ -69,6 +69,21 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash -c "
     cd /yuneta/agent && '$WORK/nodejs' '$WORK/client.mjs' '$WORK'
 "
 failed=$?
+
+#
+#   The log of the agent. The sandbox has no certificate, so its secure port
+#   does not listen, and each start says it, with the words of its TLS backend
+#
+SECURE_PORT='^(TLS server without its TLS context: not listening, trying again|(SSL_CTX|mbedtls_x509)_[a-z_]*\(\) FAILED)$'
+if grep -aq "system memory not free" "$WORK/agent.log"; then
+    echo "TEST FAILED: the agent ended with memory not free"
+    failed=1
+fi
+if grep -aE '^[^{]*(ERROR|CRITICAL)[^{]*: [{]' "$WORK/agent.log" | sed -E 's/.*"msg": "([^"]*)".*/\1/' |
+        sort -u | grep -vE "$SECURE_PORT"; then
+    echo "TEST FAILED: the agent logged the ERRORs of above"
+    failed=1
+fi
 if [ $failed -ne 0 ]; then
     echo "---- the agent (errors and warnings) ----"
     grep -aE "ERROR|WARNING|CRITICAL" "$WORK/agent.log" | cut -c1-500 | tail -20

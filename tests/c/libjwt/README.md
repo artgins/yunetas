@@ -47,7 +47,8 @@ An SDK with mbedTLS alone has no EdDSA. There the key of OKP/EdDSA is in error, 
 |-------|-------------|
 | the token of the other implementation, with the public key or the private one | accepted |
 | the same signature in DER, the format of TLS | rejected: a JWS has `r || s` |
-| a signature with one character changed, with its end cut, or of another key | rejected |
+| a signature with one character changed, with its end cut, of another key, or with `r` and `s` of zero | rejected |
+| a public key whose point is not on its curve | in error when it loads |
 | a token that this library signs with the private key | the public key verifies it |
 
 ### Robustness cases (ported from upstream `tests/jwt_security.c`)

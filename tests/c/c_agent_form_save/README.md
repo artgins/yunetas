@@ -13,7 +13,8 @@ their own. `client.mjs` is the person who types. The page keeps in `window.qa_se
    was typed, and that write did not arrive. When the agent is back, the same button saves it.
 3. The agent restarts, and it has the record.
 
-The console of the browser must have no error.
+The console of the browser must have no error. In the log of the agent there is only the one of its secure port, which has no certificate here, and no
+*"system memory not free"*.
 
 ## What it needs
 
