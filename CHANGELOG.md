@@ -64,7 +64,7 @@ The tests that were missing in `TODO.md`. Each new one was seen failing with the
 - `test_c_qiogate_alert` acks a message two times, `test_c_agent_sandbox` has a `create-yuno` with a name of release that does not fit, and
   `test_yevent_small_ring` fails if the harness counts the WARNING of the small ring.
 - **`scripts/isolated_ctest.sh` runs a second suite beside the first one.** It has its own network and its own directories. See
-  [Two whole suites at the same time](https://doc.yuneta.io/test_suite#two-suites-at-once).
+  [Two whole suites at the same time](https://doc.yuneta.io/test-suite#two-suites-at-once).
 - **`scripts/check_test_links.py` reads the built trees too.** It fails when a binary links an archive of the SDK and does not depend on it.
 
 ## v7.48.1 (2027-01-02)
