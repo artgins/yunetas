@@ -43,7 +43,7 @@ set(requires
 idf_component_register(
     SRCS ${srcs}
     REQUIRES ${requires}
-    INCLUDE_DIRS ${include} ${INC_DEST_DIR}
+    INCLUDE_DIRS ${include}
 )
 
 #set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAVE_CONFIG_H=1")

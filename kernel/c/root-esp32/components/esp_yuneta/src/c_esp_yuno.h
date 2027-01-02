@@ -53,6 +53,22 @@ GOBJ_DECLARE_EVENT(EV_YUNO_TIME_ON);
  ***************************************************************/
 PUBLIC int register_c_esp_yuno(void);
 
+/*
+ *  Run `fn(arg)` in the loop of the yuno, the only task that runs the code of
+ *  the gobjs. app_main() starts the yuno with it: the loop works in the other
+ *  core since the first start.
+ *  Example:
+ *      static void start_yuno(void *arg)
+ *      {
+ *          gobj_start(gobj_yuno());
+ *          gobj_start(gobj_default_service());
+ *          gobj_play(gobj_yuno());
+ *      }
+ *      run_in_yuno_loop(start_yuno, NULL);     // after the yuno is created
+ */
+typedef void (*yuno_loop_fn_t)(void *arg);
+PUBLIC int run_in_yuno_loop(yuno_loop_fn_t fn, void *arg);
+
 PUBLIC int gobj_post_event(
     hgobj dst,
     gobj_event_t event,

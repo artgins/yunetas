@@ -171,13 +171,14 @@ while disconnected is answered at once.
 #include "msg_ievent.h"
 #include "g_ev_kernel.h"
 #include "g_st_kernel.h"
-#include "c_uart.h"
 #include "c_timer.h"
-#include "c_tcp.h"
 #include "c_prot_modbus_m.h"
 
 #ifdef ESP_PLATFORM
 #include "c_esp_transport.h"
+#else
+#include "c_uart.h"
+#include "c_tcp.h"
 #endif
 
 /***************************************************************************

@@ -167,6 +167,22 @@ PRIVATE hgobj create_remote_management(hgobj yuno)
 #endif
 
 /***************************************************************************
+ *  Runs in the loop of the yuno, as all the code of the gobjs.
+ *  The yuno plays the default service when it has network and time.
+ ***************************************************************************/
+PRIVATE void start_yuno(void *arg)
+{
+    hgobj ota = arg;
+
+    gobj_start(gobj_yuno());
+    gobj_start(gobj_default_service());
+    if(ota) {
+        gobj_start(ota);
+    }
+    gobj_play(gobj_yuno());
+}
+
+/***************************************************************************
  *      Entry Point
  ***************************************************************************/
 void app_main(void)
@@ -216,7 +232,7 @@ void app_main(void)
         "cert_pem", ca_pem,
         "timeout_reading", CONFIG_SONDA_TIMEOUT_READING
     );
-    hgobj sonda = gobj_create_default_service("sonda", C_SONDA, kw_sonda, yuno);
+    gobj_create_default_service("sonda", C_SONDA, kw_sonda, yuno);
 
     hgobj ota = NULL;
 #ifdef CONFIG_SONDA_JWT_CONTROLCENTER
@@ -234,13 +250,7 @@ void app_main(void)
     // gobj_set_global_trace("machine", TRUE);
 
     /*
-     *  The yuno plays the default service when it has network and time.
-     *  The task of app_main() ends here. The yuno lives in its event loop.
+     *  The task of app_main() ends here. The yuno lives in its loop.
      */
-    gobj_start(yuno);
-    gobj_start(sonda);
-    if(ota) {
-        gobj_start(ota);
-    }
-    gobj_play(yuno);
+    run_in_yuno_loop(start_yuno, ota);
 }

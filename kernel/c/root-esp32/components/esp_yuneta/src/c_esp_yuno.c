@@ -394,6 +394,12 @@ typedef struct _PRIVATE_DATA {
 
 #ifdef ESP_PLATFORM
 ESP_EVENT_DEFINE_BASE(GOBJ_END);
+ESP_EVENT_DEFINE_BASE(RUN_FUNCTION);
+#define YUNO_LOOP_TASK_NAME "yuneta_loop"
+typedef struct {
+    yuno_loop_fn_t fn;
+    void *arg;
+} loop_function_t;
 #endif
 
 
@@ -425,7 +431,7 @@ PRIVATE void mt_create(hgobj gobj)
      *--------------------------------*/
     esp_event_loop_args_t loop_handle_args = {
         .queue_size = 16,
-        .task_name = "yuneta_loop", // task will be created
+        .task_name = YUNO_LOOP_TASK_NAME, // task will be created
         .task_priority = tskIDLE_PRIORITY,
         .task_stack_size = YUNETA_LOOP_STACK_SIZE,
         .task_core_id = 1
@@ -587,6 +593,18 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 PRIVATE int mt_start(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+#ifdef ESP_PLATFORM
+    if(strcmp(pcTaskGetName(NULL), YUNO_LOOP_TASK_NAME)!=0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The yuno must be started in its loop: use run_in_yuno_loop()",
+            "task",         "%s", pcTaskGetName(NULL),
+            NULL
+        );
+    }
+#endif
 
     /*
      *  Set user traces
@@ -3017,6 +3035,11 @@ static void event_loop_callback(
         esp_restart();
         return;
     }
+    if(base == RUN_FUNCTION) {
+        loop_function_t *function = event_data;
+        function->fn(function->arg);
+        return;
+    }
 
     hgobj yuno = event_handler_arg;
     json_t *jn = *((json_t **) event_data);
@@ -3767,6 +3790,39 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
 PUBLIC int register_c_esp_yuno(void)
 {
     return create_gclass(C_YUNO);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC int run_in_yuno_loop(yuno_loop_fn_t fn, void *arg)
+{
+#ifdef ESP_PLATFORM
+    PRIVATE_DATA *priv = gobj_priv_data(gobj_yuno());
+    loop_function_t function = {
+        .fn = fn,
+        .arg = arg
+    };
+    esp_err_t err = esp_event_post_to(
+        priv->ev_loop_post_messages,
+        RUN_FUNCTION,
+        0,
+        &function,
+        sizeof(function),
+        portMAX_DELAY
+    );
+    if(err != ESP_OK) {
+        gobj_log_error(gobj_yuno(), LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "esp_event_post_to() FAILED",
+            "esp_error",    "%s", esp_err_to_name(err),
+            NULL
+        );
+        return -1;
+    }
+#endif
+    return 0;
 }
 
 /***************************************************************************

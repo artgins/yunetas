@@ -120,9 +120,19 @@ typedef struct _PRIVATE_DATA {
     esp_event_loop_handle_t tx_ev_loop_h;   // event loop with task to tx messages through task's callback
     struct ifreq ifr;   /* only has ifr_name as field, of 6 bytes length */
     char buf_rx[1024];
+
+    /*
+     *  Three tasks use the connection: the loop of the yuno, the one that
+     *  receives and the one that transmits. Only the one that receives
+     *  opens and closes it: the others ask for the close. And a TLS
+     *  connection cannot be read and written at the same time.
+     */
+    SemaphoreHandle_t transport_mutex;
 #endif
     volatile BOOL task_running;
     volatile int dynamic_read_timeout;
+    volatile BOOL close_asked;
+
     BOOL inform_disconnection;
     BOOL use_ssl;
     const char *url;
@@ -222,6 +232,10 @@ PRIVATE void mt_create(hgobj gobj)
         gobj,                       // event_handler_arg
         NULL                        // event handler instance, useful to unregister callback
     ));
+#endif
+
+#ifdef ESP_PLATFORM
+    priv->transport_mutex = xSemaphoreCreateMutex();
 #endif
 
     gobj_subscribe_event(gobj_yuno(), EV_TIMEOUT_PERIODIC, NULL, gobj);
@@ -449,12 +463,13 @@ PRIVATE void mt_destroy(hgobj gobj)
 #ifdef ESP_PLATFORM
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    EXEC_AND_RESET(esp_transport_destroy, priv->transport)
-
+    // First the task that transmits: it can be using the connection
     if(priv->tx_ev_loop_h) {
         esp_event_loop_delete(priv->tx_ev_loop_h);
         priv->tx_ev_loop_h = 0;
     }
+    EXEC_AND_RESET(esp_transport_destroy, priv->transport)
+    EXEC_AND_RESET(vSemaphoreDelete, priv->transport_mutex)
 #endif
 }
 
@@ -489,6 +504,21 @@ PRIVATE void mt_destroy(hgobj gobj)
 #endif
 
 /***************************************************************************
+ *  Only for rx_task()
+ ***************************************************************************/
+#ifdef ESP_PLATFORM
+PRIVATE void close_transport(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    xSemaphoreTake(priv->transport_mutex, portMAX_DELAY);
+    esp_transport_close(priv->transport);
+    priv->close_asked = FALSE;
+    xSemaphoreGive(priv->transport_mutex);
+}
+#endif
+
+/***************************************************************************
  *
  ***************************************************************************/
 #ifdef ESP_PLATFORM
@@ -517,7 +547,7 @@ PRIVATE void rx_task(void *pv)
                     NULL
                 );
                 // esp_abort_connection
-                esp_transport_close(priv->transport);
+                close_transport(gobj);
                 break;
 
             case TASK_TRANSPORT_DISCONNECTED:
@@ -525,6 +555,7 @@ PRIVATE void rx_task(void *pv)
                     const char *host = gobj_read_str_attr(gobj, "host");
                     int port = atoi(gobj_read_str_attr(gobj, "port"));
                     int timeout_ms = (int)gobj_read_integer_attr(gobj, "timeout_waiting_connected");
+                    priv->close_asked = FALSE;
                     err = esp_transport_connect(
                         priv->transport,
                         host,
@@ -548,7 +579,7 @@ PRIVATE void rx_task(void *pv)
                             NULL
                         );
                         // esp_abort_connection
-                        esp_transport_close(priv->transport);
+                        close_transport(gobj);
                         priv->transport_state = TASK_TRANSPORT_WAIT_RECONNECT;
 
                         gobj_post_event(gobj, EV_DISCONNECTED, 0, gobj);
@@ -582,15 +613,30 @@ PRIVATE void rx_task(void *pv)
 
             case TASK_TRANSPORT_CONNECTED:
                 {
+                    if(priv->close_asked) {
+                        close_transport(gobj);
+                        priv->transport_state = TASK_TRANSPORT_WAIT_RECONNECT;
+                        gobj_post_event(gobj, EV_DISCONNECTED, 0, gobj);
+                        break;
+                    }
+
                     /*-----------------------------*
                      *      Try to Read
                      *-----------------------------*/
-                    int read_len = esp_transport_read(
+                    int read_len = esp_transport_poll_read(
                         priv->transport,
-                        priv->buf_rx,
-                        (int)sizeof(priv->buf_rx),
                         priv->dynamic_read_timeout // read_poll_timeout_ms
                     );
+                    if(read_len > 0) {
+                        xSemaphoreTake(priv->transport_mutex, portMAX_DELAY);
+                        read_len = esp_transport_read(
+                            priv->transport,
+                            priv->buf_rx,
+                            (int)sizeof(priv->buf_rx),
+                            20
+                        );
+                        xSemaphoreGive(priv->transport_mutex);
+                    }
                     if(read_len < 0) {
                         int actual_errno = esp_transport_get_errno(priv->transport);
                         gobj_log_error(gobj, 0,
@@ -606,7 +652,7 @@ PRIVATE void rx_task(void *pv)
                         priv->dynamic_read_timeout = 20;
 
                         // esp_abort_connection
-                        esp_transport_close(priv->transport);
+                        close_transport(gobj);
                         priv->transport_state = TASK_TRANSPORT_WAIT_RECONNECT;
 
                         gobj_post_event(gobj, EV_DISCONNECTED, 0, gobj);
@@ -633,13 +679,13 @@ PRIVATE void rx_task(void *pv)
         }
     }
 
-    esp_transport_close(priv->transport);
+    close_transport(gobj);
     gobj_post_event(gobj, EV_DISCONNECTED, 0, gobj);
 
     priv->transport_state = TASK_TRANSPORT_STOPPED;
-    gobj_post_event(gobj, EV_STOPPED, 0, gobj);
-
     priv->rx_task_h = NULL;
+    gobj_post_event(gobj, EV_STOPPED, 0, gobj);     // from here on the gobj can be destroyed
+
     vTaskDelete(NULL);
 }
 
@@ -674,7 +720,9 @@ PRIVATE void transport_tx_ev_loop_callback(
     char *bf;
     while((len = (int)gbuffer_leftbytes(gbuf))) {
         bf = gbuffer_cur_rd_pointer(gbuf);
+        xSemaphoreTake(priv->transport_mutex, portMAX_DELAY);
         wlen = esp_transport_write(priv->transport, bf, len, 2*1000);
+        xSemaphoreGive(priv->transport_mutex);
         if (wlen < 0) {
             int actual_errno = esp_transport_get_errno(priv->transport);
             gobj_log_error(gobj, 0,
@@ -686,7 +734,7 @@ PRIVATE void transport_tx_ev_loop_callback(
                 "serrno",       "%s", strerror(actual_errno),
                 NULL
             );
-            esp_transport_close(priv->transport);
+            priv->close_asked = TRUE;
             break;
 
         } else if (wlen == 0) {
@@ -701,7 +749,7 @@ PRIVATE void transport_tx_ev_loop_callback(
                     "serrno",       "%s", strerror(actual_errno),
                     NULL
                 );
-                esp_transport_close(priv->transport); // TODO ??? se ha cerrado el socket o tx buffer lleno?
+                priv->close_asked = TRUE;   // is the socket closed, or the tx buffer full?
             }
             break;
         }
@@ -890,7 +938,7 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 #ifdef ESP_PLATFORM
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    esp_transport_close(priv->transport);
+    priv->close_asked = TRUE;
 #endif
 
     JSON_DECREF(kw)

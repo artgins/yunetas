@@ -55,6 +55,8 @@ PRIVATE int get_binary_file(
     hgobj gobj,
     const char *binary_file
 );
+PRIVATE BOOL is_url_allowed(hgobj gobj, const char *url);
+PRIVATE int drop_last_transport(hgobj gobj);
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_download_firmware(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -88,7 +90,7 @@ SDATA_END()
  *---------------------------------------------*/
 PRIVATE const sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag--------------------default-description---------- */
-SDATA (DTP_STRING,  "url_ota",          SDF_WR,                 "",     "OTA url"),
+SDATA (DTP_STRING,  "url_ota",          SDF_RD,                 "",     "OTA url. Only the command download-firmware writes it"),
 SDATA (DTP_STRING,  "cert_pem",         SDF_PERSIST,            "",     "SSL server certificate, PEM format"),
 SDATA (DTP_BOOLEAN, "allow_http",       SDF_RD,                 "0",    "Take a firmware from a url that is not https: who is in the path can change it. Set in the creation only"),
 SDATA (DTP_INTEGER, "ota_state",        SDF_RD|SDF_STATS,       "",     "Image state"),
@@ -193,7 +195,9 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 
     IF_EQ_SET_PRIV(url_ota,     gobj_read_str_attr)
         if(priv->gobj_http_cli_ota) {
-            if(!empty_string(priv->url_ota)) {
+            if(!empty_string(priv->url_ota) &&
+                    is_url_allowed(gobj, priv->url_ota) &&
+                    drop_last_transport(gobj) == 0) {
                 gobj_write_str_attr(
                     priv->gobj_http_cli_ota,
                     "url",
@@ -415,15 +419,8 @@ PRIVATE json_t *cmd_download_firmware(hgobj gobj, const char *cmd, json_t *kw, h
         return kw_response;
     }
 
-    if(strcmp(schema, "https")!=0 && !gobj_read_bool_attr(gobj, "allow_http")) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_AUTH,
-            "msg",          "%s", "Firmware refused: its url is not https",
-            "schema",       "%s", schema,
-            "host",         "%s", host,
-            NULL
-        );
+    if(!is_url_allowed(gobj, url_ota)) {
+        // Warning already logged
         json_t *kw_response = build_command_response(
             gobj,
             -1,     // result
@@ -456,6 +453,19 @@ PRIVATE json_t *cmd_download_firmware(hgobj gobj, const char *cmd, json_t *kw, h
                 gobj_yuno_role(),
                 path_basename(priv->binary_file)
             ),   // jn_comment
+            0,      // jn_schema
+            0       // jn_data
+        );
+        JSON_DECREF(kw)
+        return kw_response;
+    }
+
+    if(drop_last_transport(gobj) < 0) {
+        // Warning already logged
+        json_t *kw_response = build_command_response(
+            gobj,
+            -1,     // result
+            json_sprintf("%s: the last download is still closing, try again", gobj_yuno_role_plus_name()),   // jn_comment
             0,      // jn_schema
             0       // jn_data
         );
@@ -496,6 +506,54 @@ PRIVATE json_t *cmd_download_firmware(hgobj gobj, const char *cmd, json_t *kw, h
 
 
 /***************************************************************************
+ *  A firmware comes only by https, unless allow_http
+ ***************************************************************************/
+PRIVATE BOOL is_url_allowed(hgobj gobj, const char *url)
+{
+    char schema[16];
+    get_url_schema(gobj, url, schema, sizeof(schema));
+    if(strcmp(schema, "https")==0 || gobj_read_bool_attr(gobj, "allow_http")) {
+        return TRUE;
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_AUTH,
+        "msg",          "%s", "Firmware refused: its url is not https",
+        "url",          "%s", url,
+        NULL
+    );
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The http client keeps the transport of its first connection, with its
+ *  host and its schema: a new download needs a new one.
+ *  Return -1 if the last one is not stopped yet.
+ ***************************************************************************/
+PRIVATE int drop_last_transport(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj transport = gobj_bottom_gobj(priv->gobj_http_cli_ota);
+    if(!transport) {
+        return 0;
+    }
+    if(gobj_is_running(transport) || gobj_current_state(transport) != ST_STOPPED) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "The last download is still closing",
+            "state",        "%s", gobj_current_state(transport),
+            NULL
+        );
+        return -1;
+    }
+    gobj_set_bottom_gobj(priv->gobj_http_cli_ota, NULL);    // the next start creates its own
+    gobj_destroy(transport);
+    return 0;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int get_binary_file(
@@ -503,6 +561,15 @@ PRIVATE int get_binary_file(
     const char *binary_file
 ) {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  The url of the connection, not url_ota: the file comes from there
+     */
+    hgobj transport = gobj_bottom_gobj(priv->gobj_http_cli_ota);
+    if(!is_url_allowed(gobj, gobj_read_str_attr(transport, "url"))) {
+        gobj_send_event(priv->gobj_http_cli_ota, EV_DROP, 0, gobj);
+        return -1;  // Warning already logged
+    }
 
     json_t *jn_headers = json_pack("{s:s, s:s, s:s}",
         "Accept", "*/*",

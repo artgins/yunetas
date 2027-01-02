@@ -49,6 +49,9 @@
   - More than one task wrote at the same time in the list of `gbmem` and in the log.
   - The log of `C_WIFI` showed the passwords of the WiFi networks.
   - A secure connection verified the CA of the server, but not its name.
+  - Two tasks closed the same connection when the yuno dropped it, and the chip crashed.
+  - `app_main()` started the yuno from its own task, while the loop of the yuno worked in the other core.
+  - The next OTA from another server went to the server of the first one.
 
   Nothing changes in Linux. If you have a firmware for the ESP32:
 
@@ -59,8 +62,10 @@
     CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
     ```
 
+  - `app_main()` starts the yuno with `run_in_yuno_loop()`, and not with `gobj_start()`.
   - The certificate of each server must have its name. To take a certificate with another name as before, set `skip_cert_cn` of `C_ESP_TRANSPORT`.
-  - `C_OTA` refuses a firmware whose url is not `https`. To take it as before, create it with `"allow_http": true`.
+  - `C_OTA` refuses a firmware whose url is not `https`. To take it as before, create it with `"allow_http": true`. Its attribute `url_ota` cannot be written from
+    outside: use the command `download-firmware`.
   - The memory is not tracked, so there is more free memory. To find a leak, put `CONFIG_YUNETA_TRACK_MEMORY=y`.
 
   - ESP-IDF 6 does not include the Ethernet drivers. The port fetches the one that you select, from GitHub.

@@ -135,13 +135,15 @@ Send the command from the control center. The name of the file starts with the r
 command-agent agent_id=<id of the device> agent_service=ota cmd2agent="download-firmware url_ota=https://firmware.example.com/esp_sonda-2.0.1.bin"
 ```
 
+If a download fails, wait some seconds before the next one: the yuno says when the last one is still closing.
+
 The yuno writes the file in the partition that it does not use, and starts again with it. The new firmware is valid when it connects to the control center. If it does not
 connect in one minute, the chip goes back to the one before.
 
 ## How it works
 
-`app_main.c` is the start up. It sets the memory and the logs, registers the GClasses, and creates the yuno and its services. In Linux `yuneta_entry_point()` makes
-this work.
+`app_main.c` is the start up. It sets the memory and the logs, registers the GClasses, and creates the yuno and its services. Then it starts them in the loop of the yuno,
+with `run_in_yuno_loop()`. In Linux `yuneta_entry_point()` makes this work.
 
 `c_sonda.c` is the GClass of the service. Its states are two:
 
@@ -162,6 +164,6 @@ In QEMU, with `esp32`:
 - The readings, a gate that stops and starts again, and an ADS1115 that does not answer.
 - A `https` gate and a control center by `tcp4hs`, with a token. A server with another name, or with no `ca.pem`, is refused.
 - The commands and the stats, from a small program that does the part of a control center. The real `controlcenter` was not used.
-- An OTA, until the new firmware is valid. QEMU does not start again by itself with its network card: stop it and run it again.
+- An OTA that fails, and the next one from another server, until the new firmware is valid. QEMU does not start again by itself with its network card: stop it and run it again.
 
 This version was not run in a board, and WiFi was not run.

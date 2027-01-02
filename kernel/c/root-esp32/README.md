@@ -106,7 +106,21 @@ The GClass is `C_PROT_MODBUS_M`, the one of `modules/c/modbus`.
   actions of the gobjs run only in the loop. The other tasks post events to it with `gobj_post_event()`, and log. Do the same in your code: never call an action, or write an
   attribute, from another task.
 - A log takes 5 KB of stack. A task that can log needs a stack of 8 KB, for example `YUNETA_TASK_STACK_SIZE` of `c_esp_yuno.h`.
-- No service starts by itself: `app_main()` starts each one. The yuno plays the default service when it has network and time.
+- `app_main()` creates the yuno and its services, and starts them with `run_in_yuno_loop()`, inside the loop of the yuno. Do not call `gobj_start()` in `app_main()`:
+  the loop already works in the other core. The log says it if you do.
+
+  ```c
+  static void start_yuno(void *arg)
+  {
+      gobj_start(gobj_yuno());
+      gobj_start(gobj_default_service());
+      gobj_play(gobj_yuno());
+  }
+
+  run_in_yuno_loop(start_yuno, NULL);     // the last line of app_main()
+  ```
+
+- No service starts by itself: start each one there. The yuno plays the default service when it has network and time.
 - `cert_pem`, the certificate of the CA, verifies the server of a secure connection, and its name. With no `cert_pem` there is no connection. The attribute `crypto` is not
   used.
 - The memory is not tracked, because the tracking takes 32 bytes for each block. To find a leak, put `CONFIG_YUNETA_TRACK_MEMORY=y`.

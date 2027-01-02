@@ -47,12 +47,24 @@ set(requires
 )
 
 #------------------------------------------------------#
+#   The two headers that the SDK generates
+#   Only them: the other headers of outputs/include are
+#   installed copies, and an old one hides the source
+#------------------------------------------------------#
+set(generated_include "${CMAKE_BINARY_DIR}/yuneta_include")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    foreach(header yuneta_config.h yuneta_version.h)
+        configure_file("${INC_DEST_DIR}/${header}" "${generated_include}/${header}" COPYONLY)
+    endforeach()
+endif()
+
+#------------------------------------------------------#
 #           Register
 #------------------------------------------------------#
 idf_component_register(
     SRCS ${srcs}
     REQUIRES ${requires}
-    INCLUDE_DIRS ${include} ${INC_DEST_DIR}
+    INCLUDE_DIRS ${include} ${generated_include}
 )
 
 #set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAVE_CONFIG_H=1")

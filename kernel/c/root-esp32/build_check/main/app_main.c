@@ -62,6 +62,14 @@ PRIVATE void show_backtrace(loghandler_fwrite_fn_t fwrite_fn, void *h)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void start_yuno(void *arg)
+{
+    gobj_start(gobj_yuno());
+}
+
+/***************************************************************************
  *      Entry Point
  ***************************************************************************/
 void app_main(void)
@@ -125,5 +133,5 @@ void app_main(void)
     gobj_create_service("controlcenter_c", C_IEVENT_CLI, json_object(), yuno);
     gobj_create_service("ota", C_OTA, json_pack("{s:s}", "url_ota", "http://localhost"), yuno);
 
-    gobj_start(yuno);
+    run_in_yuno_loop(start_yuno, NULL);
 }
