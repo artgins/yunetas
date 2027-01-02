@@ -334,7 +334,8 @@ are in [the README of the `.deb`](../deb/README.md).
   `nginx.conf.pkgsave`, before rpm touches anything.
 - `%posttrans` restores it. It picks the first of these, in order: an existing
   `nginx.conf` (it leaves it alone) → `nginx.conf.pkgsave` (the file of the
-  node, which the erase removed) → `nginx.conf.default` (a first install). It
+  node, which the erase removed) → `nginx.conf.default` (a first install, with
+  `log_not_found off` added, as in the `.deb`). It
   also creates `conf/conf.d/` if it does not exist.
 - On a first install, `%posttrans` also starts `yuneta-webserver.service`,
   after it writes `nginx.conf`. `%post` only enables the unit when there is no

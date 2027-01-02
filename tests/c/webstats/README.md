@@ -118,8 +118,9 @@ The run must report today. Up to 7.25.20 `ac_schedule()` took the day before
 `time(NULL)` and reported yesterday. And when the run ends, the schedule
 (`next_run`) must be the slot it served plus one calendar day: fired before
 its slot and over before it too, the run found that slot still ahead and, up
-to 7.25.20, armed it again. The day ran, and was mailed, twice. Logs and store live under
-`/tmp/test_webstats_schedule_slot`.
+to 7.25.20, armed it again. The day ran, and was mailed, twice. The logs are
+empty, so the run also logs that nothing was read for the day. Logs and store
+live under `/tmp/test_webstats_schedule_slot`.
 
 ## `missing_logs`
 
@@ -163,6 +164,29 @@ fail2ban 1.1.0 writes them, and asks `report-day` for each day:
 Up to 7.42.4 webstats dropped the lines of the failures, and it reported those
 clients as banned. The logs and the store live under
 `/tmp/test_webstats_failed_bans`, rebuilt at each run.
+
+## `attention`
+
+What needs attention in the report goes to the log, one ERROR for each thing.
+The driver (`C_TEST_ATTENTION`) writes the logs of three days, the two days
+before today and today, and asks four reports:
+
+1. `report-day` of the day before yesterday, which has one status 5xx. It logs
+   nothing, because a rebuild tells nothing.
+2. `analyze-now`. Yesterday has two statuses 5xx, one error that the day before
+   had too, and 25 new ones. That is 26 things: 19 records, and a last one for
+   the other 7 (`reason` is `(others)`). The `text` of a record is the line of
+   the mail with no markup. One of the paths has a tag, an ampersand, a quote
+   and a letter of two bytes. The mail (`preview-report`) has the 26 lines.
+3. The log of yesterday has no fault now, and `analyze-now` runs again. It logs
+   nothing.
+4. `send-today`, and today has a status 5xx. It logs nothing of it, because the
+   day is not over.
+
+The days are the ones of the clock (`test_days.h`), because the run that tells
+is the run of yesterday. The records are in the list of expected logs of
+`main_attention.c`. The logs and the store live under
+`/tmp/test_webstats_attention`, rebuilt at each run.
 
 ## `email_waits`
 

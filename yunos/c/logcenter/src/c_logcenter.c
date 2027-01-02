@@ -5,7 +5,7 @@
  *          Log Center
  *
  *          Copyright (c) 2016 Niyamaka.
- *          Copyright (c) 2026, ArtGins.
+ *          Copyright (c) 2026-2027, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
@@ -259,7 +259,7 @@ SDATA (DTP_INTEGER,     "queue_restart_limit",  SDF_PERSIST|SDF_WR,         0, "
 
 SDATA (DTP_BOOLEAN,     "send_summary_disabled",SDF_PERSIST|SDF_WR,         0, "If true then disable send summary"),
 SDATA (DTP_INTEGER,     "max_summary_keys",     SDF_WR,                     "5000", "Entries (a msgset, a msg, a detail of a msg) the summary takes between two resets of the counters; what comes with another one is counted under '(others)', and it is said with one WARNING. 0: no bound, the default up to 7.44.5"),
-SDATA (DTP_DICT,        "summary_details",      SDF_WR,                     "{\"path NOT FOUND\": \"path\", \"path MUST BE\": \"path\", \"GClass Attribute NOT FOUND\": \"attr\", \"Publish event WITHOUT subscribers\": \"event\"}", "The messages that the summary counts by a field of the record: {beginning of the msg: field}. A value here replaces the whole default"),
+SDATA (DTP_DICT,        "summary_details",      SDF_WR,                     "{\"path NOT FOUND\": \"path\", \"path MUST BE\": \"path\", \"GClass Attribute NOT FOUND\": \"attr\", \"Publish event WITHOUT subscribers\": \"event\", \"Web report needs attention\": \"reason\"}", "The messages that the summary counts by a field of the record: {beginning of the msg: field}. A value here replaces the whole default"),
 SDATA (DTP_STRING,      "log_errors_level",     SDF_WR,                     "warning", "What EV_LOG_ERRORS tells: 'warning' (warnings, errors, alerts and criticals) or 'error' (the same with no warnings)"),
 SDATA (DTP_INTEGER,     "log_errors_period",    SDF_WR,                     "10000", "Milliseconds between two EV_LOG_ERRORS, 1000 at least: what comes meanwhile goes grouped in the next one"),
 SDATA (DTP_INTEGER,     "mem_alert_percent",    SDF_WR,                     "5",    "An alert mem_low while the available memory of the node is below it, until 2 points above it. 0: no alert"),

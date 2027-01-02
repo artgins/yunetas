@@ -296,6 +296,56 @@ and `ban_time` appear when the escalating bans of
   seconds), so a scanner appears in *Top offenders* with its whole count and
   banned at the same time.
 
+(webstats-attention)=
+## What needs attention
+
+The report starts with **Needs attention**: what somebody must look at. The run of each day also writes each of those lines in
+the log, as an ERROR (after 7.48.0). So [`logcenter`](#yuno-logcenter) has them with the other errors of the node, also when the
+node sends no mail:
+
+```json
+{
+    "gclass": "C_WEBSTATS",
+    "msgset": "Operational",
+    "msg": "Web report needs attention",
+    "reason": "server errors (5xx)",
+    "text": "25 server errors (5xx), listed in the report.",
+    "date": "2026-12-30"
+}
+```
+
+`text` is the line of the mail, and `date` is the day of the report. `reason` has no figure, so the same fault has the same name
+each day. The summary of `logcenter` has one entry for each `reason`
+([`summary_details`](#logcenter-summary-details)):
+
+| `reason` | When |
+|----------|------|
+| `nothing was read for the day` | The logs have no request and no error of that day |
+| `server errors (5xx)` | A request got a status 5xx |
+| `lines not read by the parser: <file>` | The file has lines with another format |
+| `log rotation stalled: <file>` | The web server still writes in the rotated file |
+| `the log of fail2ban could not be read` | See [Who fail2ban banned](#webstats-fail2ban) |
+| `fail2ban counted bans that it did not apply` | The same |
+| `fail2ban banned none of the top offenders` | The same |
+| `a counter hit its cap: <counter>` | The day has more names than the counter keeps |
+| `new error: <signature>` | The error log has an error that the day before did not have |
+
+- The run of the schedule writes them, and so do `analyze-now` and `send-yesterday`. `report-day` and `send-today` do not.
+- One run writes 20 records at most. The last one has the `reason` `(others)`, and its field `others` says how many there are.
+- To read the whole report, use `preview-report report_date=2026-12-30`.
+
+If robots fill the list with files that do not exist (`new error: [error] open() "/srv/www/aaa.php" failed`), nginx writes an
+error for each of them. They are in the access log too, with the status 404, and the report counts them from there. Put this line in
+the `http` block of `nginx.conf`, and run `sudo systemctl reload yuneta-webserver`:
+
+```nginx
+http {
+    log_not_found  off;
+```
+
+The packages write that line in the `nginx.conf` that they make on a first install (after 7.48.0). They never change the file of a
+node that has one.
+
 ## Installing it on a node
 
 `webstats` goes in the **utilities batch of the node's operations repo**, next
@@ -335,7 +385,7 @@ only web server, and the yuno does not read that file any more.
 | Command | Description |
 |---------|-------------|
 | `help` | Command help |
-| `analyze-now` | Build the report of yesterday, now |
+| `analyze-now` | Build the report of yesterday, now. It also writes in the log [what needs attention](#webstats-attention) |
 | `send-yesterday` | Build the report of yesterday and mail it, whatever `send_email` says |
 | `send-today` | Build the report of today, from midnight until now, and mail it, whatever `send_email` says. The report is not stored |
 | `report-day report_date=YYYY-MM-DD [send=1]` | Rebuild any day still on disk |

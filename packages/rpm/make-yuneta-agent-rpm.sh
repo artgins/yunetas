@@ -2981,6 +2981,10 @@ if [ -d "${_conf}" ]; then
         elif [ -e "${_conf}/nginx.conf.default" ]; then
             install -o yuneta -g yuneta -m 0644 -T \
                 "${_conf}/nginx.conf.default" "${_conf}/nginx.conf"
+            # A robot that asks for a file that is not there is a 404 of the
+            # access log, not an error of the server: without this line each
+            # one is an [error] too, and the daily report shows it as new.
+            sed -i 's/^http {$/&\n    log_not_found  off;/' "${_conf}/nginx.conf"
             info "seeded ${_conf}/nginx.conf from nginx.conf.default"
             _conf_written=1
         else

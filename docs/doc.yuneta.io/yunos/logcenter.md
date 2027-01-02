@@ -300,7 +300,7 @@ Inspect the effective config at runtime with
 | `min_free_mem` | `20` | Warn below this % free RAM |
 | `send_summary_disabled` | `false` | Suppress summary e-mails |
 | `max_summary_keys` | `5000` | Entries (a msgset, a msg, a detail of a msg) that the summary takes between two resets of the counters. `0`: no bound. See [The bound of the summary](#logcenter-summary-bound) |
-| `summary_details` | four messages | The messages that have one entry for each value of a field: `{beginning of the msg: field}`. See [The details](#logcenter-summary-details) |
+| `summary_details` | five messages | The messages that have one entry for each value of a field: `{beginning of the msg: field}`. See [The details](#logcenter-summary-details) |
 | `log_errors_level` | `warning` | What `EV_LOG_ERRORS` tells: `warning` (warnings and worse) or `error` (errors and worse). See [The errors when they happen](#logcenter-log-errors) |
 | `log_errors_period` | `10000` | Milliseconds between two `EV_LOG_ERRORS`, `1000` at least |
 | `mem_alert_percent` | `5` | The [alert](#c_yuno_alerts) `mem_low` starts when the available memory of the node is below this percentage. `0`: no alert |
@@ -447,12 +447,13 @@ record it is: `{beginning of the msg: name of the field}`. These are the default
         "path NOT FOUND": "path",
         "path MUST BE": "path",
         "GClass Attribute NOT FOUND": "attr",
-        "Publish event WITHOUT subscribers": "event"
+        "Publish event WITHOUT subscribers": "event",
+        "Web report needs attention": "reason"
     }
 }
 ```
 
-A value in the configuration of the yuno replaces all of them, so write the default ones too. Example, one entry for
+The last one is of [`webstats`](#webstats-attention) (after 7.48.0). A value in the configuration of the yuno replaces all of them, so write the default ones too. Example, one entry for
 each table of the errors of a database:
 
 ```json
@@ -462,6 +463,7 @@ each table of the errors of a database:
         "path MUST BE": "path",
         "GClass Attribute NOT FOUND": "attr",
         "Publish event WITHOUT subscribers": "event",
+        "Web report needs attention": "reason",
         "Cannot write in the table": "table"
     }
 }

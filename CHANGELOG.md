@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- **What needs attention in the web report goes to `logcenter` too.** Up to now only the daily mail of `webstats` said it. Now the run of each day also logs one
+  ERROR for each line of *Needs attention*, for example the errors 5xx, a new error or a log whose rotation stopped. So you see them with the other errors of the node, in its
+  summary and in the deploy center, also when the node sends no mail. The summary has one entry for each fault, by its field `reason`. If your configuration of
+  `logcenter` has its own `summary_details`, add `"Web report needs attention": "reason"`. See [What needs attention](https://doc.yuneta.io/webstats#webstats-attention).
+
+### Changed
+
+- **On a first install, the web server does not log as an error a file that does not exist.** The `nginx.conf` that the packages make has `log_not_found off`. A robot
+  that asks for names that do not exist filled the error log, and the web report had new errors every day. Those requests are in the access log, with the status
+  404, and the report counts them from there. The package never changes the `nginx.conf` of a node that has one. Add the line there by hand.
+
 ## v7.48.0 (2027-01-02)
 
 A new yuno, `doccenter`, and its page, `gui_doccenter`. They give private documents, for example the files of a private git repository, to the people who

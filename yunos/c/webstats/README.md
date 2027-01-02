@@ -948,9 +948,10 @@ stayed reserved for a day.
 The report is a mail that a busy person must read every day. Thus it is short,
 and it is ordered by what needs a decision.
 
-1. Needs attention: 5xx by vhost, new error signatures that were not in the
-   previous days, latency above the previous week, a source file that the yuno
-   cannot read, zero lines parsed.
+1. Needs attention: nothing read for the day, 5xx, lines that the parser cannot
+   read, a stalled rotation, what fail2ban did not do, a counter that hit its
+   cap, and error signatures that were not in the day before. `attention_of()`
+   makes the list.
 2. What changed: requests, bytes, 4xx, 5xx, probes, p95. Each one shows the
    previous day and the median of the last 7 days, read from `daily_stats`. A
    number with no comparison carries no information.
@@ -960,6 +961,14 @@ and it is ordered by what needs a decision.
 
 The body is HTML, self-contained: no image and no external stylesheet. The
 styles are inline, because a mail client throws a `<style>` block away.
+
+What needs attention also goes to the log, one ERROR for each thing
+(`tell_attention()`, after 7.48.0). The mail has one reader, and a node can have
+no mail. `logcenter` has the errors of every yuno, and the deploy center gets
+them from it. Only the run of yesterday tells: the one of the schedule,
+`analyze-now` and `send-yesterday`. `report-day` is for a person who looks at an
+old day, and its faults are not of today. `send-today` has half a day. `reason`
+is the name that `logcenter` counts by (`summary_details`), so it has no figure.
 
 ⚠️ **The body must be broken into lines.** SMTP allows at most 1000 octets on
 each line (RFC 5321), and this report is one single line of 40 KB. A relay has
@@ -1108,6 +1117,12 @@ log_format vhost '$remote_addr - $remote_user [$time_local] "$request" '
 - `$request_time` is a plain number and needs no quotes.
 - The quote count goes 6 → 8 → 10. Thus you can read the generation of a line
   at a glance, and so can the parser.
+
+`log_not_found off` in the `http` block keeps the error log for the errors of
+the server. Without it, each file that a robot asks for and does not exist is an
+`[error]` line too, with a name of its own. The report then has new errors every
+day, and the real one is among them. The 404 stays in the access log. The
+packages write the line in the `nginx.conf` of a first install (after 7.48.0).
 
 Rollout. The configurations are not in this repo. An operations repo owns each
 one, and its own `deploy-conf.sh` uploads it. Thus the next upload overwrites a

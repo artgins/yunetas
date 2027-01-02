@@ -401,7 +401,9 @@ Thus `postinst` picks, in order:
 1. `nginx.conf` already there → leave it alone.
 2. `nginx.conf.pkgsave` → restore the configuration of the node (an upgrade
    that dropped it).
-3. `nginx.conf.default` → seed a first install.
+3. `nginx.conf.default` → seed a first install, with `log_not_found off` in the
+   `http` block: a file that a robot asks for and does not exist is a 404 of the
+   access log, not an error of the server (after 7.48.0).
 
 It also creates `conf.d/` when it is missing. Until 7.9.1 the package carried
 the copies of the build machine and overwrote the copies of the node on every
