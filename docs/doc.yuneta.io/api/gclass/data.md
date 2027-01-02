@@ -551,8 +551,17 @@ file goes**. An ERROR says the two masks, and `retention-info` has the cause in 
 "filename_mask": "%Y-%m-%d", "asked_mask": "%Y"
 ```
 
-If the configuration asks for a shorter period than the one of the files, nothing is lost: more stays than it asks. The report of
-each topic in `retention-info` has the `filename_mask` of its files.
+A configuration with no `filename_mask` asks for `%Y-%m-%d`. So in a store with files of one hour, write its mask in the
+configuration, or `keep_periods` is refused:
+
+```json
+"filename_mask": "%Y-%m-%d-%H",
+"keep_periods": {"samples": 48}
+```
+
+If the configuration asks for a shorter period than the one of the files, nothing is lost: more stays than it asks. A topic that
+was created with a mask of its own is not compared, because the configuration does not name that mask: its periods are the ones of
+its files. The report of each topic in `retention-info` has the `filename_mask` of its files. Look at it before you count.
 
 In a store with files of one day, count the days: `keep_days`, or `keep_periods` with the days that you want. To
 be sure, set an `archive_directory` first. The files then go there, and nothing is deleted.
@@ -2112,7 +2121,7 @@ in the treedb they are ~400 MB of RAM for the life of the yuno (base64 is a thir
 So **you mark a column `file`, and treedb gives you a pseudo-filesystem**: you
 hand it a file, you get it back. The *index* lives in memory and the *content*
 on disk. Design note:
-[`DESIGN-treedb-files.md`](https://github.com/artgins/yunetas/blob/7.48.0/kernel/c/timeranger2/DESIGN-treedb-files.md).
+[`DESIGN-treedb-files.md`](https://github.com/artgins/yunetas/blob/7.48.1/kernel/c/timeranger2/DESIGN-treedb-files.md).
 
 ```
 'image': {'header': 'Image', 'type': 'string', 'flag': ['fkey', 'file']}

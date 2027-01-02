@@ -22,7 +22,7 @@ than some days (7.40.0+). It takes the place of a purge that your yuno does by i
 
 To keep whole years or months there is `keep_periods` (7.45.0+). Read its CAUTION first: the period is the one of
 the files of the store, not of the configuration. With 7.48.1 or later, nothing is deleted when the two are different and
-more would go than you ask. See [`keep_days`](#c-tranger-keep-days) and
+the files have a shorter period. See [`keep_days`](#c-tranger-keep-days) and
 [`keep_periods`](#c-tranger-keep-periods).
 
 ### Move the old data to another machine in place of deleting it
