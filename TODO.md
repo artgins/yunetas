@@ -32,80 +32,8 @@ None open (2027-01-02).
 
 ## 2. Missing tests
 
-- **No test cuts the power.** What a power cut leaves is made by hand in the
-  files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
-  from the kernel's word.
-- **18 tests fail on an SDK built with mbedTLS alone** (whole suite of
-  2026-12-23, 7.35.0 fails the same 18). They have three causes, and no node
-  runs such an SDK:
-    - `libjwt` loads no EC key with mbedTLS (*"MBedTLS does not yet implement
-      EC JWK"*), so nothing verifies an `ES256` token. That is the signature of
-      the operator assertions of the control center: `libjwt`, `c_ievent_cli`,
-      `authz_login`, `c_controlcenter`.
-    - mbedTLS does not take a name with an underscore as a DNS name when the
-      certificate has a `subjectAltName`, and the certificate of the control
-      center is of `yuneta_agent.yuneta.io`. The agent refuses it (*"The
-      certificate Common Name (CN) does not match with the expected CN"*), and
-      its link does not open: `c_agent22_*`, `c_agent_controlcenter_link`.
-      The same certificate with no `subjectAltName` is accepted, and OpenSSL
-      accepts the two.
-    - `archive_shipping/test1` gets one WARNING that it does not expect: the
-      mbedTLS server logs a client with no certificate (*"Certificate was
-      missing"*), and the OpenSSL one does not.
-- **Each test binary has a fixed port and a fixed directory under
-  `~/tests_yuneta`**: two whole suites run at once on one machine collide
-  (`ctest -j` within one run is safe since `scripts/check_test_ports.py`,
-  `scripts/check_test_databases.py` and the `RESOURCE_LOCK`s of 7.26.1).
-  Ports and dirs chosen at run time would end it.
-- **`dba_postgres` does not link when `CONFIG_DBA_POSTGRES` is on** (it is
-  off everywhere, so nothing builds it): the static `libpq.a` needs
-  `libpgcommon` and `libpgport` too (`undefined reference to
-  pg_strcasecmp`). Found 2026-10-05 while its `libyunetas-c_postgres.a`, a
-  name no build makes, became `${MODULE_POSTGRES}`.
-- **`c_gss_udp_s_self_stop` phase 11 does not prove its order** (nit): it
-  relies on the subscription order for its restart to come before the start
-  C_GSS_UDP_S would post. Looked at 2026-10-03: in that order the restart's
-  `mt_stop` clears `start_when_stopped`, so the start is never even posted --
-  the "stale start" is not observable from outside, and the guard
-  `!gobj_is_running(udp_s)` of `ac_start_udp_server()` is reached only by a
-  start that does not go through `mt_stop`, which no public call makes.
-  What the phase proves is the outcome (the datagram after it is heard).
-- **gobj-ui**: the save kw as it leaves `publish_treedb_write()`
-  (`c_yui_treedb_topic_with_form.js`) is untested. Not reachable by vitest:
-  the document double does not render Tabulator rows (`element.after`) nor
-  `C_YUI_FORM`, and the form opens only from them (tried 2026-10-03). The way
-  is a browser check on a deployed SPA (the QA drivers of gui_treedb /
-  gui_agent), reading the frame the save sends.
-- **No red test** for fixes made after 7.25.4: the entry point closing the log files after the leak report;
-  the relink of a test after an installed archive changed; the test harness
-  not counting *"io_uring_queue_init_params() pinned-memory pressure,
-  retrying"* as an unexpected log (it needs the machine short of locked
-  memory). In `c_agent.c`, which no ctest compiles, only the last step of
-  `create-yuno`'s refusal stays untested: the -1 answer it builds when
-  `build_yuno_release_name()` refuses (the refusal itself is pinned by
-  `c_agent_find_new_yunos`). Not exercised live: a form Save through a real
-  websocket drop.
-
-### From the audit of 7.33.0 (2026-12)
-
-- **Tests that still need a run where their defect lives.** Each one is
-  green where it ran.
-    - The refusal of `setrlimit()` with a hard limit above `fs.nr_open`
-      (`c_yuno_open_files_limit`, `test_fd_cache_limit`,
-      `test_rt_disk_emfile`, `test_fs_watcher_overflow`,
-      `test_rt_disk_overflow`, `command_shutdown`): reproduced only from the
-      console of the control center of the dev machine. Run the suite from
-      there after any change to those tests.
-    - The ceiling of descriptors of a follower of timeranger2 in two real
-      yunos: it was measured with the library, master and follower in two
-      processes of a bench. (`test_c_agent22_authz_replica` tests that a real
-      replica follows its master.)
-    - The release workflow with the hardening flags of `project.cmake`
-      (Debian 13, Rocky 9), and the ssh tunnel of `yunetas` 1.1.2
-      (`ssh -N -L 127.0.0.1:... -- <target>`) against a real OpenSSH.
-- **The legitimate duplicate ack of a queue message** (a rowid the gate no
-  longer holds, with its right time) is pinned by `test_tr_queue1` only:
-  `test_c_qiogate_alert` cannot know the time of a message.
+- **18 tests fail on an SDK built with mbedTLS alone.** Nothing is done here,
+  because that backend is to be replaced: see section 3.
 
 ---
 
@@ -116,6 +44,26 @@ None open (2027-01-02).
   `restart_plan.c`). Not killing a changed yuno at all, where the change
   allows it (a config row that a gclass can take live), needs each gclass to
   re-read its part of the configuration: a new contract, to decide.
+- **The second TLS backend: from mbedTLS to wolfSSL** (user, 2027-01-02: it
+  comes after the tests). No node runs an SDK with mbedTLS alone. To know
+  before it starts:
+    - The maintenance of mbedTLS. Its team stops in April 2027, and
+      [Linaro goes on with it](https://www.trustedfirmware.org/news/new_mbed_tls_maintainers_and_future_stewardship),
+      with NXP and Espressif. The
+      [branch 4.1 is supported until March 2029](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md),
+      and 3.6 until March 2027. The SDK uses 4.3.0.
+    - The license of wolfSSL. It is
+      [GPLv3 or a commercial one](https://www.wolfssl.com/license/). Yuneta is
+      MIT, and its binaries link the TLS library inside. A closed application
+      on a wolfSSL backend needs the commercial license.
+    - What fails today with mbedTLS alone (whole suite of 2026-12-23), to ask
+      the same of wolfSSL. `libjwt` loads no EC key, so nothing verifies an
+      `ES256` token: `libjwt`, `c_ievent_cli`, `authz_login`,
+      `c_controlcenter`. A name with an underscore is no DNS name when the
+      certificate has a `subjectAltName`, and the one of the control center is
+      of `yuneta_agent.yuneta.io`: `c_agent22_*`, `c_agent_controlcenter_link`.
+      The server logs a client with no certificate, and OpenSSL does not:
+      `archive_shipping/test1`.
 
 ### From the audit of 7.33.0 (2026-12)
 

@@ -55,8 +55,8 @@ entry says so, or it goes back to `TODO.md` as work.
   everything stores in timeranger2/treedb. Restore it when a use appears:
   `yev_create_poll_event()` on `PQsocket()` (no gclass uses that event in
   production yet), the old `on_poll_cb` logic (`PQconnectPoll` while
-  connecting, `PQconsumeInput`/`PQflush` after), and the link of
-  `dba_postgres` (`TODO.md` §2).
+  connecting, `PQconsumeInput`/`PQflush` after). `dba_postgres` links since
+  2027-01-02, and the test `tests/c/dba_postgres` builds it.
 
 ## Traces and secrets
 
@@ -340,5 +340,10 @@ entry says so, or it goes back to `TODO.md` as work.
 - **logcenter's file is 0660.** An account outside group `yuneta` that read
   it (a log shipper) is added to the group, or the yuno gets
   `"global": {"Logcenter.rpermission": 436}`.
+- **`c_gss_udp_s_self_stop` phase 11 proves the result, not the order.** It
+  shows that the datagram after a restart is heard. The guard
+  `!gobj_is_running(udp_s)` of `ac_start_udp_server()` has no test: only a
+  start that does not go through `mt_stop` reaches it, and no public call
+  makes one. It stays as it is.
 - **`C_GSS_UDP_S` makes a zeroed buffer of 4 KB per frame** (about 4,800 of
   the 10,700 instructions left of a datagram).

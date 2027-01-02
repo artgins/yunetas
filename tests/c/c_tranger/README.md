@@ -128,6 +128,19 @@ The commands and their answers are documented in
 [`docs/doc.yuneta.io/api/gclass/data.md`](../../../docs/doc.yuneta.io/api/gclass/data.md)
 (`C_TRANGER`, *What a command is handed is the caller's data*).
 
+`test_c_tranger_two_yunos` is a store with its master in one yuno and its follower in another one, in two processes, as in a node.
+`timeranger2/test_fd_cache_limit` has the same with the library alone, in one process:
+
+- The master writes 400 keys, and then a record more of 10 of them each 100 ms. The follower has a limit of 512 open files, not enough for
+  two descriptors of each key.
+- The live list of the follower gives the records of before and then the ones that the master writes. The ones of each key come as 1, 2,
+  3..., with no gap and none twice.
+- The follower loads every key two times more while the master writes. At each record the test counts the descriptors. They are never more
+  than half of the limit, and the eighth of that between two counts, and three for each key of the feed.
+- The feed goes on after it. The two yunos end in order, with no error in their logs and no memory left.
+- The follower opens in a later second than the last write. What was written in the second of its open is given to its feed, with three
+  descriptors for each key and no ceiling (`DECISIONS.md`).
+
 `test_c_tranger_command_records` is a `C_TRANGER` with
 `max_command_records=5`, over a topic of 13 records in three keys (4, 4, 5):
 

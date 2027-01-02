@@ -54,6 +54,7 @@ set(SRCS
     test_c_tranger
     test_c_tranger_replica
     test_c_tranger_feed_ids
+    test_c_tranger_two_yunos
     test_c_tranger_command_records
     test_c_tranger_owner_handles
     test_c_tranger_cipher

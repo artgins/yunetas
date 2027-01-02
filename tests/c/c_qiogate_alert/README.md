@@ -18,6 +18,8 @@ one key, so their rowids are 1, 2, 3...). Then:
 - 6 acks (14, half a step below 20) and 6 messages: one alert at 20.
 - 16 acks (4, half a step below 10) and 6 messages: one alert at 10.
 
+- The legitimate duplicate: the ack of a message that was acked before, with its rowid and its own time (the test reads it from
+  the disk). The queue keeps its 10 messages, and nothing is logged.
 - Eight acks a peer makes up: three frames without `__md_trq__`, one with
   an empty one, one with rowid and time 0, one with values that are not
   numbers, one with a rowid past the last of the queue, and one with the

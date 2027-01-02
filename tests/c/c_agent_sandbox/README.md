@@ -235,6 +235,9 @@ has no `websockets`.
     is active, when the snap is not there, and when another selector
     (`id`, `realm_id`) goes with it. One that a later snap holds stays, and
     goes with `force=1`. The yunos of the snap stay.
+26. A name of release that does not fit (after 7.48.1). With a configuration
+    whose version is 250 characters long, `create-yuno` is refused with
+    *"release name too long"*, and no yuno is stored.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with

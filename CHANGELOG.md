@@ -44,6 +44,23 @@ The small defects that were open in `TODO.md`. In most of them an attribute or a
   went to the disk of the system. Now a WARNING says it. It comes at the first start too.
 - **`doccenter` did not clean what a read left in the `memory_path` of a source that is not in the configuration any more**, and did not say that
   the documents of that source stay in the store.
+- **`dba_postgres` did not link with `CONFIG_DBA_POSTGRES`.** The `libpq.a` of a distribution needs libraries that the distribution does not
+  have as archives. Now the yuno uses the shared `libpq`, so it is not a static binary. No configuration of the SDK builds it.
+
+### Tests
+
+The tests that were missing in `TODO.md`. Each new one was seen failing with the defect that it looks for.
+
+- **A power cut** (`test_power_cut`): a virtual machine is killed eight times while timeranger2 writes. What a sync gave as written is there.
+- **A form saved from a browser in the real agent** (`test_c_agent_form_save`), also when the link drops in the middle of the save.
+- **A store with its master and its follower in two yunos** (`test_c_tranger_two_yunos`), and the files that the follower keeps open.
+- **The report of a memory leak reaches the log file** (`c_yuno_log_file_mode/test2`).
+- **`dba_postgres` builds, links and starts** (`test_dba_postgres`).
+- `test_c_qiogate_alert` acks a message two times, `test_c_agent_sandbox` has a `create-yuno` with a name of release that does not fit, and
+  `test_yevent_small_ring` fails if the harness counts the WARNING of the small ring.
+- **`scripts/isolated_ctest.sh` runs a second suite beside the first one.** It has its own network and its own directories. See
+  [Two whole suites at the same time](https://doc.yuneta.io/test_suite#two-suites-at-once).
+- **`scripts/check_test_links.py` reads the built trees too.** It fails when a binary links an archive of the SDK and does not depend on it.
 
 ## v7.48.1 (2027-01-02)
 

@@ -1,0 +1,32 @@
+{
+    "global": {
+        "authz.master": true,
+        "authz.authz_service": "agent",
+        "Authz.initial_load": {
+            "roles": [
+                {
+                    "id": "root",
+                    "disabled": false,
+                    "description": "Super-Owner of system",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "*",
+                    "permission": "*"
+                }
+            ],
+            "users": [
+                {
+                    "id": "yuneta",
+                    "roles": [
+                        "roles^root^users"
+                    ]
+                }
+            ]
+        },
+        "agent.timerStBoot": 100,
+        "agent.cert_sync_copy_cmd": "true"
+    },
+    "environment": {
+        "node_owner": "none"
+    }
+}

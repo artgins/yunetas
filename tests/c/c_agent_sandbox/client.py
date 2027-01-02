@@ -838,6 +838,23 @@ async def main():
     check("create-config of a second logcenter", r.get("result") == 0)
     r = await ask(ws, "create-yuno", {"realm_id": "w.prod.test", "yuno_role": "logcenter", "yuno_name": "y"})
     check("create-yuno of a second logcenter, not run", r.get("result") == 0)
+
+    #   The release is "<version of the binary>-<version of the configuration>",
+    #   and it has to fit in NAME_MAX. Up to 7.29.2 it was stored cut, and
+    #   find-new-yunos offered that yuno at each call, for ever
+    long_version = "9" * 250
+    long64 = base64.b64encode(json.dumps({"__version__": long_version, "__description__": "sandbox"}).encode()).decode()
+    r = await ask(ws, "create-config", {"id": "logcenter.long", "content64": long64})
+    check("create-config with a version of 250 characters: %s" % (r.get("comment") or "")[:80], r.get("result") == 0)
+    r = await ask(ws, "create-yuno", {"realm_id": "w.prod.test", "yuno_role": "logcenter", "yuno_name": "long"})
+    check("create-yuno of a release that does not fit: refused, and why: %s" % (r.get("comment") or "")[:80],
+        r.get("result") == -1 and "release name too long" in (r.get("comment") or "") and
+        long_version in (r.get("comment") or ""))
+    r = await ask(ws, "list-yunos-instances", {"yuno_name": "long"})
+    check("and no yuno of it is stored: %s" % len(r.get("data") or []), not r.get("data"))
+    r = await ask(ws, "delete-config", {"id": "logcenter.long"})
+    check("delete-config of it: %s" % r.get("comment"), r.get("result") == 0)
+
     r = await ask(ws, "list-yunos", {"yuno_role": "logcenter", "yuno_name": "y"})
     rows = r.get("data") or []
     check("the second logcenter is registered and not running", len(rows) == 1 and not rows[0].get("yuno_running"))

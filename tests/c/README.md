@@ -7,7 +7,7 @@ A new test is run in parallel with the others (`yunetas test` runs `ctest -j<cor
 ```bash
 python3 scripts/check_test_ports.py       # two tests on one port, or a port in 32768-60999
 python3 scripts/check_test_databases.py   # two tests that can use one directory at once (needs a built build/)
-python3 scripts/check_test_links.py       # an archive named bare
+python3 scripts/check_test_links.py       # an archive named bare, or a built binary that does not depend on one that it links
 ```
 
 ## Running
@@ -24,6 +24,9 @@ ctest -R '^test_c_timer$' --output-on-failure --test-dir build
 
 # Loop until first failure (flaky detection)
 ./ctest-loop.sh
+
+# Beside another suite: ports, ~/tests_yuneta, /tmp and /dev/shm of its own
+scripts/isolated_ctest.sh --test-dir build -j4
 ```
 
 ## What is here
@@ -35,6 +38,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `yev_loop` (`yev_events`, `yev_events_tls`, `static_resolv`) | io_uring event loop: listen, connect, TCP and UDP traffic, timers, TLS, the static resolver. A full or failing submission queue, stops, the end of a loop, a closed fd with other events' submissions on it, a stop in a wrapped ring |
 | `ytls` | TLS layer: certificate info and reload, a certificate or a key read from a file, handshakes refused, the TLS floor, peer verification |
 | `timeranger2` | timeranger2 append / read / iterator tests |
+| `timeranger2_power_cut` | What timeranger2 says that is on the disk is there after a power cut: a virtual machine killed while it writes |
 | `tr_msg` | msg2db wrapper (`tr_msg.c`) |
 | `tr_msg2db` | msg2db (`tr_msg2db.c`): an empty `pkey2`, a key whose history did not load whole |
 | `tr_queue` | timeranger2 queue: enqueue, dequeue, ack, restart. A queue whose load cannot read every pending message. A backup that fails. The queued messages of an mqtt queue (a content that cannot be read stays queued, no backup while messages are queued) |
@@ -62,7 +66,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_yuno_open_files_limit` | A yuno started with a hard limit of open files above `fs.nr_open` (a wrapped `getrlimit()`/`setrlimit()` with the rule of Linux and the real `fs.nr_open`) lowers it to `fs.nr_open`, says it with one INFO, and `limit_open_files_done` says `fs.nr_open`. A `setrlimit()` that lowers the soft limit is then taken. With the soft limit the hard one (`test1`) and 1024 (`test2`) |
 | `c_yuno_log_handlers` | `add-log-handler` of `C_YUNO`, type `udp`: a `bf_size` or an `udp_frame_size` that is negative or above its limit answers `-1` and adds no handler, in kw or on the line. Sizes in range are taken (`test1`) |
 | `c_yuno_gobj_commands` | The commands of `C_YUNO` over one gobj: `disable-gobj` of a volatil gobj, `reset-all-traces gobj=<name>` and its saved levels, and `remove-persistent-attrs` of a gobj that is not a service (`test1`) |
-| `c_yuno_log_file_mode` | The log files of a yuno: a new one is `0660`, a handler with its own `rpermission` has that mode, one that was there with `0664` is narrowed to `0660` (`test1`) |
+| `c_yuno_log_file_mode` | The log files of a yuno: a new one is `0660`, a handler with its own `rpermission` has that mode, one that was there with `0664` is narrowed to `0660` (`test1`). The report of a memory leak, the last thing that a yuno says, is in the log file (`test2`) |
 | `c_counter` | `C_COUNTER`: an expiration publishes the final count on the next turn, late counts do not count |
 | `c_editline` | `C_EDITLINE`: a delete on an empty line, the history after a clear, a text with nothing to insert, a completion longer than the line (built with `CONFIG_MODULE_CONSOLE`) |
 | `c_tcp`, `c_tcp2` | `C_TCP` client GClass (connect, I/O, timeouts). A write that does not start drops the connection (`test5`). The stop of a client already disconnected publishes `EV_STOPPED` and it starts again (`test6`). A local stop says the writes it drops and counts them (`test9`), and with TLS the encrypted output it drops (`test12`) |
@@ -116,7 +120,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `command_shutdown` | `shutdown` answers first and stops after |
 | `yshutdown_stale_pid` | `yshutdown` sends no signal to a stale pid that is now of a program of the system, nor to its parent. A yuno and its watcher are stopped |
 | `command_binary_kw` | A command, and `build_stats()`, whose kw carries a `gbuffer`: the handler's kw holds a reference of its own, and the caller's references are intact after the command |
-| `c_tranger` | `C_TRANGER` commands: topics, keys, paged records, `add-record`, the `rt_id` of a live list's pushes, a handle refused to another session and through the agent's link to another user, and the permission `add-record` asks |
+| `c_tranger` | `C_TRANGER` commands: topics, keys, paged records, `add-record`, the `rt_id` of a live list's pushes, a handle refused to another session and through the agent's link to another user, and the permission `add-record` asks. A store with its master and its follower in two yunos |
 | `libjwt` | JWT algorithm-confusion regression, and the `jwks_*` keyring functions with a NULL set |
 | `c_node_link_events` | TreeDB `EV_TREEDB_NODE_LINKED/UNLINKED`, and `import-db` |
 | `c_node_failed_save` | `update-node` with `autolink` whose save fails: answered `NULL` / `-1`, taken back whole, no event (update and create) |

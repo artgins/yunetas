@@ -147,6 +147,12 @@ typedef struct {
 } fake_dir_t;
 static fake_dir_t fake_dirs[8] = {{0}};
 
+/*
+ *  "/", told as of root: it is not in a user namespace with one user
+ *  (scripts/isolated_ctest.sh), and there every chain was of a third user
+ */
+static struct stat st_slash = {0};
+
 PRIVATE void tell_faked(struct stat *st)
 {
     if(foreign_ino && st->st_ino == foreign_ino) {
@@ -160,6 +166,9 @@ PRIVATE void tell_faked(struct stat *st)
             st->st_uid = fake_dirs[i].uid;
             st->st_mode = (st->st_mode & S_IFMT) | fake_dirs[i].mode;
         }
+    }
+    if(st_slash.st_ino && st->st_ino == st_slash.st_ino && st->st_dev == st_slash.st_dev) {
+        st->st_uid = 0;
     }
 }
 
@@ -2684,6 +2693,7 @@ PRIVATE void check_root_trust_chain(hgobj holder, const char *path)
     char realm_dir[PATH_MAX];
     snprintf(realm_dir, sizeof(realm_dir), "%s", data_dir);
     *strrchr(realm_dir, '/') = 0;
+    stat("/", &st_slash);
     struct stat st_dir;
     stat("/tmp", &st_dir);
     fake_dirs[0] = (fake_dir_t){st_dir.st_ino, 0, 0755};

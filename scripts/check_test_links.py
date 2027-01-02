@@ -19,6 +19,12 @@ utils/c and modules/c, comments left out:
       `libfoo.a` is an archive of outputs/lib or outputs_ext/lib (so system
       libraries such as `pthread` or `dl` are not reported).
 
+Then the trees that are built (build/, and the build/ of each module, util and
+yuno) are asked the same, with what CMake made of the CMakeLists.txt: each
+archive of the SDK in the command that links a binary (link.txt) must be a
+file that the binary depends on (build.make). That is what makes `make` link it
+again when the archive changes. A tree that is not built is not checked.
+
     python3 scripts/check_test_links.py     # exit 1 on an archive named bare, or a file not read
 
 Sibling of scripts/check_test_ports.py and scripts/check_test_databases.py.
@@ -62,6 +68,39 @@ def sdk_archives(base, problems):
             if f.startswith('lib') and f.endswith('.a'):
                 names.setdefault(f[3:-2], var)
     return names
+
+
+def links_with_no_dependency(base, problems):
+    """(binaries checked, [what is wrong]) of every link.txt of the built trees."""
+    trees = [os.path.join(base, 'build')]
+    for root in ROOTS + ['kernel/c']:
+        top = os.path.join(base, root)
+        if os.path.isdir(top):
+            trees += [os.path.join(top, d, 'build') for d in sorted(os.listdir(top))]
+    sdk = tuple(os.path.join(base, d) + os.sep for d in ('outputs/lib', 'outputs_ext/lib'))
+    checked = 0
+    wrong = []
+    for tree in trees:
+        for d, _, files in os.walk(tree):
+            if 'link.txt' not in files or 'build.make' not in files:
+                continue
+            try:
+                with open(os.path.join(d, 'link.txt'), errors='replace') as fh:
+                    command = fh.read().split()
+                with open(os.path.join(d, 'build.make'), errors='replace') as fh:
+                    makefile = fh.read()
+            except OSError as e:
+                problems.append(f'cannot read {os.path.relpath(d, base)}: {e.strerror}')
+                continue
+            archives = {x for x in command if x.endswith('.a') and x.startswith(sdk)}
+            if not archives:
+                continue    # a library of the SDK: it links none
+            checked += 1
+            depends = set(re.findall(r'(?m)^[^#\s][^:]*: (/\S+\.a)$', makefile))
+            for archive in sorted(archives - depends):
+                wrong.append(f'{os.path.relpath(d, base)}: it links {os.path.relpath(archive, base)} '
+                             'and does not depend on it')
+    return checked, wrong
 
 
 def main():
@@ -121,6 +160,10 @@ def main():
                 print(msg)
             found += len(reports)
 
+    built, wrong = links_with_no_dependency(base, problems)
+    for w in wrong:
+        print(w)
+
     for p in problems:
         print(p, file=sys.stderr)
     if found:
@@ -128,9 +171,13 @@ def main():
               'link them are not relinked when they change')
     elif not problems:
         print(f'{checked} CMakeLists.txt checked: no archive named bare')
+    if wrong:
+        print(f'{len(wrong)} link(s) of the built trees with no dependency: that binary goes on with the old archive')
+    else:
+        print(f'{built} built binaries checked: each one depends on the archives that it links')
     if problems:
         print(f'{len(problems)} place(s) could not be read: their links are not checked')
-    if found or problems:
+    if found or wrong or problems:
         return 1
     return 0
 

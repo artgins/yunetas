@@ -211,7 +211,7 @@ static int register_yuno_and_more(void)
     json_t *errors_list = json_pack(
         "[{s:s, s:s}, {s:s, s:s}, {s:s, s:s}, {s:s, s:s},"
         " {s:s, s:s}, {s:s, s:s}, {s:s, s:s},"
-        " {s:s, s:s, s:s}]",
+        " {s:s, s:s, s:s, s:s}]",
         "queue", "q1", "queue_size", "10",
         "msg", "Service 'emailsender' not found", "gobj_name", "output-q1",
         "queue", "q2", "queue_size", "10",
@@ -222,7 +222,7 @@ static int register_yuno_and_more(void)
         /*  the forged acks: ONE warning of the gate, said at the first one;
          *  timeranger2 says nothing of a rowid and a time of no record  */
         "msg", "Ack of a peer refused: it names no message of the queue",
-            "__priority__", "WARNING", "acks", "1"
+            "__priority__", "WARNING", "acks", "1", "why", "no __md_trq__ nor __trq_acks__ in the ack"
     );
 
     set_expected_results( // Check that no logs happen

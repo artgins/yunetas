@@ -145,7 +145,9 @@ int __wrap_nanosleep(const struct timespec *req, struct timespec *rem)
 
 /***************************************************************************
  *  capture_log_write() ignores the two WARNINGs of this test, because in
- *  the other tests they speak of the machine: this handler counts them.
+ *  the other tests they speak of the machine: this handler counts them. The
+ *  test has that handler too, with no log expected: if it took one of them,
+ *  a test would fail on a machine that is short of locked memory.
  ***************************************************************************/
 PRIVATE int count_log_write(void *v, int priority, const char *bf, size_t len)
 {
@@ -343,8 +345,17 @@ int main(int argc, char *argv[])
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
     gobj_log_register_handler("count", 0, count_log_write, 0);
     gobj_log_add_handler("count", "count", LOG_OPT_UP_WARNING, 0);
+    gobj_log_register_handler("testing", 0, capture_log_write, 0);
+    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
+    set_expected_results(APP, json_array(), NULL, NULL, TRUE);
 
     result += do_test();
+    if(test_json(NULL) < 0) {
+        printf("%sERROR%s <-- %s\n", On_Red BWhite, Color_Off,
+            "the harness of the tests takes a WARNING that speaks of the machine"
+        );
+        result += -1;
+    }
 
     gobj_end();
 
