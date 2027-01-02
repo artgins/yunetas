@@ -155,8 +155,8 @@ SDATA_END()
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_STRING,  "url_gate",         SDF_PERSIST,        "",         "Url of the gate that receives the readings, restart needed"),
-SDATA (DTP_STRING,  "jwt",              SDF_PERSIST|SDF_SECRET, "",     "Token for the gate, sent in the header Authorization. Empty: no header"),
-SDATA (DTP_STRING,  "cert_pem",         SDF_PERSIST,        "",         "Certificate of the gate or of its CA, PEM format, for a https url"),
+SDATA (DTP_STRING,  "jwt",              SDF_PERSIST|SDF_SECRET, "",     "Token for the gate, sent in the header Authorization, only by https. Empty: no header"),
+SDATA (DTP_STRING,  "cert_pem",         SDF_PERSIST,        "",         "Certificate of the CA of the gate, PEM format. Without it a https gate is refused"),
 SDATA (DTP_INTEGER, "timeout_reading",  SDF_PERSIST,        "10",       "Seconds between readings"),
 SDATA (DTP_REAL,    "divider_ohms",     SDF_PERSIST,        "4610",     "Resistor of the voltage divider, in ohms"),
 SDATA (DTP_INTEGER, "i2c_port",         SDF_PERSIST,        "0",        "I2C port of the ADC"),
@@ -231,20 +231,29 @@ PRIVATE void mt_create(hgobj gobj)
      */
     gobj_subscribe_event(gobj_yuno(), EV_TIMEOUT_PERIODIC, NULL, gobj);
 
-    if(!empty_string(gobj_read_str_attr(gobj, "url_gate"))) {
-        json_t *kw = json_pack("{s:s, s:s}",
-            "url", gobj_read_str_attr(gobj, "url_gate"),
-            "cert_pem", gobj_read_str_attr(gobj, "cert_pem")
-        );
-        priv->gobj_http_cli = gobj_create_pure_child("gate", C_PROT_HTTP_CL, kw, gobj);
-        gobj_set_bottom_gobj(gobj, priv->gobj_http_cli);
-    } else {
+    const char *url_gate = gobj_read_str_attr(gobj, "url_gate");
+    if(empty_string(url_gate)) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
             "msg",          "%s", "No url_gate: the probe is not read",
             NULL
         );
+    } else if(!empty_string(gobj_read_str_attr(gobj, "jwt")) && strncmp(url_gate, "https:", 6)!=0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The token is not sent in clear: with a jwt, url_gate must be https",
+            "url_gate",     "%s", url_gate,
+            NULL
+        );
+    } else {
+        json_t *kw = json_pack("{s:s, s:s}",
+            "url", url_gate,
+            "cert_pem", gobj_read_str_attr(gobj, "cert_pem")
+        );
+        priv->gobj_http_cli = gobj_create_pure_child("gate", C_PROT_HTTP_CL, kw, gobj);
+        gobj_set_bottom_gobj(gobj, priv->gobj_http_cli);
     }
 
     /*

@@ -90,6 +90,7 @@ PRIVATE const sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag--------------------default-description---------- */
 SDATA (DTP_STRING,  "url_ota",          SDF_WR,                 "",     "OTA url"),
 SDATA (DTP_STRING,  "cert_pem",         SDF_PERSIST,            "",     "SSL server certificate, PEM format"),
+SDATA (DTP_BOOLEAN, "allow_http",       SDF_RD,                 "0",    "Take a firmware from a url that is not https: who is in the path can change it. Set in the creation only"),
 SDATA (DTP_INTEGER, "ota_state",        SDF_RD|SDF_STATS,       "",     "Image state"),
 SDATA (DTP_BOOLEAN, "force",            0,                      "FALSE", "Force loading of another yuno_role"),
 SDATA (DTP_INTEGER, "timeout_validate", SDF_PERSIST,           "60000", "timeout to invalidate new imag"),
@@ -407,6 +408,26 @@ PRIVATE json_t *cmd_download_firmware(hgobj gobj, const char *cmd, json_t *kw, h
             gobj,
             -1,     // result
             json_sprintf("Parsing url_ota failed: %s", url_ota),   // jn_comment
+            0,      // jn_schema
+            0       // jn_data
+        );
+        JSON_DECREF(kw)
+        return kw_response;
+    }
+
+    if(strcmp(schema, "https")!=0 && !gobj_read_bool_attr(gobj, "allow_http")) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Firmware refused: its url is not https",
+            "schema",       "%s", schema,
+            "host",         "%s", host,
+            NULL
+        );
+        json_t *kw_response = build_command_response(
+            gobj,
+            -1,     // result
+            json_sprintf("%s: url_ota must be https", gobj_yuno_role_plus_name()),   // jn_comment
             0,      // jn_schema
             0       // jn_data
         );

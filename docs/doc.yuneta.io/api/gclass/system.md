@@ -589,6 +589,7 @@ Over-the-air update manager — downloads and applies firmware updates.
 | Attribute | Type | Description |
 |-----------|------|-------------|
 | `url_ota` | `string` | OTA server URL. |
+| `allow_http` | `bool` | Take a firmware from a url that is not `https` (default `false`). Set in the creation only. |
 | `cert_pem` | `string` | TLS certificate (PEM). |
 | `ota_state` | `string` | Current OTA state (read-only). |
 | `force` | `bool` | Force update even if role differs. |

@@ -25,6 +25,15 @@
 /***************************************************************
  *              Data
  ***************************************************************/
+/*
+ *  The header of the tracking is as big as most of the blocks of jansson. In
+ *  the ESP32, with 300 KB, it takes the memory of a TLS connection: there it
+ *  is an option of the firmware, not the one of the SDK.
+ */
+#if defined(ESP_PLATFORM) && !defined(CONFIG_YUNETA_TRACK_MEMORY)
+    #undef CONFIG_DEBUG_TRACK_MEMORY
+#endif
+
 #ifdef CONFIG_DEBUG_TRACK_MEMORY
     PRIVATE size_t mem_ref = 0;
     PRIVATE dl_list_t dl_busy_mem = {0};

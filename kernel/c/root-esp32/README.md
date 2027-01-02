@@ -107,5 +107,8 @@ The GClass is `C_PROT_MODBUS_M`, the one of `modules/c/modbus`.
   attribute, from another task.
 - A log takes 5 KB of stack. A task that can log needs a stack of 8 KB, for example `YUNETA_TASK_STACK_SIZE` of `c_esp_yuno.h`.
 - No service starts by itself: `app_main()` starts each one. The yuno plays the default service when it has network and time.
-- `cert_pem` verifies the server of a secure connection. The attribute `crypto` is not used. The name of the server is not verified.
+- `cert_pem`, the certificate of the CA, verifies the server of a secure connection, and its name. With no `cert_pem` there is no connection. The attribute `crypto` is not
+  used.
+- The memory is not tracked, because the tracking takes 32 bytes for each block. To find a leak, put `CONFIG_YUNETA_TRACK_MEMORY=y`.
+- Each secure connection keeps 20 KB of buffers. With more than one, put `CONFIG_MBEDTLS_DYNAMIC_BUFFER=y`.
 - There is no `C_AUTHZ`. If `verify_operator` of `C_IEVENT_CLI` is on, each request with an assertion of its operator is refused.

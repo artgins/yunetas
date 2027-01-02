@@ -70,7 +70,7 @@ SDATA (DTP_BOOLEAN, "use_ssl",          SDF_RD,         "false",    "True if sch
 SDATA (DTP_STRING,  "cert_pem",         SDF_RD,         "",         "SSL server certification, PEM str format"),
 SDATA (DTP_DICT,    "crypto",           SDF_RD,         "{}",       "Not used in esp32, where cert_pem verifies the server: with a secure schema and no cert_pem there is no connection"),
 SDATA (DTP_STRING,  "jwt",              SDF_RD|SDF_SECRET,  "",         "TODO. Access with token JWT"),
-SDATA (DTP_BOOLEAN, "skip_cert_cn",     SDF_RD,         "true",     "Skip verification of cert common name"),
+SDATA (DTP_BOOLEAN, "skip_cert_cn",     SDF_RD,         "false",    "Do not verify the name of the server: any certificate of the CA is taken, of any server"),
 SDATA (DTP_INTEGER, "keep_alive",       SDF_RD,         "10",       "Set keep-alive if > 0"),
 SDATA (DTP_BOOLEAN, "character_device", SDF_RD,         "false",    "Char device (Ex: tty://dev/ttyUSB2)"),
 SDATA (DTP_BOOLEAN, "manual",           SDF_RD,         "false",    "Set true if you want connect manually"),

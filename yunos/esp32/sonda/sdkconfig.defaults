@@ -6,6 +6,13 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 #
+#   Each secure connection keeps 20 KB of buffers. With this it takes them
+#   only while it uses them: without it there is no memory for the OTA while
+#   the gate and the control center are connected
+#
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+
+#
 #   Flash: two partitions for the firmware, for the OTA
 #
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

@@ -5,7 +5,8 @@
 ### Added
 
 - **`sonda`, an example of a yuno for the ESP32**, in `yunos/esp32/sonda`. It reads a temperature probe (a PT1000 with an ADS1115) and sends the readings to a gate by HTTP or
-  HTTPS. It has a link to the control center and the update of the firmware (OTA). It also runs without a board, in QEMU:
+  HTTPS. It has a link to the control center and the update of the firmware (OTA). It verifies its servers, and sends no token in clear. It also runs without a board, in
+  QEMU:
 
   ```bash
   cd /yuneta/development/yunetas/yunos/esp32/sonda
@@ -47,6 +48,7 @@
   - A log takes 5 KB of stack, and six tasks that log had from 2 to 4 KB. The stack wrote over other memory, for example each time that a connection was cut.
   - More than one task wrote at the same time in the list of `gbmem` and in the log.
   - The log of `C_WIFI` showed the passwords of the WiFi networks.
+  - A secure connection verified the CA of the server, but not its name.
 
   Nothing changes in Linux. If you have a firmware for the ESP32:
 
@@ -57,6 +59,9 @@
     CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
     ```
 
+  - The certificate of each server must have its name. To take a certificate with another name as before, set `skip_cert_cn` of `C_ESP_TRANSPORT`.
+  - `C_OTA` refuses a firmware whose url is not `https`. To take it as before, create it with `"allow_http": true`.
+  - The memory is not tracked, so there is more free memory. To find a leak, put `CONFIG_YUNETA_TRACK_MEMORY=y`.
 
   - ESP-IDF 6 does not include the Ethernet drivers. The port fetches the one that you select, from GitHub.
   - If the ESP32 gives the clock of the Ethernet PHY, put the new names in `sdkconfig.defaults`. ESP-IDF 6 ignores the old ones, and the

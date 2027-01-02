@@ -1,5 +1,5 @@
-if(CONFIG_SONDA_GATE_CERT)
-    set(certs gate_ca.pem)
+if(CONFIG_SONDA_CA_CERT)
+    set(certs ca.pem)
 endif()
 
 idf_component_register(

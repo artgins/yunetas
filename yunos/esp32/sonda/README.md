@@ -89,15 +89,30 @@ Each option goes in `sdkconfig.defaults`, or in the menu `Sonda` of `idf.py menu
 
 | Option | Example | What it is |
 |---|---|---|
-| `SONDA_URL_GATE` | `"http://192.168.1.10:2035"` | The gate. Empty: the probe is not read |
-| `SONDA_JWT_GATE` | `"eyJ..."` | Token for the gate, in the header `Authorization` |
-| `SONDA_GATE_CERT` | `y` | For a `https` gate: the yuno verifies it with `main/gate_ca.pem` |
+| `SONDA_CA_CERT` | `y` | The yuno verifies its servers with the CA of `main/ca.pem` |
+| `SONDA_URL_GATE` | `"https://gate.example.com:2035"` | The gate. Empty: the probe is not read |
+| `SONDA_JWT_GATE` | `"eyJ..."` | Token for the gate, in the header `Authorization`. Only with a `https` gate |
 | `SONDA_TIMEOUT_READING` | `10` | Seconds between readings |
-| `SONDA_URL_CONTROLCENTER` | `"tcp4h://192.168.1.10:1994"` | The control center. Empty: none |
+| `SONDA_URL_CONTROLCENTER` | `"tcp4hs://controlcenter.example.com:1994"` | The control center, only `tcp4hs`. Empty: none |
 | `SONDA_JWT_CONTROLCENTER` | `"eyJ..."` | Token for the control center |
 | `SONDA_URL_UDP_LOG` | `"udp://192.168.1.10:1992"` | The `logcenter` that gets the logs. Empty: only the serial port |
 
-With a `https` gate and no certificate there is no connection. The yuno verifies the CA of the gate, but not its name. So give it a certificate that only your gates have.
+### Security
+
+A gate with `http` is for tests in your network. For a real installation, put the certificate of the CA of your servers in `main/ca.pem`, and then:
+
+```text
+CONFIG_SONDA_CA_CERT=y
+CONFIG_SONDA_URL_GATE="https://gate.example.com:2035"
+```
+
+- The yuno verifies the CA and the name of each server. With no `ca.pem` it refuses every secure connection.
+- It never sends a token in clear. With a token and a `http` gate it does not connect, and the log says why.
+- Who is in the link with the control center commands the yuno, so that link is only `tcp4hs`.
+- The firmware comes only from a `https` url.
+
+These rules do not stop a person who has the key of your CA or of your firmware server. For that, sign the firmware: see
+[Secure boot and signed firmware](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/security/security.html) of ESP-IDF.
 
 A token in the configuration is in the firmware, and who has the firmware can read it. Do not commit an `sdkconfig` with a token.
 
@@ -111,6 +126,17 @@ Each reading is a `POST` to the gate, and the gate answers `{"status": 0}`. Anot
 - The three values are `null` if the ADS1115 does not answer. The yuno says it one time in the log, tries again at each reading, and says when it works again.
 
 With a control center, the yuno has the commands and the stats of any yuno. The one of its own is `last-reading`.
+
+## A new firmware (OTA)
+
+Send the command from the control center. The name of the file starts with the role of the yuno:
+
+```text
+command-agent agent_id=<id of the device> agent_service=ota cmd2agent="download-firmware url_ota=https://firmware.example.com/esp_sonda-2.0.1.bin"
+```
+
+The yuno writes the file in the partition that it does not use, and starts again with it. The new firmware is valid when it connects to the control center. If it does not
+connect in one minute, the chip goes back to the one before.
 
 ## How it works
 
@@ -131,5 +157,11 @@ The time between readings is `start_msectimer()` and not the clock. The chip sta
 
 ## What was tested
 
-In QEMU, with `esp32`: the readings, a gate that stops and starts again, a `https` gate, an ADS1115 that does not answer, and the commands and stats of a control
-center. This version was not run in a board. WiFi and OTA were not run.
+In QEMU, with `esp32`:
+
+- The readings, a gate that stops and starts again, and an ADS1115 that does not answer.
+- A `https` gate and a control center by `tcp4hs`, with a token. A server with another name, or with no `ca.pem`, is refused.
+- The commands and the stats, from a small program that does the part of a control center. The real `controlcenter` was not used.
+- An OTA, until the new firmware is valid. QEMU does not start again by itself with its network card: stop it and run it again.
+
+This version was not run in a board, and WiFi was not run.

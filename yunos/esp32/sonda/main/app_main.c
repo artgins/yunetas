@@ -11,6 +11,8 @@
  *          Copyright (c) 2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <string.h>
+
 #include <esp_debug_helpers.h>
 
 #include <gobj.h>
@@ -69,8 +71,10 @@ PRIVATE const persistent_attrs_t persistent_attrs = {
     .list       = dbesp_list_persistent_attrs,
 };
 
-#ifdef CONFIG_SONDA_GATE_CERT
-extern const char gate_ca_pem[] asm("_binary_gate_ca_pem_start");   // main/gate_ca.pem
+#ifdef CONFIG_SONDA_CA_CERT
+extern const char ca_pem[] asm("_binary_ca_pem_start");     // main/ca.pem
+#else
+PRIVATE const char ca_pem[] = "";   // every secure connection is refused
 #endif
 
 /***************************************************************************
@@ -128,21 +132,37 @@ PRIVATE hgobj create_yuno(void)
 
 /***************************************************************************
  *  The link with the control center, and the OTA that it orders.
+ *  Who is in this link commands the yuno and changes its firmware, so it is
+ *  only tcp4hs, with the server verified.
  *  Nobody starts the link here: the default service does when it is played.
- *  Return the OTA, to start it.
+ *  Return the OTA, to start it, or NULL.
  ***************************************************************************/
 #ifdef CONFIG_SONDA_JWT_CONTROLCENTER
 PRIVATE hgobj create_remote_management(hgobj yuno)
 {
-    json_t *kw_controlcenter = json_pack("{s:s, s:s, s:s, s:s}",
+    char schema[16];
+    get_url_schema(yuno, CONFIG_SONDA_URL_CONTROLCENTER, schema, sizeof(schema));
+    if(strcmp(schema, "tcp4hs")!=0) {
+        gobj_log_error(yuno, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "No control center: its url must be tcp4hs",
+            "url",          "%s", CONFIG_SONDA_URL_CONTROLCENTER,
+            NULL
+        );
+        return NULL;
+    }
+
+    json_t *kw_controlcenter = json_pack("{s:s, s:s, s:s, s:s, s:s}",
         "url", CONFIG_SONDA_URL_CONTROLCENTER,
         "jwt", CONFIG_SONDA_JWT_CONTROLCENTER,
+        "cert_pem", ca_pem,
         "remote_yuno_role", "controlcenter",
         "remote_yuno_service", "controlcenter"
     );
     gobj_create_service("controlcenter_c", C_IEVENT_CLI, kw_controlcenter, yuno);
 
-    return gobj_create_service("ota", C_OTA, 0, yuno);
+    return gobj_create_service("ota", C_OTA, json_pack("{s:s}", "cert_pem", ca_pem), yuno);
 }
 #endif
 
@@ -190,14 +210,12 @@ void app_main(void)
      */
     hgobj yuno = create_yuno();
 
-    json_t *kw_sonda = json_pack("{s:s, s:s, s:i}",
+    json_t *kw_sonda = json_pack("{s:s, s:s, s:s, s:i}",
         "url_gate", CONFIG_SONDA_URL_GATE,
         "jwt", CONFIG_SONDA_JWT_GATE,
+        "cert_pem", ca_pem,
         "timeout_reading", CONFIG_SONDA_TIMEOUT_READING
     );
-#ifdef CONFIG_SONDA_GATE_CERT
-    json_object_set_new(kw_sonda, "cert_pem", json_string(gate_ca_pem));
-#endif
     hgobj sonda = gobj_create_default_service("sonda", C_SONDA, kw_sonda, yuno);
 
     hgobj ota = NULL;
