@@ -381,7 +381,11 @@ The id of each user in `Authz.initial_load` is the email of its token.
 | The documents, their titles and the list | In the memory of the page, and in the log of its developer window while a trace is on | The logout, or the page is closed |
 | The session | Two cookies that no script of the page can read | The logout, or they expire |
 | The address of each page, with the path of the document | The history of the browser | The user deletes it |
-| The language, the theme and the form of the menu | `localStorage` | The user deletes them |
+| The language, the theme, the form of the menu, and the choice of the developer tools with its traces | `localStorage` | The user deletes them |
+
+The developer window is off. The box "Developer tools" of the Preferences page adds the
+entry "Developer" to the account menu. When the user clears the box, the window closes,
+its traces stop and its log is cleared.
 
 A logout in one tab ends the session in the other tabs of the browser too, also in a
 tab that is still loading, and the address bar goes back to the home page. A new login
