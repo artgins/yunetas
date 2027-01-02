@@ -4,6 +4,18 @@
 
 ### Added
 
+- **`sonda`, an example of a yuno for the ESP32**, in `yunos/esp32/sonda`. It reads a temperature probe (a PT1000 with an ADS1115) and sends the readings to a gate by HTTP or
+  HTTPS. It has a link to the control center and the update of the firmware (OTA). It also runs without a board, in QEMU:
+
+  ```bash
+  cd /yuneta/development/yunetas/yunos/esp32/sonda
+  ./gate.py &                 # a gate for the tests, it prints each reading
+  idf.py -B build/qemu -DSDKCONFIG=build/qemu/sdkconfig \
+      -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.qemu" qemu
+  ```
+
+  See [its README](https://github.com/artgins/yunetas/blob/main/yunos/esp32/sonda/README.md).
+
 - **What needs attention in the web report goes to `logcenter` too.** Up to now only the daily mail of `webstats` said it. Now the run of each day also logs one
   ERROR for each line of *Needs attention*, for example the errors 5xx, a new error or a log whose rotation stopped. So you see them with the other errors of the node, in its
   summary and in the deploy center, also when the node sends no mail. The summary has one entry for each fault, by its field `reason`. If your configuration of
@@ -27,9 +39,24 @@
 
 ### Fixed
 
-- **The ESP32 port builds again, now with ESP-IDF 6.1.** It did not build since the end of 2025, and nothing said it. Now `kernel/c/root-esp32/build_check/check.sh` makes a
-  firmware with every GClass of the port, for `esp32` and `esp32c3`. The port was not run on a board. Nothing changes in Linux: the four C files that the two
-  share give the same machine code. If you have a firmware for the ESP32:
+- **The ESP32 port builds and runs again, now with ESP-IDF 6.1.** It did not build since the end of 2025, and nothing said it. Now `kernel/c/root-esp32/build_check/check.sh` makes a
+  firmware with every GClass of the port, for `esp32` and `esp32c3`, and the example `sonda`. The port was run in QEMU, not on a board. Its faults, now corrected:
+
+  - The kernel refused `C_YUNO`, `C_TIMER`, `C_WIFI`, `C_ETHERNET` and `C_ESP_TRANSPORT`, because their lists of events were not complete. No yuno started.
+  - `C_TIMER` told its timeout to nobody. Now it works as the one of Linux: to write `msec` starts it or stops it.
+  - A log takes 5 KB of stack, and six tasks that log had from 2 to 4 KB. The stack wrote over other memory, for example each time that a connection was cut.
+  - More than one task wrote at the same time in the list of `gbmem` and in the log.
+  - The log of `C_WIFI` showed the passwords of the WiFi networks.
+
+  Nothing changes in Linux. If you have a firmware for the ESP32:
+
+  - Two lines are necessary in `sdkconfig.defaults`. Without them the build stops and says so:
+
+    ```text
+    CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
+    CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+    ```
+
 
   - ESP-IDF 6 does not include the Ethernet drivers. The port fetches the one that you select, from GitHub.
   - If the ESP32 gives the clock of the Ethernet PHY, put the new names in `sdkconfig.defaults`. ESP-IDF 6 ignores the old ones, and the
@@ -43,6 +70,7 @@
   - Modbus is `C_PROT_MODBUS_M` of `modules/c/modbus`, with `CONFIG_YUNETA_MODBUS_MASTER=y`.
 
   See [the README of the port](https://github.com/artgins/yunetas/blob/main/kernel/c/root-esp32/README.md).
+- **`C_IEVENT_CLI` with a `tcp4h` url left an ERROR each time that it connected**, `GClass Attribute NOT FOUND` with `jwt`. The token was sent, and only the log was wrong.
 
 ## v7.48.0 (2027-01-02)
 

@@ -1,0 +1,49 @@
+menu "Sonda"
+    config SONDA_URL_GATE
+        string "Url of the gate that receives the readings"
+        default ""
+        help
+            The readings go there, each one in a HTTP POST.
+            Example: http://192.168.1.10:2035
+            Empty: the probe is not read.
+
+    config SONDA_JWT_GATE
+        string "Token for the gate"
+        default ""
+        help
+            Sent in the header Authorization. Empty: no header.
+
+    config SONDA_GATE_CERT
+        bool "Verify the gate with main/gate_ca.pem"
+        default n
+        help
+            For a https url. Put in main/gate_ca.pem the certificate of the
+            CA of the gate. Without it a https gate is refused.
+
+    config SONDA_TIMEOUT_READING
+        int "Seconds between readings"
+        default 10
+        range 1 86400
+
+    config SONDA_URL_CONTROLCENTER
+        string "Url of the control center"
+        default ""
+        help
+            With it the yuno is managed from far: commands, stats, traces
+            and a new firmware (OTA).
+            Example: tcp4h://192.168.1.10:1994
+            Empty: no control center.
+
+    config SONDA_JWT_CONTROLCENTER
+        string "Token for the control center"
+        default ""
+        depends on SONDA_URL_CONTROLCENTER != ""
+
+    config SONDA_URL_UDP_LOG
+        string "Url of the logcenter"
+        default ""
+        help
+            The logs go there too, by UDP.
+            Example: udp://192.168.1.10:1992
+            Empty: only to the serial port.
+endmenu

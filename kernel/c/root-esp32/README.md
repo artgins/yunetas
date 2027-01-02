@@ -20,10 +20,14 @@ from `gobj-c` and `root-linux`. It builds with **ESP-IDF 6.1** (the SDK of Espre
 
    ```text
    esp32: OK, esp_build_check.bin binary size 0x15c3f0 bytes. Smallest app partition is 0x1db000 bytes. 0x7ec10 bytes (27%) free.
+   sonda: OK, esp_sonda.bin binary size 0x153a50 bytes. Smallest app partition is 0x1db000 bytes. 0x875b0 bytes (29%) free.
    ```
 
 Run it after a change in `gobj-c`, in the protocols of `root-linux` that the port uses, or in `tools/cmake/project.cmake`. Nothing else compiles the code of the port for
-the chip. The check makes a firmware that registers every GClass of the port. It does not run it: for that you need a board.
+the chip. The check makes a firmware that registers every GClass of the port, and the example [`sonda`](../../../yunos/esp32/sonda/README.md). It does not run them.
+
+A port that builds can still fail when it runs. To run it you do not need a board: `sonda` runs in QEMU. See
+[Run it without a board](../../../yunos/esp32/sonda/README.md#run-it-without-a-board).
 
 The check needs access to GitHub, because ESP-IDF 6 does not include the Ethernet drivers.
 
@@ -43,7 +47,14 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(my_firmware)
 ```
 
-Each yuno of the chip starts as `build_check/main/app_main.c` does. Use that file as the example of the start up.
+Two lines are necessary in `sdkconfig.defaults`. Without them the build stops and says so:
+
+```text
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+```
+
+The example of a complete yuno is [`yunos/esp32/sonda`](../../../yunos/esp32/sonda/README.md). Copy it to start yours.
 
 ### Ethernet
 
@@ -91,4 +102,10 @@ The GClass is `C_PROT_MODBUS_M`, the one of `modules/c/modbus`.
 ## What is different from Linux
 
 - `gobj_post_event()` is the one of `c_esp_yuno.c`. It posts to an event loop of ESP-IDF, because `yev_loop` is not in the port.
+- Yuneta has no threads, but in the chip more than one task runs its code: the loop of the yuno, the network events of ESP-IDF, `esp_timer` and the transports. The
+  actions of the gobjs run only in the loop. The other tasks post events to it with `gobj_post_event()`, and log. Do the same in your code: never call an action, or write an
+  attribute, from another task.
+- A log takes 5 KB of stack. A task that can log needs a stack of 8 KB, for example `YUNETA_TASK_STACK_SIZE` of `c_esp_yuno.h`.
+- No service starts by itself: `app_main()` starts each one. The yuno plays the default service when it has network and time.
+- `cert_pem` verifies the server of a secure connection. The attribute `crypto` is not used. The name of the server is not verified.
 - There is no `C_AUTHZ`. If `verify_operator` of `C_IEVENT_CLI` is on, each request with an assertion of its operator is refused.

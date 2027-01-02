@@ -5,7 +5,7 @@
  *          Low level esp-idf
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <string.h>
@@ -111,7 +111,7 @@ PRIVATE void mt_create(hgobj gobj)
         .queue_size = 8,
         .task_name = "uart-tx-queue", // task will be created
         .task_priority = tskIDLE_PRIORITY,
-        .task_stack_size = 2*1024,  // esp32 stack size
+        .task_stack_size = YUNETA_TASK_STACK_SIZE,
         .task_core_id = tskNO_AFFINITY
     };
     ESP_ERROR_CHECK(esp_event_loop_create(&loop_handle_args, &priv->tx_ev_loop_h));
@@ -215,7 +215,7 @@ PRIVATE int mt_start(hgobj gobj)
         portBASE_TYPE ret = xTaskCreate(
             rx_task,
             "uart-rx-task",
-            2*1024, // esp32 stack size
+            YUNETA_TASK_STACK_SIZE,
             gobj,
             tskIDLE_PRIORITY,
             &priv->rx_task_h

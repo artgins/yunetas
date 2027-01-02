@@ -325,7 +325,8 @@ entry says so, or it goes back to `TODO.md` as work.
   (six, out of scope by decision, and the report is kept outside this
   repository). Some files there are links to sources of `root-linux` and
   `gobj-c` and got those fixes. The port builds since 2027-01-02
-  (`kernel/c/root-esp32/build_check`). It was not run on a device.
+  (`kernel/c/root-esp32/build_check`). It runs in QEMU
+  (`yunos/esp32/sonda`). It was not run on a device.
 - **The ceiling of descriptors of a tranger is per tranger**, half of the
   soft limit of open files each: a yuno with several (treedb, msg2db,
   queues) can hold that much in each, and the reaction to `EMFILE` is the

@@ -5,7 +5,7 @@
  *          Low level esp-idf
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <string.h>
@@ -165,9 +165,7 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->gobj_timer);
-
     clear_timeout(priv->gobj_timer_periodic);
-    gobj_stop(priv->gobj_timer_periodic);
 
 #ifdef ESP_PLATFORM
     esp_wifi_stop();    // Will arise WIFI_EVENT_STA_STOP
@@ -358,13 +356,19 @@ static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_
 
             case IP_EVENT_STA_LOST_IP:
                 // It seems that may be ignored, only to debug
-                gobj_post_event(gobj, EV_WIFI_LOST_IP, 0, gobj);
+                gobj_log_info(gobj, 0,
+                    "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+                    "msg",          "%s", "Wifi Lost IP Address",
+                    NULL
+                );
                 processed = TRUE;
                 break;
 
             case IP_EVENT_ETH_GOT_IP:
             case IP_EVENT_ETH_LOST_IP:
-                // Ignore ethernet
+            case IP_EVENT_NETIF_UP:
+            case IP_EVENT_NETIF_DOWN:
+                // Ignore ethernet, and the events of any interface
                 processed = TRUE;
                 break;
 
@@ -495,7 +499,7 @@ PRIVATE int connect_station(hgobj gobj)
 
     json_t *jn_wifi_list = gobj_read_json_attr(gobj, "wifi_list");
     if((gobj_trace_level(gobj) & TRACE_MESSAGES) || 1) {
-        gobj_trace_json(gobj, jn_wifi_list, "connect_station -> wifi_list");
+        gobj_trace_json_masked(gobj, jn_wifi_list, "connect_station -> wifi_list");
     }
 
     int max_wifi_list = (int)json_array_size(jn_wifi_list);
@@ -530,7 +534,7 @@ PRIVATE int connect_station(hgobj gobj)
     json_t *jn_wifi = json_array_get(jn_wifi_list, idx_now);
 
     if((gobj_trace_level(gobj) & TRACE_MESSAGES) || 1) {
-        gobj_trace_json(gobj, jn_wifi, "Using %d----------->wifi_list, next %d", idx_now, next);
+        gobj_trace_json_masked(gobj, jn_wifi, "Using %d----------->wifi_list, next %d", idx_now, next);
     }
 
 #ifdef ESP_PLATFORM
@@ -1016,7 +1020,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_WIFI_STA_DISCONNECTED,      0},
         {EV_WIFI_SMARTCONFIG_DONE,      0},
         {EV_WIFI_GOT_IP,                0},
-        {EV_WIFI_LOST_IP,               0},
+        {EV_WIFI_SCAN_DONE,             0},
+        {EV_TIMEOUT,                    0},
+        {EV_TIMEOUT_PERIODIC,           0},
         {EV_WIFI_ON_OPEN,               EVF_OUTPUT_EVENT},
         {EV_WIFI_ON_CLOSE,              EVF_OUTPUT_EVENT},
         {0, 0}

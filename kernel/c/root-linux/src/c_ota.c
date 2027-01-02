@@ -153,9 +153,8 @@ PRIVATE void mt_create(hgobj gobj)
     /*------------------------------*
      *      Http client
      *------------------------------*/
-    json_t *kw = json_pack("{s:b, s:s, s:I}",
+    json_t *kw = json_pack("{s:b, s:I}",
         "raw_body_data", TRUE,
-        "url", "",
         "subscriber", (json_int_t)(uintptr_t)gobj
     );
     priv->gobj_http_cli_ota = gobj_create_pure_child("http_cli_ota", C_PROT_HTTP_CL, kw, gobj);
@@ -253,9 +252,10 @@ PRIVATE int mt_start(hgobj gobj)
             set_timeout(priv->gobj_timer, gobj_read_integer_attr(gobj, "timeout_validate"));
             break;
         case ESP_OTA_IMG_VALID: /*!< App was confirmed as workable. App can boot and work without limits. */
+        case ESP_OTA_IMG_UNDEFINED: /*!< Undefined. App can boot and work without limits. */
+            break;
         case ESP_OTA_IMG_INVALID: /*!< App was confirmed as non-workable. This app will not selected to boot at all. */
         case ESP_OTA_IMG_ABORTED: /*!< App could not confirm the workable or non-workable. In bootloader IMG_PENDING_VERIFY state will be changed to IMG_ABORTED. This app will not selected to boot at all. */
-        case ESP_OTA_IMG_UNDEFINED: /*!< Undefined. App can boot and work without limits. */
         default:
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,

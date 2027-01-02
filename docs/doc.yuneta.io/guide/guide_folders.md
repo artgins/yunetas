@@ -247,6 +247,9 @@ Pre-supplied full applications built with Yuneta.
     - `yuno_agent`: Yuno lifecycle manager (start/stop/update).
     - `yuno_agent22`: Yuno agent v2.
 
+- `esp32`:
+    - `sonda`: An example for the ESP32 chip, built with ESP-IDF. It reads a temperature probe. It also runs in QEMU, without a board.
+
 - `JS`:
     - `gui_yunetas.js`: Graphical User Interface (GUI) for managing Yuneta.
 

@@ -5,7 +5,7 @@
  *          Low level esp-idf
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <time.h>
@@ -27,6 +27,7 @@
 /***************************************************************
  *              Prototypes
  ***************************************************************/
+PRIVATE void arm_timer(hgobj gobj);
 #ifdef ESP_PLATFORM
 static void timer_callback(void* arg);
 #endif
@@ -50,6 +51,8 @@ SDATA_END()
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
     BOOL periodic;
+    json_int_t msec;
+    json_int_t arm;     // changes each time the timer is armed or stopped
 #ifdef ESP_PLATFORM
     esp_timer_handle_t esp_timer_handle;
 #endif
@@ -72,7 +75,19 @@ PRIVATE void mt_create(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    /*
+     *  SERVICE subscription model
+     */
+    hgobj subscriber = (hgobj)gobj_read_pointer_attr(gobj, "subscriber");
+    if(subscriber) {
+        gobj_subscribe_event(gobj, NULL, NULL, subscriber);
+    } else if(gobj_is_pure_child(gobj)) {
+        subscriber = gobj_parent(gobj);
+        gobj_subscribe_event(gobj, NULL, NULL, subscriber);
+    }
+
     SET_PRIV(periodic,          gobj_read_bool_attr)
+    SET_PRIV(msec,              gobj_read_integer_attr)
 }
 
 /***************************************************************************
@@ -83,6 +98,20 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     IF_EQ_SET_PRIV(periodic,    gobj_read_bool_attr)
+    ELIF_EQ_SET_PRIV(msec,      gobj_read_integer_attr)
+        /*
+         *  The running state follows the timeout, as in the C_TIMER of
+         *  Linux: the gclasses shared with it count on that.
+         */
+        if(priv->msec > 0) {
+            if(gobj_is_running(gobj)) {
+                arm_timer(gobj);
+            } else {
+                gobj_start(gobj); // this arms the timer
+            }
+        } else if(gobj_is_running(gobj)) {
+            gobj_stop(gobj);
+        }
     END_EQ_SET_PRIV()
 }
 
@@ -91,20 +120,20 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {
-#ifdef ESP_PLATFORM
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    /*--------------------------------*
-     *      Create timer
-     *--------------------------------*/
+#ifdef ESP_PLATFORM
     esp_timer_create_args_t esp_timer_create_args = {
         .callback = &timer_callback,
         .arg = gobj,
         .skip_unhandled_events = true
     };
-
     ESP_ERROR_CHECK(esp_timer_create(&esp_timer_create_args, &priv->esp_timer_handle));
 #endif
+
+    if(priv->msec > 0) {
+        arm_timer(gobj);
+    }
     return 0;
 }
 
@@ -113,8 +142,14 @@ PRIVATE int mt_start(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_stop(hgobj gobj)
 {
-#ifdef ESP_PLATFORM
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->arm++;
+
+#ifdef ESP_PLATFORM
+    if(esp_timer_is_active(priv->esp_timer_handle)) {
+        esp_timer_stop(priv->esp_timer_handle);
+    }
     esp_err_t err = esp_timer_delete(priv->esp_timer_handle);
     if(err) {
         gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
@@ -125,84 +160,8 @@ PRIVATE int mt_stop(hgobj gobj)
             NULL
         );
     }
+    priv->esp_timer_handle = NULL;
 #endif
-    return 0;
-}
-
-/***************************************************************************
- *      Framework Method
- ***************************************************************************/
-PRIVATE int mt_play(hgobj gobj)
-{
-#ifdef ESP_PLATFORM
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_int_t msec = gobj_read_integer_attr(gobj, "msec");
-    BOOL periodic = gobj_read_bool_attr(gobj, "periodic");
-
-    if(esp_timer_is_active(priv->esp_timer_handle)) {
-        esp_err_t err = esp_timer_stop(priv->esp_timer_handle);
-        if(err != ESP_OK) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "esp_timer_stop() FAILED",
-                "esp_error",    "%s", esp_err_to_name(err),
-                NULL
-            );
-        }
-    }
-
-    if(periodic) {
-        esp_err_t err = esp_timer_start_periodic(priv->esp_timer_handle, msec*1000); // timer in microseconds
-        if(err != ESP_OK) {
-            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "esp_timer_start_periodic() FAILED",
-                "esp_error",    "%s", esp_err_to_name(err),
-                NULL
-            );
-        }
-    } else {
-        esp_err_t err = esp_timer_start_once(priv->esp_timer_handle, msec*1000); // timer in microseconds
-        if(err != ESP_OK) {
-            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "esp_timer_start_once() FAILED",
-                "esp_error",    "%s", esp_err_to_name(err),
-                NULL
-            );
-        }
-    }
-#endif
-
-    return 0;
-}
-
-/***************************************************************************
- *      Framework Method
- ***************************************************************************/
-PRIVATE int mt_pause(hgobj gobj)
-{
-#ifdef ESP_PLATFORM
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(esp_timer_is_active(priv->esp_timer_handle)) {
-        esp_err_t err = esp_timer_stop(priv->esp_timer_handle);
-        if(err != ESP_OK) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "esp_timer_stop() FAILED",
-                "esp_error",    "%s", esp_err_to_name(err),
-                NULL
-            );
-        }
-    }
-#endif
-
     return 0;
 }
 
@@ -224,8 +183,45 @@ PRIVATE void mt_destroy(hgobj gobj)
 
 
 /***************************************************************************
- *  Callback that will be executed when the timer period lapses.
- *  Posts the timer expiry event to the default event loop.
+ *
+ ***************************************************************************/
+PRIVATE void arm_timer(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->arm++;
+
+#ifdef ESP_PLATFORM
+    if(esp_timer_is_active(priv->esp_timer_handle)) {
+        esp_timer_stop(priv->esp_timer_handle);
+    }
+
+    uint64_t usec = (uint64_t)priv->msec * 1000;
+    esp_err_t err;
+    if(priv->periodic) {
+        err = esp_timer_start_periodic(priv->esp_timer_handle, usec);
+    } else {
+        err = esp_timer_start_once(priv->esp_timer_handle, usec);
+    }
+    if(err != ESP_OK) {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "the esp_timer does not start",
+            "periodic",     "%d", priv->periodic,
+            "msec",         "%d", (int)priv->msec,
+            "esp_error",    "%s", esp_err_to_name(err),
+            NULL
+        );
+    }
+#endif
+}
+
+/***************************************************************************
+ *  Runs in the task of esp_timer, when the time lapses.
+ *  Posts the event to the loop of the yuno, with the arm it belongs to: it
+ *  waits there in a queue, and the timer can be stopped or armed again
+ *  before it is delivered.
  ***************************************************************************/
 #ifdef ESP_PLATFORM
 static void timer_callback(void* arg)
@@ -233,11 +229,12 @@ static void timer_callback(void* arg)
     hgobj gobj = arg;
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->periodic) {
-        gobj_post_event(gobj, EV_TIMEOUT_PERIODIC, 0, gobj);
-    } else {
-        gobj_post_event(gobj, EV_TIMEOUT, 0, gobj);
-    }
+    gobj_post_event(
+        gobj,
+        priv->periodic? EV_TIMEOUT_PERIODIC : EV_TIMEOUT,
+        json_pack("{s:I}", "arm", priv->arm),
+        gobj
+    );
 }
 #endif
 
@@ -256,9 +253,20 @@ static void timer_callback(void* arg)
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    gobj_publish_event(gobj, event, json_incref(kw));
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    JSON_DECREF(kw)
+    json_int_t arm = kw_get_int(gobj, kw, "arm", 0, KW_REQUIRED);
+    KW_DECREF(kw)
+
+    if(arm != priv->arm) {
+        return 0;   // Of a timeout that was stopped, or armed again
+    }
+
+    gobj_publish_event(gobj, event, json_object());
+
+    if(!priv->periodic && arm == priv->arm) {
+        gobj_stop(gobj);
+    }
     return 0;
 }
 
@@ -281,8 +289,6 @@ PRIVATE const GMETHODS gmt = {
     .mt_destroy = mt_destroy,
     .mt_start = mt_start,
     .mt_stop = mt_stop,
-    .mt_play = mt_play,
-    .mt_pause = mt_pause,
 };
 
 /*------------------------*
@@ -331,12 +337,18 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {0, 0}
     };
 
+    event_type_t event_types[] = {
+        {EV_TIMEOUT,            EVF_OUTPUT_EVENT},
+        {EV_TIMEOUT_PERIODIC,   EVF_OUTPUT_EVENT},
+        {0, 0}
+    };
+
     /*----------------------------------------*
      *          Create the gclass
      *----------------------------------------*/
     __gclass__ = gclass_create(
         gclass_name,
-        0,  // event_types
+        event_types,
         states,
         &gmt,
         0,  // lmt,
@@ -388,13 +400,8 @@ PUBLIC void set_timeout(hgobj gobj, json_int_t msec)
         );
     }
 
-    if(gobj_is_playing(gobj)) { // clear_timeout(gobj);
-        gobj_pause(gobj);
-    }
-
-    gobj_write_integer_attr(gobj, "msec", msec);
     gobj_write_bool_attr(gobj, "periodic", FALSE);
-    gobj_play(gobj);
+    gobj_write_integer_attr(gobj, "msec", msec);    // This write arms the timer
 }
 
 /***************************************************************************
@@ -412,13 +419,8 @@ PUBLIC void set_timeout_periodic(hgobj gobj, json_int_t msec)
         );
     }
 
-    if(gobj_is_playing(gobj)) { // clear_timeout(gobj);
-        gobj_pause(gobj);
-    }
-
-    gobj_write_integer_attr(gobj, "msec", msec);
     gobj_write_bool_attr(gobj, "periodic", TRUE);
-    gobj_play(gobj);
+    gobj_write_integer_attr(gobj, "msec", msec);    // This write arms the timer
 }
 
 /***************************************************************************
@@ -432,7 +434,5 @@ PUBLIC void IRAM_ATTR clear_timeout(hgobj gobj)
         );
     }
 
-    if(gobj_is_playing(gobj)) {
-        gobj_pause(gobj);
-    }
+    gobj_write_integer_attr(gobj, "msec", 0);       // This write disarms the timer
 }

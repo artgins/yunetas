@@ -5,7 +5,7 @@
  *          Low level esp-idf
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <string.h>
@@ -68,6 +68,7 @@ SDATA (DTP_STRING,  "host",             SDF_RD,         "",         "host, decod
 SDATA (DTP_STRING,  "port",             SDF_RD,         "",         "port, decoded from url. Set internally"),
 SDATA (DTP_BOOLEAN, "use_ssl",          SDF_RD,         "false",    "True if schema is secure. Set internally"),
 SDATA (DTP_STRING,  "cert_pem",         SDF_RD,         "",         "SSL server certification, PEM str format"),
+SDATA (DTP_DICT,    "crypto",           SDF_RD,         "{}",       "Not used in esp32, where cert_pem verifies the server: with a secure schema and no cert_pem there is no connection"),
 SDATA (DTP_STRING,  "jwt",              SDF_RD|SDF_SECRET,  "",         "TODO. Access with token JWT"),
 SDATA (DTP_BOOLEAN, "skip_cert_cn",     SDF_RD,         "true",     "Skip verification of cert common name"),
 SDATA (DTP_INTEGER, "keep_alive",       SDF_RD,         "10",       "Set keep-alive if > 0"),
@@ -208,7 +209,7 @@ PRIVATE void mt_create(hgobj gobj)
         .queue_size = 8,
         .task_name = "trans-tx-queue", // task will be created
         .task_priority = tskIDLE_PRIORITY,
-        .task_stack_size = 4*1024,  // esp32 stack size
+        .task_stack_size = YUNETA_TASK_STACK_SIZE,
         .task_core_id = tskNO_AFFINITY
     };
     ESP_ERROR_CHECK(esp_event_loop_create(&loop_handle_args, &priv->tx_ev_loop_h));
@@ -377,7 +378,7 @@ PRIVATE int mt_start(hgobj gobj)
     portBASE_TYPE ret = xTaskCreate(
         rx_task,
         "trans-rx-task",
-        4*1024, // esp32 stack size
+        YUNETA_TASK_STACK_SIZE,
         gobj,
         tskIDLE_PRIORITY,
         &priv->rx_task_h
@@ -557,18 +558,25 @@ PRIVATE void rx_task(void *pv)
                     int s = esp_transport_get_socket(priv->transport);
                     struct sockaddr_in addr;
                     socklen_t addrlen = sizeof(addr);
-                    char temp[64];
+                    char peername[64] = {0};
+                    char sockname[64] = {0};
                     if(getpeername(s, (struct sockaddr *)&addr, &addrlen)==0) {
-                        snprintf(temp, sizeof(temp), "%s:%d", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
-                        gobj_write_str_attr(gobj, "peername", temp);
+                        snprintf(peername, sizeof(peername), "%s:%d", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
                     }
                     if(getsockname(s, (struct sockaddr *)&addr, &addrlen)==0) {
-                        snprintf(temp, sizeof(temp), "%s:%d", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
-                        gobj_write_str_attr(gobj, "sockname", temp);
+                        snprintf(sockname, sizeof(sockname), "%s:%d", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
                     }
 
+                    /*
+                     *  The attributes are written by the loop of the yuno,
+                     *  in ac_connected(), not by this task
+                     */
                     priv->transport_state = TASK_TRANSPORT_CONNECTED;
-                    gobj_post_event(gobj, EV_CONNECTED, 0, gobj);
+                    json_t *kw_connected = json_pack("{s:s, s:s}",
+                        "peername", peername,
+                        "sockname", sockname
+                    );
+                    gobj_post_event(gobj, EV_CONNECTED, kw_connected, gobj);
                 }
                 break;
 
@@ -768,6 +776,8 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_write_bool_attr(gobj, "connected", TRUE);
+    gobj_write_str_attr(gobj, "peername", kw_get_str(gobj, kw, "peername", "", 0));
+    gobj_write_str_attr(gobj, "sockname", kw_get_str(gobj, kw, "sockname", "", 0));
 
 //    INCR_ATTR_INTEGER(connxs)
 
@@ -1018,6 +1028,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_DISCONNECTED,   EVF_OUTPUT_EVENT},
         {EV_TX_READY,       EVF_OUTPUT_EVENT},  // TODO not used by now
         {EV_STOPPED,        EVF_OUTPUT_EVENT},
+        {EV_TIMEOUT_PERIODIC, 0},
         {0, 0}
     };
 

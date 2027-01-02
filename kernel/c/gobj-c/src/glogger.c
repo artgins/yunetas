@@ -175,6 +175,22 @@ PRIVATE ul_buffer_t ul_buffer[2];
 PRIVATE volatile char __initialized__ = 0;
 PRIVATE volatile char __inside_log__ = 0;
 
+/*
+ *  __inside_log__ stops the log of a log. In the ESP32 several tasks log: a
+ *  task waits for the log of another one (it was lost, or mixed with it),
+ *  and the mutex is recursive for the log of a log.
+ */
+#ifdef ESP_PLATFORM
+    #include <freertos/FreeRTOS.h>
+    #include <freertos/semphr.h>
+    PRIVATE SemaphoreHandle_t log_mutex = NULL;
+    #define LOCK_LOG()      xSemaphoreTakeRecursive(log_mutex, portMAX_DELAY)
+    #define UNLOCK_LOG()    xSemaphoreGiveRecursive(log_mutex)
+#else
+    #define LOCK_LOG()
+    #define UNLOCK_LOG()
+#endif
+
 /***************************************************************
  *              Data
  ***************************************************************/
@@ -204,6 +220,11 @@ PUBLIC void glog_init(void)
     if(__initialized__) {
         return;
     }
+#ifdef ESP_PLATFORM
+    if(!log_mutex) {
+        log_mutex = xSemaphoreCreateRecursiveMutex();
+    }
+#endif
     __initialized__ = TRUE;
 
     dl_init(&dl_log_handlers, 0);
@@ -1141,7 +1162,9 @@ PRIVATE void write_json_log(hgobj gobj, int priority, log_opt_t opt, va_list ap)
         return;
     }
 
+    LOCK_LOG();
     if(__inside_log__) {
+        UNLOCK_LOG();
         return;
     }
     __inside_log__ = 1;
@@ -1214,6 +1237,7 @@ PRIVATE void write_json_log(hgobj gobj, int priority, log_opt_t opt, va_list ap)
     }
 
     __inside_log__ = 0;
+    UNLOCK_LOG();
 
     if(opt & LOG_OPT_EXIT_NEGATIVE) {
         exit(-1);
@@ -1244,7 +1268,9 @@ PUBLIC void trace_vjson(
     if(!__initialized__) {
         return;
     }
+    LOCK_LOG();
     if(__inside_log__) {
+        UNLOCK_LOG();
         return;
     }
     if(!priority) {
@@ -1299,6 +1325,7 @@ PUBLIC void trace_vjson(
     json_decref(jn_log);
 
     __inside_log__ = 0;
+    UNLOCK_LOG();
 }
 
 /****************************************************************************
@@ -1312,7 +1339,9 @@ PUBLIC void trace_machine(const char *fmt, ...)
     if(!__initialized__) {
         return;
     }
+    LOCK_LOG();
     if(__inside_log__) {
+        UNLOCK_LOG();
         return;
     }
     __inside_log__ = 1;
@@ -1336,6 +1365,7 @@ PUBLIC void trace_machine(const char *fmt, ...)
     _log_bf(LOG_DEBUG, 0, temp, strlen(temp));
 
     __inside_log__ = 0;
+    UNLOCK_LOG();
 }
 
 /****************************************************************************
@@ -1349,7 +1379,9 @@ PUBLIC void trace_machine2(const char *fmt, ...)
     if(!__initialized__) {
         return;
     }
+    LOCK_LOG();
     if(__inside_log__) {
+        UNLOCK_LOG();
         return;
     }
     __inside_log__ = 1;
@@ -1368,6 +1400,7 @@ PUBLIC void trace_machine2(const char *fmt, ...)
     _log_bf(LOG_DEBUG, 0, temp, strlen(temp));
 
     __inside_log__ = 0;
+    UNLOCK_LOG();
 }
 
 /*****************************************************************

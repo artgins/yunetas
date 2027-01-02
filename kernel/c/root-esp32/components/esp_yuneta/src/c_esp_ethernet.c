@@ -35,6 +35,9 @@
     #elif CONFIG_YUNETA_ETH_PHY_KSZ80XX
         #include <esp_eth_phy_ksz80xx.h>
     #endif
+    #if CONFIG_YUNETA_USE_OPENETH
+        #include <esp_eth_mac_openeth.h>
+    #endif
     #if CONFIG_YUNETA_USE_SPI_ETHERNET
         #include <driver/spi_master.h>
         #if CONFIG_YUNETA_USE_KSZ8851SNL
@@ -156,7 +159,6 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->gobj_timer_periodic);
-    gobj_stop(priv->gobj_timer_periodic);
     stop_ethernet(gobj);
 
     return 0;
@@ -305,14 +307,20 @@ static void event_handler(void* arg, esp_event_base_t event_base, int32_t event_
                 break;
 
             case IP_EVENT_ETH_LOST_IP:
-                // It seems that may be ignored, only to debug
-                gobj_post_event(gobj, EV_ETHERNET_LOST_IP, 0, gobj);
+                // It seems that may be ignored: no state waits for it
+                gobj_log_info(gobj, 0,
+                    "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+                    "msg",          "%s", "Ethernet Lost IP Address",
+                    NULL
+                );
                 processed = TRUE;
                 break;
 
             case IP_EVENT_STA_GOT_IP:
             case IP_EVENT_STA_LOST_IP:
-                // Ignore wifi
+            case IP_EVENT_NETIF_UP:
+            case IP_EVENT_NETIF_DOWN:
+                // Ignore wifi, and the events of any interface
                 processed = TRUE;
                 break;
 
@@ -442,8 +450,9 @@ PRIVATE int eth_configure_openeth(
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     phy_config->autonego_timeout_ms = 100;
+    phy_config->phy_addr = ESP_ETH_PHY_ADDR_AUTO;   // the one of QEMU
     priv->mac = esp_eth_mac_new_openeth(mac_config);
-    priv->phy = esp_eth_phy_new_dp83848(phy_config);
+    priv->phy = esp_eth_phy_new_generic(phy_config);
 
     return 0;
 }
@@ -803,7 +812,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ETHERNET_LINK_UP,           EVF_OUTPUT_EVENT},
         {EV_ETHERNET_LINK_DOWN,         EVF_OUTPUT_EVENT},
         {EV_ETHERNET_GOT_IP,            0},
-        {EV_ETHERNET_LOST_IP,           0},
+        {EV_TIMEOUT_PERIODIC,           0},
         {EV_ETHERNET_ON_OPEN,           EVF_OUTPUT_EVENT},
         {EV_ETHERNET_ON_CLOSE,          EVF_OUTPUT_EVENT},
         {0, 0}

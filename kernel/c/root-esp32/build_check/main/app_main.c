@@ -122,8 +122,8 @@ void app_main(void)
     );
     hgobj yuno = gobj_create_yuno("__yuno__", C_YUNO, kw_yuno);
 
-    gobj_create_service("ievent_cli", C_IEVENT_CLI, json_object(), yuno);
-    gobj_create_service("ota", C_OTA, json_object(), yuno);
+    gobj_create_service("controlcenter_c", C_IEVENT_CLI, json_object(), yuno);
+    gobj_create_service("ota", C_OTA, json_pack("{s:s}", "url_ota", "http://localhost"), yuno);
 
     gobj_start(yuno);
 }

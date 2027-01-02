@@ -48,6 +48,13 @@ choice YUNETA_ETHERNET_TYPE
         select ETH_SPI_ETHERNET_ENC28J60
         help
             Select external SPI-Ethernet module (ENC28J60).
+
+    config YUNETA_USE_OPENETH
+        bool "OpenCores Ethernet MAC (QEMU)"
+        select ETH_USE_OPENETH
+        help
+            The network card of QEMU, to run a firmware without a board.
+            No board has it.
 endchoice # YUNETA_ETHERNET_TYPE
 
 if YUNETA_USE_INTERNAL_ETHERNET

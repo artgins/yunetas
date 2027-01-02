@@ -17,6 +17,18 @@ extern "C"{
 #endif
 
 /***************************************************************
+ *              Constants
+ ***************************************************************/
+/*
+ *  Stack of the tasks of the port, in bytes. Every task that can log needs
+ *  8 KB: one log takes 5 KB, and a stack that overflows writes over the
+ *  memory next to it with no warning. The loop runs the actions of all the
+ *  gobjs, and logs from deep inside them.
+ */
+#define YUNETA_TASK_STACK_SIZE  (8*1024)
+#define YUNETA_LOOP_STACK_SIZE  (12*1024)
+
+/***************************************************************
  *              FSM
  ***************************************************************/
 /*------------------------*

@@ -1,0 +1,14 @@
+#
+#   Needed by Yuneta: it logs in the event task and in the main task of
+#   ESP-IDF, and a log takes 5 KB of stack
+#
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+#
+#   Flash: two partitions for the firmware, for the OTA
+#
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

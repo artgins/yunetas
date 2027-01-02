@@ -69,6 +69,7 @@ PRIVATE const sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag------------default-----description---------- */
 SDATA (DTP_STRING,  "url",              SDF_PERSIST,    "",         "Url to connect"),
 SDATA (DTP_STRING,  "cert_pem",         SDF_PERSIST,    "",         "SSL server certification, PEM str format"),
+SDATA (DTP_STRING,  "jwt",              SDF_RD|SDF_SECRET, "",      "Not used here: C_IEVENT_CLI gives it to every transport, and sends it in its identity card"),
 SDATA (DTP_INTEGER, "max_pkt_size",     SDF_WR,         0,          "Package maximum size"),
 
 SDATA (DTP_BOOLEAN, "iamServer",        SDF_RD,                     0,      "What side? server or client"),

@@ -47,6 +47,22 @@
     PRIVATE int track_sizes_len = 0;
 
 #define TRACK_MEM sizeof(track_mem_t)
+
+    /*
+     *  In the ESP32 several tasks use the memory, in two cores: the loop of
+     *  the yuno, the events of ESP-IDF, esp_timer and the transports. They
+     *  post events to the loop and log. malloc() is safe there; this list
+     *  and its counters need the lock.
+     */
+    #ifdef ESP_PLATFORM
+        #include <freertos/FreeRTOS.h>
+        PRIVATE portMUX_TYPE track_mux = portMUX_INITIALIZER_UNLOCKED;
+        #define LOCK_TRACK()    portENTER_CRITICAL(&track_mux)
+        #define UNLOCK_TRACK()  portEXIT_CRITICAL(&track_mux)
+    #else
+        #define LOCK_TRACK()
+        #define UNLOCK_TRACK()
+    #endif
 #else
     // typedef struct {
     //     size_t size;
@@ -535,7 +551,9 @@ PRIVATE inline void *mem_alloc(size_t size, BOOL zeroed)
     }
 
 #ifdef CONFIG_DEBUG_TRACK_MEMORY
+    LOCK_TRACK();
     __cur_system_memory__ += size;
+    UNLOCK_TRACK();
 
     if(__cur_system_memory__ > __max_system_memory__) {
         gobj_log_critical(0, LOG_OPT_ABORT,
@@ -578,8 +596,10 @@ PRIVATE inline void *mem_alloc(size_t size, BOOL zeroed)
     }
     track_mem_t *pm_ = (track_mem_t*)pm;
     pm_->size = size;
+    LOCK_TRACK();
     pm_->ref = ++mem_ref;
     dl_add(&dl_busy_mem, pm_);
+    UNLOCK_TRACK();
 
     check_failed_list(pm_);
     pm += extra;
@@ -625,8 +645,10 @@ PRIVATE void _mem_free(void *p)
     track_mem_t *pm_ = (track_mem_t*)pm;
     size_t size = pm_->size;
 
+    LOCK_TRACK();
     dl_delete(&dl_busy_mem, pm_, 0);
     __cur_system_memory__ -= size;
+    UNLOCK_TRACK();
     memset(pm, 0, size);
     free(pm);
 #else
@@ -675,10 +697,12 @@ PRIVATE void *_mem_realloc(void *p, size_t new_size)
     track_mem_t *pm_ = (track_mem_t*)pm;
     size_t size = pm_->size;
 
+    LOCK_TRACK();
     dl_delete(&dl_busy_mem, pm_, 0);
     __cur_system_memory__ -= size;
 
     __cur_system_memory__ += new_size;
+    UNLOCK_TRACK();
     if(__cur_system_memory__ > __max_system_memory__) {
         gobj_log_critical(0, LOG_OPT_ABORT,
             "function",             "%s", __FUNCTION__,
@@ -707,8 +731,10 @@ PRIVATE void *_mem_realloc(void *p, size_t new_size)
     pm_ = (track_mem_t*)pm;
     pm_->size = new_size;
 
+    LOCK_TRACK();
     pm_->ref = ++mem_ref;
     dl_add(&dl_busy_mem, pm_);
+    UNLOCK_TRACK();
     pm += extra;
     pm_->p = pm;
     return pm;

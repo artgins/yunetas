@@ -17,6 +17,15 @@
     #include <esp_sntp.h>
     #include <driver/gpio.h>
     #include <esp_rom_gpio.h>
+
+    /*
+     *  Two tasks of ESP-IDF log: the one of the events (the handlers of the
+     *  network) and the main one (app_main()). With their defaults, 2304
+     *  and 3584 bytes, the stack overflows (see YUNETA_TASK_STACK_SIZE).
+     */
+    #if CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE < 8192 || CONFIG_ESP_MAIN_TASK_STACK_SIZE < 8192
+        #error "Yuneta needs CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192 and CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192, or more, in sdkconfig.defaults"
+    #endif
 #endif
 #include <time.h>
 #include <limits.h>
@@ -316,6 +325,8 @@ SDATA (DTP_STRING,  "yuno_name",        SDF_RD,         "",             "Yuno na
 SDATA (DTP_STRING,  "yuno_tag",         SDF_RD,         "",             "Tags of yuno. Set by agent"),
 SDATA (DTP_STRING,  "yuno_release",     SDF_RD,         "",             "Yuno Release. Set by agent"),
 SDATA (DTP_STRING,  "yuno_role_plus_name",SDF_RD,       "",             "Yuno Role plus name"),
+SDATA (DTP_STRING,  "bind_ip",          SDF_RD,         "",             "Not used in esp32, the kernel asks for it"),
+SDATA (DTP_BOOLEAN, "yuno_multiple",    SDF_RD,         "0",            "Not used in esp32, the kernel asks for it"),
 
 SDATA (DTP_STRING,  "yuno_version",     SDF_RD,         "",             "Yuno version (APP_VERSION)"),
 SDATA (DTP_STRING,  "yuneta_version",   SDF_RD,         YUNETA_VERSION, "Yuneta version"),
@@ -416,7 +427,7 @@ PRIVATE void mt_create(hgobj gobj)
         .queue_size = 16,
         .task_name = "yuneta_loop", // task will be created
         .task_priority = tskIDLE_PRIORITY,
-        .task_stack_size = 8*1024,  // esp32 stack size
+        .task_stack_size = YUNETA_LOOP_STACK_SIZE,
         .task_core_id = 1
     };
     ESP_ERROR_CHECK(esp_event_loop_create(&loop_handle_args, &priv->ev_loop_post_messages));
@@ -3475,8 +3486,9 @@ PRIVATE int ac_netif_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     /*-----------------------------------*
      *      Start udp handler
      *-----------------------------------*/
-    udpc_t udpc = udpc_open(
-        gobj_read_str_attr(gobj, "url_udp_log"),
+    const char *url_udp_log = gobj_read_str_attr(gobj, "url_udp_log");
+    udpc_t udpc = empty_string(url_udp_log)? 0 : udpc_open(
+        url_udp_log,
         NULL,   // bindip
         ifr_name,
         8*1024, // bfsize
@@ -3714,7 +3726,14 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     };
 
     event_type_t event_types[] = {
-        {EV_TIMEOUT_PERIODIC,     EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
+        {EV_ETHERNET_LINK_UP,       0},
+        {EV_ETHERNET_LINK_DOWN,     0},
+        {EV_ETHERNET_ON_OPEN,       0},
+        {EV_ETHERNET_ON_CLOSE,      0},
+        {EV_WIFI_ON_OPEN,           0},
+        {EV_WIFI_ON_CLOSE,          0},
+        {EV_YUNO_TIME_ON,           0},
+        {EV_TIMEOUT_PERIODIC,       EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {0, 0}
     };
 
