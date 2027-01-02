@@ -21,6 +21,7 @@
 #include <pwd.h>
 
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -33,7 +34,6 @@
 #include "esp_mac.h"    // For esp_base_mac_addr_set()
 #elif __linux__
 #include <sys/sysinfo.h>
-#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <sys/random.h> // For getrandom()
@@ -10544,10 +10544,15 @@ PUBLIC time_t gmtime2timezone(time_t t, const char *tz, struct tm *ltm, time_t *
     if(ltm) {
         *ltm = tm_tz;
     }
+#ifdef ESP_PLATFORM
+    time_t gmtoff = timegm(&tm_tz) - t;     // no tm_gmtoff in its libc
+#else
+    time_t gmtoff = (time_t)tm_tz.tm_gmtoff;
+#endif
     if(offset) {
-        *offset = (time_t)tm_tz.tm_gmtoff;
+        *offset = gmtoff;
     }
-    return t + (time_t)tm_tz.tm_gmtoff;
+    return t + gmtoff;
 }
 
 /***********************************************************************

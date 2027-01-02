@@ -303,7 +303,7 @@ install(TARGETS ${PROJECT_NAME} DESTINATION ${YUNOS_DEST_DIR})
 
 ## ESP32 Support
 
-`project.cmake` detects the `ESP_PLATFORM` variable (set by ESP-IDF). For an ESP32 build, it skips the `_GNU_SOURCE` definition, the external library paths, and the Linux-specific linker flags. The ESP32 port uses its own component-based build system from `kernel/c/root-esp32/`.
+`project.cmake` detects the `ESP_PLATFORM` variable (set by ESP-IDF). For an ESP32 build, it skips the `_GNU_SOURCE` definition, the external library paths, the common compile flags, and the Linux-specific linker flags. The ESP32 port uses its own component-based build system from `kernel/c/root-esp32/`.
 
 ## Manual CMake Invocation
 

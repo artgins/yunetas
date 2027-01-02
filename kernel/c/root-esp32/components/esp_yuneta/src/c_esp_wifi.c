@@ -13,7 +13,6 @@
 
 #ifdef ESP_PLATFORM
     #include <esp_wifi.h>
-    #include <esp_wpa2.h>
     #include <esp_event.h>
     #include <esp_log.h>
     #include <esp_netif.h>
@@ -614,7 +613,7 @@ PRIVATE int ac_wifi_start(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      */
 #ifdef ESP_PLATFORM
     char mac_addr[32];
-    esp_wifi_get_mac(ESP_IF_WIFI_STA, (uint8_t *)mac_addr);
+    esp_wifi_get_mac(WIFI_IF_STA, (uint8_t *)mac_addr);
     snprintf(mac_addr, sizeof(mac_addr), "%02X-%02X-%02X-%02X-%02X-%02X",
          mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]
     );
@@ -681,7 +680,7 @@ PRIVATE int ac_wifi_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgo
     switch(reason) {
         case WIFI_REASON_AUTH_EXPIRE:
         case WIFI_REASON_AUTH_FAIL:
-        case WIFI_REASON_NOT_AUTHED:
+        case WIFI_REASON_CLASS2_FRAME_FROM_NONAUTH_STA:
         case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: // password incorrect
         case WIFI_REASON_HANDSHAKE_TIMEOUT:
             gobj_log_info(gobj, 0,

@@ -1095,7 +1095,11 @@ PRIVATE int set_operator_of_request(
         snprintf(refusal, refusal_size, "%s", "The assertion of the operator is not a string");
         ret = -1;
     } else {
+#ifdef ESP_PLATFORM
+        hgobj gobj_authz = NULL;    // the ESP32 port has no C_AUTHZ
+#else
         hgobj gobj_authz = gobj_find_service_by_gclass(C_AUTHZ, FALSE);
+#endif
         const char *audience = node_uuid();
         if(!gobj_authz) {
             snprintf(refusal, refusal_size, "%s", "No C_AUTHZ to verify the assertion of the operator");

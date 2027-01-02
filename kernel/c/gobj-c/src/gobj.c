@@ -966,9 +966,8 @@ PRIVATE int check_secret_positional_params(
  *  gclass at hand -- and a secret named `vault` showed there in clear.
  *  Refused, fail closed: the gclass is not created.
  *
- *  Not on the ESP32 port (ESP_PLATFORM): its code is FROZEN, never to be
- *  touched, and its C_WIFI declares `wifi_list` SDF_SECRET; the check
- *  would refuse that gclass.
+ *  Not on the ESP32 port (ESP_PLATFORM): its C_WIFI declares `wifi_list`
+ *  SDF_SECRET, and the check would refuse that gclass.
  ***************************************************************************/
 PRIVATE int check_secret_attrs_named(
     gclass_name_t gclass_name,
@@ -8825,7 +8824,11 @@ PUBLIC int gobj_send_event_to_children_tree(
  *
  *  The contract is written in gobj.h. What matters here: the message is only
  *  queued, and whoever queued it keeps running to the end of its action.
+ *
+ *  Not on the ESP32 port: yev_loop, which delivers this queue, is not there.
+ *  The port has its own, over an esp_event loop (c_esp_yuno.c).
  ***************************************************************************/
+#ifndef ESP_PLATFORM
 PUBLIC int gobj_post_event(
     hgobj dst_,
     gobj_event_t event,
@@ -8924,6 +8927,7 @@ PUBLIC int gobj_post_event(
 
     return 0;
 }
+#endif
 
 /***************************************************************************
  *  How many messages are waiting.

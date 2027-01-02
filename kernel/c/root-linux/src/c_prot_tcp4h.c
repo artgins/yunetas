@@ -373,7 +373,7 @@ PRIVATE int decode_head(hgobj gobj, FRAME_HEAD *frame, char *data)
 
     if(gobj_trace_level(gobj) & TRAFFIC) {
         trace_msg0("New packet header_erpl4.len: %u",
-            header_erpl4.len
+            (unsigned)header_erpl4.len
         );
     }
 

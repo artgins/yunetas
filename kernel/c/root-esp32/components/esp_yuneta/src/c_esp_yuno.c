@@ -5,7 +5,7 @@
  *          Low level esp-idf
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #ifdef ESP_PLATFORM
@@ -16,7 +16,7 @@
     #include <esp_log.h>
     #include <esp_sntp.h>
     #include <driver/gpio.h>
-    #include <rom/gpio.h>
+    #include <esp_rom_gpio.h>
 #endif
 #include <time.h>
 #include <limits.h>
@@ -461,8 +461,10 @@ PRIVATE void mt_create(hgobj gobj)
     time(&now);
     gobj_write_integer_attr(gobj, "start_time", now);
 
-    json_t *attrs = gobj_hsdata(gobj);
+    json_t *attrs = gobj_read_attrs(gobj, -1, gobj);
+    gobj_mask_secret_attrs(gobj, attrs);
     gobj_trace_json(gobj, attrs, "yuno's attrs");
+    JSON_DECREF(attrs)
 
     /*--------------------------*
      *     Yuneta user
@@ -583,7 +585,7 @@ PRIVATE int mt_start(hgobj gobj)
     set_user_gobj_no_traces(gobj);
 
 #ifdef ESP_PLATFORM
-    gpio_pad_select_gpio(OLIMEX_LED_PIN);   // TODO put in config
+    esp_rom_gpio_pad_select_gpio(OLIMEX_LED_PIN);   // TODO put in config
     gpio_set_direction(OLIMEX_LED_PIN, GPIO_MODE_OUTPUT);
 #endif
 
@@ -724,10 +726,12 @@ PRIVATE json_t *cmd_view_gclass_register(hgobj gobj, const char *cmd, json_t *kw
 /***************************************************************************
  *  Show register
  ***************************************************************************/
-static const json_desc_t services_desc[] = { // HACK must match with gobj_service_register()
+static const json_desc_t services_desc[] = { // HACK must match with gobj_services()
     // Name             Type        Defaults    Fillspace
     {"service",         "string",   "",         "40"},  // First item is the pkey
-    {"gclass",          "string",   "",         "40"},
+    {"gclass",          "string",   "",         "20"},
+    {"top-service",     "boolean",  "",         "11"},
+    {"priority",        "int",      "",         "10"},
     {"cmds",            "boolean",  "",         "10"},
     {0}
 };
@@ -739,7 +743,7 @@ PRIVATE json_t *cmd_view_service_register(hgobj gobj, const char *cmd, json_t *k
         0,
         0,
         jn_schema,
-        gobj_service_register()
+        gobj_services()
     );
     JSON_DECREF(kw)
     return jn_response;
@@ -3581,7 +3585,13 @@ PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgob
         if(priv->autokill_init >= priv->autokill) {
             priv->autokill = 0;
             gobj_trace_msg(gobj, "❌❌❌❌ SHUTDOWN ❌❌❌❌");
-            gobj_shutdown();
+            gobj_set_shutdown();
+            if(gobj_is_playing(gobj)) {
+                gobj_pause(gobj);
+            }
+            if(gobj_is_running(gobj)) {
+                gobj_stop(gobj);
+            }
             JSON_DECREF(kw)
             abort();    // relaunch program
             return -1;

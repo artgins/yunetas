@@ -1,4 +1,4 @@
-source "/yuneta/development/yuneta/yunetas/kernel/c/root-esp32/common_components/env_caps/$IDF_TARGET/Kconfig.env_caps"
+rsource "../../common_components/env_caps/$IDF_TARGET/Kconfig.env_caps"
 
 config YUNETA_USE_SPI_ETHERNET
     bool
@@ -125,6 +125,29 @@ if YUNETA_USE_INTERNAL_ETHERNET
         default 18
         help
             Set the GPIO number used by SMI MDIO.
+
+    choice YUNETA_ETH_RMII_CLK_MODE
+        prompt "RMII clock"
+        default YUNETA_ETH_RMII_CLK_INPUT
+        help
+            Who gives the 50 MHz clock of the RMII interface.
+            Up to ESP-IDF 5 it was ETH_RMII_CLK_INPUT / ETH_RMII_CLK_OUTPUT
+            of ESP-IDF itself.
+
+        config YUNETA_ETH_RMII_CLK_INPUT
+            bool "Input, from outside (GPIO0)"
+
+        config YUNETA_ETH_RMII_CLK_OUTPUT
+            bool "Output, from the ESP32"
+    endchoice # YUNETA_ETH_RMII_CLK_MODE
+
+    config YUNETA_ETH_RMII_CLK_OUT_GPIO
+        int "RMII clock output GPIO number"
+        depends on YUNETA_ETH_RMII_CLK_OUTPUT
+        range 16 17
+        default 17
+        help
+            Set the GPIO number of the clock output: 16, or 17 (inverted).
 endif # YUNETA_USE_INTERNAL_ETHERNET
 
 if YUNETA_USE_SPI_ETHERNET

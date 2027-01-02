@@ -35,7 +35,9 @@ set(include
 
 set(requires
     log
-    driver
+    esp_driver_gpio
+    esp_driver_spi
+    esp_driver_uart
     vfs
     esp_timer
     esp_netif

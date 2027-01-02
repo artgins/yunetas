@@ -5,7 +5,7 @@
  *          Low level esp-idf
  *
  *          Copyright (c) 2023 Niyamaka.
- *          Copyright (c) 2024-2026, ArtGins.
+ *          Copyright (c) 2024-2027, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <time.h>
@@ -24,12 +24,32 @@
     #include <driver/gpio.h>
     #include <sdkconfig.h>
     #include <esp_eth_mac.h>
-    #if CONFIG_ETH_USE_SPI_ETHERNET
+    #if CONFIG_YUNETA_ETH_PHY_IP101
+        #include <esp_eth_phy_ip101.h>
+    #elif CONFIG_YUNETA_ETH_PHY_RTL8201
+        #include <esp_eth_phy_rtl8201.h>
+    #elif CONFIG_YUNETA_ETH_PHY_LAN87XX
+        #include <esp_eth_phy_lan87xx.h>
+    #elif CONFIG_YUNETA_ETH_PHY_DP83848
+        #include <esp_eth_phy_dp83848.h>
+    #elif CONFIG_YUNETA_ETH_PHY_KSZ80XX
+        #include <esp_eth_phy_ksz80xx.h>
+    #endif
+    #if CONFIG_YUNETA_USE_SPI_ETHERNET
         #include <driver/spi_master.h>
-        #if CONFIG_YUNETA_USE_ENC28J60
+        #if CONFIG_YUNETA_USE_KSZ8851SNL
+            #include <esp_eth_mac_ksz8851snl.h>
+            #include <esp_eth_phy_ksz8851snl.h>
+        #elif CONFIG_YUNETA_USE_DM9051
+            #include <esp_eth_mac_dm9051.h>
+            #include <esp_eth_phy_dm9051.h>
+        #elif CONFIG_YUNETA_USE_W5500
+            #include <esp_eth_mac_w5500.h>
+            #include <esp_eth_phy_w5500.h>
+        #elif CONFIG_YUNETA_USE_ENC28J60
             #include <esp_eth_enc28j60.h>
-        #endif //CONFIG_YUNETA_USE_ENC28J60
-    #endif // CONFIG_ETH_USE_SPI_ETHERNET
+        #endif
+    #endif // CONFIG_YUNETA_USE_SPI_ETHERNET
 #endif // ESP_PLATFORM
 
 #include <gobj.h>
@@ -48,7 +68,7 @@
 /***************************************************************
  *              Prototypes
  ***************************************************************/
-#if CONFIG_YUNETA_USE_INTERNAL_ETHERNET
+#ifdef CONFIG_INCLUDE_YUNETA_ETHERNET
 PRIVATE void event_handler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
 #endif
 PRIVATE int start_ethernet(hgobj gobj);
@@ -163,7 +183,7 @@ PRIVATE void mt_destroy(hgobj gobj)
  *  Callback that will be executed when the timer period lapses.
  *  Posts the timer expiry event to the default event loop.
  ***************************************************************************/
-#if CONFIG_YUNETA_USE_INTERNAL_ETHERNET
+#ifdef CONFIG_INCLUDE_YUNETA_ETHERNET
 /***************************************************************************
  *
  ***************************************************************************/
@@ -327,8 +347,12 @@ PRIVATE int eth_configure_internal(
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     eth_esp32_emac_config_t esp32_emac_config = ETH_ESP32_EMAC_DEFAULT_CONFIG();
-    esp32_emac_config.smi_mdc_gpio_num = CONFIG_YUNETA_ETH_MDC_GPIO;
-    esp32_emac_config.smi_mdio_gpio_num = CONFIG_YUNETA_ETH_MDIO_GPIO;
+    esp32_emac_config.smi_gpio.mdc_num = CONFIG_YUNETA_ETH_MDC_GPIO;
+    esp32_emac_config.smi_gpio.mdio_num = CONFIG_YUNETA_ETH_MDIO_GPIO;
+#if CONFIG_YUNETA_ETH_RMII_CLK_OUTPUT
+    esp32_emac_config.clock_config.rmii.clock_mode = EMAC_CLK_OUT;
+    esp32_emac_config.clock_config.rmii.clock_gpio = CONFIG_YUNETA_ETH_RMII_CLK_OUT_GPIO;
+#endif
     priv->mac = esp_eth_mac_new_esp32(&esp32_emac_config, mac_config);
 
 #if CONFIG_YUNETA_ETH_PHY_IP101
@@ -379,26 +403,26 @@ PRIVATE int eth_configure_spi(
 #if CONFIG_YUNETA_USE_KSZ8851SNL
     eth_ksz8851snl_config_t ksz8851snl_config = ETH_KSZ8851SNL_DEFAULT_CONFIG(CONFIG_YUNETA_ETH_SPI_HOST, &spi_devcfg);
     ksz8851snl_config.int_gpio_num = CONFIG_YUNETA_ETH_SPI_INT_GPIO;
-    priv->mac = esp_eth_mac_new_ksz8851snl(&ksz8851snl_config, &mac_config);
-    priv->phy = esp_eth_phy_new_ksz8851snl(&phy_config);
+    priv->mac = esp_eth_mac_new_ksz8851snl(&ksz8851snl_config, mac_config);
+    priv->phy = esp_eth_phy_new_ksz8851snl(phy_config);
 #elif CONFIG_YUNETA_USE_DM9051
     eth_dm9051_config_t dm9051_config = ETH_DM9051_DEFAULT_CONFIG(CONFIG_YUNETA_ETH_SPI_HOST, &spi_devcfg);
     dm9051_config.int_gpio_num = CONFIG_YUNETA_ETH_SPI_INT_GPIO;
-    priv->mac = esp_eth_mac_new_dm9051(&dm9051_config, &mac_config);
-    priv->phy = esp_eth_phy_new_dm9051(&phy_config);
+    priv->mac = esp_eth_mac_new_dm9051(&dm9051_config, mac_config);
+    priv->phy = esp_eth_phy_new_dm9051(phy_config);
 #elif CONFIG_YUNETA_USE_W5500
     eth_w5500_config_t w5500_config = ETH_W5500_DEFAULT_CONFIG(CONFIG_YUNETA_ETH_SPI_HOST, &spi_devcfg);
     w5500_config.int_gpio_num = CONFIG_YUNETA_ETH_SPI_INT_GPIO;
-    priv->mac = esp_eth_mac_new_w5500(&w5500_config, &mac_config);
-    priv->phy = esp_eth_phy_new_w5500(&phy_config);
+    priv->mac = esp_eth_mac_new_w5500(&w5500_config, mac_config);
+    priv->phy = esp_eth_phy_new_w5500(phy_config);
 #elif CONFIG_YUNETA_USE_ENC28J60
     spi_devcfg.cs_ena_posttrans = enc28j60_cal_spi_cs_hold_time(CONFIG_YUNETA_ETH_SPI_CLOCK_MHZ);
     eth_enc28j60_config_t enc28j60_config = ETH_ENC28J60_DEFAULT_CONFIG(CONFIG_YUNETA_ETH_SPI_HOST, &spi_devcfg);
     enc28j60_config.int_gpio_num = CONFIG_YUNETA_ETH_SPI_INT_GPIO;
-    priv->mac = esp_eth_mac_new_enc28j60(&enc28j60_config, &mac_config);
-    phy_config.autonego_timeout_ms = 0; // ENC28J60 doesn't support auto-negotiation
-    phy_config.reset_gpio_num = -1; // ENC28J60 doesn't have a pin to reset internal PHY
-    priv->phy = esp_eth_phy_new_enc28j60(&phy_config);
+    priv->mac = esp_eth_mac_new_enc28j60(&enc28j60_config, mac_config);
+    phy_config->autonego_timeout_ms = 0; // ENC28J60 doesn't support auto-negotiation
+    phy_config->reset_gpio_num = -1; // ENC28J60 doesn't have a pin to reset internal PHY
+    priv->phy = esp_eth_phy_new_enc28j60(phy_config);
 #endif
 
     return 0;
@@ -474,7 +498,7 @@ PRIVATE int start_ethernet(hgobj gobj)
     /* The SPI Ethernet module might doesn't have a burned factory MAC address, we cat to set it manually.
        02:00:00 is a Locally Administered OUI range so should not be used except when testing on a LAN under your control.
     */
-    ESP_ERROR_CHECK(esp_eth_ioctl(eth_handle, ETH_CMD_S_MAC_ADDR, (uint8_t[]) {
+    ESP_ERROR_CHECK(esp_eth_ioctl(priv->s_eth_handle, ETH_CMD_S_MAC_ADDR, (uint8_t[]) {
         0x02, 0x00, 0x00, 0x12, 0x34, 0x56
     }));
 #endif

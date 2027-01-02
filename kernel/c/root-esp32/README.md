@@ -1,16 +1,94 @@
 # root-esp32
 
-ESP32 port of the Yuneta runtime GClasses. Provides the same GClass catalogue as `root-linux` (TCP, timers, protocols, …) but adapted to **ESP-IDF** and the ESP32 hardware.
+The ESP32 port of the Yuneta runtime. It has the GClasses of the chip (WiFi, Ethernet, UART, transport, timer, yuno), and it takes the core and the protocols
+from `gobj-c` and `root-linux`. It builds with **ESP-IDF 6.1** (the SDK of Espressif), not with `yunetas build`.
+
+## Make sure that the port builds
+
+1. Activate the environment of ESP-IDF:
+
+   ```bash
+   . ~/.espressif/tools/activate_idf_v6.1.1.sh
+   ```
+
+2. Run the check:
+
+   ```bash
+   kernel/c/root-esp32/build_check/check.sh                # esp32 and esp32c3
+   kernel/c/root-esp32/build_check/check.sh esp32s3        # other chip
+   ```
+
+   ```text
+   esp32: OK, esp_build_check.bin binary size 0x15c3f0 bytes. Smallest app partition is 0x1db000 bytes. 0x7ec10 bytes (27%) free.
+   ```
+
+Run it after a change in `gobj-c`, in the protocols of `root-linux` that the port uses, or in `tools/cmake/project.cmake`. Nothing else compiles the code of the port for
+the chip. The check makes a firmware that registers every GClass of the port. It does not run it: for that you need a board.
+
+The check needs access to GitHub, because ESP-IDF 6 does not include the Ethernet drivers.
+
+## Use the port in a firmware
+
+Add the components to the `CMakeLists.txt` of the project, before `project.cmake`:
+
+```cmake
+cmake_minimum_required(VERSION 3.22)
+
+set(EXTRA_COMPONENT_DIRS
+    /yuneta/development/yunetas/kernel/c/root-esp32/components
+    /yuneta/development/yunetas/kernel/c/root-esp32/common_components
+)
+
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(my_firmware)
+```
+
+Each yuno of the chip starts as `build_check/main/app_main.c` does. Use that file as the example of the start up.
+
+### Ethernet
+
+Select the device in `sdkconfig.defaults`. ESP-IDF fetches the driver of that device only, from
+[esp-eth-drivers](https://github.com/espressif/esp-eth-drivers):
+
+```text
+CONFIG_YUNETA_ETH_PHY_LAN87XX=y
+```
+
+If the ESP32 gives the clock of the Ethernet PHY, say it with the options of Yuneta:
+
+```text
+CONFIG_YUNETA_ETH_RMII_CLK_OUTPUT=y
+CONFIG_YUNETA_ETH_RMII_CLK_OUT_GPIO=17
+```
+
+Up to ESP-IDF 5 these were `CONFIG_ETH_RMII_CLK_OUTPUT` and `CONFIG_ETH_RMII_CLK_OUT_GPIO`. ESP-IDF 6 ignores the old names and only prints a note. The firmware then
+builds, and it waits for a clock on GPIO0.
+
+For a firmware with no Ethernet:
+
+```text
+CONFIG_INCLUDE_YUNETA_ETHERNET=n
+```
+
+### Modbus
+
+```text
+CONFIG_YUNETA_MODBUS_MASTER=y
+```
+
+The GClass is `C_PROT_MODBUS_M`, the one of `modules/c/modbus`.
 
 ## Layout
 
-- `components/esp_gobj/` — ESP-IDF component wrapping `kernel/c/gobj-c` (the core GObj framework)
-- `components/esp_c_prot/` — ESP-IDF component wrapping the protocol / networking GClasses
-- `common_components/` — shared ESP-IDF common code
-- `src/` — ESP32-specific GClass implementations
+- `components/esp_gobj/`: the core, `kernel/c/gobj-c`.
+- `components/esp_jansson/`: the JSON library.
+- `components/esp_yuneta/`: the GClasses of the chip.
+- `components/esp_c_prot/`: the protocols of `kernel/c/root-linux` that the port uses.
+- `common_components/`: drivers that an application can use (I2C, ADS111x).
+- `build_check/`: the firmware that makes sure that the port builds.
+- `CMakeLists.txt`: a build of some of these GClasses for Linux, without the code of the chip.
 
-## Build
+## What is different from Linux
 
-Built with ESP-IDF's CMake component manager, **not** by `yunetas build`. Include the component from an ESP-IDF project and the ESP-IDF build system will handle it.
-
-See the top-level `CLAUDE.md` and ESP-IDF documentation for integration details.
+- `gobj_post_event()` is the one of `c_esp_yuno.c`. It posts to an event loop of ESP-IDF, because `yev_loop` is not in the port.
+- There is no `C_AUTHZ`. If `verify_operator` of `C_IEVENT_CLI` is on, each request with an assertion of its operator is refused.

@@ -14,7 +14,6 @@ include("${YUNETAS_BASE}/tools/cmake/project.cmake")
 #           Source
 #------------------------------------------------------#
 set(srcs
-    src/00_http_parser.c
     src/command_parser.c
     src/dl_list.c
     src/gbmem.c
@@ -26,7 +25,11 @@ set(srcs
     src/helpers.c
     src/json_config.c
     src/json_replace_vars_with_regex.c
+    src/json_scan.c
     src/kwid.c
+    src/llhttp.c
+    src/llhttp_api.c
+    src/llhttp_http.c
     src/log_udp_handler.c
     src/replace_string.c
     src/rotatory.c

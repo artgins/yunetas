@@ -232,7 +232,11 @@ set(COMMON_C_FLAGS
 )
 
 # Apply the compile flags globally
-add_compile_options(${COMMON_C_FLAGS})
+#   Not for ESP-IDF: it reads the CMakeLists.txt of every component in script
+#   mode first, where add_compile_options() is an error, and it has its own flags.
+if(NOT ESP_PLATFORM)
+    add_compile_options(${COMMON_C_FLAGS})
+endif()
 
 #----------------------------------------#
 #   Exploit mitigations

@@ -20,17 +20,17 @@ set(srcs
     src/c_prot_http_cl.c
     src/c_ievent_cli.c
     src/c_prot_tcp4h.c
-    src/c_prot_mqtt.c
     src/c_ota.c
 )
-
-if(CONFIG_YUNETA_MODBUS_MASTER)
-    list(APPEND srcs "src/c_prot_modbus_m.c")
-endif()
 
 set(include
     src
 )
+
+if(CONFIG_YUNETA_MODBUS_MASTER)
+    list(APPEND srcs "${YUNETAS_BASE}/modules/c/modbus/src/c_prot_modbus_m.c")
+    list(APPEND include "${YUNETAS_BASE}/modules/c/modbus/src")
+endif()
 
 set(requires
     esp_yuneta

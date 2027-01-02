@@ -1912,7 +1912,7 @@ ESP32-specific components that keep GObject compatibility for embedded targets. 
 - `ads111x/`: ADS111x ADC driver
 - `i2cdev/`: I2C device abstraction
 
-The build makes a static library, `libyunetas-esp32.a`, with CMake + ESP-IDF.
+The firmware of an application includes these components and builds with ESP-IDF. To make sure that they build, run `root-esp32/build_check/check.sh`. See [`root-esp32/README.md`](root-esp32/README.md).
 
 ---
 

@@ -25,6 +25,25 @@
   grep -rl log_not_found /yuneta/bin/nginx/conf     # a file with "log_not_found  off;" in its http block
   ```
 
+### Fixed
+
+- **The ESP32 port builds again, now with ESP-IDF 6.1.** It did not build since the end of 2025, and nothing said it. Now `kernel/c/root-esp32/build_check/check.sh` makes a
+  firmware with every GClass of the port, for `esp32` and `esp32c3`. The port was not run on a board. Nothing changes in Linux: the four C files that the two
+  share give the same machine code. If you have a firmware for the ESP32:
+
+  - ESP-IDF 6 does not include the Ethernet drivers. The port fetches the one that you select, from GitHub.
+  - If the ESP32 gives the clock of the Ethernet PHY, put the new names in `sdkconfig.defaults`. ESP-IDF 6 ignores the old ones, and the
+    chip then takes the clock from outside, on GPIO0:
+
+    ```text
+    CONFIG_YUNETA_ETH_RMII_CLK_OUTPUT=y
+    CONFIG_YUNETA_ETH_RMII_CLK_OUT_GPIO=17
+    ```
+
+  - Modbus is `C_PROT_MODBUS_M` of `modules/c/modbus`, with `CONFIG_YUNETA_MODBUS_MASTER=y`.
+
+  See [the README of the port](https://github.com/artgins/yunetas/blob/main/kernel/c/root-esp32/README.md).
+
 ## v7.48.0 (2027-01-02)
 
 A new yuno, `doccenter`, and its page, `gui_doccenter`. They give private documents, for example the files of a private git repository, to the people who

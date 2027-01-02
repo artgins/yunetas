@@ -1,0 +1,81 @@
+#   ESP-IDF 6 has no Ethernet drivers of its own (only the generic PHY): they
+#   are in github.com/espressif/esp-eth-drivers. Only the one chosen in the
+#   configuration is fetched.
+#
+#   The order of the rules matters: an option hidden by another one (no
+#   Ethernet, an SPI module) does not exist for the component manager, and to
+#   ask for it is an error. Each rule is asked only if the one before is true.
+dependencies:
+  ip101:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: ip101
+    version: ip101@v1.1.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "target == esp32"
+      - if: "$CONFIG{YUNETA_USE_INTERNAL_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_ETH_PHY_IP101} == True"
+  rtl8201:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: rtl8201
+    version: rtl8201@v1.1.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "target == esp32"
+      - if: "$CONFIG{YUNETA_USE_INTERNAL_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_ETH_PHY_RTL8201} == True"
+  lan87xx:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: lan87xx
+    version: lan87xx@v1.1.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "target == esp32"
+      - if: "$CONFIG{YUNETA_USE_INTERNAL_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_ETH_PHY_LAN87XX} == True"
+  dp83848:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: dp83848
+    version: dp83848@v1.1.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "target == esp32"
+      - if: "$CONFIG{YUNETA_USE_INTERNAL_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_ETH_PHY_DP83848} == True"
+  ksz80xx:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: ksz80xx
+    version: ksz80xx@v1.1.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "target == esp32"
+      - if: "$CONFIG{YUNETA_USE_INTERNAL_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_ETH_PHY_KSZ80XX} == True"
+  w5500:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: w5500
+    version: w5500@v1.0.1
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_USE_W5500} == True"
+  dm9051:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: dm9051
+    version: dm9051@v1.1.1
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_USE_DM9051} == True"
+  ksz8851snl:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: ksz8851snl
+    version: ksz8851snl@v1.2.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_USE_KSZ8851SNL} == True"
+  enc28j60:
+    git: https://github.com/espressif/esp-eth-drivers.git
+    path: enc28j60
+    version: enc28j60@v1.1.0
+    rules:
+      - if: "$CONFIG{INCLUDE_YUNETA_ETHERNET} == True"
+      - if: "$CONFIG{YUNETA_USE_ENC28J60} == True"
