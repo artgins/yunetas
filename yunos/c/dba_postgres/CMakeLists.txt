@@ -35,16 +35,15 @@ endif()
 include("${_yunetas_project_cmake}")
 
 #----------------------------------------#
-#   Static binaries
-#   To compile as static,
-#   also using gcc, set next:
+#   NOT a static binary, also with CONFIG_FULLY_STATIC
+#
+#   The libpq.a of a distribution needs the archives of Kerberos, LDAP and
+#   curl, and the distributions do not ship the ones of Kerberos. So libpq
+#   is the shared one, with the OpenSSL of the distribution behind it. The
+#   OpenSSL of the SDK is static in the yuno, and --exclude-libs keeps its
+#   symbols inside: libpq must not find them.
 #----------------------------------------#
-if(CONFIG_FULLY_STATIC)
-    set(CMAKE_EXE_LINKER_FLAGS "-static -Wl,-Bstatic")
-    set(CMAKE_SHARED_LIBRARY_LINK_C_FLAGS "-static")
-    set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
-    set(BUILD_SHARED_LIBS OFF)
-endif()
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--exclude-libs,ALL")
 
 
 ##############################################
@@ -68,13 +67,6 @@ if(CONFIG_DBA_POSTGRES AND CONFIG_MODULE_POSTGRES)
 ##############################################
 add_yuno_executable(${PROJECT_NAME} ${YUNO_SRCS} ${YUNO_HDRS})
 
-if(CONFIG_FULLY_STATIC)
-    set_target_properties(${PROJECT_NAME} PROPERTIES
-        LINK_SEARCH_START_STATIC TRUE
-        LINK_SEARCH_END_STATIC TRUE
-    )
-endif()
-
 target_link_libraries(${PROJECT_NAME}
     ${YUNETAS_KERNEL_LIBS}
     ${YUNETAS_EXTERNAL_LIBS}
@@ -84,7 +76,7 @@ target_link_libraries(${PROJECT_NAME}
     ${MBEDTLS_LIBS}
     ${DEBUG_LIBS}
     ${MODULE_POSTGRES}  # libyunetas-module-postgres.a, by full path (it was a bare libyunetas-c_postgres.a, a name no build makes)
-    pq          # postgres, WARNING this library use openssl of distribution
+    pq          # the shared one: see above
 )
 
 ##############################################
