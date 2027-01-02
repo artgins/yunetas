@@ -200,7 +200,7 @@ PRIVATE void send_mails(hgobj gobj, hgobj gobj_emailsender);
 PRIVATE void forget_mails(hgobj gobj);
 PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report);
 PRIVATE json_t *attention_of(hgobj gobj, json_t *report);
-PRIVATE void add_attention(hgobj gobj, json_t *jn_attention, const char *reason, const char *format, ...) JANSSON_ATTRS((format(printf, 4, 5)));
+PRIVATE void add_attention(hgobj gobj, json_t *jn_attention, const char *what, const char *name, const char *format, ...) JANSSON_ATTRS((format(printf, 5, 6)));
 PRIVATE void add_new_errors(hgobj gobj, json_t *jn_attention, json_t *report);
 PRIVATE void tell_attention(hgobj gobj, json_t *report);
 PRIVATE const char *html2text(const char *html, char *bf, size_t bfsize);
@@ -4906,10 +4906,18 @@ PRIVATE void top_table(gbuffer_t *gbuf, const char *title, json_t *jn_top, int l
 }
 
 /***************************************************************************
- *  Add a thing that needs attention: {reason, html}. The format makes the
- *  html, whose variables come through html_escape().
+ *  Add a thing that needs attention: {reason, html}. `what` and the `name`
+ *  it happens to ("" if none) make the reason. The format makes the html,
+ *  whose variables come through html_escape().
  ***************************************************************************/
-PRIVATE void add_attention(hgobj gobj, json_t *jn_attention, const char *reason, const char *format, ...)
+PRIVATE void add_attention(
+    hgobj gobj,
+    json_t *jn_attention,
+    const char *what,
+    const char *name,
+    const char *format,
+    ...
+)
 {
     gbuffer_t *gbuf = gbuffer_create(1024, 64*1024);
     if(!gbuf) {
@@ -4922,8 +4930,8 @@ PRIVATE void add_attention(hgobj gobj, json_t *jn_attention, const char *reason,
     gbuffer_vprintf(gbuf, format, ap);
     va_end(ap);
 
-    json_t *jn_item = json_pack("{s:s, s:s%}",
-        "reason", reason,
+    json_t *jn_item = json_pack("{s:s+, s:s%}",
+        "reason", what, name? name : "",
         "html", (char *)gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf)
     );
     GBUFFER_DECREF(gbuf)
@@ -4932,7 +4940,7 @@ PRIVATE void add_attention(hgobj gobj, json_t *jn_attention, const char *reason,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_JSON,
             "msg",          "%s", "What needs attention is not valid UTF-8",
-            "reason",       "%s", reason,
+            "what",         "%s", what,
             NULL
         );
         return;
@@ -4997,9 +5005,7 @@ PRIVATE void add_new_errors(hgobj gobj, json_t *jn_attention, json_t *report)
             }
         }
         if(!seen) {
-            char reason[MAX_SAMPLE_LEN + 32];
-            snprintf(reason, sizeof(reason), "new error: %s", signature);
-            add_attention(gobj, jn_attention, reason,
+            add_attention(gobj, jn_attention, "new error: ", signature,
                 "New error, not among yesterday's: <code>%s</code> (&times;%lld)",
                 html_escape(signature, bf, sizeof(bf)),
                 (long long)json_integer_value(json_object_get(jn_sig, "count"))
@@ -5025,17 +5031,16 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
     json_int_t s5xx = json_integer_value(json_object_get(json_object_get(totals, "status"), "5xx"));
 
     char bf[2048];
-    char reason[PATH_MAX];
 
     if(requests == 0 && json_integer_value(json_object_get(errors, "total")) == 0) {
-        add_attention(gobj, jn_attention, "nothing was read for the day", "%s",
+        add_attention(gobj, jn_attention, "nothing was read for the day", "", "%s",
             "Nothing was read for this day. Either the node served nothing, "
             "or the yuno cannot see the log. Run <code>list-sources</code>."
         );
     }
 
     if(s5xx > 0) {
-        add_attention(gobj, jn_attention, "server errors (5xx)",
+        add_attention(gobj, jn_attention, "server errors (5xx)", "",
             "<b>%lld server errors (5xx)</b>, listed in the report.",
             (long long)s5xx
         );
@@ -5051,8 +5056,7 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
         json_int_t unparsed = json_integer_value(json_object_get(jn_source, "unparsed"));
         if(unparsed > 0) {
             const char *file = json_string_value(json_object_get(jn_source, "file"));
-            snprintf(reason, sizeof(reason), "lines not read by the parser: %s", file);
-            add_attention(gobj, jn_attention, reason,
+            add_attention(gobj, jn_attention, "lines not read by the parser: ", file,
                 "%lld lines of <code>%s</code> could not be read by the parser.",
                 (long long)unparsed,
                 html_escape(file, bf, sizeof(bf))
@@ -5064,8 +5068,7 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
     json_array_foreach(json_object_get(report, "stalled_rotations"), idx, jn_entry) {
         char bf2[512];
         const char *rotated = json_string_value(json_object_get(jn_entry, "rotated"));
-        snprintf(reason, sizeof(reason), "log rotation stalled: %s", rotated);
-        add_attention(gobj, jn_attention, reason,
+        add_attention(gobj, jn_attention, "log rotation stalled: ", rotated,
             "<b>Log rotation stalled</b>: <code>%s</code> is %lld hours newer "
             "than <code>%s</code>. The web server never reopened after the "
             "rotation and still writes to the rotated file; it will not retry "
@@ -5084,7 +5087,7 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
     json_t *jn_f2b = json_object_get(report, "fail2ban");
     if(json_is_true(json_object_get(jn_f2b, "enabled"))) {
         if(!json_is_true(json_object_get(jn_f2b, "read"))) {
-            add_attention(gobj, jn_attention, "the log of fail2ban could not be read",
+            add_attention(gobj, jn_attention, "the log of fail2ban could not be read", "",
                 "fail2ban's log could not be read (<code>%s</code>), so this report "
                 "cannot say who was banned. On a node that ships it 0600, run "
                 "<code>tools/fail2ban/make-fail2ban-log-readable.sh</code>.",
@@ -5098,6 +5101,10 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
                  *  the command that is not there
                  */
                 gbuffer_t *gbuf_actions = gbuffer_create(1024, 32*1024);
+                if(!gbuf_actions) {
+                    // Error already logged
+                    return jn_attention;
+                }
                 const char *sep = "";
                 const char *jail;
                 json_t *jn_actions;
@@ -5115,7 +5122,7 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
                         sep = "; ";
                     }
                 }
-                add_attention(gobj, jn_attention, "fail2ban counted bans that it did not apply",
+                add_attention(gobj, jn_attention, "fail2ban counted bans that it did not apply", "",
                     "<b>fail2ban counted bans that it did not apply</b>: an action failed %lld times (%.*s"
                     "). fail2ban counts such a ban as made, and the client still connects. The "
                     "cause is in the ERROR lines of its log, usually a command that is not "
@@ -5139,7 +5146,7 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
                 }
             }
             if(offenders > 0 && banned == 0) {
-                add_attention(gobj, jn_attention, "fail2ban banned none of the top offenders",
+                add_attention(gobj, jn_attention, "fail2ban banned none of the top offenders", "",
                     "<b>fail2ban banned none of the %lld top offenders</b> that probed "
                     "3 times or more. The jail may be watching nothing: check "
                     "<code>fail2ban-client get yuneta-nginx-probe logpath</code>.",
@@ -5151,8 +5158,7 @@ PRIVATE json_t *attention_of(hgobj gobj, json_t *report)
 
     json_array_foreach(json_object_get(report, "truncated"), idx, jn_entry) {
         const char *counter = json_string_value(json_object_get(jn_entry, "counter"));
-        snprintf(reason, sizeof(reason), "a counter hit its cap: %s", counter);
-        add_attention(gobj, jn_attention, reason,
+        add_attention(gobj, jn_attention, "a counter hit its cap: ", counter,
             "The counter <code>%s</code> hit its cap; %lld keys were dropped.",
             html_escape(counter, bf, sizeof(bf)),
             (long long)json_integer_value(json_object_get(jn_entry, "dropped"))

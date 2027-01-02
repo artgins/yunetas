@@ -13,7 +13,12 @@
 
 - **On a first install, the web server does not log as an error a file that does not exist.** The `nginx.conf` that the packages make has `log_not_found off`. A robot
   that asks for names that do not exist filled the error log, and the web report had new errors every day. Those requests are in the access log, with the status
-  404, and the report counts them from there. The package never changes the `nginx.conf` of a node that has one. Add the line there by hand.
+  404, and the report counts them from there. The package never changes the `nginx.conf` of a node that has one.
+  If the next command gives no file, add the line by hand, or `logcenter` can get up to 20 errors a day from those requests:
+
+  ```bash
+  grep -rl log_not_found /yuneta/bin/nginx/conf     # a file with "log_not_found  off;" in its http block
+  ```
 
 ## v7.48.0 (2027-01-02)
 
