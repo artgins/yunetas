@@ -26,7 +26,13 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-None known in the SDK, the JavaScript libraries or the CLI (2027-01-01).
+- **A websocket client drops the path of its url** (low, Yuneta Deploy, 2027-01-02). `ycommand -u wss://<host>/ws`
+  sends `GET /`, so it does not reach a yuno that nginx serves under a path. `C_WEBSOCKET` asks for its attribute
+  `resource`, whose default is `/`, and nobody writes the path of the url in it. No log says that the path was not used. The
+  tool says *"Cannot connect"*, and the cause, *"NO 101 HTTP Response"*, is only in the log. A client that is in a
+  configuration can write `resource` in the `kw` of its `C_WEBSOCKET`. The fix: with `resource` at its default, the client takes the path
+  and the query of its url. Look first for clients whose url has a path that is ignored today. The browser client of gobj-js is
+  not affected.
 
 ---
 
