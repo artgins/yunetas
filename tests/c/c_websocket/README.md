@@ -141,7 +141,7 @@ client, which sends on the same connection:
    close) delivered the message cut at the max (red: *"A fragmented message
    bigger than the max was delivered"*).
 
-`test10` (`main_test10.c` + `c_test10.c`, port 7887) is a `C_WEBSOCKET` server that must
+`test10` (`main_test10.c` + `c_test10.c`, port 7905) is a `C_WEBSOCKET` server that must
 not lose its last bytes. The peers are raw sockets of the test, one after another. Each one
 must get all that the server sent, and then the end of the connection, not a reset:
 
@@ -155,6 +155,18 @@ must get all that the server sent, and then the end of the connection, not a res
 
 Up to 7.39.0 the peers of cases 4 and 5 got 10 bytes, the head of the frame. The first three
 cases passed then too, on a loopback.
+
+`test11` (`main_test11.c` + `c_test11.c`, port 7920) is a raw server and five `C_WEBSOCKET` clients. Each client must ask for the
+path and the query of its url, without the fragment, and its `Host` is the one of its url. The last one has a `resource` of its own,
+and asks for it:
+
+| Url | `resource` | The request |
+|---|---|---|
+| `ws://127.0.0.1:7920` | | `GET /` |
+| `ws://localhost:7920/ws` | | `GET /ws`, with `Host: localhost:7920` |
+| `ws://127.0.0.1:7920/ws/deep?x=1&y=a/b#here` | | `GET /ws/deep?x=1&y=a/b` |
+| `ws://127.0.0.1:7920?only=query` | | `GET /?only=query` |
+| `ws://127.0.0.1:7920/ignored` | `/mine` | `GET /mine` |
 
 The raw servers of test1, test2, test3, test5 and test7 answer the
 `Sec-WebSocket-Accept` of the key the client sent, computed by

@@ -587,8 +587,8 @@ If the node is alive yet, run `delete-key-holder` in it before. If you do not, i
 A key that somebody deletes to erase data must disappear from the holders too:
 
 1. In the node, stop the yunos of the store with `kill-yuno`, and then run `delete-store-key name=mydb force=1`. A yuno that
-   runs has the keys in its memory: it goes on writing with them, and those records are lost when it stops. The answer names
-   the places that have a copy yet.
+   runs has the keys in its memory, so the command is refused while one of them runs. The answer names the places that have a
+   copy yet.
 2. In each holder, run `delete-held-key node_id=<node_id> name=mydb force=1`.
 3. In the node, say it: `confirm-store-key-copy name=mydb where=vault gone=1`.
 

@@ -832,7 +832,7 @@ PRIVATE void end_case(hgobj gobj)
         start_case(gobj, (char)(priv->cur_case + 1));
     } else {
         priv->cur_case = 0;
-        set_yuno_must_die();
+        gobj_post_event(gobj, EV_TEST_NO_LIMIT, 0, gobj);
     }
 }
 
@@ -1439,9 +1439,9 @@ PRIVATE json_t *store_record(
 }
 
 /***************************************************************************
- *  Case H, while the manager is paused: two records into its store
+ *  A record into the store of the manager, while it is paused
  ***************************************************************************/
-PRIVATE void add_records_to_store(hgobj gobj)
+PRIVATE void add_record_to_store(hgobj gobj, json_t *record)    // owned
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -1459,19 +1459,28 @@ PRIVATE void add_records_to_store(hgobj gobj)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        JSON_DECREF(record)
         return;
     }
 
-    json_int_t now = (json_int_t)time_in_seconds();
-    json_int_t old = now - OLD_DAYS * 86400;
     md2_record_ex_t md_record;
-    if(tranger2_append_record(tranger, "tasks", 0, 0, &md_record,
-            store_record(GONE_TASK_ID, "gone", "hx", "running", now, 0)) < 0 ||
-       tranger2_append_record(tranger, "tasks", 0, 0, &md_record,
-            store_record(OLD_TASK_ID, "steps", "hold", "done", old, old)) < 0) {
-        fail(gobj, "tranger2_append_record", "", "two records appended");
+    if(tranger2_append_record(tranger, "tasks", 0, 0, &md_record, record) < 0) {
+        fail(gobj, "tranger2_append_record", "", "the record appended");
     }
     tranger2_shutdown(tranger);
+}
+
+/***************************************************************************
+ *  Case H, while the manager is paused: two records into its store
+ ***************************************************************************/
+PRIVATE void add_records_to_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t now = (json_int_t)time_in_seconds();
+    json_int_t old = now - OLD_DAYS * 86400;
+    add_record_to_store(gobj, store_record(GONE_TASK_ID, "gone", "hx", "running", now, 0));
+    add_record_to_store(gobj, store_record(OLD_TASK_ID, "steps", "hold", "done", old, old));
 
     json_object_set_new(priv->ids, "hx", json_string(GONE_TASK_ID));
     json_object_set_new(priv->names, GONE_TASK_ID, json_string("hx"));
@@ -2427,6 +2436,31 @@ PRIVATE int ac_restart(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  The end, with no task live: keep_history_days 0 is no limit, and a task that
+ *  ended long ago stays. Up to 7.48.1 every task that ended was deleted.
+ ***************************************************************************/
+PRIVATE int ac_no_limit(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    KW_DECREF(kw)
+
+    json_int_t old = (json_int_t)time_in_seconds() - OLD_DAYS * 86400;
+    gobj_pause(priv->manager);
+    add_record_to_store(gobj, store_record(OLD_TASK_ID, "steps", "hold", "done", old, old));
+    gobj_write_integer_attr(priv->manager, "keep_history_days", 0);
+    gobj_play(priv->manager);
+
+    json_t *record = cmd_ok(gobj, "task-status", json_pack("{s:s}", "task_id", OLD_TASK_ID));
+    if(record) {
+        check_str(gobj, "the old task, with no limit", kw_get_str(gobj, record, "state", "", 0), "done");
+    }
+    JSON_DECREF(record)
+    set_yuno_must_die();
+    return 0;
+}
+
+/***************************************************************************
  *  A case that does not end
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -2481,6 +2515,7 @@ GOBJ_DEFINE_EVENT(EV_TEST_RUN);
 GOBJ_DEFINE_EVENT(EV_TEST_SEEN);
 GOBJ_DEFINE_EVENT(EV_TEST_HELD);
 GOBJ_DEFINE_EVENT(EV_TEST_RESTART);
+GOBJ_DEFINE_EVENT(EV_TEST_NO_LIMIT);
 GOBJ_DEFINE_EVENT(EV_TEST_SETTLE);
 
 /***************************************************************************
@@ -2509,6 +2544,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_SEEN,              ac_seen,                0},
         {EV_TEST_HELD,              ac_held,                0},
         {EV_TEST_RESTART,           ac_restart,             0},
+        {EV_TEST_NO_LIMIT,          ac_no_limit,            0},
         {EV_TEST_SETTLE,            ac_settle,              0},
         {EV_TIMEOUT,                ac_timeout,             0},
         {0,0,0}
@@ -2528,6 +2564,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_SEEN,              0},
         {EV_TEST_HELD,              0},
         {EV_TEST_RESTART,           0},
+        {EV_TEST_NO_LIMIT,          0},
         {EV_TEST_SETTLE,            0},
         {EV_TIMEOUT,                0},
         {NULL, 0}

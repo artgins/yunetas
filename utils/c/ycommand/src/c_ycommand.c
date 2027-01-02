@@ -3040,12 +3040,11 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->requests_pending = 0;     // nothing comes of a peer that is gone
     priv->request_in_flight = FALSE;
     priv->console_pending = FALSE;
+    const char *refusal = kw_get_str(gobj, kw, "comment", 0, 0);
+    if(refusal) {
+        fprintf(stderr, "\nIdentity card refused, cause: %s\n", peer_comment(gobj, kw));
+    }
     if(priv->verbose || priv->interactive) {
-        const char *comment = kw_get_str(gobj, kw, "comment", 0, 0);
-        if(comment) {
-            comment = peer_comment(gobj, kw);
-            printf("\nIdentity card refused, cause: %s", comment);
-        }
         printf("\nDisconnected.\n");
     }
 

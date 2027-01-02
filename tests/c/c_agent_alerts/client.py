@@ -29,7 +29,8 @@
 #   11. A yuno that is launched and does not connect (alert_not_connected, 4 s
 #      here): one that ends by itself, one with a launch that fails, and one
 #      that nobody knows how it ended. Each one is an alert `down`, and it is
-#      over when the yuno connects, or with kill-yuno. With 0 there is no alert.
+#      over when the yuno connects, or with kill-yuno. With 0 there is no
+#      alert, but the one of a launch that fails (up to 7.48.1, neither).
 #      A launch that fails before there is a process has it too. disable-yuno
 #      ends it, and says it.
 #
@@ -240,6 +241,13 @@ async def never_connects(ws):
     rows = await alerts(ws)
     check("11. alert_not_connected 0: no alert: %s" % rows, rows == [])
     await other.close()
+    program("#!/bin/sh\nexit 3\n")
+    other = await launch(ws, "11. a launch that fails, with 0", 151, {})
+    await alerts_when(ws, "11. a launch that fails, with 0", one("its launch failed. It ended before its start"), secs=3)
+    await other.close()
+    await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    await alerts_when(ws, "11. kill-yuno ends it, with 0", lambda rows: rows == [], secs=2)
+    program("#!/bin/sh\nexit 0\n")
 
     await write_agent(ws, "alert_not_connected", 4000)
     n = len(await emails(ws))

@@ -360,6 +360,9 @@ PRIVATE int ac_on_open_error(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->open_errors++;
+    check(gobj, "the cause of the refusal",
+        strcmp(kw_get_str(gobj, kw, "comment", "", 0), "not today") == 0
+    );
     check(gobj, "no email with a link that did not open", priv->emails == 0);
 
     KW_DECREF(kw)

@@ -1457,6 +1457,12 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
          *  forever, and without this line a misconfigured backend
          *  would be silent in the operational logs.
          */
+        json_t *kw_on_open_error = json_pack("{s:s, s:s, s:s}",
+            "remote_yuno_name", gobj_read_str_attr(gobj, "remote_yuno_name"),
+            "remote_yuno_role", gobj_read_str_attr(gobj, "remote_yuno_role"),
+            "remote_yuno_service", gobj_read_str_attr(gobj, "remote_yuno_service")
+        );
+
         if(priv->id_refusal) {
             /*
              *  The remote answered and refused us: its reason says what
@@ -1474,6 +1480,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 "url",                  "%s", gobj_read_str_attr(gobj, "url"),
                 NULL
             );
+            json_object_set_new(kw_on_open_error, "comment", json_string(priv->id_refusal));
             GBMEM_FREE(priv->id_refusal)
         } else {
             gobj_log_warning(gobj, 0,
@@ -1486,12 +1493,6 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 NULL
             );
         }
-
-        json_t *kw_on_open_error = json_pack("{s:s, s:s, s:s}",
-            "remote_yuno_name", gobj_read_str_attr(gobj, "remote_yuno_name"),
-            "remote_yuno_role", gobj_read_str_attr(gobj, "remote_yuno_role"),
-            "remote_yuno_service", gobj_read_str_attr(gobj, "remote_yuno_service")
-        );
 
         gobj_publish_event(gobj, EV_ON_OPEN_ERROR, kw_on_open_error);
     }

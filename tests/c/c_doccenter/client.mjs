@@ -777,6 +777,35 @@ async function nothing_goes_on(what)
     check(`${what}: and the repository is not in memory`, same(in_memory(), []));
 }
 
+/*
+ *  A source with a memory_path of its own goes out of the configuration after
+ *  a read that a dead yuno left there: the yuno knows the directory of its
+ *  last start. Up to 7.48.1 what was there stayed
+ */
+async function a_memory_path_of_its_own(config_without)
+{
+    const own = "/dev/shm/own";
+    const left = join(own, "doccenter^docs^sandbox^AbCdEf");
+    mkdirSync(own);
+    const config = JSON.parse(readFileSync(join(WORK, "doccenter.json"), "utf8"));
+    config.global["doccenter.sources"][0].memory_path = own;
+    writeFileSync(join(WORK, "other.json"), JSON.stringify(config));
+    let doccenter = run("doccenter", "other.log", "other.json");
+    const ana = await user("ana");
+    await first_read_is_done(ana, "team");
+    await stop("doccenter", doccenter);
+
+    mkdirSync(join(left, "repository"), {recursive: true});
+    writeFileSync(join(WORK, "other.json"), JSON.stringify(config_without));
+    doccenter = run("doccenter", "other.log", "other.json");
+    check("what was left in the memory_path of a source that is not there is removed",
+        await wait_for("it is there", () => !existsSync(left)));
+    const bob = await user("bob");
+    await first_read_is_done(bob, "manual");
+    await stop("doccenter", doccenter);
+    rmSync(own, {recursive: true});
+}
+
 async function reads_that_do_not_end()
 {
     const in_a_clone = () => {
@@ -829,6 +858,11 @@ async function reads_that_do_not_end()
     const bob = await user("bob");
     await first_read_is_done(bob, "manual");
     await stop("doccenter", doccenter);
+    check("the documents of a source that is not there are said",
+        /documents of a source that is not in the configuration.*"source": "team", "documents": [1-9]/s
+            .test(readFileSync(join(WORK, "other.log"), "utf8")));
+
+    await a_memory_path_of_its_own(config2);
 
     doccenter = run("doccenter", "restarted.log", "doccenter.json");
     const ana2 = await user("ana");

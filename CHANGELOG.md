@@ -1,5 +1,50 @@
 # **Changelog**
 
+## Unreleased
+
+The small defects that were open in `TODO.md`. In most of them an attribute or a command did more, or less, than it said.
+
+### Before you use it
+
+- **If the url of a websocket client has a path, the client asks for it now.** Up to now it asked for `/`. Look at the urls of your
+  configurations. See [The path of the url](https://doc.yuneta.io/protocol#c-websocket-resource).
+- **If an `archive_keeper` has one of its directories inside another, it does not start.** Move one of them, with its data, before you
+  update it.
+- **If a `C_TASK_MANAGER` has `keep_history_days` 0, its store keeps every task from now on.** Write the days that you want.
+- **If a `logcenter` has another `subject`, its e-mails have it now.** Look at the filters of your mail.
+
+### Changed
+
+- **`delete-store-key` is refused while a yuno that runs uses the keys.** That yuno had them in memory and wrote records that
+  nobody can read after its stop. Stop the yuno first. The keys of a group are deleted as before, because `reload-keys` forgets them. See
+  [the note of the command](https://doc.yuneta.io/yuneta-agent#yuneta-agent-store-keys).
+- **`delete-binary` and `delete-config` are refused for a version that a yuno of a snap runs with.** A snap marks only the newest version, so an
+  older one was deleted, and that snap did not start its yuno. `force=1` deletes it, as before for the marked ones.
+- **`check-yunos` with a `realm_id` that does not exist answers an error.** It answered *"0 yunos checked, all ok"*.
+- **`archive_keeper` refuses directories that are one inside another**, as it refused two that are the same one.
+
+### Fixed
+
+- **A websocket client dropped the path and the query of its url, and its `Host` was the address of the server.** So
+  `ycommand -u wss://<host>/ws` did not reach a yuno that a web server gives under a path, and no log said why. Now the two are the ones of
+  the url.
+- **`ycommand` and `ystats` ended with an error and no text when the yuno refused the user.** Now they say the cause in their error output. The
+  event `EV_ON_OPEN_ERROR` of `C_IEVENT_CLI` carries it in `comment`.
+- **`keep_history_days` 0 of `C_TASK_MANAGER` deleted every task that ended.** Now it is "no limit", as 0 is in the other attributes of the
+  class.
+- **`disable-send-summary` of `logcenter` also stopped the e-mail of a disk or a memory that is low.** Now it stops only the summary of each day.
+- **`alert_not_connected` 0 of the agent also stopped the alert of a launch that failed.** Now that alert comes always.
+- **The attribute `subject` of `logcenter` was not read.**
+- **`write-attr`, or a configuration, was able to give `timeout_restart_yuneta` and `queue_restart_limit` of `logcenter` a value under the minimum that
+  their command asks for.** Now the minimum is used, with a WARNING. With a low value, a queue that grows restarts the node again and
+  again.
+- **`search` and `tail` of `logcenter` took the levels `AUDIT` and `STATS`, which no record has.** They refuse them. A monitor record has its level,
+  `MONITOR`, in the file. It had the one of `DEBUG`.
+- **`archive_sender` and `archive_keeper` made their directories with no log when they were not there.** With a disk that is not mounted, the backup
+  went to the disk of the system. Now a WARNING says it. It comes at the first start too.
+- **`doccenter` did not clean what a read left in the `memory_path` of a source that is not in the configuration any more**, and did not say that
+  the documents of that source stay in the store.
+
 ## v7.48.1 (2027-01-02)
 
 Three corrections of faults that lost data or left a yuno stopped. They were found when the docs were read against the code. With

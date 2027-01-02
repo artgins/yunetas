@@ -252,8 +252,9 @@ Each read has a directory of its own, `/dev/shm/<role>^<realm>^<name>^<six lette
 that only the user `yuneta` can open. When the yuno stops, or the read takes too
 long, it stops git and removes the directory at once. A yuno that dies cannot do it:
 git ends by its own time limit, and the next start of the yuno removes what was
-left. In `/dev/shm` it does it also for a source that is not in the configuration now. If that source had a
-`memory_path` of its own, remove by hand what is there.
+left, also for a source that is not in the configuration now. For that, the yuno keeps the `memory_path` of each source that has
+one of its own, in its persistent attribute `own_memory_paths`. Up to 7.48.1 it cleaned only `/dev/shm` for a source that was not
+there.
 
 A directory of the node is read where it is. Its files are in clear, and only the
 copy in the store is encrypted.
@@ -267,8 +268,15 @@ directory than before, it removes all the documents of that source. So a
 configuration with an error gives fewer documents, and never the documents that a
 reader must not see.
 
-If you take a source out of the configuration, nobody can read it, but its documents stay in the store, encrypted. To
-remove them, see [what stays in the store](#doccenter-old-documents).
+If you take a source out of the configuration, nobody can read it, but its documents stay in the store, encrypted. A WARNING
+says it at each start, with the source and how many documents it has:
+
+```text
+"msg": "The store has documents of a source that is not in the configuration: nobody can read them, and they stay",
+"source": "team", "documents": 41
+```
+
+To remove them, see [what stays in the store](#doccenter-old-documents).
 
 (doccenter-results)=
 | `result` | What happened | What to do |

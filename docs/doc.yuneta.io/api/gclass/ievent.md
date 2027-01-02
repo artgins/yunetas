@@ -113,6 +113,25 @@ To switch it off from the agent's json file:
 }
 ```
 
+### When the other side refuses the identity card
+
+A link that does not open publishes `EV_ON_OPEN_ERROR`, and tries again. If the cause is that the other yuno refused the identity
+card, its `kw` has the text of that yuno in `comment`. With no `comment`, nobody answered:
+
+```C
+PRIVATE int ac_on_open_error(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    const char *refusal = kw_get_str(gobj, kw, "comment", "", 0);   // "Without JWT/passw the peer address is not trusted"
+    if(!empty_string(refusal)) {
+        // the yuno is there, and it does not take this user
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+The text is the one of the other side. Do not take a decision from it.
+
 ### Subscriptions that are only local
 
 A subscription to an event of the remote yuno goes to it, at once in session or

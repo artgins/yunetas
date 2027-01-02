@@ -411,8 +411,18 @@ PRIVATE int mt_start(hgobj gobj)
     }
 
     if(!is_directory(priv->ready_directory)) {
+        BOOL no_archive = !is_directory(priv->archive_directory);
         if(mkrdir(priv->ready_directory, 02770) < 0) {
             return -1;  // Error already logged
+        }
+        if(no_archive) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "archive_directory was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
+                "archive_directory", "%s", priv->archive_directory,
+                NULL
+            );
         }
     }
     if(!priv->gobj_fs) {

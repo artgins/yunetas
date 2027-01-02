@@ -89,9 +89,8 @@ PRIVATE const char *priority_names[]={
     "NOTICE",
     "INFO",
     "DEBUG",
-    "STATS",
+    "AUDIT",        // written without header
     "MONITOR",
-    "AUDIT",
     0
 };
 
@@ -483,7 +482,7 @@ PUBLIC int rotatory_write(hrotatory_h hr_, int priority, const char* bf, size_t 
          */
         return 0;
     }
-    if(priority < 0 || priority > LOG_AUDIT) {
+    if(priority < 0 || priority > LOG_MONITOR) {
         priority = LOG_DEBUG;
     }
 

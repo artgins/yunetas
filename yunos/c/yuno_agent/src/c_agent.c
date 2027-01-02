@@ -272,7 +272,7 @@ PRIVATE void stop_keys_watches(hgobj gobj);
 PRIVATE void end_key_alerts(hgobj gobj);
 PRIVATE const char *json_text(json_t *jn, const char *key);
 PRIVATE char *join_texts(json_t *jn_texts, char *bf, size_t bfsize);
-PRIVATE json_t *users_of_store_keys(hgobj gobj);
+PRIVATE json_t *users_of_store_keys(hgobj gobj, BOOL running);
 PRIVATE BOOL can_wrap_keys(void);
 PRIVATE hgobj controlcenter_in_session(hgobj gobj);
 PRIVATE void arm_cc_alerts(hgobj gobj);
@@ -1583,7 +1583,7 @@ SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "list-store-keys",  SDF_AUTHZ_X,        0,                  pm_list_store_keys, cmd_list_store_keys,"The keys of the encrypted stores of the node (store_keys_dir): for each file its name, its path (the keys_file of a C_TRANGER), its key versions and the current one, and how many groups of the store have keys (name=<store> lists them). For each file too: when it was made and changed, the yunos that use it (used_by), its copies and whether one of them is safe. Never a key"),
 SDATACM2 (DTP_SCHEMA,   "create-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_create_store_key,"Make the keys of an encrypted store: a new file <name>.keys with one random key, mode 0600. A name that exists is refused. Put its path in the keys_file of the tranger of the yuno, or in the persistent_attrs_keys_file of the yuno for the secrets that it saves. A lost file is lost data: keep a copy of it away from the backup of the store"),
 SDATACM2 (DTP_SCHEMA,   "rotate-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_rotate_store_key,"Add a key version to the keys <name>, the new current one. The old versions stay, to read the old records. Then reload-keys in the yuno that writes the store. A replica takes the new keys by itself: only one built with an SDK before 7.46.0 needs its own reload-keys, before the master"),
-SDATACM2 (DTP_SCHEMA,   "delete-store-key", SDF_AUTHZ_X,        0,                  pm_delete_store_key, cmd_delete_store_key,"Delete the keys <name>. Every record encrypted with them is lost for good, in the store and in each copy of it. The keys of the groups of the store are not deleted: the answer says how many are left, delete each one with group=. force=1 is required"),
+SDATACM2 (DTP_SCHEMA,   "delete-store-key", SDF_AUTHZ_X,        0,                  pm_delete_store_key, cmd_delete_store_key,"Delete the keys <name>. Every record encrypted with them is lost for good, in the store and in each copy of it. The keys of the groups of the store are not deleted: the answer says how many are left, delete each one with group=. force=1 is required. Refused while a yuno that runs uses them (not for the keys of a group)"),
 SDATACM2 (DTP_SCHEMA,   "node-wrap-key",    SDF_AUTHZ_X,        0,                  0,              cmd_node_wrap_key,"The public key of this node for the wraps of keys (X25519MLKEM768, post-quantum) and its fingerprint, with the uuid and the hostname of the node, made at the first call. The public key is not a secret: give it to the node that exports keys for this one (export-store-key recipient=). Its fingerprint goes by a way you trust (read it here, on the console of this node): it is what says that the public key that arrived is this one"),
 SDATACM2 (DTP_SCHEMA,   "export-store-key", SDF_AUTHZ_X,        0,                  pm_export_store_key, cmd_export_store_key,"Wrap the keys <name> (or those of its group) for the public key of a recipient, checked against its fingerprint: only the private key of the recipient opens the answer, which has no key in clear. The answer says the fingerprint of the keys (keys_fingerprint): import-store-key must answer the same one. For a replica on another node, or a safe copy"),
 SDATACM2 (DTP_SCHEMA,   "import-store-key", SDF_AUTHZ_X,        0,                  pm_import_store_key, cmd_import_store_key,"Open keys that export-store-key of another node wrapped for the public key of THIS node (node-wrap-key), and make the keys <name> with them. A name that exists is refused. Anybody with the public key of this node can wrap keys for it: compare the fingerprint this command answers with the keys_fingerprint that export-store-key answered"),
@@ -1763,7 +1763,7 @@ SDATA (DTP_BOOLEAN,     "keep_store_keys",  SDF_WR|SDF_PERSIST, "0",            
 SDATA (DTP_DICT,        "key_holders",      SDF_RD|SDF_PERSIST, "{}",           "The nodes that keep a safe copy of the keys of this node: {name: {node_id, hostname, alg, public, fingerprint, added_t}}. By add-key-holder and delete-key-holder"),
 SDATA (DTP_INTEGER,     "alert_key_without_copy",SDF_WR|SDF_PERSIST,"600000",   "Milliseconds that the keys of a store can have no safe copy before the alert store_key_without_copy: new keys, keys rotated, a holder that does not answer. 0: no alert"),
 SDATA (DTP_INTEGER,     "key_copies_retry", SDF_RD,             "60000",        "Milliseconds to try again a copy of keys that was not made, doubled each time up to an hour. Other keys, and a new session with the control center, try at once. Config only"),
-SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended in the first minute, the alert comes then. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no alert"),
+SDATA (DTP_INTEGER,     "alert_not_connected",SDF_WR|SDF_PERSIST,"600000",      "Milliseconds from the launch of a yuno to its alert when it did not connect with the agent. If it ended in the first minute, the alert comes then. It must be longer than the start of the slowest yuno of the node (the load of its stores). 0: no wait, and no alert of a yuno that was launched and did not connect. A launch that failed has its alert always"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_DICT,        "restart_confirm",  SDF_RD|SDF_PERSIST, "{}",           "The last restart to confirm (back_to of deactivate-snap): {state, back_to, confirm_within, asked_by, asked_at, confirm_by, extended, ended_at, why}, with state waiting, confirmed, went back or cannot go back. Empty after a restart with nothing to confirm"),
 SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores, and the secrets that it saved, for encryption-status, never one of them: {yuno_id: {yuneta_version, says, persistent_attrs_keys_file, saved_secrets: {service: {attribute: state}}, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, journal_directory, last_try, last_try_cause, last_try_t, says_keys, keys_file, groups_keys_dir, keys_fingerprint, open, seen_t}}}}"),
@@ -5640,6 +5640,78 @@ PRIVATE int count_yunos_using(
 }
 
 /***************************************************************************
+ *  A snap holds the yunos as they were, and each one names the version of its
+ *  binary and of its configuration. The record of that version has the tag of
+ *  the snap only when it was the newest one at the shot. So the yunos of the
+ *  snaps are looked at too. Returns the comment of the refusal, NULL when no
+ *  snap needs what is deleted.
+ ***************************************************************************/
+PRIVATE json_t *refusal_of_a_version_of_a_snap(
+    hgobj gobj,
+    const char *topic_name,     // "binaries", "configurations"
+    json_t *instances,          // NOT owned, the versions that the delete takes
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    BOOL binaries = strcmp(topic_name, "binaries")==0;
+    const char *version_field = binaries? "role_version" : "name_version";
+
+    json_t *jn_refusal = NULL;
+    json_t *snaps = gobj_list_snaps(priv->resource, json_object(), src);
+    int idx; json_t *snap;
+    json_array_foreach(snaps, idx, snap) {
+        const char *snap_name = kw_get_str(gobj, snap, "name", "", 0);
+        json_t *jn_content = gobj_command(priv->resource, "snap-content",
+            json_pack("{s:o, s:s}",
+                "snap_id", json_sprintf("%d", (int)kw_get_int(gobj, snap, "id", 0, KW_WILD_NUMBER)),
+                "topic_name", "yunos"
+            ),
+            gobj
+        );
+        if(kw_get_int(gobj, jn_content, "result", -1, KW_REQUIRED) < 0) {
+            jn_refusal = json_sprintf(
+                "%s: cannot delete: the yunos of the snap '%s' cannot be read: %s. Use force=1 to delete anyway",
+                gobj_yuno_role_plus_name(), snap_name, kw_get_str(gobj, jn_content, "comment", "", 0)
+            );
+        }
+        json_t *jn_yunos = jn_refusal? NULL : kw_get_list(gobj, jn_content, "data", 0, KW_REQUIRED);
+        int i; json_t *yuno;
+        json_array_foreach(jn_yunos, i, yuno) {
+            const char *yuno_role = kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED);
+            const char *yuno_name = kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED);
+            const char *yuno_version = kw_get_str(gobj, yuno, version_field, "", KW_REQUIRED);
+            char id[NAME_MAX*2];
+            snprintf(id, sizeof(id), "%s%s%s", yuno_role, binaries? "" : ".", binaries? "" : yuno_name);
+
+            int j; json_t *instance;
+            json_array_foreach(instances, j, instance) {
+                if(strcmp(SDATA_GET_ID(instance), id)==0 &&
+                        strcmp(kw_get_str(gobj, instance, "version", "", KW_REQUIRED), yuno_version)==0) {
+                    jn_refusal = json_sprintf(
+                        "%s: cannot delete %s '%s' %s: the yuno %s^%s of the snap '%s' runs with it (rollback). "
+                        "Use force=1 to delete anyway (that snap does not start the yuno then)",
+                        gobj_yuno_role_plus_name(),
+                        binaries? "binary" : "configuration",
+                        id, yuno_version, yuno_role, yuno_name, snap_name
+                    );
+                    break;
+                }
+            }
+            if(jn_refusal) {
+                break;
+            }
+        }
+        JSON_DECREF(jn_content)
+        if(jn_refusal) {
+            break;
+        }
+    }
+    JSON_DECREF(snaps)
+    return jn_refusal;
+}
+
+/***************************************************************************
  *  A delete of one release or version, with a snap active that does not have
  *  the id. The treedb loaded the instances of the id and no primary, and its
  *  delete needs the primary. Returns the comment of the refusal, NULL when
@@ -6024,6 +6096,9 @@ PRIVATE json_t *cmd_delete_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
                 );
                 break;
             }
+        }
+        if(!jn_comment && !force) {
+            jn_comment = refusal_of_a_version_of_a_snap(gobj, resource, taken, src);
         }
         if(jn_comment) {
             break;
@@ -6834,9 +6909,9 @@ PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
         json_array_append_new(jn_taken_counts, json_integer((json_int_t)json_array_size(taken)));
         int use = count_yunos_using(gobj, taken, "name_version",
             whole? "": node_version, src);
-        JSON_DECREF(taken)
+        json_t *comment = NULL;
         if(use > 0 && !force) {
-            json_t *comment = json_sprintf(
+            comment = json_sprintf(
                 "%s: cannot delete configuration '%s' version '%s'%s. Using in %d yunos "
                 "(use force=1 to override)",
                 gobj_yuno_role_plus_name(),
@@ -6845,6 +6920,11 @@ PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
                 whole? " (its primary: the delete takes every version)": "",
                 use
             );
+        } else if(!force) {
+            comment = refusal_of_a_version_of_a_snap(gobj, resource, taken, src);
+        }
+        JSON_DECREF(taken)
+        if(comment) {
             JSON_DECREF(jn_taken_counts)
             JSON_DECREF(iter)
             return msg_iev_build_response(
@@ -7154,6 +7234,27 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
     const char *realm_id = kw_get_str(gobj, kw, "realm_id", "", 0);
     json_int_t since = kw_get_int(gobj, kw, "since", 0, 0);
+
+    if(!empty_string(realm_id)) {
+        json_t *realm = gobj_get_node(
+            priv->resource,
+            "realms",
+            json_pack("{s:s}", "id", realm_id),
+            json_pack("{s:b}", "only_id", 1),
+            gobj
+        );
+        if(!realm) {
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: realm not found: '%s', nothing checked", gobj_yuno_role_plus_name(), realm_id),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+        JSON_DECREF(realm)
+    }
 
     json_t *filter = json_pack("{s:b}", "yuno_disabled", 0);
     if(!empty_string(realm_id)) {
@@ -15383,7 +15484,7 @@ PRIVATE json_t *cmd_list_store_keys(hgobj gobj, const char *cmd, json_t *kw, hgo
 
     look_at_store_keys(gobj);
     json_t *jn_holders = gobj_read_json_attr(gobj, "key_holders");
-    json_t *jn_users = users_of_store_keys(gobj);
+    json_t *jn_users = users_of_store_keys(gobj, FALSE);
 
     struct dirent *entry;
     while((entry = readdir(dp)) != NULL) {
@@ -15620,6 +15721,25 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
                 json_sprintf("%s: every record encrypted with the keys of the group %s of %s is lost for good without them. force=1 to delete them",
                     gobj_yuno_role_plus_name(), group, name),
             0, 0, kw);
+    }
+    /*
+     *  A running yuno has the keys in memory: it goes on writing with them,
+     *  and those records are lost when it stops. The keys of a group are
+     *  another case: reload-keys forgets them with the yuno running.
+     */
+    if(empty_string(group)) {
+        json_t *jn_users = users_of_store_keys(gobj, TRUE);
+        json_t *jn_running = json_object_get(json_object_get(jn_users, "names"), name);
+        if(json_array_size(jn_running) > 0) {
+            char who[256];
+            json_t *jn_why = json_sprintf(
+                "%s: keys %s not deleted: a yuno that runs uses them (%s), and every record that it writes after the delete is lost for good. Stop it first (kill-yuno)",
+                gobj_yuno_role_plus_name(), name, join_texts(jn_running, who, sizeof(who))
+            );
+            JSON_DECREF(jn_users)
+            return msg_iev_build_response(gobj, -1, jn_why, 0, 0, kw);
+        }
+        JSON_DECREF(jn_users)
     }
     if(tranger2_keys_file_delete(gobj, path) < 0) {
         // Error already logged
@@ -16791,10 +16911,11 @@ PRIVATE json_t *cmd_delete_held_key(hgobj gobj, const char *cmd, json_t *kw, hgo
 /***************************************************************************
  *  Who uses each file of keys: the configurations of this agent and of the
  *  yunos (a disabled one has its store yet), and what each one said of its
- *  stores.
+ *  stores. With `running`, only of who runs now: this agent, and the yunos
+ *  that run.
  *  The tables are of key_users_new(). Yours.
  ***************************************************************************/
-PRIVATE json_t *users_of_store_keys(hgobj gobj)
+PRIVATE json_t *users_of_store_keys(hgobj gobj, BOOL running)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -16805,7 +16926,7 @@ PRIVATE json_t *users_of_store_keys(hgobj gobj)
     json_t *iter = gobj_list_nodes(
         priv->resource,
         "yunos",
-        json_object(),  // filter: every yuno
+        running? json_pack("{s:b}", "yuno_running", 1) : json_object(),     // {}: every yuno
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
         gobj
     );
@@ -17180,7 +17301,7 @@ PRIVATE json_t *cmd_encryption_status(hgobj gobj, const char *cmd, json_t *kw, h
 
     json_t *jn_holders = gobj_read_json_attr(gobj, "key_holders");
     json_t *jn_to_do = json_array();
-    json_t *jn_users = users_of_store_keys(gobj);
+    json_t *jn_users = users_of_store_keys(gobj, FALSE);
     json_t *jn_node = node_of_encryption(gobj, jn_to_do);
     json_t *jn_not_seen = key_copies_not_seen(priv->key_copies);
     json_array_extend(jn_to_do, jn_not_seen);
@@ -22594,9 +22715,6 @@ PRIVATE void yuno_never_connected(hgobj gobj, json_t *yuno)
 
     const char *yuno_id = kw_get_str(gobj, yuno, "id", "", KW_REQUIRED);
     json_object_del(priv->launched_waiting, yuno_id);
-    if(gobj_read_integer_attr(gobj, "alert_not_connected") <= 0) {
-        return;
-    }
 
     json_t *jn_end = end_of_yuno(gobj, yuno);
     const char *end = kw_get_str(gobj, jn_end, "end", "", 0);
@@ -22640,9 +22758,7 @@ PRIVATE void yuno_cannot_be_launched(hgobj gobj, json_t *yuno)
 
     const char *yuno_id = kw_get_str(gobj, yuno, "id", "", KW_REQUIRED);
     json_object_del(priv->launched_waiting, yuno_id);
-    if(gobj_read_integer_attr(gobj, "alert_not_connected") <= 0) {
-        return;
-    }
+
     char name[NAME_MAX];
     build_role_plus_name(gobj, name, sizeof(name), yuno);
     start_alert(gobj, json_sprintf("%s`down", yuno_id), yuno_id, name, "down", json_pack("{s:s, s:s, s:s, s:s}",
@@ -22663,6 +22779,10 @@ PRIVATE void yuno_cannot_be_launched(hgobj gobj, json_t *yuno)
 PRIVATE void look_at_launched_yunos(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(gobj_read_integer_attr(gobj, "alert_not_connected") <= 0) {
+        json_object_clear(priv->launched_waiting);  // set to 0 while they waited
+    }
 
     const char *key; json_t *jn_wait; void *n;
     json_object_foreach_safe(priv->launched_waiting, n, key, jn_wait) {

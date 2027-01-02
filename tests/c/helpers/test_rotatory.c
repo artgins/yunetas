@@ -966,6 +966,37 @@ PRIVATE void test_zero_length_piece(void)
 }
 
 /***************************************************************************
+ *  Each record has its level at its beginning, and an audit one has none.
+ *  Up to 7.48.1 a monitor record had the one of DEBUG.
+ ***************************************************************************/
+PRIVATE void test_level_of_each_record(void)
+{
+    rmrdir(BASE);
+    mkrdir(BASE, 02775);
+
+    hrotatory_h hr = rotatory_open(BASE "/level-W.log", 0, 500, 1, 02775, 0660, FALSE);
+    if(!hr) {
+        printf("FAIL rotatory_open()\n");
+        global_result += -1;
+        return;
+    }
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s", rotatory_path(hr));
+    rotatory_write(hr, LOG_ERR, "one", 3);
+    rotatory_write(hr, LOG_DEBUG, "two", 3);
+    rotatory_write(hr, LOG_AUDIT, "three", 5);
+    rotatory_write(hr, LOG_MONITOR, "four", 4);
+    rotatory_write(hr, LOG_MONITOR + 1, "five", 4);     // no level: DEBUG
+    rotatory_flush(hr);
+
+    check(file_holds(path, "ERROR: one\nDEBUG: two\nthree\nMONITOR: four\nDEBUG: five\n"),
+        "the level of each record");
+
+    rotatory_close(hr);
+    rmrdir(BASE);
+}
+
+/***************************************************************************
  *  A write that fails closes the file; the next record opens it again.
  *  The failure: a file size limit (RLIMIT_FSIZE, SIGXFSZ ignored),
  *  lifted afterwards.
@@ -2122,6 +2153,7 @@ int main(int argc, char *argv[])
     test_disk_full_per_handle();
     test_clock_set_back();
     test_zero_length_piece();
+    test_level_of_each_record();
     test_write_failure_reopens();
     test_open_applies_the_day();
     test_disk_full_new_day();

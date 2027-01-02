@@ -21,6 +21,12 @@
 #   5. The configuration of b has a newer version, that nobody promoted, when
 #      the snap is shot and the agent loads its treedb again. Back: b runs with
 #      its first configuration. Up to 7.48.0 it ran with none.
+#   6. What only a yuno of a snap runs with is not deleted with no force: the
+#      version 1 of the binary, in 2, and the configuration 1, in 5. Nobody
+#      runs them then, and the snap did not mark them. Up to 7.48.1 they were
+#      deleted, and that snap did not start the yuno.
+#   7. check-yunos of a realm that does not exist is an error. Up to 7.48.1 it
+#      said "0 yunos checked, all ok".
 #
 #   Copyright (c) 2027, ArtGins.
 #   All Rights Reserved.
@@ -80,6 +86,12 @@ async def has_config(ws, what, yid, n):
         ((r.get("data") or {}).get("global") or {}).get("n") == n)
 
 
+async def refused(ws, what, cmd, kw, text):
+    r = await ask(ws, cmd, kw, secs=30)
+    check("%s: %s %s is refused: %s" % (what, cmd, kw, r.get("comment")),
+        r.get("result") == -1 and text in (r.get("comment") or ""))
+
+
 async def main():
     ws, ack = await sandbox.session()
     check("a session of ycommand on 1991", ack.get("result") == 0)
@@ -118,6 +130,7 @@ async def main():
         "role_version": v2, "name_version": "1"})
     await order(ws, "2.", "deactivate-snap", {})
     await running(ws, "2. the deploy", "b", v2 + "-1")
+    await refused(ws, "6.", "delete-binary", {"id": ROLE, "version": v1}, "the yuno %s^b of the snap 'pre-b'" % ROLE)
     await order(ws, "2.", "activate-snap", {"name": "pre-b"})
     await running(ws, "2. back", "b", v1 + "-1")
     check("2. a goes on in its process", await running(ws, "2. back", "a", v2 + "-1") == pid_a)
@@ -154,9 +167,23 @@ async def main():
     await order(ws, "5.", "deactivate-snap", {})
     await running(ws, "5. the deploy", "b", v1 + "-2")
     await has_config(ws, "5. the deploy", "b", 2)
+    await refused(ws, "6.", "delete-config", {"id": "%s.b" % ROLE, "version": "1"}, "the yuno %s^b of the snap" % ROLE)
     await order(ws, "5.", "activate-snap", {"name": "pre-c"})
     await running(ws, "5. back", "b", v1 + "-1")
     await has_config(ws, "5. back", "b", 1)
+
+    #   6. with no snap that needs it
+    await order(ws, "6.", "deactivate-snap", {})
+    await running(ws, "6.", "b", v1 + "-2")
+    for snap in ("pre-b", "pre-c"):
+        await order(ws, "6.", "remove-snap", {"name": snap})
+    await order(ws, "6. nobody needs it", "delete-config", {"id": "%s.b" % ROLE, "version": "1"})
+
+    #   7. a realm that is not there
+    await refused(ws, "7.", "check-yunos", {"realm_id": "c.prod.test"}, "realm not found: 'c.prod.test'")
+    r = await ask(ws, "check-yunos", {"realm_id": "b.prod.test"})
+    data = r.get("data") or {}
+    check("7. check-yunos of a realm: %s" % r.get("comment"), r.get("result") == 0 and data.get("checked") == 1)
     await ws.close()
 
 

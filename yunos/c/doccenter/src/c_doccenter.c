@@ -109,6 +109,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_STRING,      "__username__",         SDF_RD,     "",         "The user of the yuno: its own commands to its C_TREEDB are asked with it"),
 SDATA (DTP_LIST,        "sources",              SDF_RD,     "[]",       "The sources: [{id, title, home, and the attributes of C_DOCUMENT_SOURCE: type, url, branch, ssh_key_file, ssh_known_hosts_file, directory, include, exclude}]. The id (a-z, 0-9, - and _) is a name of a directory of the store, in clear. home: the sections of the home page, [{title, include, exclude}]"),
 SDATA (DTP_STRING,      "keys_file",            SDF_RD,     "",         "Encryption at rest of the documents: the path of the file with the keys of the store, never the keys (create-store-key of the agent makes it). With a file that is not there the yuno ends and says why. Empty: a store in clear, with a WARNING at each start"),
+SDATA (DTP_LIST,        "own_memory_paths",     SDF_RD|SDF_PERSIST, "[]", "The memory_path of the sources that have one of their own, written at each start. The next start removes what a yuno that died left there, also for a source that is not in the configuration then"),
 SDATA (DTP_INTEGER,     "min_refresh_seconds",  SDF_RD,     "30",       "Seconds between two reads of a source, whoever asks for them"),
 SDATA (DTP_POINTER,     "user_data",            0,          0,          "user data"),
 SDATA (DTP_POINTER,     "user_data2",           0,          0,          "more user data"),
@@ -574,6 +575,7 @@ PRIVATE void load_index(hgobj gobj)
 
     json_t *jn_removed = json_object();     // {source: how many}
     json_t *jn_failed = json_object();      // {source: how many could not be removed}
+    json_t *jn_unknown = json_object();     // {source that is not in the configuration: how many}
 
     json_t *nodes = gobj_list_nodes(priv->gobj_treedb, "documents", 0,
         json_pack("{s:b}", "fkey_only_id", 1), gobj);
@@ -586,7 +588,10 @@ PRIVATE void load_index(hgobj gobj)
         source = json_string_value(jn_fkey);
         json_t *documents = json_object_get(priv->documents, source? source : "");
         if(!documents) {
-            continue;   // of a source that is not in the configuration now
+            json_object_set_new(jn_unknown, source? source : "", json_integer(
+                json_integer_value(json_object_get(jn_unknown, source? source : "")) + 1
+            ));
+            continue;
         }
         const char *path = kw_get_str(gobj, node, "path", "", KW_REQUIRED);
         hgobj gobj_source = gobj_child_by_name(gobj, source);
@@ -638,15 +643,27 @@ PRIVATE void load_index(hgobj gobj)
             NULL
         );
     }
+    json_object_foreach(jn_unknown, source, jn_count) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "The store has documents of a source that is not in the configuration: nobody can read them, and they stay",
+            "source",       "%s", source,
+            "documents",    "%d", (int)json_integer_value(jn_count),
+            NULL
+        );
+    }
     JSON_DECREF(jn_other_origin)
     JSON_DECREF(jn_removed)
     JSON_DECREF(jn_failed)
+    JSON_DECREF(jn_unknown)
 }
 
 /***************************************************************************
  *  A yuno that was killed in the middle of a read left a repository in
  *  memory. The source can be out of the configuration now, so this is not a
- *  work of each one.
+ *  work of each one, and the yuno keeps the directories that are not the
+ *  default one.
  ***************************************************************************/
 PRIVATE void remove_left_reads(hgobj gobj)
 {
@@ -655,14 +672,31 @@ PRIVATE void remove_left_reads(hgobj gobj)
     remove_left_memory_directories(gobj, DEFAULT_MEMORY_PATH);
 
     json_t *jn_done = json_pack("{s:b}", DEFAULT_MEMORY_PATH, 1);
+    json_t *jn_own = json_array();
     const char *source; json_t *jn_source;
     json_object_foreach(priv->sources, source, jn_source) {
         const char *memory_path = gobj_read_str_attr(gobj_child_by_name(gobj, source), "memory_path");
         if(!empty_string(memory_path) && !json_object_get(jn_done, memory_path)) {
             json_object_set_new(jn_done, memory_path, json_true());
+            json_array_append_new(jn_own, json_string(memory_path));
             remove_left_memory_directories(gobj, memory_path);
         }
     }
+
+    json_t *jn_before = gobj_read_json_attr(gobj, "own_memory_paths");  // not owned
+    size_t idx; json_t *jn_path;
+    json_array_foreach(jn_before, idx, jn_path) {
+        const char *memory_path = json_string_value(jn_path);
+        if(!empty_string(memory_path) && !json_object_get(jn_done, memory_path) && is_directory(memory_path)) {
+            json_object_set_new(jn_done, memory_path, json_true());
+            remove_left_memory_directories(gobj, memory_path);
+        }
+    }
+    if(!json_equal(jn_before, jn_own)) {
+        gobj_write_json_attr(gobj, "own_memory_paths", jn_own);
+        gobj_save_persistent_attrs(gobj, json_string("own_memory_paths"));  // Error already logged
+    }
+    JSON_DECREF(jn_own)
     JSON_DECREF(jn_done)
 }
 

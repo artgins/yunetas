@@ -824,7 +824,7 @@ next `find-new-yunos create=1` (or `upgrade-yunos`) registers the bad release ag
 `deactivate-snap` starts it.
 
 If `activate-snap` or `delete-yuno` fails, stop there: with the bad release still registered, `deactivate-snap`
-starts it. If `delete-binary` or `delete-config` fails because another yuno uses it, go on. The yuno goes back all the
+starts it. If `delete-binary` or `delete-config` fails because another yuno uses it, or a yuno of another snap, go on. The yuno goes back all the
 same, and you must remember that the next `find-new-yunos create=1` registers that binary again.
 
 CAUTION: with an agent of 7.48.0 or earlier, look at `check-yunos` after `activate-snap`. A snap marks the newest

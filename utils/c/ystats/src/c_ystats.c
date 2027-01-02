@@ -588,6 +588,10 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         KW_DECREF(kw);
         return 0;
     }
+    const char *refusal = kw_get_str(gobj, kw, "comment", 0, 0);
+    if(refusal) {
+        fprintf(stderr, "Identity card refused, cause: %s\n", refusal);
+    }
     if(priv->verbose) {
         printf("Disconnected.\n");
     }

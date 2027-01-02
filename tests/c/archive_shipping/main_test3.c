@@ -324,7 +324,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Alert: somebody has to look at it",     // copy_late
         "msg", "A file of a kept copy is damaged",
         "msg", "Alert: somebody has to look at it",     // copy_damaged
@@ -333,6 +333,7 @@ static int register_yuno_and_more(void)
         "msg", "A copy could not be tested",            // no directory of the tests
         "msg", "A test of a copy takes too long: it is killed",
         "msg", "A copy could not be tested",
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
         "msg", "restore_test_directory is inside copies_directory: NO copy is tested",
         "msg", "Alert: somebody has to look at it",     // copies_disk_low
         "msg", "Copy refused",
@@ -349,11 +350,14 @@ static int register_yuno_and_more(void)
         "msg", "Copy refused",     // of the other link
         "msg", "A channel with no frames for stale_session_timeout is dropped: another one brings copies of the same source",
         "msg", "Copy refused",     // deleted
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
         "msg", "copies_directory is where the tests restore a copy, and they remove it: NO copy is tested",
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
         "msg", "backup_directory or replicas_directory is where the tests restore a copy, and they remove it: NO copy is tested",
         "msg", "backup_directory or replicas_directory is where the tests restore a copy, and they remove it: NO copy is tested",   // a link
         "msg", "Cannot know the real path of a directory that is not made yet",
         "msg", "backup_directory or replicas_directory is where the tests restore a copy, and they remove it: NO copy is tested",
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
         "msg", "Alert: somebody has to look at it",     // restore_late
         "msg", "Alert: somebody has to look at it"      // restore_late, no test ends
     );

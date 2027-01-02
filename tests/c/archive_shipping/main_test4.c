@@ -136,7 +136,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "A directory of copies is not there: its copies are NOT sent until it is",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
@@ -164,8 +164,13 @@ static int register_yuno_and_more(void)
         "msg", "A directory of the configuration is not good: it is NOT sent",
         "msg", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",     // files
         "msg", "The name of a store is not good for the keeper: its copies are NOT sent",
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
         "msg", "The directories of the batches, of the copies and of the replicas must be different ones: NOTHING received",
         "msg", "The directories of the batches, of the copies and of the replicas must be different ones: NOTHING received",
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
+        "msg", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
+        "msg", "The directories of the batches, of the copies and of the replicas cannot be one inside another: NOTHING received",
+        "msg", "The directories of the batches, of the copies and of the replicas cannot be one inside another: NOTHING received",
         "msg", "copies_directory must be an absolute path: NO copy is kept",
         "msg", "Copy refused",     // the keeper is not playing
         "msg", "Copy refused",     // its name is not <name>/<copy_id>

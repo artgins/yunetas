@@ -44,6 +44,8 @@
 #define MAX_EMAIL_DETAILS       100        /* details of the summary that goes by email */
 #define MAX_TOLD_ERRORS         100        /* rows of an EV_LOG_ERRORS; the records of more rows go in its `more` */
 #define MIN_LOG_ERRORS_PERIOD   1000       /* milliseconds */
+#define MIN_TIMEOUT_RESTART_YUNETA  (60*60)     /* seconds between two restarts of yuneta */
+#define MIN_QUEUE_RESTART_LIMIT     10000       /* records in a queue for a restart of yuneta */
 #define MAX_OWN_RECORDS         100        /* own warnings and errors that wait for the next tick to go in the summary */
 #define SEARCH_MAXCOUNT         1000       /* records of a search with no maxcount */
 #define MEM_ALERT_PERIOD        60000      /* milliseconds between two readings of the memory for its alert */
@@ -107,6 +109,7 @@ PRIVATE void flush_own_records(hgobj gobj);
 PRIVATE int write_own_record(void *h, int priority, const char *bf, size_t len);
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE void post_summary(hgobj gobj, gbuffer_t *gbuf);
+PRIVATE int not_below(hgobj gobj, const char *attribute, int minimum, BOOL say);
 PRIVATE void forget_summaries(hgobj gobj);
 PRIVATE json_t *summary_of_priority(hgobj gobj, int priority);
 PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, const char *record, BOOL *bad_field);
@@ -244,7 +247,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_STRING,      "url",                  SDF_RD|SDF_REQUIRED, "udp://127.0.0.1:1992", "url of udp server"),
 SDATA (DTP_STRING,      "from",                 SDF_WR|SDF_PERSIST|SDF_REQUIRED, "", "from email field"),
 SDATA (DTP_STRING,      "to",                   SDF_WR|SDF_PERSIST|SDF_REQUIRED, "", "to email field"),
-SDATA (DTP_STRING,      "subject",              SDF_WR|SDF_PERSIST|SDF_REQUIRED, "Log Center Summary", "subject email field"),
+SDATA (DTP_STRING,      "subject",              SDF_WR|SDF_PERSIST|SDF_REQUIRED, "Log Center Summary", "Subject of the emails, after the name of the node: '<hostname>: <subject>'"),
 SDATA (DTP_STRING,      "log_filename",         SDF_WR, "W.log", "Log filename. Available mask: DD/MM/CCYY-W-ZZZ"),
 SDATA (DTP_INTEGER,     "rpermission",          SDF_RD, "0", "Mode of the log file, set in the config only. 0: the rpermission of the environment without the bits of the other users (0660): the file holds the logs of every yuno of the node, and is read by the user and the group of the yuno. Another mode in decimal: 436 is 0664, what the file was up to 7.33.0. A file already there loses the bits this mode does not give when it is opened; none is added"),
 SDATA (DTP_INTEGER,     "max_rotatoryfile_size",SDF_WR|SDF_PERSIST|SDF_REQUIRED, MAX_ROTATORYFILE_SIZE, "Maximum log files size (in Megas)"),
@@ -254,10 +257,10 @@ SDATA (DTP_INTEGER,     "min_free_mem",         SDF_WR|SDF_PERSIST|SDF_REQUIRED,
 
 SDATA (DTP_BOOLEAN,     "restart_on_alarm",     SDF_PERSIST|SDF_WR,         FALSE, "If true the logcenter will execute 'restart_yuneta_command' after receive a queue alarm. Next restart will not execute until 'timeout_restart_yuneta' has pass"),
 SDATA (DTP_STRING,      "restart_yuneta_command", SDF_RD,                   "if [ -x /yuneta/bin/restart-yuneta ]; then /yuneta/bin/restart-yuneta -s; else /yuneta/bin/yshutdown -s; sleep 1; /yuneta/agent/yuneta_agent --start --config-file=/yuneta/agent/yuneta_agent.json; fi", "Restart yuneta command, run with sh -c: set in the config only (up to 7.25.21 write-attr could set it, and persist it). The default restarts the agent in its systemd unit where there is one (restart-yuneta); up to 7.25.22 it started it with --start, outside the unit"),
-SDATA (DTP_INTEGER,     "timeout_restart_yuneta",SDF_PERSIST|SDF_WR,        "3600", "Timeout between restarts in seconds"),
-SDATA (DTP_INTEGER,     "queue_restart_limit",  SDF_PERSIST|SDF_WR,         0, "Restart yuneta when queue size is greater"),
+SDATA (DTP_INTEGER,     "timeout_restart_yuneta",SDF_PERSIST|SDF_WR,        "3600", "Timeout between restarts in seconds, 3600 at least. 0: no restart"),
+SDATA (DTP_INTEGER,     "queue_restart_limit",  SDF_PERSIST|SDF_WR,         0, "Restart yuneta when queue size is greater, 10000 at least. 0: no restart"),
 
-SDATA (DTP_BOOLEAN,     "send_summary_disabled",SDF_PERSIST|SDF_WR,         0, "If true then disable send summary"),
+SDATA (DTP_BOOLEAN,     "send_summary_disabled",SDF_PERSIST|SDF_WR,         0, "No email with the summary of each day. The email of a disk or a memory that is low goes all the same, if there is a `to`"),
 SDATA (DTP_INTEGER,     "max_summary_keys",     SDF_WR,                     "5000", "Entries (a msgset, a msg, a detail of a msg) the summary takes between two resets of the counters; what comes with another one is counted under '(others)', and it is said with one WARNING. 0: no bound, the default up to 7.44.5"),
 SDATA (DTP_DICT,        "summary_details",      SDF_WR,                     "{\"path NOT FOUND\": \"path\", \"path MUST BE\": \"path\", \"GClass Attribute NOT FOUND\": \"attr\", \"Publish event WITHOUT subscribers\": \"event\", \"Web report needs attention\": \"reason\"}", "The messages that the summary counts by a field of the record: {beginning of the msg: field}. A value here replaces the whole default"),
 SDATA (DTP_STRING,      "log_errors_level",     SDF_WR,                     "warning", "What EV_LOG_ERRORS tells: 'warning' (warnings, errors, alerts and criticals) or 'error' (the same with no warnings)"),
@@ -368,8 +371,6 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(timeout,                   gobj_read_integer_attr)
     SET_PRIV(restart_on_alarm,          gobj_read_bool_attr)
     SET_PRIV(log_filename,              gobj_read_str_attr)
-    SET_PRIV(timeout_restart_yuneta,    gobj_read_integer_attr)
-    SET_PRIV(queue_restart_limit,       gobj_read_integer_attr)
     SET_PRIV(summary_details,           gobj_read_json_attr)
     priv->told_priority = read_told_priority(gobj);
 
@@ -387,6 +388,10 @@ PRIVATE void mt_create(hgobj gobj)
 
     priv->warn_free_disk = start_sectimer(10);
     priv->warn_free_mem = start_sectimer(10);
+
+    // the values of the configuration came by mt_writing(), which said the low ones
+    priv->timeout_restart_yuneta = not_below(gobj, "timeout_restart_yuneta", MIN_TIMEOUT_RESTART_YUNETA, FALSE);
+    priv->queue_restart_limit = not_below(gobj, "queue_restart_limit", MIN_QUEUE_RESTART_LIMIT, FALSE);
 }
 
 /***************************************************************************
@@ -398,10 +403,12 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 
     IF_EQ_SET_PRIV(timeout,                     gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(timeout_restart_yuneta,    gobj_read_integer_attr)
+        priv->timeout_restart_yuneta = not_below(gobj, path, MIN_TIMEOUT_RESTART_YUNETA, TRUE);
         if(priv->timeout_restart_yuneta == 0) {
             priv->t_restart = 0;
         }
     ELIF_EQ_SET_PRIV(queue_restart_limit,       gobj_read_integer_attr)
+        priv->queue_restart_limit = not_below(gobj, path, MIN_QUEUE_RESTART_LIMIT, TRUE);
     ELIF_EQ_SET_PRIV(restart_on_alarm,          gobj_read_bool_attr)
         if(priv->restart_on_alarm == 0) {
             priv->t_restart = 0;
@@ -907,7 +914,7 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
     }
 
     if(timeout_restart_yuneta != -1) {
-        if(timeout_restart_yuneta < 1*60*60) {
+        if(timeout_restart_yuneta < MIN_TIMEOUT_RESTART_YUNETA) {
             return msg_iev_build_response(
                 gobj,
                 -1,
@@ -925,7 +932,7 @@ PRIVATE json_t *cmd_restart_yuneta(hgobj gobj, const char *cmd, json_t *kw, hgob
     }
 
     if(queue_restart_limit != -1) {
-        if(queue_restart_limit < 10000) {
+        if(queue_restart_limit < MIN_QUEUE_RESTART_LIMIT) {
             return msg_iev_build_response(
                 gobj,
                 -1,
@@ -1068,8 +1075,8 @@ PRIVATE int send_email(
  ***************************************************************************/
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf)   // gbuf owned
 {
-    char subject[120];
-    snprintf(subject, sizeof(subject), "%s: Log Center Summary", get_hostname());
+    char subject[HOST_NAME_MAX + 256];
+    snprintf(subject, sizeof(subject), "%s: %s", get_hostname(), gobj_read_str_attr(gobj, "subject"));
     return send_email(gobj,
         gobj_read_str_attr(gobj, "from"),
         gobj_read_str_attr(gobj, "to"),
@@ -1331,6 +1338,8 @@ PRIVATE json_t *make_summary_for_email(hgobj gobj)
  *  The counters are of one log file: `reset` begins the ones of a new file,
  *  with the summary disabled too. The old ones stay as the previous summary:
  *  who reads the summary each few hours sees what came after its last look.
+ *  With no `reset` it is the email of a disk or a memory that is low: the
+ *  summary disabled does not stop it (up to 7.48.1 it did).
  ***************************************************************************/
 PRIVATE int send_report_email(hgobj gobj, BOOL reset)
 {
@@ -1345,7 +1354,8 @@ PRIVATE int send_report_email(hgobj gobj, BOOL reset)
         priv->previous_summary = jn_previous;
     }
 
-    if(gobj_read_bool_attr(gobj, "send_summary_disabled")) {
+    if(gobj_read_bool_attr(gobj, "send_summary_disabled") &&
+            (reset || empty_string(gobj_read_str_attr(gobj, "to")))) {
         if(reset) {
             reset_counters(gobj);
         }
@@ -2131,6 +2141,34 @@ PRIVATE BOOL text_in_dict(json_t *jn_dict, const char *text)
 }
 
 /***************************************************************************
+ *  The value of an attribute of the restart of yuneta that the command of
+ *  restart-yuneta-on-queue-alarm checks, and a write-attr or a configuration
+ *  do not: below its minimum, the minimum. 0 stays: no restart.
+ ***************************************************************************/
+PRIVATE int not_below(hgobj gobj, const char *attribute, int minimum, BOOL say)
+{
+    json_int_t value = gobj_read_integer_attr(gobj, attribute);
+    if(value <= 0) {
+        return 0;
+    }
+    if(value < minimum) {
+        if(say) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "An attribute of the restart of yuneta is below its minimum: the minimum is used",
+                "attribute",    "%s", attribute,
+                "value",        "%ld", (long)value,
+                "minimum",      "%d", minimum,
+                NULL
+            );
+        }
+        return minimum;
+    }
+    return (int)MIN(value, INT_MAX);
+}
+
+/***************************************************************************
  *  Record framing on disk: rotatory_write() (rotatory.c) writes every log
  *  record as "<PRIORITY>: <payload>\n", where <PRIORITY> is one of the
  *  priority_names. That prefix at column 0 is the ONLY record delimiter that
@@ -2142,7 +2180,7 @@ PRIVATE BOOL text_in_dict(json_t *jn_dict, const char *text)
 PRIVATE const char *log_priority_prefixes[] = {
     // Keep in sync with priority_names[] in kernel/c/gobj-c/src/rotatory.c
     "EMERG: ", "ALERT: ", "CRITICAL: ", "ERROR: ", "WARNING: ",
-    "NOTICE: ", "INFO: ", "DEBUG: ", "STATS: ", "MONITOR: ", "AUDIT: ",
+    "NOTICE: ", "INFO: ", "DEBUG: ", "MONITOR: ",   // an audit record has no prefix
     0
 };
 

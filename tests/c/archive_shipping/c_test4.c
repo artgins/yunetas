@@ -1073,6 +1073,18 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     gobj_destroy(keeper_same);
                 }
 
+                char outer[PATH_MAX];
+                char inner[PATH_MAX];
+                build_path(outer, sizeof(outer), priv->base, "outer", NULL);
+                build_path(inner, sizeof(inner), outer, "inner", NULL);
+                for(int i = 0; i < 2; i++) {    // the two orders
+                    hgobj keeper_inside = create_keeper(gobj, "keeper_inside", i == 0? outer : inner, i == 0? inner : outer, 1);
+                    check(gobj_start(keeper_inside) < 0, "8. one directory is inside the other");
+                    check(gobj_play(keeper_inside) < 0, "8. and it plays with one inside the other");
+                    gobj_stop(keeper_inside);
+                    gobj_destroy(keeper_inside);
+                }
+
                 hgobj keeper = create_keeper(gobj, "keeper_relative", "", "kept", 1);
                 gobj_start(keeper);
                 gobj_play(keeper);

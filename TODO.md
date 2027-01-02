@@ -26,27 +26,7 @@ Severity in parentheses where one was assigned.
 
 ## 1. Defects to fix
 
-- **Small defects that the reading of the docs found** (low, round 170, 2027-01-02). The docs say what the code does today.
-    - A value that disables more than it says: `alert_not_connected` 0 also stops the alert of a launch that failed
-      (`c_agent.c`), and `send_summary_disabled` also stops the email of low disk and memory (`c_logcenter.c`).
-    - `keep_history_days` 0 of `C_TASK_MANAGER` deletes every task that ended. In the same class, 0 is "no limit" in other attributes.
-    - `check-yunos` with a `realm_id` that does not exist answers `all_ok` true, with 0 yunos checked.
-    - `delete-binary` and `delete-config` delete a version that only the yuno of a snap needs, when it was not the newest one at
-      the shot: the snap did not tag it. That snap does not start the yuno then.
-    - `delete-store-key force=1` does not look at `used_by`, and the yuno goes on writing with keys that are lost.
-    - `archive_sender` makes its `archive_directory` when the disk is not mounted, with no log. `archive_keeper` refuses two
-      directories that are the same one, and not one inside another.
-    - `doccenter`: what a dead yuno left in the own `memory_path` of a source that was removed is not cleaned, and its
-      documents stay in the store with no log.
-    - `logcenter`: `log_level=AUDIT` and `MONITOR` of `search` and `tail` can match nothing (a monitor record goes to the file as
-      DEBUG, `rotatory.c`). The attribute `subject` is not read. `write-attr` skips the minimums that the command asks for.
-- **A websocket client drops the path of its url** (low, Yuneta Deploy, 2027-01-02). `ycommand -u wss://<host>/ws`
-  sends `GET /`, so it does not reach a yuno that nginx serves under a path. `C_WEBSOCKET` asks for its attribute
-  `resource`, whose default is `/`, and nobody writes the path of the url in it. No log says that the path was not used. The
-  tool says *"Cannot connect"*, and the cause, *"NO 101 HTTP Response"*, is only in the log. A client that is in a
-  configuration can write `resource` in the `kw` of its `C_WEBSOCKET`. The fix: with `resource` at its default, the client takes the path
-  and the query of its url. Look first for clients whose url has a path that is ignored today. The browser client of gobj-js is
-  not affected.
+None open (2027-01-02).
 
 ---
 

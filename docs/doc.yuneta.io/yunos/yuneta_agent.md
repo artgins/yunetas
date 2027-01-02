@@ -440,6 +440,18 @@ ycommand -c 'delete-config id=gate.main force=1'          # deleted: the snap lo
 *"referenced by snap N (rollback)"*. A version saved after the shot carries no
 tag in memory, so the treedb refuses it, as above.
 
+A snap tags the newest version of each binary and of each configuration, and a yuno of the snap can run with an older one. So
+the two commands also look at the yunos of each snap. They refuse the version that one of them runs with:
+
+```bash
+ycommand -c 'delete-binary id=gate version=1.0'
+# -> "…: cannot delete binary 'gate' 1.0: the yuno gate^main of the snap 'pre-2.0' runs with it (rollback).
+#     Use force=1 to delete anyway (that snap does not start the yuno then)"
+```
+
+Up to 7.48.1 that version was deleted, and that snap did not start the yuno. When you do not need the snap any more, `remove-snap`
+releases what it holds.
+
 While a snap is active, what was made after the shot is deleted or refused, and it depends on its `id`:
 
 - **A new version of a yuno, a binary or a configuration that the snap has** is deleted. This is how you end
@@ -2070,7 +2082,7 @@ ycommand -c 'delete-store-key name=mydb force=1'
 | `create-store-key name=<name>` | Makes `<name>.keys` with one random key, version 1. The name is of `[A-Za-z0-9._-]`. A name that exists is refused: `-1` *"\<role^name>: the keys mydb exist (rotate-store-key adds a key to them)"* |
 | `rotate-store-key name=<name>` | Adds a key version to the file and makes it the current one. The old versions stay, to read the old records |
 | `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt`, `suite`, `fingerprint` and `groups` (how many groups of the store have keys). Since 7.46.0 also `created_t`, `changed_t`, `used_by` (the yunos whose configuration names the file), `safe` and `copies` ([the safe copies](#yuneta-agent-key-copies)). A file that does not load has an `error`. So has a store whose keys were deleted and whose groups have keys |
-| `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused. The keys of the groups of the store stay, and the answer says how many: delete each one with `group=`. A yuno that runs keeps the keys in memory: see the note below |
+| `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused. The keys of the groups of the store stay, and the answer says how many: delete each one with `group=`. It is refused while a yuno that runs uses the keys: see the note below |
 
 `rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
 link: give the name of the file itself. `read-file`, `read-json` and
@@ -2130,21 +2142,24 @@ delete those copies too.
 :::{warning}
 **`delete-store-key` deletes the file, not the keys in the memory of a yuno
 that runs.** That yuno goes on reading AND WRITING its store with them, and
-every record it writes from then on is lost when it stops. The answer of the
-command says it:
+every record it writes from then on is lost when it stops. So stop the yuno of
+the store first. While a yuno that the agent knows runs with the keys, the command is
+refused:
 
-```
-agent^...: keys mydb deleted. A yuno that has them in memory goes on reading
-AND WRITING its store with them until it stops, and reload-keys does not end
-that (a file that does not load changes nothing). Every record it writes from
-now on is lost for good: stop the yuno now
+```bash
+ycommand -c 'delete-store-key name=mydb force=1'
+# ERROR -1: agent^...: keys mydb not deleted: a yuno that runs uses them (myapp^main), and every record that it
+# writes after the delete is lost for good. Stop it first (kill-yuno)
+ycommand -c 'kill-yuno id=<id>'
+ycommand -c 'delete-store-key name=mydb force=1'
 ```
 
-So stop the yuno of the store BEFORE you delete its keys, or right after.
-`reload-keys` does not help for the keys of a store: a file that does not
-load leaves the yuno with the keys it had. For the keys of a group it does:
-it forgets the keys of the groups, and the group is locked at its next
-record.
+Up to 7.48.1 the keys were deleted, and only the answer said it. The agent knows who uses them as `used_by` of
+`list-store-keys` says it. A program that is not a yuno of this agent is not there: stop it too.
+
+The keys of a group are deleted with the yuno running. Then run `reload-keys` in its tranger: it forgets
+the keys of the groups, and the group is locked at its next record. For the keys of a store
+`reload-keys` does not help, because a file that does not load leaves the yuno with the keys it had.
 :::
 
 **The files of keys are of the user `yuneta`**, as the agent and the yunos.
@@ -2688,14 +2703,15 @@ The command reads only. Its two parameters are optional:
   started. With `0` or no `since`, it counts them after the last launch of
   each yuno by the agent.
 
-CAUTION: a `realm_id` with a mistake is not an error. No yuno has that realm, so the answer says that all
-is well, with no yuno checked. A script must read `checked` too, and not only `all_ok`:
+A `realm_id` with a mistake is an error:
 
 ```bash
 ycommand -c 'check-yunos realm_id=utility.example.com'      # the realm is utilities.example.com
-# -> {"all_ok": true, "restarting": false, "restart_confirm": {}, "checked": 0, "counts": {"ok": 0, ...}, "yunos": []}
-# yuneta_agent^node1: 0 yunos checked, all ok
+# ERROR -1: yuneta_agent^node1: realm not found: 'utility.example.com', nothing checked
 ```
+
+CAUTION: up to 7.48.1 it was not an error. The answer was *"0 yunos checked, all ok"*, with `all_ok` true. A realm that
+exists and has no yunos has that answer today too. So a script must read `checked`, and not only `all_ok`.
 
 The agent checks each yuno that is not disabled, and gives it one verdict.
 The first rule that applies gives the verdict:
@@ -2923,7 +2939,7 @@ attributes of the service `agent` control it:
 | `alert_to` | empty | Destination of the emails. With no value there is no email, and `list-alerts` works. |
 | `alert_delay` | `30000` | Milliseconds from an alert to its email. What starts or ends in that time goes in the same email. |
 | `alert_min_period` | `600000` | Minimum milliseconds between two emails. |
-| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.45.0+). `0`: no alert, also when the launch of the yuno failed. |
+| `alert_not_connected` | `600000` | Milliseconds from the launch of a yuno to its alert when it did not connect (7.45.0+). `0`: no alert of a yuno that was launched and did not connect. A launch that failed has its alert also with `0` (up to 7.48.1 it had none). |
 | `alerts_to_controlcenter` | `false` | [The control center says the alerts of this node](#yuneta-agent-alerts-to-controlcenter) (7.45.0+). |
 
 ```text
@@ -2966,8 +2982,8 @@ the yuno ended, when it is known, with its last ERROR:
 ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_not_connected value=1800000'    # 30 minutes
 ```
 
-CAUTION: do not set `alert_not_connected` to 0 because a yuno is slow to start. With 0, a yuno that cannot be launched, or
-that ends in its first minute, has no alert either. Give it a longer time, as in the example.
+CAUTION: do not set `alert_not_connected` to 0 because a yuno is slow to start. With 0, a yuno that ends in its first
+minute has no alert either. Give it a longer time, as in the example.
 
 What to know:
 

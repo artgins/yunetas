@@ -35,7 +35,7 @@ source of the configuration has a bad id, and it is left out.
 10. A read does not end: git waits for an object of the remote. The yuno stops, or the
    time of the read passes, or the yuno is killed. In the first two cases git ends at once and
    nothing is left in `/dev/shm`. After a kill, the next start removes what was
-   left, also when its source is not in the configuration now.
+   left, also when its source is not in the configuration now and had a `memory_path` of its own.
 11. A commit that has the same name two times is read, and the name is served once.
 
 Then it looks for the text, the titles and the names of the documents in the

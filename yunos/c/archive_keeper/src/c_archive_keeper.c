@@ -133,6 +133,7 @@ PRIVATE void discard_session(hgobj gobj, const char *channel, BOOL remove_aside)
  *          Data: config, public data, private data
  ***************************************************************************/
 PRIVATE BOOL is_same_directory(const char *path1, const char *path2);
+PRIVATE BOOL is_directory_inside(const char *path, const char *of);
 PRIVATE void end_compared(hgobj gobj, const char *channel, BOOL same);
 PRIVATE void post_compare(hgobj gobj);
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -463,13 +464,6 @@ PRIVATE int mt_start(hgobj gobj)
         );
         return -1;
     }
-    if(!empty_string(backup_directory)) {
-        if(!is_directory(priv->backup_directory)) {
-            if(mkrdir(priv->backup_directory, 02770) < 0) {
-                return -1;  // Error already logged
-            }
-        }
-    }
     const char *directories[] = {
         backup_directory,
         gobj_read_str_attr(gobj, "copies_directory"),
@@ -477,9 +471,17 @@ PRIVATE int mt_start(hgobj gobj)
     };
     for(size_t i = 0; i < ARRAY_SIZE(directories); i++) {
         // two paths of one directory are seen when it is there
-        if(!empty_string(directories[i]) && directories[i][0] == '/' && !is_directory(directories[i]) &&
-                mkrdir(directories[i], 02770) < 0) {
-            return -1;  // Error already logged
+        if(!empty_string(directories[i]) && directories[i][0] == '/' && !is_directory(directories[i])) {
+            if(mkrdir(directories[i], 02770) < 0) {
+                return -1;  // Error already logged
+            }
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?",
+                "directory",    "%s", directories[i],
+                NULL
+            );
         }
     }
     for(size_t i = 0; i < ARRAY_SIZE(directories); i++) {
@@ -491,6 +493,19 @@ PRIVATE int mt_start(hgobj gobj)
                 "msg",          "%s", "The directories of the batches, of the copies and of the replicas must be different ones: NOTHING received",
                 "directory",    "%s", directories[i],
                 "the_same",     "%s", other,
+                NULL
+            );
+            return -1;
+        }
+        const char *inside = is_directory_inside(directories[i], other)? directories[i]:
+            is_directory_inside(other, directories[i])? other: NULL;
+        if(inside) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "The directories of the batches, of the copies and of the replicas cannot be one inside another: NOTHING received",
+                "directory",    "%s", inside,
+                "is_inside",    "%s", inside == other? directories[i] : other,
                 NULL
             );
             return -1;
@@ -753,6 +768,20 @@ PRIVATE BOOL is_same_directory(const char *path1, const char *path2)
     }
     return (stat(path1, &st1) == 0 && stat(path2, &st2) == 0 &&
         st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Is `path` below `of`? The two are there
+ ***************************************************************************/
+PRIVATE BOOL is_directory_inside(const char *path, const char *of)
+{
+    char real[PATH_MAX];
+    char real_of[PATH_MAX];
+    if(empty_string(path) || empty_string(of) || !realpath(path, real) || !realpath(of, real_of)) {
+        return FALSE;
+    }
+    size_t len = strlen(real_of);
+    return (strncmp(real, real_of, len) == 0 && (real[len] == '/' || strcmp(real_of, "/") == 0))? TRUE: FALSE;
 }
 
 /***************************************************************************

@@ -156,7 +156,7 @@ SDATA (DTP_INTEGER,     "max_payload_size", SDF_RD,         "0",        "Maximum
 SDATA (DTP_POINTER,     "user_data",        0,              0,          "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,              0,          "more user data"),
 SDATA (DTP_BOOLEAN,     "iamServer",        SDF_RD,         0,          "What side? server or client"),
-SDATA (DTP_STRING,      "resource",         SDF_RD,         "/",        "Resource when iam client"),
+SDATA (DTP_STRING,      "resource",         SDF_RD,         "/",        "What a client asks for, the path and the query of its GET. With '/', the ones of the url of its transport, if it has them"),
 SDATA (DTP_JSON,        "kw_connex",        SDF_RD,         0,          "DEPRECATED, Kw to create connex at client ws"),
 SDATA (DTP_POINTER,     "subscriber",       0,              0,          "subscriber of output-events. Default if null is parent."),
 SDATA_END()
@@ -1548,6 +1548,32 @@ PRIVATE void get_random_key(unsigned char bf[16])
 }
 
 /***************************************************************************
+ *  The parts of an url that the request says, in the url itself: its host
+ *  with its port, and its path with its query. The fragment is not for the
+ *  server. A part that is not there has a length of 0.
+ ***************************************************************************/
+PRIVATE void parts_of_url(
+    const char *url,
+    const char **host,
+    int *host_len,
+    const char **resource,
+    int *resource_len
+)
+{
+    *host = *resource = "";
+    *host_len = *resource_len = 0;
+    const char *p = url? strstr(url, "://") : NULL;
+    if(!p) {
+        return;
+    }
+    p += strlen("://");
+    *host = p;
+    *host_len = (int)strcspn(p, "/?#");
+    *resource = p + *host_len;
+    *resource_len = (int)strcspn(*resource, "#");
+}
+
+/***************************************************************************
  *  Send a request to upgrade to websocket
  ***************************************************************************/
 PRIVATE BOOL do_request(
@@ -1577,11 +1603,31 @@ PRIVATE BOOL do_request(
         );
         return FALSE;
     }
-    gbuffer_printf(gbuf, "GET %s HTTP/1.1\r\n", resource);
+    /*
+     *  The Host is the one of the url: a web server with more than one site in
+     *  an address chooses by it, and the address of the peer names none
+     */
+    const char *url_host;
+    const char *url_resource;
+    int url_host_len;
+    int url_resource_len;
+    parts_of_url(
+        gobj_read_str_attr(gobj_bottom_gobj(gobj), "url"),
+        &url_host, &url_host_len, &url_resource, &url_resource_len
+    );
+    if(url_resource_len > 0 && (empty_string(resource) || strcmp(resource, "/")==0)) {
+        gbuffer_printf(gbuf, "GET %s%.*s HTTP/1.1\r\n", *url_resource=='/'? "" : "/", url_resource_len, url_resource);
+    } else {
+        gbuffer_printf(gbuf, "GET %s HTTP/1.1\r\n", empty_string(resource)? "/" : resource);
+    }
     gbuffer_printf(gbuf, "User-Agent: yuneta-%s\r\n",  YUNETA_VERSION);
     gbuffer_printf(gbuf, "Upgrade: websocket\r\n");
     gbuffer_printf(gbuf, "Connection: Upgrade\r\n");
-    gbuffer_printf(gbuf, "Host: %s\r\n", peername);
+    if(url_host_len > 0) {
+        gbuffer_printf(gbuf, "Host: %.*s\r\n", url_host_len, url_host);
+    } else {
+        gbuffer_printf(gbuf, "Host: %s\r\n", peername);
+    }
     gbuffer_printf(gbuf, "Origin: %s\r\n", sockname);
 
     gbuffer_printf(gbuf, "Sec-WebSocket-Key: %s\r\n", key_b64);

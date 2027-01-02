@@ -124,7 +124,7 @@ A frame whose header is not a json object drops the channel.
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `backup_directory` | — | Absolute. Created if it is not there. Empty, with a `copies_directory`: the keeper takes no batch |
+| `backup_directory` | — | Absolute. Created if it is not there, with a WARNING. Empty, with a `copies_directory`: the keeper takes no batch |
 | `copies_directory` | — | Absolute. Where the [copies of the stores](#archive-keeper-copies) go. Empty: the keeper takes no copy |
 | `replicas_directory` | — | Absolute. Where the [live replicas](#archive-keeper-replicas) go. Empty: the keeper takes no replica |
 | `allowed_nodes` | `[]` | The node names whose batches the keeper takes. `["*"]` takes any node. Required: if it is empty, the yuno does not start (ERROR) |
@@ -259,8 +259,24 @@ certificates, and `allowed_nodes` applies to them too.
 }
 ```
 
-A keeper that takes only copies leaves `backup_directory` empty. If it takes both, the
-two directories must not be the same one. Do not put one inside the other either: the keeper does not refuse it.
+A keeper that takes only copies leaves `backup_directory` empty. If it takes more than one thing, its directories (`backup_directory`,
+`copies_directory` and `replicas_directory`) must be different ones, and not one inside another. If not, the
+keeper gives an ERROR at its start and receives nothing. Up to 7.48.1 it took one inside another:
+
+```text
+"msg": "The directories of the batches, of the copies and of the replicas cannot be one inside another: NOTHING received",
+"directory": "/yuneta/backups/copies", "is_inside": "/yuneta/backups"
+```
+
+CAUTION: if you change the directories of a keeper that has data, move its data too.
+
+If one of its directories is not there, the keeper makes it, and a WARNING says it. At the first start this is correct. Later, it
+says that the disk of the backup is not mounted: stop the yuno, mount the disk, and start the yuno again. If not, the backup goes to
+the disk of the system:
+
+```text
+"msg": "A directory of this keeper was not there, and now it is there and empty. If this is not the first start, is its disk mounted?"
+```
 
 ### Where the copies go
 

@@ -74,9 +74,13 @@ a sealed node can also ship.
   ycommand -c 'run-yuno id=<id>'
   ```
 
-- If `archive_directory` is not there, the yuno makes it, and it gives no ERROR. If its disk is not mounted, and the user
-  of the yuno can write in the mount point, the yuno starts with an empty archive there, and it ships nothing. Mount the
-  disk, and start the yuno again.
+- If `archive_directory` is not there, the yuno makes it, and a WARNING says it. At the first start this is correct. Later, it
+  says that the disk of the archive is not mounted: the yuno starts with an empty archive in the mount point, and it ships
+  nothing. Mount the disk, and start the yuno again. Up to 7.48.1 there was no log.
+
+  ```text
+  "msg": "archive_directory was not there, and now it is there and empty. If this is not the first start, is its disk mounted?"
+  ```
 
 ## The two transports
 

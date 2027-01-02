@@ -107,7 +107,7 @@ n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts is not in the queue of emailsender")
 [ "$n" = "2" ] || fail "$n ERRORs of an email that emailsender does not queue, expected 2 (refused, no answer)"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
-[ "$n" = "13" ] || fail "$n ERRORs in the log of the agent, expected 13"
+[ "$n" = "15" ] || fail "$n ERRORs in the log of the agent, expected 15"
 grep -aq "a gobj ended without saying" "$WORK/agent.log" "$WORK/yuno.log" && fail "an alert or a fault forgotten: its gobj is there"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"

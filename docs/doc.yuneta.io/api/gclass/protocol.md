@@ -510,6 +510,7 @@ with frame masking, ping/pong, and graceful close handshake.
 | Attribute | Type | Description |
 |-----------|------|-------------|
 | `url` | `string` | WebSocket URL (`ws://` or `wss://`). |
+| `resource` | `string` | What a client asks for, the path and the query of its `GET` (default `/`). With `/`, the ones of the `url` of its `C_TCP`. See [the path of the url](#c-websocket-resource). |
 | `iamServer` | `bool` | `TRUE` for server mode. |
 | `cert_pem` | `string` | TLS certificate (PEM). |
 | `timeout_handshake` | `integer` | Milliseconds from the connection to the end of the handshake (default `30000`), server and client. A part of the handshake does not stop it: when it runs out, a warning (*"Timeout waiting websocket handshake"*) and the connection is dropped. Up to 7.30.15 every read stopped it and nothing armed it again, so a peer that sent one byte (`G`) held its connection, and a channel of the server's pool, for ever. |
@@ -566,6 +567,42 @@ connection is dropped. Up to 7.29.3 it had no limit.
     }
 }
 ```
+
+(c-websocket-resource)=
+### The path of the url
+
+A client asks for the path and the query that are in the `url` of its `C_TCP`. So it reaches a yuno that a web server gives
+under a path:
+
+```json
+{
+    "name": "output",
+    "gclass": "C_WEBSOCKET",
+    "children": [
+        {
+            "name": "output",
+            "gclass": "C_TCP",
+            "kw": {
+                "url": "wss://app.example.com/ws?version=2"
+            }
+        }
+    ]
+}
+```
+
+The request begins so:
+
+```text
+GET /ws?version=2 HTTP/1.1
+Host: app.example.com
+```
+
+The same is for a tool: `ycommand -u wss://app.example.com/ws`. To ask for another thing than the url says, write `resource` in
+the `kw` of the `C_WEBSOCKET`.
+
+Up to 7.48.1 the client asked for `/`, whatever its url, and its `Host` was the address of the server. A web server with more than
+one site chooses the site by the `Host`, so it answered *"404 Not Found"*. If the url of a client of yours has a path that the
+server does not know, correct the url before you update.
 
 ### Writing a frame
 

@@ -627,16 +627,16 @@ The tasks that ended more than `keep_history_days` ago are forgotten when the
 manager plays, and when it makes a task: their keys are deleted from the
 store.
 
-CAUTION: do not set `keep_history_days` to 0 to keep all the tasks. Here, 0 does not say "no limit", as it does in
-`exec_timeout` and in `group_parallel`. With 0, or with a number below 0, the manager deletes **every** task that
-ended, the next time that it plays or makes a task. To keep the tasks for a long time, write a large number of days,
-for example 100 years:
+To keep every task, write 0, which says "no limit", as in `exec_timeout` and in `group_parallel`:
 
 ```json
 "kw": {
-    "keep_history_days": 36500
+    "keep_history_days": 0
 }
 ```
+
+CAUTION: up to 7.48.1, 0 or a number below 0 deleted **every** task that ended, the next time that the manager played or
+made a task. With one of those versions write a large number of days, for example `36500`.
 
 A store that does not open is an ERROR at `on_critical_error`. With the
 default, 2, the yuno exits. With 0 the manager plays but takes no task, and
@@ -681,7 +681,7 @@ gobj_subscribe_event(
 | `tranger_path` | `string` | The store of the tasks. Empty: a directory under the store of the yuno. |
 | `on_critical_error` | `integer` | What a store that does not open does: `2` (the default) exits the yuno, `0` goes on and takes no task. |
 | `keys_file` | `string` | Encryption at rest of the tasks: the [`keys_file`](#c-tranger-keys-file) of their store (7.46.0+). Empty, the default: a plain store. |
-| `keep_history_days` | `integer` | The tasks that ended more days ago are forgotten, and their keys deleted from the store (`90`). `0`, or a number below 0, deletes all the tasks that ended. |
+| `keep_history_days` | `integer` | The tasks that ended more days ago are forgotten, and their keys deleted from the store (`90`). `0`, or a number below 0: no limit, every task stays. |
 | `list_ended_days` | `integer` | `list-tasks` shows the tasks that ended in the last days (`7`). Its parameter `ended_days` changes it for one call. With `0` the list has no task that ended. |
 | `tasks_ready` | `boolean` | TRUE while the manager plays with its store open. Else it takes no task. |
 | `tasks_running`, `tasks_waiting`, `tasks_ended` | `integer` | Stats: the tasks running or stopping, the tasks that wait, and the ended tasks in memory. |

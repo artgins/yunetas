@@ -319,7 +319,7 @@ SDATA_END()
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_DICT,    "kinds",            SDF_RD,             "{}",       "The task kinds: {task_kind: {gobj_jobs, build_jobs, worker_gclass, unique_by}}. Also the command add-task-kind"),
-SDATA (DTP_INTEGER, "keep_history_days",SDF_WR,             "90",       "The tasks that ended more days ago are forgotten: out of memory, and their keys deleted from the store"),
+SDATA (DTP_INTEGER, "keep_history_days",SDF_WR,             "90",       "The tasks that ended more days ago are forgotten: out of memory, and their keys deleted from the store. 0: no limit, every task stays"),
 SDATA (DTP_INTEGER, "list_ended_days",  SDF_WR,             "7",        "list-tasks shows the tasks ended in the last days (its ended_days)"),
 SDATA (DTP_STRING,  "tranger_path",     SDF_RD,             "",         "The store of the tasks (a timeranger2 database). Empty: <store of the yuno>/<role>/<realm owner>/<realm id>/<name of the manager>"),
 SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,             "2",        "A store that does not open, and the critical errors of the store (its C_TRANGER): 2 (LOG_OPT_EXIT_ZERO) exits the yuno with code 0. 0: the yuno goes on, and the manager takes no task until it plays again with its store open"),
@@ -2641,12 +2641,16 @@ PRIVATE void drop_runs(hgobj gobj)
 
 /***************************************************************************
  *  The tasks that ended more than keep_history_days ago: out of memory, and
- *  their keys out of the store (a key is a task: it goes whole)
+ *  their keys out of the store (a key is a task: it goes whole). 0, no limit:
+ *  none goes. Up to 7.48.1 every one went.
  ***************************************************************************/
 PRIVATE void forget_old_tasks(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(priv->keep_history_days <= 0) {
+        return;
+    }
     json_int_t older = (json_int_t)time_in_seconds() - priv->keep_history_days * SECONDS_IN_A_DAY;
     const char *task_id;
     json_t *record;

@@ -443,6 +443,7 @@ PRIVATE void check_filters(hgobj gobj)
         {"search",  "{'log_yuno': 'gate', 'maxcount': '2'}",                2,  "the first 2 records"},
         {"search",  "{}",                                                   -1, "What text?"},
         {"search",  "{'log_level': 'bad'}",                                 -1, "What log_level?"},
+        {"search",  "{'log_level': 'audit'}",                               -1, "What log_level?"},     // it has no level in the file
         {"search",  "{'since': 'a bad'}",                                   -1, "What since?"},
         {"tail",    "{'log_yuno': 'gate', 'lines': '1'}",                   1,  NULL},
         {"tail",    "{'log_yuno': 'gate', 'log_level': 'WARNING'}",         3,  NULL},
