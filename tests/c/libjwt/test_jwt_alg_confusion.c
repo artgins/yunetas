@@ -25,6 +25,7 @@
  ***********************************************************************/
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <jansson.h>
 #include <jwt.h>
@@ -128,6 +129,70 @@ static const char *EC_BAD_D_ZERO =
 static const char *EC_BAD_D_ORDER =
     EC_PRIV_JWK("_____wAAAAD__________7zm-q2nF56E87nKwvxjJVE");
 
+/* An EC key and a token for each ES* algorithm, made and signed by another
+ * implementation (python-cryptography 46): a backend that signs and verifies
+ * with one mistake of its own agrees with itself, and not with this. `sig` is
+ * the signature of a JWS, r || s (RFC 7518 3.4), and `sig_der` is the same one
+ * in DER, which is the format of TLS and of X.509 and is not of a JWS. The r
+ * of the ES256 one begins with a zero byte. */
+typedef struct {
+    jwt_alg_t alg;
+    const char *alg_name;
+    const char *crv;
+    const char *x;
+    const char *y;
+    const char *d;
+    const char *signed_text;    // header.payload
+    const char *sig;
+    const char *sig_der;
+} ec_vector_t;
+
+static const ec_vector_t ec_vectors[] = {
+    {
+        JWT_ALG_ES256, "ES256", "P-256",
+        "Ur-cTJA0XAo_nYaQpJzQLZu0CjYEdN_1j-eAV_T36us",
+        "2OBXZMUUoCCGwx7cIq01UcbvCGiNpbHx-Kb63fsp-aM",
+        "s6aVaRWO88-SE9xlNIYbA2i_XVjQykAb5DkUGlTdmsU",
+        "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAibGVnaXQtdXNlciJ9",
+        "AGvRkU_E7YgNoN_CscdS5jfBabR8I9tZhL3qDik3HhqzUPdP_fqSiee17HjTlQ3Idp1FoeV4MXuQGCbI_LkFmw",
+        "MEQCH2vRkU_E7YgNoN_CscdS5jfBabR8I9tZhL3qDik3HhoCIQCzUPdP_fqSiee17HjTlQ3Idp1FoeV4MXuQGCbI"
+        "_LkFmw"
+    },
+    {
+        JWT_ALG_ES384, "ES384", "P-384",
+        "b42p37ye-M0n4z_SSP4R3Ce8KLFpDykogYgRonSL7FFg_7Ucsxmx2xYVJqsTUeth",
+        "RD4H5BnBNB99tjNrDMP2DtAIlVvmg9rs5K8RbyJFRdTKfd-Y-dIM04EE5yKSxx4M",
+        "yDg-CShEVRgigTAR34st0kjTdQNzSRoxbNGDXb4tXk7S3YSZsE0J0MApRowI75KN",
+        "eyJhbGciOiAiRVMzODQiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAibGVnaXQtdXNlciJ9",
+        "v5wJBCkwPlKt0oYs2Ij_Dz4-93irPmthJGeiXKOqF-xd0SSnpWNiPL6BrBbnmZAi-4hO-aIt8eCJkoFgk7xf0xcs"
+        "WUW7jwOtp5zJAkRVlOyXvPjvFQiFDmYfncBmkhz7",
+        "MGYCMQC_nAkEKTA-Uq3ShizYiP8PPj73eKs-a2EkZ6Jco6oX7F3RJKelY2I8voGsFueZkCICMQD7iE75oi3x4ImS"
+        "gWCTvF_TFyxZRbuPA62nnMkCRFWU7Je8-O8VCIUOZh-dwGaSHPs"
+    },
+    {
+        JWT_ALG_ES512, "ES512", "P-521",
+        "AIKOCq74tTQCLbgemVWTrgDe9xULRhyZuDkHV-rTkWjfL7SbfgOyi_teKVXw5MudixPQeWhCQ9DsYPDuJJ8KOxQh",
+        "AL6hB0_d_4IlMkuAh_Q720mApjyutLxzamcUCz_V_z2s8ZqAN12xtd6cWOxmSz0y5EDqyBiyKsRJS3gy6G3P7JxO",
+        "ATsYc7Z89mFsGNjOhQQ_xyO-Ze25V0NOIAvO2WjPPbnFC91_tjOLaYWEgq7gOPR-sJqi2KCWpymwlfehwpF2zEtK",
+        "eyJhbGciOiAiRVM1MTIiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAibGVnaXQtdXNlciJ9",
+        "AQLMupSWdDe9Z8cTmm5IXpNuCZ605FDPFjwuY9WwAjXy6nTchRwzRMUenufHUdYHoJfiyFnRAiZTxDGhEmukucM_"
+        "AWeSpueCxxdatBnrjic4wpW1JRr8hD80_oAQ9F9XKFPR2qxj6q6A7BKrB5MoilMFjnxz05_MrGEe43Vvs7bXVKOZ",
+        "MIGIAkIBAsy6lJZ0N71nxxOabkhek24JnrTkUM8WPC5j1bACNfLqdNyFHDNExR6e58dR1gegl-LIWdECJlPEMaES"
+        "a6S5wz8CQgFnkqbngscXWrQZ644nOMKVtSUa_IQ_NP6AEPRfVyhT0dqsY-qugOwSqweTKIpTBY58c9OfzKxhHuN1"
+        "b7O211SjmQ"
+    },
+    {
+        JWT_ALG_ES256K, "ES256K", "secp256k1",
+        "TXmHJa1QOjiAaflmN3qvoPuuP1vl94CCTsWlOvKdUhU",
+        "QWGU8gBNAr2TYFRVh1h1aoDLGeJh3NFcAkpfzxCGOPY",
+        "89D7yBylLcRJJ2w5LICfx0dT5648ybI72S78O506BMk",
+        "eyJhbGciOiAiRVMyNTZLIiwgInR5cCI6ICJKV1QifQ.eyJzdWIiOiAibGVnaXQtdXNlciJ9",
+        "_WxuOoA0Pt9fs_8bhG86icRT9n-LvaiOK0iRyJEC9joO5uGXjOgTk5tzGjd3RroqF_wQcxPFhiB5PBSHsx63zQ",
+        "MEUCIQD9bG46gDQ-31-z_xuEbzqJxFP2f4u9qI4rSJHIkQL2OgIgDubhl4zoE5Obcxo3d0a6Khf8EHMTxYYgeTwU"
+        "h7Met80"
+    },
+};
+
 /* The default maximum token size of a checker (1 MiB, upstream 1760016). A
  * static buffer, so the test allocates nothing for it. */
 #define MAX_TOKEN_SIZE (1024 * 1024)
@@ -197,8 +262,14 @@ static void test_asym_forgery(const char *label, const char *jwk_json,
     /* Positive control: the key's native alg is a valid pairing, so a later
      * rejection can only be the HS256 confusion, not a broken setup. */
     jwt_checker_t *ok = jwt_checker_new();
-    check(jwt_checker_setkey(ok, native_alg, key) == 0,
-        "setkey(native alg, key) accepted (legit config)");
+    if(native_alg == JWT_ALG_EDDSA && strcmp(jwt_get_crypto_ops(), "mbedtls") == 0) {
+        /*  MbedTLS has no EdDSA: the key is in error, so nobody can use it  */
+        check(jwks_item_error(key) && jwt_checker_setkey(ok, native_alg, key) != 0,
+            "setkey(native alg, key) refused: this backend has no EdDSA");
+    } else {
+        check(jwt_checker_setkey(ok, native_alg, key) == 0,
+            "setkey(native alg, key) accepted (legit config)");
+    }
     printf("        native alg: %s\n", native_alg_name);
 
     /* The forgery: an HS256 token verified against the asymmetric-key checker
@@ -786,8 +857,7 @@ static void test_max_size(void)
  *  EC private key whose "d" is not the key of (x, y) (backport of upstream
  *  ccd7c6b, v3.7.0). It must be in error when it loads, so a builder cannot
  *  sign with it: before, it loaded and signed tokens that nothing verified
- *  (the controlcenter signs its assertions with an EC private JWK). A backend
- *  with no EC JWK support (MbedTLS) refuses them all and the test says so.
+ *  (the controlcenter signs its assertions with an EC private JWK).
  ***************************************************************************/
 static void expect_ec_priv_refused(const char *jwk_json, const char *label)
 {
@@ -811,13 +881,7 @@ static void test_ec_private_mismatch(void)
 
     jwk_set_t *keyring = jwks_create(NULL);
     jwk_item_t *good = load_jwk(keyring, EC_A_PRIV_JWK);
-    if(good && jwks_item_error(good)) {
-        printf("  skip - this backend loads no EC JWK: %s\n",
-            jwks_item_error_msg(good));
-        jwks_free(keyring);
-        return;
-    }
-    check(good != NULL && jwks_item_is_private(good),
+    check(good != NULL && !jwks_item_error(good) && jwks_item_is_private(good),
         "a consistent EC private key loads (positive control)");
     jwt_builder_t *builder = jwt_builder_new();
     check(good && jwt_builder_setkey(builder, JWT_ALG_ES256, good) == 0,
@@ -829,6 +893,99 @@ static void test_ec_private_mismatch(void)
     expect_ec_priv_refused(EC_BAD_D_ONE, "EC key with d = 1 refused");
     expect_ec_priv_refused(EC_BAD_D_ZERO, "EC key with d = 0 refused");
     expect_ec_priv_refused(EC_BAD_D_ORDER, "EC key with d = n refused");
+}
+
+/***************************************************************************
+ *  The tokens of ES256, ES384, ES512 and ES256K: what another implementation
+ *  signed verifies, what this one signs verifies, and nothing else does. Up to
+ *  7.48.2 the MbedTLS backend loaded no EC key, and it took the signature for
+ *  DER: no ES* token verified with it.
+ ***************************************************************************/
+static jwk_item_t *load_ec_key(jwk_set_t *keyring, const ec_vector_t *v, int with_d)
+{
+    char jwk[1024];
+    snprintf(jwk, sizeof(jwk),
+        "{\"kty\":\"EC\",\"kid\":\"test-%s\",\"crv\":\"%s\",\"alg\":\"%s\","
+        "\"x\":\"%s\",\"y\":\"%s\"%s%s%s}",
+        v->alg_name, v->crv, v->alg_name, v->x, v->y,
+        with_d ? ",\"d\":\"" : "", with_d ? v->d : "", with_d ? "\"" : ""
+    );
+    return load_jwk(keyring, jwk);
+}
+
+static void check_ec_token(const ec_vector_t *v, const jwk_item_t *key,
+    const char *signature, int want_valid, const char *what)
+{
+    char token[2048];
+    char label[256];
+    snprintf(token, sizeof(token), "%s.%s", v->signed_text, signature);
+    snprintf(label, sizeof(label), "%s: %s", v->alg_name, what);
+
+    jwt_checker_t *checker = jwt_checker_new();
+    int set = jwt_checker_setkey(checker, v->alg, key);
+    json_t *claims = set == 0 ? jwt_checker_verify2(checker, token) : NULL;
+    check(set == 0 && (claims != NULL) == (want_valid != 0), label);
+    json_decref(claims);
+    jwt_checker_free(checker);
+}
+
+static void test_ec_tokens(void)
+{
+    printf("tokens of the ES* algorithms:\n");
+
+    for(size_t i = 0; i < sizeof(ec_vectors)/sizeof(ec_vectors[0]); i++) {
+        const ec_vector_t *v = &ec_vectors[i];
+        const ec_vector_t *other = &ec_vectors[(i + 1) % (sizeof(ec_vectors)/sizeof(ec_vectors[0]))];
+        char label[256];
+        char bad[512];
+
+        jwk_set_t *keyring = jwks_create(NULL);
+        jwk_item_t *public_key = load_ec_key(keyring, v, 0);
+        jwk_item_t *private_key = load_ec_key(keyring, v, 1);
+        snprintf(label, sizeof(label), "%s: the public and the private key load", v->alg_name);
+        check(public_key && !jwks_item_error(public_key) && !jwks_item_is_private(public_key) &&
+            private_key && !jwks_item_error(private_key) && jwks_item_is_private(private_key), label);
+        if(!public_key || !private_key || jwks_item_error(public_key) || jwks_item_error(private_key)) {
+            printf("        reason: %s\n", public_key ? jwks_item_error_msg(public_key) : "");
+            jwks_free(keyring);
+            continue;
+        }
+
+        check_ec_token(v, public_key, v->sig, 1, "a token of another implementation verifies");
+        check_ec_token(v, private_key, v->sig, 1, "...and with the private key too");
+        check_ec_token(v, public_key, v->sig_der, 0, "the same signature in DER is refused");
+
+        snprintf(bad, sizeof(bad), "%s", v->sig);
+        bad[10] = bad[10] == 'A' ? 'B' : 'A';
+        check_ec_token(v, public_key, bad, 0, "a signature with one character changed is refused");
+        snprintf(bad, sizeof(bad), "%s", v->sig);
+        bad[strlen(bad) - 4] = 0;
+        check_ec_token(v, public_key, bad, 0, "a signature with the end cut is refused");
+        check_ec_token(v, public_key, other->sig, 0, "the signature of another key is refused");
+
+        jwt_builder_t *builder = jwt_builder_new();
+        char *token = NULL;
+        if(jwt_builder_setkey(builder, v->alg, private_key) == 0) {
+            token = jwt_builder_generate(builder);
+        }
+        snprintf(label, sizeof(label), "%s: it signs a token", v->alg_name);
+        check(token != NULL, label);
+        if(token) {
+            jwt_checker_t *checker = jwt_checker_new();
+            jwt_checker_setkey(checker, v->alg, public_key);
+            json_t *claims = jwt_checker_verify2(checker, token);
+            snprintf(label, sizeof(label), "%s: ...that the public key verifies", v->alg_name);
+            check(claims != NULL, label);
+            json_decref(claims);
+            jwt_checker_free(checker);
+            const char *signature = strrchr(token, '.');
+            snprintf(label, sizeof(label), "%s: ...with a signature of the size of r || s", v->alg_name);
+            check(signature && strlen(signature + 1) == strlen(v->sig), label);
+            free(token);
+        }
+        jwt_builder_free(builder);
+        jwks_free(keyring);
+    }
 }
 
 /***************************************************************************
@@ -855,6 +1012,7 @@ int main(int argc, char *argv[])
     test_alg_none_keyless();
     test_max_size();
     test_ec_private_mismatch();
+    test_ec_tokens();
 
     if(failed) {
         printf("RESULT: FAILED (%d)\n", failed);

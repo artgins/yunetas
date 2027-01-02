@@ -153,7 +153,9 @@ async def encryption(ws, yid):
     r = await ask(ws, "confirm-store-key-copy", {"name": "teller", "where": "usb-1"})
     check("K. confirm-store-key-copy: %s" % r.get("comment"), r.get("result") == 0)
     data, by_path = await encryption_until(ws, "K. with a copy made by hand", lambda d, s: d["keys"][0]["safe"])
-    check("K. nothing to do: %s %s" % (data["keys"], data["to_do"]), data["to_do"] == []
+    #   An agent with no OpenSSL has no holder: it says to make the copies by hand, always
+    to_do = [text for text in data["to_do"] if not text.startswith("this agent has no OpenSSL: it sends no copy")]
+    check("K. nothing to do: %s %s" % (data["keys"], data["to_do"]), to_do == []
         and [(c["where"], c["by_hand"], c["current"]) for c in data["keys"][0]["copies"]] == [("usb-1", True, True)])
 
     #   Keys out of the directory of the keys: nobody makes a copy of them

@@ -233,7 +233,8 @@ peer is accepted but logged post-handshake (OpenSSL `SSL_get_verify_result()`,
 mbed-TLS `mbedtls_ssl_get_verify_result()`). Under `required` the verify callback
 logs the chain error and aborts the handshake. The mbed-TLS verify *default* is
 deliberately left IoT-tolerant (`optional`, surfaced) — raise it per gate with
-`ssl_verify_mode=required`.
+`ssl_verify_mode=required`. A client that sends no certificate to a server in mode `optional` is not a
+certificate that does not verify, and no backend logs it (up to 7.48.2 mbed-TLS did).
 
 | Mode | Asks the client's certificate (server) | Chain verified | A peer that does not verify | `verified` in `peer_cert` |
 |---|---|---|---|---|
@@ -391,6 +392,10 @@ to the issuer. `ycommand`, `ybatch` and `ystats` expose `--ssl-use-system-ca`
 (default on), `--ssl-trusted-certificate` (private CA), `--ssl-server-name`
 and `--ssl-allow-insecure-client` (bypass) to override per call. `ycli` takes
 the same four as parameters of its `connect` command.
+
+A name with an underscore, as `yuneta_agent.yuneta.io`, is not a DNS name for the standard, and mbed-TLS refuses every
+certificate for it. In the two backends of ytls it is accepted when the `subjectAltName` of the certificate has the same name. A wildcard does not stand for
+it (up to 7.48.2 a client with mbed-TLS alone did not connect to the control center).
 
 Verification checks the **hostname** too, so dial the name the certificate is
 issued for, not any DNS alias that resolves to the same host. When you cannot

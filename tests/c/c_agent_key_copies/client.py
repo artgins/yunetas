@@ -147,6 +147,10 @@ async def main():
         await good(cc, "open-enrollment minutes=5 max_nodes=2")
         p_node, p_holder = start_agent(NODE), start_agent(HOLDER)
         node, holder = await operator(NODE), await operator(HOLDER)
+        r = await node.ask("node-wrap-key")
+        if "needs OpenSSL" in (r.get("comment") or ""):     # the copies go wrapped for their holder
+            print("SKIPPED, the copies of the keys: %s" % r.get("comment"))
+            raise SystemExit(77)
         here = await until(lambda: cc_client.agents(cc), lambda a: len(a) == 2, 20)
         check("the two nodes are in session: %d" % len(here), len(here) == 2)
         node_id = (await status(node)).get("node", {}).get("node_id")

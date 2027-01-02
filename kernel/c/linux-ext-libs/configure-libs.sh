@@ -483,7 +483,17 @@
 #       Every yuno must be rebuilt and relinked. Every node that builds from
 #       source must run `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.42"
+#   version 1.43
+#       mbedtls v4.1.2 (was v4.3.0): from the last release to the branch with
+#       long support, 4.1 LTS, until March 2029. The two are of the same day
+#       and fix the same advisories. The team that takes mbedtls over in
+#       April 2027 looks first at that branch. mbedtls is linked only with
+#       CONFIG_HAVE_MBEDTLS, off by default and on every node: the other
+#       libraries, and every binary of a node, are the same as in 1.42.
+#       Every node that builds from source must run
+#       `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.43"
 
 
 source ./repos2clone.sh

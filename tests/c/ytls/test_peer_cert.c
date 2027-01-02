@@ -25,6 +25,14 @@
  *                  T61String (Latin-1) -- is read as utf8 by both
  *                  backends, as the UTF8String one is (mbedTLS left a
  *                  cn of the first two out)
+ *          Test 7: a server whose certificate has a subjectAltName with an
+ *                  underscore (as the one of the control center): the
+ *                  client that asks for that name takes it, whatever its
+ *                  case. Another name with an underscore, and a name that
+ *                  only a wildcard of it covers, are refused (mbedTLS took
+ *                  none of them)
+ *          Test 8: server "optional", a client without cert -> in, with no
+ *                  WARNING of a bad certificate (mbedTLS said it)
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -60,6 +68,9 @@
 #define CLIENT_KEY      TMP_DIR "/client.key"
 #define ROGUE_PEM       TMP_DIR "/rogue.pem"
 #define ROGUE_KEY       TMP_DIR "/rogue.key"
+#define UNDERSCORE_PEM  TMP_DIR "/underscore.pem"
+#define UNDERSCORE_KEY  TMP_DIR "/underscore.key"
+#define UNDERSCORE_NAME "yuneta_agent.example"
 
 /*
  *  The cn "nodé1" in three ASN.1 string types, by the string_mask of
@@ -82,6 +93,7 @@ PRIVATE gbuffer_t *srv_to_cli = NULL;   /* encrypted bytes server -> client */
 
 PRIVATE int hs_done[2]  = {0, 0};       /* [tag] handshake callback fired */
 PRIVATE int hs_error[2] = {0, 0};       /* [tag] last handshake error */
+PRIVATE int warnings = 0;               /* logs of a certificate that did not verify */
 
 /*
  *  What each end read of its peer, after the handshake
@@ -211,7 +223,11 @@ PRIVATE int make_pki(void)
                 CA_PEM, CA_KEY) != 0 ||
             make_leaf(ROGUE_PEM, ROGUE_KEY, "node1",
                 "subjectAltName=DNS:node1.example\nextendedKeyUsage=clientAuth",
-                ROGUE_CA_PEM, ROGUE_CA_KEY) != 0) {
+                ROGUE_CA_PEM, ROGUE_CA_KEY) != 0 ||
+            make_leaf(UNDERSCORE_PEM, UNDERSCORE_KEY, UNDERSCORE_NAME,
+                "subjectAltName=DNS:other.example,DNS:*.wild.example,DNS:" UNDERSCORE_NAME
+                "\nextendedKeyUsage=serverAuth",
+                CA_PEM, CA_KEY) != 0) {
         return -1;
     }
     for(size_t i = 0; i < sizeof(cn_string_masks)/sizeof(cn_string_masks[0]); i++) {
@@ -444,9 +460,64 @@ PRIVATE void test_library(const char *library)
         }
     }
 
+    /*
+     *  7: a name with an underscore in the subjectAltName of the server
+     */
+    printf("     (WARNINGs of a name that does not match follow, on purpose)\n");
+    struct {
+        const char *name;
+        BOOL taken;
+    } names[] = {
+        {UNDERSCORE_NAME,           TRUE},
+        {"Yuneta_Agent.EXAMPLE",    TRUE},
+        {"other.example",           TRUE},
+        {"yuneta_agenx.example",    FALSE},
+        {"yuneta_agent.example.x",  FALSE},
+        {"uneta_agent.example",     FALSE},
+        {"a_b.wild.example",        FALSE},
+    };
+    for(size_t i = 0; i < sizeof(names)/sizeof(names[0]); i++) {
+        json_t *server = server_config(library, NULL, FALSE);
+        json_object_set_new(server, "ssl_certificate", json_string(UNDERSCORE_PEM));
+        json_object_set_new(server, "ssl_certificate_key", json_string(UNDERSCORE_KEY));
+        json_t *client = client_config(library, NULL, NULL);
+        json_object_set_new(client, "ssl_server_name", json_string(names[i].name));
+        e = attempt(server, client);
+        char what[256];
+        snprintf(what, sizeof(what), "7 the server of '%s' is %s for the name '%s'",
+            UNDERSCORE_NAME, names[i].taken? "taken" : "refused", names[i].name);
+        ok_or_fail((e == 0) == names[i].taken, library, what);
+        if(names[i].taken) {
+            ok_or_fail(client_saw && json_is_true(json_object_get(client_saw, "verified")),
+                library, "7 ...and its certificate is verified");
+        }
+    }
+
+    /*
+     *  8: optional, and no client cert
+     */
+    warnings = 0;
+    e = attempt(
+        server_config(library, "optional", TRUE),
+        client_config(library, NULL, NULL)
+    );
+    ok_or_fail(e == 0 && !server_saw, library, "8 optional + a client without cert: handshake OK, no peer cert");
+    ok_or_fail(warnings == 0, library, "8 no WARNING of a certificate that did not verify");
+
     JSON_DECREF(server_saw)
     JSON_DECREF(client_saw)
     JSON_DECREF(client_own)
+}
+
+/***************************************************************************
+ *  A log handler: the WARNINGs of a certificate that did not verify
+ ***************************************************************************/
+PRIVATE int count_warnings(void *v, int priority, const char *bf, size_t len)
+{
+    if(strstr(bf, "did NOT verify")) {
+        warnings++;
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -477,6 +548,8 @@ int main(int argc, char *argv[])
     );
 
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
+    gobj_log_register_handler("warnings", 0, count_warnings, 0);
+    gobj_log_add_handler("warnings", "warnings", LOG_OPT_UP_WARNING, 0);
 
     if(is_directory(TMP_DIR)) {
         rmrdir(TMP_DIR);

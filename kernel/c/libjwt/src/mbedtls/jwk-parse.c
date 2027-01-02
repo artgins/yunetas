@@ -10,12 +10,15 @@
  * - RSA public keys: decode n/e from JWK, build SubjectPublicKeyInfo DER
  *   using mbedtls_asn1_write_* helpers, parse with mbedtls_pk_parse_public_key,
  *   then export to PEM for storage in item->pem.
- * - EC and EdDSA remain unimplemented stubs. */
+ * - EC keys, public and private: a port of upstream's parser (d8056594 and
+ *   ccd7c6bc), with the key kept as PEM in item->pem, as the RSA one.
+ * - EdDSA remains an unimplemented stub: PSA has none here. */
 
 #include <string.h>
 
 #include <mbedtls/pk.h>
 #include <mbedtls/asn1write.h>
+#include <mbedtls/platform_util.h>
 #include <psa/crypto.h>
 
 #include "../jwt.h"
@@ -206,11 +209,167 @@ cleanup:
 	return ret;
 }
 
+/* Map a JWK "crv" to a PSA ECC family and key size. Non-zero: unknown curve */
+static int crv_to_psa(const char *crv, psa_ecc_family_t *family, size_t *bits)
+{
+	if (!strcmp(crv, "P-256")) {
+		*family = PSA_ECC_FAMILY_SECP_R1;
+		*bits = 256;
+	} else if (!strcmp(crv, "P-384")) {
+		*family = PSA_ECC_FAMILY_SECP_R1;
+		*bits = 384;
+	} else if (!strcmp(crv, "P-521")) {
+		*family = PSA_ECC_FAMILY_SECP_R1;
+		*bits = 521;
+	} else if (!strcmp(crv, "secp256k1")) {
+		*family = PSA_ECC_FAMILY_SECP_K1;
+		*bits = 256;
+	} else {
+		return 1;
+	}
+
+	return 0;
+}
+
+/* Decode a base64url member of the JWK to a big-endian integer of field_len
+ * bytes, padded at its left. Non-zero: it is no such integer */
+static int decode_field(json_t *jmember, unsigned char *dest, size_t field_len)
+{
+	unsigned char *bin;
+	int len = 0;
+
+	if (!json_is_string(jmember)) {
+		return 1;
+	}
+
+	bin = jwt_base64uri_decode(json_string_value(jmember), &len);
+	if (bin == NULL) {
+		return 1;
+	}
+	if (len <= 0 || (size_t)len > field_len) {
+		jwt_scrub_and_free(bin, len > 0 ? (size_t)len : 0);
+		return 1;
+	}
+
+	memset(dest, 0, field_len);
+	memcpy(dest + field_len - (size_t)len, bin, (size_t)len);
+	jwt_scrub_and_free(bin, (size_t)len);
+
+	return 0;
+}
+
+/* @rfc{7518,6.2} The import in PSA is the check of the key: the point must be
+ * on its curve, and the private scalar in its range */
 JWT_NO_EXPORT
 int mbedtls_process_ec(json_t *jwk, jwk_item_t *item)
 {
-	jwt_write_error(item, "MBedTLS does not yet implement EC JWK");
-	return -1;
+	unsigned char pub[1 + 2 * PSA_BITS_TO_BYTES(521)];
+	unsigned char derived[1 + 2 * PSA_BITS_TO_BYTES(521)];
+	unsigned char scalar[PSA_BITS_TO_BYTES(521)];
+	unsigned char pem_buf[4096];
+	psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+	mbedtls_svc_key_id_t kid = MBEDTLS_SVC_KEY_ID_INIT;
+	mbedtls_pk_context pk;
+	psa_ecc_family_t family;
+	psa_status_t status;
+	json_t *jcrv, *jx, *jy, *jd;
+	size_t bits, field_len, pub_len, derived_len = 0, pem_len;
+	int priv, ret = -1;
+
+	mbedtls_pk_init(&pk);
+
+	jcrv = json_object_get(jwk, "crv");
+	jx = json_object_get(jwk, "x");
+	jy = json_object_get(jwk, "y");
+	jd = json_object_get(jwk, "d");
+
+	if (!json_is_string(jcrv) || !json_is_string(jx) ||
+	    !json_is_string(jy)) {
+		jwt_write_error(item, "Missing or invalid type for one of crv, x, or y for pub key");
+		goto cleanup;
+	}
+
+	strncpy(item->curve, json_string_value(jcrv), sizeof(item->curve) - 1);
+	item->curve[sizeof(item->curve) - 1] = '\0';
+
+	if (crv_to_psa(json_string_value(jcrv), &family, &bits)) {
+		jwt_write_error(item, "Unsupported EC curve");
+		goto cleanup;
+	}
+	field_len = PSA_BITS_TO_BYTES(bits);
+
+	/* Uncompressed point: 0x04 || X || Y */
+	pub_len = 1 + 2 * field_len;
+	pub[0] = 0x04;
+	if (decode_field(jx, pub + 1, field_len) ||
+	    decode_field(jy, pub + 1 + field_len, field_len)) {
+		jwt_write_error(item, "Error generating pub key from components");
+		goto cleanup;
+	}
+
+	/* Only private keys contain this field */
+	priv = (jd != NULL);
+	if (priv && decode_field(jd, scalar, field_len)) {
+		jwt_write_error(item, "Error parsing component d");
+		goto cleanup;
+	}
+
+	if (psa_crypto_init() != PSA_SUCCESS) {
+		jwt_write_error(item, "Cannot start the PSA crypto");
+		goto cleanup;
+	}
+
+	psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_EXPORT);
+	psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+	if (priv) {
+		psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(family));
+		status = psa_import_key(&attr, scalar, field_len, &kid);
+	} else {
+		psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_PUBLIC_KEY(family));
+		status = psa_import_key(&attr, pub, pub_len, &kid);
+	}
+	if (status != PSA_SUCCESS) {
+		jwt_write_error(item, priv ? "Error importing EC private key" :
+				"Error generating pub key from components");
+		goto cleanup;
+	}
+
+	/* @rfc{7518,6.2.2.1} "d" is the private key of (x, y), not of another */
+	if (priv && (psa_export_public_key(kid, derived, sizeof(derived),
+					   &derived_len) != PSA_SUCCESS ||
+		     derived_len != pub_len || memcmp(derived, pub, pub_len))) {
+		jwt_write_error(item, "EC private key does not match its public key");
+		goto cleanup;
+	}
+
+	if (mbedtls_pk_copy_from_psa(kid, &pk) ||
+	    (priv ? mbedtls_pk_write_key_pem(&pk, pem_buf, sizeof(pem_buf)) :
+		    mbedtls_pk_write_pubkey_pem(&pk, pem_buf, sizeof(pem_buf)))) {
+		jwt_write_error(item, "Failed to export EC key to PEM");
+		goto cleanup;
+	}
+
+	pem_len = strlen((char *)pem_buf);
+	item->pem = jwt_malloc(pem_len + 1);
+	if (item->pem == NULL) {
+		jwt_write_error(item, "Out of memory for EC PEM");
+		goto cleanup;
+	}
+	memcpy(item->pem, pem_buf, pem_len + 1);
+
+	/* The key is good: only now does the item describe it */
+	item->bits = bits;
+	item->is_private_key = priv;
+	item->provider = JWT_CRYPTO_OPS_MBEDTLS;
+	ret = 0;
+
+cleanup:
+	mbedtls_pk_free(&pk);
+	psa_destroy_key(kid);
+	mbedtls_platform_zeroize(scalar, sizeof(scalar));
+	mbedtls_platform_zeroize(pem_buf, sizeof(pem_buf));
+
+	return ret;
 }
 
 JWT_NO_EXPORT
@@ -219,7 +378,8 @@ void mbedtls_process_item_free(jwk_item_t *item)
 	if (item == NULL || item->provider != JWT_CRYPTO_OPS_MBEDTLS)
 		return;
 
-	jwt_freemem(item->pem);
+	/* The PEM of a private key does not stay in the freed memory */
+	jwt_scrub_and_free(item->pem, item->pem ? strlen(item->pem) : 0);
 	item->pem = NULL;
 	item->provider = JWT_CRYPTO_OPS_NONE;
 }

@@ -142,10 +142,11 @@ entry says so, or it goes back to `TODO.md` as work.
   [Linaro goes on with it](https://www.linaro.org/news/linaro-to-lead-mbed-tls-maintenance-and-stewardship-securing-the-librarys-future-beyond-april-2027/),
   with NXP and Espressif. The license and the repository are the same,
   `github.com/Mbed-TLS/mbedtls`, so `repos2clone.sh` does not change.
-  Linaro looks first at the serious faults of the
-  [branch 4.1, supported until March 2029](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md),
-  and the SDK uses 4.3.0. So from April 2027, make sure that the version of
-  the SDK gets the security fixes.
+  The SDK follows the
+  [branch 4.1, with support until March 2029](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md),
+  and not the last release: Linaro looks first at the serious faults of that
+  branch, and ESP-IDF 6.1 has it too. So a new 4.x release is not a reason to
+  change it. Look at it again when its next LTS is out.
 
 ## Resolver
 

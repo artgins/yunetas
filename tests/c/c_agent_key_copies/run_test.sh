@@ -80,6 +80,9 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
 #   Check
 #
 cat "$WORK/client.out" 2>/dev/null
+if grep -q "^client exit code 77$" "$WORK/client.out" 2>/dev/null; then
+    skip "an agent with no OpenSSL sends no copy of its keys"
+fi
 failed=0
 if ! grep -q "^client exit code 0$" "$WORK/client.out" 2>/dev/null; then
     echo "TEST FAILED: the client did not end well"

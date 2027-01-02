@@ -1,5 +1,32 @@
 # **Changelog**
 
+## Unreleased
+
+mbedTLS, the second TLS backend, goes to its branch with long support, and an SDK that is built with it alone passes the whole suite. No node and no
+package has mbedTLS, so nothing changes in a node.
+
+### Changed
+
+- **mbedTLS 4.1.2 LTS**, and not 4.3.0 (`configure-libs.sh` 1.43). The branch 4.1 has support until March 2029, and the security fixes of the two are
+  the same. mbedTLS stays as the second backend of Yuneta (`DECISIONS.md`, *TLS*). Every node that builds from source runs
+  `./extrae.sh && ./configure-libs.sh` again.
+
+### Fixed
+
+These are of an SDK built with mbedTLS and without OpenSSL:
+
+- **No `ES256` token was verified.** `libjwt` loaded no EC key, and it read the signature of a token in the format of TLS. That is the signature of the
+  operators of the control center, so the agent and the control center refused them. Now it loads the keys of `ES256`, `ES384`, `ES512` and `ES256K`,
+  and it signs and verifies with them.
+- **The agent did not connect to the control center.** mbedTLS takes no name with an underscore for a certificate, and the certificate of the control
+  center has one, `yuneta_agent.yuneta.io`. Now `ytls` accepts that name when the certificate has the same one.
+- **A client with no certificate was logged as a certificate that does not verify**, in a server that only asks for it. Now it is not logged, as with
+  OpenSSL.
+
+Two things need OpenSSL as before: the copies of the keys of the stores to another node, which are post-quantum, and the tokens of `EdDSA`. Their tests are
+skipped in an SDK with mbedTLS alone. How to build one and run the suite is in
+[An SDK with mbedTLS alone](https://doc.yuneta.io/test-suite#test-suite-mbedtls-alone).
+
 ## v7.48.2 (2027-01-02)
 
 The small defects that were open in `TODO.md`. In most of them an attribute or a command did more, or less, than it said. With them go the

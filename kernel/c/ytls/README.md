@@ -72,6 +72,14 @@ Notes:
   natively, also under `VERIFY_NONE`. The mbedTLS backend gets the same result
   because it runs this client under `VERIFY_OPTIONAL` (verify and tolerate).
   The decision to accept the peer does not change.
+- A name with an underscore (`yuneta_agent.yuneta.io`, the one of the
+  certificate of the control center) is accepted in both backends when the
+  certificate has that same name in its `subjectAltName`. mbedTLS 4 does not
+  compare such a name, so the backend compares it: the same name, in capitals
+  or not, and no wildcard.
+- A client that sends no certificate to a server in mode `optional` is
+  accepted, and no backend logs it. Up to 7.48.2 the mbedTLS one logged
+  *"TLS peer certificate did NOT verify"*.
 - A client with `ssl_verify_mode="optional"` verifies the server and accepts
   it whatever the result. `"optional"` is a mode of a server. Such a client
   is refused as a client with `"none"` is, in both backends. With

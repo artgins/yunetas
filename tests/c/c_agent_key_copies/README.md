@@ -39,7 +39,8 @@ bad name and the directory that cannot be read of the step 6.
 
 [`key_copies`](../key_copies/README.md) tests the records of the copies with no agent: what does not depend on the three programs.
 
-It takes some 35 seconds. Skipped (exit 77) without the two binaries, `openssl`, `ip` or unprivileged namespaces.
+It takes some 35 seconds. Skipped (exit 77) without the two binaries, `openssl`, `ip` or unprivileged namespaces, and with an
+agent built with mbedTLS alone: the wrap of the keys needs OpenSSL.
 
 ## Run
 

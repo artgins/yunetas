@@ -160,6 +160,26 @@ Security bumps made before the deploy of SDK 7.27.x (2026-10-15):
 `1.31.1.1` (checked 2026-10-15), so its nginx 1.31.1 core is exposed to the
 CVEs of 1.31.2 to 1.31.7. Track upstream openresty.
 
+### mbedtls 4.1.2, the LTS (configure-libs.sh v1.43)
+
+`TAG_MBEDTLS` moves from `v4.3.0` to `v4.1.2`. The number goes down, and the security fixes are the same: the two releases are of 2026-11-16 and fix
+the same 26 CVEs. The reasons:
+
+- The branch 4.1 has support until March 2029. The 4.3 has support until the next release.
+- From April 2027, [Linaro maintains mbedtls](https://www.linaro.org/news/linaro-to-lead-mbed-tls-maintenance-and-stewardship-securing-the-librarys-future-beyond-april-2027/)
+  with NXP and Espressif, and looks first at the serious faults of 4.1. The repository is the same one.
+- ESP-IDF 6.1 has 4.1 too, so the ESP32 port and Linux have the same branch.
+
+Yuneta uses nothing that only 4.3 has. Neither of the two gives an application a post-quantum algorithm.
+
+mbedtls is linked only with `CONFIG_HAVE_MBEDTLS=y`, which is off by default, on every node and in the packages. So no binary of a node changes. A
+build that has it on must be redone. Every node that builds from source runs `./extrae.sh && ./configure-libs.sh` again, because `yunetas build` asks
+for the version 1.43.
+
+Checked in a tree with mbedtls alone (`CONFIG_HAVE_OPENSSL` off): the whole suite passes, 683 tests. Two of them are
+skipped, because the copies of the keys to another node need OpenSSL (`test_c_agent_key_copies`, `test_c_encryption_whole_path`). Up to 7.48.2, 20 of
+them failed. See the CHANGELOG.
+
 ### mbedtls 4.3.0 (configure-libs.sh v1.29)
 
 `TAG_MBEDTLS` moves from `v4.2.0` to `v4.3.0`, which fixes 22 security

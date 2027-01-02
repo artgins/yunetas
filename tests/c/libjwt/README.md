@@ -36,6 +36,20 @@ failure, with the cause in `jwt_checker_error_msg()`. Up to 7.5.x it returned
 the claims of a failed token too, so a caller that looked at the pointer
 accepted the forgery. `test_verify2_fail_closed` pins the new contract.
 
+An SDK with mbedTLS alone has no EdDSA. There the key of OKP/EdDSA is in error, and `setkey(EdDSA, jwk)` is refused.
+
+### Tokens of the ES* algorithms
+
+`test_ec_tokens` has a key and a token for each one of `ES256`, `ES384`, `ES512` and `ES256K`. Another implementation
+(python-cryptography) made them, so a backend that signs and verifies with one mistake of its own fails here.
+
+| Setup | Expectation |
+|-------|-------------|
+| the token of the other implementation, with the public key or the private one | accepted |
+| the same signature in DER, the format of TLS | rejected: a JWS has `r || s` |
+| a signature with one character changed, with its end cut, or of another key | rejected |
+| a token that this library signs with the private key | the public key verifies it |
+
 ### Robustness cases (ported from upstream `tests/jwt_security.c`)
 
 Beyond the forgery proper, the test sweeps malformed inputs to confirm the
@@ -49,7 +63,7 @@ parser degrades gracefully rather than crashing or silently accepting:
 | Key in error (upstream GHSA-4jp4, `cd9f46d`) | an RSA JWK with no `n` (failed to load), and an `oct` JWK with good `k` and `"alg": 256` (loaded, then flagged) | `jwt_checker_setkey()` and `jwt_builder_setkey()` refuse both with *"Key is in error and cannot be used"*. The same octets with a string `alg` still verify. Up to 7.31.3 the flagged key was accepted and verified tokens |
 | `alg:none` with no key (upstream `c1ced0e`, v3.7.0) | `NONE_TOKEN` against a checker with no key, on `verify` and `verify2`, and against a keyed checker | refused with *"Unsigned tokens are not allowed"*. Up to 7.31.28 a checker with no key accepted it |
 | Maximum token size (upstream `1760016`, v3.8.0) | 1 MiB + 1 byte, exactly 1 MiB, `setmaxsize` of 0, `INT_MAX`, 16 and 2 MiB, and of a NULL checker | over the limit: *"Token too large"* on `verify` and `verify2`. At the limit: the size check passes. A refused `setmaxsize` keeps the old limit |
-| EC private key consistency (upstream `ccd7c6b`, v3.7.0) | a P-256 private JWK with its own `d`, then the same `(x, y)` with another key's `d`, `d = 1`, `d = 0` and `d = n` | the good key loads and a builder takes it. Each other key is in error (*"EC private key does not match its public key"*) and a builder refuses it. Skipped on a backend that loads no EC JWK (MbedTLS) |
+| EC private key consistency (upstream `ccd7c6b`, v3.7.0) | a P-256 private JWK with its own `d`, then the same `(x, y)` with another key's `d`, `d = 1`, `d = 0` and `d = n` | the good key loads and a builder takes it. Each other key is in error (*"EC private key does not match its public key"*) and a builder refuses it |
 | `jwks_*` NULL-safety | `item_get`/`item_free`/`item_free_all`/`error`/`error_any`/`error_msg`/`error_clear`/`free`/`item_count`/`find_bykid`/`item_add`/`item_free_bad` on a NULL set, `find_bykid` with a NULL kid, `item_add` of a NULL item | no crash. Getters answer NULL or 0, `error`/`error_any` answer 1, `item_add` fails |
 
 The `jwks_*` keyring API is asserted NULL-safe too (`jwks_item_get`,

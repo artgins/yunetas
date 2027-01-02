@@ -1,6 +1,6 @@
 # The Python modules that generate the sources of mbedtls: what its
 # scripts/basic.requirements.txt asks (-> scripts/driver.requirements.txt,
-# mbedtls v4.3.0). Compare the two when TAG_MBEDTLS moves.
+# mbedtls v4.1.2). Compare the two when TAG_MBEDTLS moves.
 # mbedtls.txt is written from this file, with the sha256 of every file:
 #   scripts/release_pins.sh --write pip
 markupsafe < 2.1

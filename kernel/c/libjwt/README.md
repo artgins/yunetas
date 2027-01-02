@@ -181,9 +181,20 @@ on 2026-06-28, against v3.6.3 on 2026-11-16, against v3.6.4 on
   not match its public key"*. Before, the key loaded and signed tokens that
   nothing verified. The controlcenter signs its assertions with an EC private
   JWK, so a key assembled wrongly now fails when the controlcenter loads it,
-  not on each agent. The MbedTLS backend of this tree loads no EC JWK, so it
-  has nothing to check. `test_ec_private_mismatch` covers it with another
+  not on each agent. The MbedTLS backend does the same check since it loads EC
+  keys (below). `test_ec_private_mismatch` covers it with another
   key's `d`, `d = 1`, `d = 0` and `d = n`.
+- EC keys in the MbedTLS backend (after 7.48.2), from `d805659` and `ccd7c6b`
+  (`mbedtls_process_ec()` in `mbedtls/jwk-parse.c`). Before, an SDK built with
+  mbedTLS alone verified no `ES256` token, which is the signature of the
+  operators of the control center. The curves are P-256, P-384, P-521 and
+  secp256k1. The import in PSA checks the key: the point is on its curve, and
+  `d` is the key of `(x, y)`. Two parts are of this tree. The key is kept as
+  PEM in `item->pem`, as the RSA one, and not in `provider_data`. And
+  `sign-verify.c` changes the format of the signature: `mbedtls_pk` has an
+  ECDSA signature in DER, and a JWS has `r || s` (RFC 7518 §3.4).
+  `test_ec_tokens` covers it with tokens that another implementation signed.
+  MbedTLS has no EdDSA, so an `OKP` key is in error there.
 - `338260c`: `jwt_copy_error` copies with `snprintf`, not `strncpy`
   (v3.7.0). The result is the same. gcc 15 under sanitizers warns about the
   `strncpy` form.

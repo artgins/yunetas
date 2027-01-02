@@ -112,11 +112,11 @@ It asks for less than the word suggests, and the page should not oversell it.
 
 What the SDK links today:
 
-| Primitive | OpenSSL 3.6.5 (the default backend) | mbedTLS 4.3.0 (off by default, the small build) |
+| Primitive | OpenSSL 3.6.5 (the default backend) | mbedTLS 4.1.2 (off by default, the small build) |
 |---|---|---|
 | AES-256-GCM, ChaCha20-Poly1305, HKDF | yes | yes (PSA) |
 | X25519 | yes | yes |
-| ML-KEM-512/768/1024 | yes, since 3.5 | **to be verified**: not in the PSA API that I know of |
+| ML-KEM-512/768/1024 | yes, since 3.5 | no (4.3.0 has none either) |
 | Argon2id | yes, since 3.2 | no (PBKDF2 only) |
 
 So L1 works on both backends. The public-key wrap of L2 and L3 needs OpenSSL,
@@ -805,7 +805,7 @@ only `min_read_version`.
 - `tr2migrate` does not encrypt the old records of a store. They stay plain
   until retention takes them.
 - The two backends read the same stores: a store with the records of both is
-  read whole by each one, with both suites. On an SDK built with mbedTLS 4.3.0
+  read whole by each one, with both suites. On an SDK built with mbedTLS
   alone, the tests of the encryption pass (the records, the groups, the core
   dumps, the `e2e` columns, the keys of the agent), and the ones of the wrap
   are skipped (§15). On mbedTLS a record imports its key again, so it is

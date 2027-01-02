@@ -13,6 +13,7 @@
 
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/psa_util.h>
 #include <mbedtls/error.h>
 #include <psa/crypto.h>
 #include <string.h>
@@ -95,13 +96,13 @@ static int mbedtls_sign_sha_pem(jwt_t *jwt, char **out, unsigned int *len,
 	unsigned char sig[MBEDTLS_PK_SIGNATURE_MAX_SIZE];
 	size_t sig_len = 0;
 
+	mbedtls_pk_init(&pk);
+
 	if (jwt->key->pem == NULL)
 		SIGN_ERROR("Key is not compatible"); // LCOV_EXCL_LINE
 
 	/* PSA must be initialised before any crypto in v4.0 */
 	psa_crypto_init();
-
-	mbedtls_pk_init(&pk);
 
 	/* Load the private key (f_rng/p_rng removed in v4.0) */
 	if (mbedtls_pk_parse_key(&pk, (unsigned char *)jwt->key->pem,
@@ -135,13 +136,17 @@ static int mbedtls_sign_sha_pem(jwt_t *jwt, char **out, unsigned int *len,
 	if (mbedtls_md(md_info, (unsigned char *)str, str_len, hash))
 		SIGN_ERROR("Error initializing md context"); // LCOV_EXCL_LINE
 
-	/* Sign: ECDSA produces IEEE P1363 (raw R||S), RSA produces raw sig */
-	if (mbedtls_pk_can_do_psa(&pk, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH),
-				  PSA_KEY_USAGE_SIGN_HASH)) {
+	/* Sign. pk gives an ECDSA signature in DER, and a JWS has R || S
+	 * (@rfc{7518,3.4}). By the type of the JWK: pk says of a private EC
+	 * key that it does the deterministic ECDSA, and not PSA_ALG_ECDSA */
+	if (jwt->key->kty == JWK_KEY_TYPE_EC) {
 		if (mbedtls_pk_sign_ext(MBEDTLS_PK_SIGALG_ECDSA, &pk,
 					mbedtls_md_get_type(md_info),
 					hash, mbedtls_md_get_size(md_info),
-					sig, sizeof(sig), &sig_len))
+					sig, sizeof(sig), &sig_len) ||
+		    mbedtls_ecdsa_der_to_raw(mbedtls_pk_get_bitlen(&pk),
+					     sig, sig_len,
+					     sig, sizeof(sig), &sig_len))
 			SIGN_ERROR("Error signing token"); // LCOV_EXCL_LINE
 	} else if (mbedtls_pk_can_do_psa(&pk, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_ANY_HASH),
 					 PSA_KEY_USAGE_SIGN_HASH)) {
@@ -199,7 +204,7 @@ static int mbedtls_verify_sha_pem(jwt_t *jwt, const char *head,
 	mbedtls_pk_init(&pk);
 
 	if (jwt->key->pem == NULL)
-		return 1;
+		VERIFY_ERROR("Key is not compatible"); // LCOV_EXCL_LINE
 
 	/* PSA must be initialised before any crypto in v4.0 */
 	psa_crypto_init();
@@ -247,13 +252,21 @@ static int mbedtls_verify_sha_pem(jwt_t *jwt, const char *head,
 			      hash)))
 		VERIFY_ERROR("Failed to computer hash"); // LCOV_EXCL_LINE
 
-	/* Verify: ECDSA expects IEEE P1363 (raw R||S), RSA expects raw sig */
-	if (mbedtls_pk_can_do_psa(&pk, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH),
-				  PSA_KEY_USAGE_VERIFY_HASH)) {
-		if (mbedtls_pk_verify_ext(MBEDTLS_PK_SIGALG_ECDSA, &pk,
+	/* Verify. pk wants an ECDSA signature in DER, and a JWS has R || S
+	 * (@rfc{7518,3.4}), of two times the size of the field: another size
+	 * is no signature of this key */
+	if (jwt->key->kty == JWK_KEY_TYPE_EC) {
+		unsigned char der[MBEDTLS_ECDSA_DER_MAX_SIG_LEN(521)];
+		size_t der_len = 0;
+
+		if (sig_len <= 0 ||
+		    mbedtls_ecdsa_raw_to_der(mbedtls_pk_get_bitlen(&pk),
+					     sig, (size_t)sig_len,
+					     der, sizeof(der), &der_len) ||
+		    mbedtls_pk_verify_ext(MBEDTLS_PK_SIGALG_ECDSA, &pk,
 					  mbedtls_md_get_type(md_info),
 					  hash, mbedtls_md_get_size(md_info),
-					  sig, sig_len))
+					  der, der_len))
 			VERIFY_ERROR("Failed to verify signature"); // LCOV_EXCL_LINE
 	} else if (mbedtls_pk_can_do_psa(&pk, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_ANY_HASH),
 					 PSA_KEY_USAGE_VERIFY_HASH)) {

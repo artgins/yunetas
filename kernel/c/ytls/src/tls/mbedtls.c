@@ -46,6 +46,7 @@ Here's how the schema translates to mbedTLS:
 #ifdef CONFIG_HAVE_MBEDTLS
 
 #include <time.h>
+#include <strings.h>
 #include <errno.h>
 #include <unistd.h>
 
@@ -1020,6 +1021,50 @@ PRIVATE json_t *cert_info(const mbedtls_x509_crt *cert)
 }
 
 /***************************************************************************
+ *  A name with an underscore in the subjectAltName of the certificate.
+ *
+ *  mbedTLS 4 compares a name with the DNS names of the subjectAltName only if
+ *  it is of letters, digits, '-' and '.': a name with an underscore is of no
+ *  type, and every certificate with a subjectAltName was refused for it. The
+ *  certificate of the control center is of such a name, and the openssl
+ *  backend accepts it. Here the same name is accepted, without its case, and
+ *  nothing else: no wildcard stands for it.
+ *
+ *  Called with each certificate of the chain, and what is wrong in it. Every
+ *  other flag stays, and the certificate is refused for it.
+ ***************************************************************************/
+PRIVATE BOOL is_dns_name_of_cert(const mbedtls_x509_crt *cert, const char *name)
+{
+    size_t name_len = strlen(name);
+    for(const mbedtls_x509_sequence *seq = &cert->subject_alt_names; seq && seq->buf.p; seq = seq->next) {
+        mbedtls_x509_subject_alternative_name san;
+        memset(&san, 0, sizeof(san));
+        if(mbedtls_x509_parse_subject_alt_name(&seq->buf, &san) != 0) {
+            continue;   // a type not supported: not a DNS name
+        }
+        BOOL same = san.type == MBEDTLS_X509_SAN_DNS_NAME &&
+            san.san.unstructured_name.len == name_len &&
+            strncasecmp((const char *)san.san.unstructured_name.p, name, name_len) == 0;
+        mbedtls_x509_free_subject_alt_name(&san);
+        if(same) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+PRIVATE int verify_name_with_underscore(void *ytls_, mbedtls_x509_crt *cert, int depth, uint32_t *flags)
+{
+    const ytls_t *ytls = ytls_;
+    if(depth == 0 && (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) &&
+            strchr(ytls->ssl_server_name, '_') &&
+            is_dns_name_of_cert(cert, ytls->ssl_server_name)) {
+        *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  Introspect the certificate currently loaded in ytls->state->cert: the
  *  server's, or a client's own (mutual TLS). Caller owns the returned
  *  json_t; returns NULL when no cert is loaded.
@@ -1444,6 +1489,7 @@ PRIVATE hsskt new_secure_filter(
             free_secure_filter(sskt);
             return NULL;
         }
+        mbedtls_ssl_set_verify(&sskt->ssl, verify_name_with_underscore, ytls);
     }
 
     // Set BIO callbacks for mbedTLS
@@ -1709,6 +1755,10 @@ PRIVATE int do_handshake(hsskt sskt_)
         if(sskt->state_ref && sskt->state_ref->authmode != MBEDTLS_SSL_VERIFY_NONE &&
                 !sskt->state_ref->request_only) {
             uint32_t vrfy = mbedtls_ssl_get_verify_result(&sskt->ssl);
+            if(vrfy != 0xFFFFFFFFu) {
+                /*  No certificate is not a bad one: OPTIONAL accepts it, and the openssl backend says nothing  */
+                vrfy &= ~(uint32_t)MBEDTLS_X509_BADCERT_MISSING;
+            }
             if(vrfy != 0 && vrfy != 0xFFFFFFFFu) {
                 char vrfy_buf[512];
                 mbedtls_x509_crt_verify_info(vrfy_buf, sizeof(vrfy_buf), "  ", vrfy);

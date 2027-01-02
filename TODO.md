@@ -32,23 +32,7 @@ None open (2027-01-02).
 
 ## 2. Missing tests
 
-- **18 tests fail on an SDK built with mbedTLS alone** (whole suite of
-  2026-12-23, 7.35.0 fails the same 18). They have three causes, and no node
-  runs such an SDK. mbedTLS stays (`DECISIONS.md`, *TLS*):
-    - `libjwt` loads no EC key with mbedTLS (*"MBedTLS does not yet implement
-      EC JWK"*), so nothing verifies an `ES256` token. That is the signature of
-      the operator assertions of the control center: `libjwt`, `c_ievent_cli`,
-      `authz_login`, `c_controlcenter`.
-    - mbedTLS does not take a name with an underscore as a DNS name when the
-      certificate has a `subjectAltName`, and the certificate of the control
-      center is of `yuneta_agent.yuneta.io`. The agent refuses it (*"The
-      certificate Common Name (CN) does not match with the expected CN"*), and
-      its link does not open: `c_agent22_*`, `c_agent_controlcenter_link`.
-      The same certificate with no `subjectAltName` is accepted, and OpenSSL
-      accepts the two.
-    - `archive_shipping/test1` gets one WARNING that it does not expect: the
-      mbedTLS server logs a client with no certificate (*"Certificate was
-      missing"*), and the OpenSSL one does not.
+None open (2027-01-02).
 
 ---
 
@@ -291,6 +275,13 @@ behavior of today is off by default.
   `c_task_authenticate` (new FSMs, discovery fields, config attrs) + the 6
   callers + tests + docs; keep ROPC as a Keycloak fallback. **Do not point any
   CLI at a ROPC-disabled IdP before this lands.**
+- **`libjwt`: what upstream did after v3.8.0 is not looked at** (2026-12, no
+  release yet). Four commits are in files that this tree compiles: `255287a`
+  (each `ES*` algorithm with its own curve: today a key of secp256k1 is taken
+  for `ES256`), `3054cfe` (the length of the salt of `PS256`), `d5de7e1` (a
+  double free in `jwt_set_json()`, when a member cannot be set) and `8c29729`
+  (the private keys are wiped). See *Re-vendor procedure* in
+  `kernel/c/libjwt/README.md`.
 - **`EVF_AUTHZ_INJECT` is declared but not enforced**: no gate exists for
   `gobj_send_event` (`gobj.h` ~333).
 
