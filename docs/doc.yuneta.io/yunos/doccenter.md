@@ -38,6 +38,7 @@ You need `git` on the node, and `ssh` for a repository that is read by ssh.
 
    `result` is empty when the last read was good. If it is not,
    [this table](#doccenter-results) says what to do.
+7. Give each reader their role ([below](#doccenter-readers)).
 
 :::{warning}
 Who can send commands to the agent of the node can read every document. The
@@ -95,8 +96,7 @@ and a role for each one:
                 }
             ],
             "users": [
-                {"id": "yuneta", "roles": ["roles^root^users"]},
-                {"id": "ana@example.com", "roles": ["roles^reader-handbook^users"]}
+                {"id": "yuneta", "roles": ["roles^root^users"]}
             ]
         }
     }
@@ -152,6 +152,63 @@ ssh-keygen -lf ~/.ssh/known_hosts_github
 1. Compare the last line with the fingerprint that the server publishes. GitHub
    has it in its docs, in *GitHub's SSH key fingerprints*.
 2. Add `~/.ssh/handbook.pub` to the repository as a deploy key, with no write access.
+
+(doccenter-readers)=
+## Who can read
+
+A user reads a source when a role gives the permission `read-documents` of that source,
+and the user has that role. The id of the user is the email of their token.
+
+To add a reader:
+
+1. Make sure that the person has an account in the identity provider of the login. To make
+   one, see §7.3 of [Authentication, authorization, and TLS](../../../yunos/c/yuno_agent/YUNO_AUTH.md).
+2. On the node of `doccenter`, make the user with the role of the source:
+
+   ```bash
+   ycommand -c 'command-yuno yuno_role=doccenter service=authz command=create-user username=ana@example.com role=roles^reader-handbook^users'
+   ```
+
+3. Read what the user can do. The answer has each role, with its permissions:
+
+   ```bash
+   ycommand -c 'command-yuno yuno_role=doccenter service=authz command=user-authzs username=ana@example.com'
+   ```
+
+No restart is necessary. The reader opens the page and enters with their account.
+
+To change a reader later:
+
+```bash
+# one source more, and one source less. The user keeps the other roles
+ycommand -c 'command-yuno yuno_role=doccenter service=treedb_authzs command=link-nodes parent_ref=roles^reader-manuals^users child_ref=users^ana@example.com'
+ycommand -c 'command-yuno yuno_role=doccenter service=treedb_authzs command=unlink-nodes parent_ref=roles^reader-manuals^users child_ref=users^ana@example.com'
+
+# no access, and access again with the same roles
+ycommand -c 'command-yuno yuno_role=doccenter service=authz command=disable-user username=ana@example.com'
+ycommand -c 'command-yuno yuno_role=doccenter service=authz command=enable-user username=ana@example.com'
+
+# the user and its roles, out. Without force, a user with roles is not deleted
+ycommand -c 'command-yuno yuno_role=doccenter service=authz command=delete-user username=ana@example.com force=1'
+
+# who can read
+ycommand -c 'command-yuno yuno_role=doccenter service=authz command=users'
+```
+
+`disable-user` and `delete-user` close the open sessions of the user. `link-nodes` and
+`unlink-nodes` do not, but the next request of an open session already has the new
+roles. A document that the page has on the screen stays there until the user leaves it. The account of
+the identity provider does not change with these commands.
+
+Put in `Authz.initial_load` the roles, and only the users that must always be there:
+
+- `doccenter` reads it at each start, and it makes what is missing. To add a source, add
+  its role there too. The role is made at the next start, and then you give it to the readers.
+- It never changes a role or a user that is there already. If you change the
+  permissions of a role in the configuration, nothing changes. Make another role, with another id.
+- A user of `Authz.initial_load` cannot be deleted, and cannot lose the roles that are
+  written there. To take the access from that user, use `disable-user`. A restart does not enable
+  the user again.
 
 ## When a source is read
 
@@ -371,7 +428,7 @@ host name:
    "max_login_failures": 5
    ```
 
-The id of each user in `Authz.initial_load` is the email of its token.
+Then give each reader their role. See [Who can read](#doccenter-readers).
 
 (doccenter-browser)=
 ### What stays in the browser

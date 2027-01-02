@@ -532,6 +532,70 @@ async function who_reads_what(root, ana, bob, eve, commit)
     check("and the configuration", r.result < 0 && !r.data);
 }
 
+/*
+ *  The commands of the page of doccenter, "Who can read", with the session of the
+ *  reader open all the time
+ */
+async function a_reader_comes_and_goes(root)
+{
+    const username = "pat@example.com";
+    const pat_is = {username, role: "roles^reader-team^users", password: PASSWORD, hashIterations: 1000};
+    const link = (command, role) => {
+        return ask(root, command, {
+            parent_ref: `roles^${role}^users`, child_ref: `users^${username}`
+        }, "treedb_authzs");
+    };
+    const sources_of = async (session) => {
+        return (await ask(session, "list-sources")).data.map((s) => s.source).sort();
+    };
+
+    check("nobody enters before they are a user", await user("pat") === null);
+    let r = await ask(root, "create-user", pat_is, "authz");
+    check("a new reader, while the yuno runs", r.result === 0);
+    const pat = await user("pat");
+    check("enters, and reads that source alone", pat !== null && same(await sources_of(pat), ["team"]));
+    r = await ask(root, "create-user", {...pat_is, role: "roles^reader-manual^users"}, "authz");
+    check("create-user does not change who is there", r.result < 0 && same(await sources_of(pat), ["team"]));
+
+    r = await link("link-nodes", "reader-manual");
+    check("one role more: the two sources, in the same session",
+        r.result === 0 && same(await sources_of(pat), ["manual", "team"]));
+    r = await link("unlink-nodes", "reader-team");
+    check("one role less: that source is not there",
+        r.result === 0 && same(await sources_of(pat), ["manual"]));
+    r = await ask(pat, "get-document", {source: "team", document: "README.md"});
+    check("and no document of it is given", r.result < 0 && !r.data);
+
+    r = await ask(root, "disable-user", {username}, "authz");
+    check("disabled: the open session ends", r.result === 0 && await wait_for("the session goes on", () => pat.closed));
+    check("and there is no other", await user("pat") === null);
+    r = await ask(root, "enable-user", {username}, "authz");
+    const again = await user("pat");
+    check("enabled: with the roles of before",
+        r.result === 0 && again !== null && same(await sources_of(again), ["manual"]));
+
+    r = await ask(root, "delete-user", {username}, "authz");
+    check("who has roles is not deleted without force", r.result < 0 && !again.closed);
+    r = await ask(root, "delete-user", {username, force: true}, "authz");
+    check("deleted with it: the open session ends",
+        r.result === 0 && await wait_for("the session goes on", () => again.closed));
+    check("and there is no other", await user("pat") === null);
+
+    /*
+     *  A user of the configuration
+     */
+    const seed = "first@example.com";
+    r = await ask(root, "delete-user", {username: seed, force: true}, "authz");
+    check("a user of initial_load is never deleted", r.result < 0);
+    r = await ask(root, "set-user-pwd", {username: seed, password: PASSWORD, hashIterations: 1000}, "authz");
+    const first = await user("first");
+    check("that user enters", r.result === 0 && first !== null);
+    r = await ask(root, "disable-user", {username: seed}, "authz");
+    check("but can be disabled: the open session ends",
+        r.result === 0 && await wait_for("the session goes on", () => first.closed));
+    check("and there is no other", await user("first") === null);
+}
+
 async function what_changes(ana, bob)
 {
     subscribe(ana, "EV_SOURCE_UPDATED");
@@ -644,6 +708,7 @@ async function first_start(commit)
     await first_read_is_done(root, "manual");
     const [ana, bob, eve] = [await user("ana"), await user("bob"), await user("eve")];
     await who_reads_what(root, ana, bob, eve, commit);
+    await a_reader_comes_and_goes(root);
     const second = await what_changes(ana, bob);
 
     /*

@@ -2720,7 +2720,8 @@ ycommand -c 'command-yuno id=<yuno> service=authz command=delete-user username=a
 ```
 
 There is no `add-user-role` command. `create-user` and `update-user` carry the
-role in their `role` parameter. `create-user` makes a local account only. To
+role in their `role` parameter. `create-user` refuses a user that exists, and it
+makes a local account only. To
 create the account in Keycloak and in the local treedb with one call, use
 `register-idp-user` (§7.3).
 
@@ -2741,6 +2742,11 @@ ycommand -c 'command-yuno id=<yuno> service=authz command=user-roles username=al
 
 For the agent itself, the service goes in the option of `ycommand`:
 `ycommand --yuno_service=treedb_authzs -c 'link-nodes ...'`.
+
+`delete-user` and `disable-user` close the open sessions of the user. A change of
+roles does not, but the next command of an open session is checked against the new
+roles. A user of `Authz.initial_load` is never deleted, also with `force=1`. Use
+`disable-user` for that user (§4.2).
 
 The `credentials` field of a user is **hidden** in the topic schema. A normal
 read answers `null` for it, and that is the filter, not an empty password.
@@ -2795,7 +2801,9 @@ ycommand -c 'command-yuno id=<yuno> service=tranger_authz command=open-list list
 `C_AUTHZ` has no create-role command. A role is a node of the `roles` topic of
 the `authzs` treedb (§4.1). There are two ways to create one.
 
-At the first start, the service reads its `initial_load` attr:
+At each start, the service reads its `initial_load` attr, and makes the records that
+are missing. It never changes a record that exists: if you edit the permissions of a
+role there, a yuno that already has the role keeps the old ones.
 
 ```json
 "initial_load": {

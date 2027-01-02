@@ -133,6 +133,12 @@
                     "roles": [
                         "roles^root^users"
                     ]
+                },
+                {
+                    "id": "first@example.com",
+                    "roles": [
+                        "roles^reader-team^users"
+                    ]
                 }
             ]
         }
